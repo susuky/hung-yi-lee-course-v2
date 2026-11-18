@@ -1,0 +1,32 @@
+[
+  {
+    "id": "reveal-task",
+    "title": "再換一道題：答案到第四步才出現",
+    "html": "<p>每四步是一個 block，各自隨機選 0 或 1 當作這四步共同的標籤。輸入有四維 phase one-hot，告訴模型目前在 block 的哪一步；第五維是 signal。</p><p>前面三步的 signal 是與答案獨立的高斯雜訊。第四步才用 \\(-1\\) 表示 label 0、\\(+1\\) 表示 label 1。現在要求模型替<strong>每一個位置</strong>分類。</p><figure><a href=\"assets/diagrams/fully-connected-rnn-2017/tagging-data.webp\"><img src=\"assets/diagrams/fully-connected-rnn-2017/tagging-data.webp\" width=\"1619\" height=\"660\" alt=\"四步一組的 signal、第四步揭曉線索及共同分類標籤\" loading=\"lazy\" decoding=\"async\"></a><figcaption>前三步看不到本 block 的答案；第四步 signal 直接給出標籤。各 block 的標籤獨立抽樣。</figcaption></figure><p>這道題把「記憶能力」與「能讀到哪些資訊」拆得很清楚：過去再長，也無法推知獨立抽出的本 block 標籤；線索一出現，後面的問題就變成如何把它對回前面三個位置。</p>"
+  },
+  {
+    "id": "causal-bound",
+    "title": "即時作答的理想正確率，先算出 62.5%",
+    "html": "<p>前三個位置在作答時還沒看到答案，最佳分類正確率各為 0.5；第四個位置能直接讀到 signal，理想正確率為 1。因此等比例平均為</p><div class=\"equation\">\\[\\frac{0.5+0.5+0.5+1}{4}=0.625.\\]</div><p>對應的最佳母體 cross-entropy 為</p><div class=\"equation\">\\[\\frac34\\log 2\\approx0.51986.\\]</div><p>這是資料生成方式帶來的資訊上限。有限的測試集會在 62.5% 附近波動；如果換成相鄰 block 標籤有關聯的資料，過去就可能提供額外線索，要重新計算。</p><p>因此 frame MLP 與即時 RNN 都有機會接近這個值。RNN 能看到更多過去，在這道題的前三步仍要等待那個獨立的新答案。</p>"
+  },
+  {
+    "id": "lookahead-models",
+    "title": "五個模型，各自能讀到哪一段？",
+    "html": "<div class=\"table-wrap table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"五個模型，各自能讀到哪一段？\"><table><thead><tr><th>模型</th><th>回答位置 t 時可用的輸入</th><th>參數</th></tr></thead><tbody><tr><td>Frame MLP，H=16</td><td>只有當下 \\(x_t\\)</td><td>130</td></tr><tr><td>Window-7 MLP，H=16</td><td>前後各三步；邊界補零</td><td>610</td></tr><tr><td>RNN，delay 0，H=16</td><td>從開頭到 \\(x_t\\)</td><td>386</td></tr><tr><td>RNN，delay 3，H=16</td><td>從開頭到 \\(x_{t+3}\\)</td><td>386</td></tr><tr><td>BiRNN，每方向 H=11</td><td>完整序列的左右上下文</td><td>420</td></tr></tbody></table></div><p>兩個單向 RNN 的參數量完全相同。delay 3 把序列尾端補三個零向量，略過開頭三個輸出，再拿後面 \\(T\\) 個輸出對原標籤。每個原始位置都納入損失。</p><p>五種模型各跑三個 seed，使用 2,048／512／1,024 筆 train／validation／test，每組 10 epochs、320 次 Adam 更新。最佳 checkpoint 依 validation cross-entropy 選取。<a href=\"experiments/output/fully-connected-rnn-2017/tagging/results.json\">分類題完整結果</a>保留了每個 phase 的正確率。</p>"
+  },
+  {
+    "id": "tagging-results",
+    "title": "同樣 386 個參數，晚三步回答就解開了題目",
+    "html": "<div class=\"table-wrap table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同樣 386 個參數，晚三步回答就解開了題目\"><table><thead><tr><th>模型</th><th>測試正確率平均</th><th>測試 CE 平均</th></tr></thead><tbody><tr><td>Frame MLP</td><td>62.3749%</td><td>0.549596</td></tr><tr><td>Window-7 MLP</td><td>99.9959%</td><td>0.009552</td></tr><tr><td>RNN，delay 0</td><td>62.4969%</td><td>0.531602</td></tr><tr><td>RNN，delay 3</td><td>99.9969%</td><td>0.003983</td></tr><tr><td>BiRNN</td><td>100.0000%</td><td>0.003773</td></tr></tbody></table></div><figure><a href=\"assets/diagrams/fully-connected-rnn-2017/tagging-learning.webp\"><img src=\"assets/diagrams/fully-connected-rnn-2017/tagging-learning.webp\" width=\"1770\" height=\"645\" alt=\"五種模型的 validation cross-entropy 與正確率隨 epoch 變化\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖是 CE，右圖是正確率；線是三個 seed 平均，淡色範圍是最小到最大值。黑色點線分別標出即時作答的母體最低 CE 與最高正確率。</figcaption></figure><figure><a href=\"assets/diagrams/fully-connected-rnn-2017/tagging-phase-accuracy.webp\"><img src=\"assets/diagrams/fully-connected-rnn-2017/tagging-phase-accuracy.webp\" width=\"1469\" height=\"675\" alt=\"五種模型在四個 phase 的測試正確率\" loading=\"lazy\" decoding=\"async\"></a><figcaption>即時模型前三個 phase 約在猜測水準，第四步能讀出 signal。使用未來線索的模型則能替前面的位置作答。</figcaption></figure><p>RNN delay 0 與 delay 3 的差別，直接落在輸出對齊和等待時間。若應用允許三步延遲，可以選這樣的單向流程；若必須立刻作答，這個資料問題的目標就該允許前三步保留不確定性。</p>"
+  },
+  {
+    "id": "input-output-jacobian",
+    "title": "把「能看見未來」畫成一張矩陣",
+    "html": "<p>令第 \\(t\\) 個輸出的 class-1 機率為 \\(p_t\\)。下面計算它對第 \\(u\\) 個輸入 signal 的偏導數：</p><div class=\"equation\">\\[J_{tu}=\\frac{\\partial p_t}{\\partial x_{u,\\mathrm{signal}}}.\\]</div><p>列是回答的位置，欄是輸入的位置。某個方向在模型結構中沒有連線，該位置的導數就精確為零；有連線的地方則由目前權重、資料和 activation 決定大小。</p><figure><a href=\"assets/diagrams/fully-connected-rnn-2017/tagging-causality.webp\"><img src=\"assets/diagrams/fully-connected-rnn-2017/tagging-causality.webp\" width=\"1770\" height=\"1224\" alt=\"五種架構輸出對各輸入時間 signal 的 Jacobian 絕對值熱圖\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每張圖都是 seed 17 第一筆測試序列的完整時間對時間導數。色階取對數，顯示下限設為 10 的負 8 次方；結構上不可達的位置在保存數值中為零。</figcaption></figure><figure><a href=\"assets/diagrams/fully-connected-rnn-2017/tagging-probabilities.webp\"><img src=\"assets/diagrams/fully-connected-rnn-2017/tagging-probabilities.webp\" width=\"1619\" height=\"645\" alt=\"同一筆測試序列的五個模型 class-1 機率與真實標籤\" loading=\"lazy\" decoding=\"async\"></a><figcaption>即時模型在線索出現前偏向保留不確定性；延遲模型和雙向模型能把線索對回整個 block。</figcaption></figure><p>Notebook 重載保存的 delay-3 權重，再用 autograd 計算完整 \\(32\\times32\\times5\\) Jacobian，並挑一個非零項作中央有限差分對照。完整五組資料在<a href=\"experiments/output/fully-connected-rnn-2017/causality-jacobians.npz\">Jacobian 檔案</a>。</p>"
+  },
+  {
+    "id": "tagging-length",
+    "title": "同樣拉長序列，局部四步題保留了好成績",
+    "html": "<p>把分類測試從 32 步增至 64 步，block 仍是四步一組。每個標籤需要的線索距離保持相同，只有 block 數量增加。</p><figure><a href=\"assets/diagrams/fully-connected-rnn-2017/tagging-length.webp\"><img src=\"assets/diagrams/fully-connected-rnn-2017/tagging-length.webp\" width=\"1618\" height=\"660\" alt=\"五種分類模型在 32 步與 64 步測試序列上的正確率和 CE\" loading=\"lazy\" decoding=\"async\"></a><figcaption>三個 seed 各自保留，長度增加後的變化可以和加總題的長距離記憶結果對照。</figcaption></figure><p>64 步時，delay-3 RNN 的平均正確率為 <strong>99.9995%</strong>，window MLP 為 <strong>99.9929%</strong>，BiRNN 為 <strong>99.9975%</strong>。即時 RNN 則在 <strong>62.2670%</strong>，仍靠近 62.5% 的母體上限。</p><p>這裡有一個很實用的檢查順序：拉長序列時，先問要記住的關係是否也變長。加總題的兩個標記會隔得更遠，第四步揭曉題的線索距離則保持三步以內。兩道題一起看，會比只把「序列長度」當成一個數字更容易找到下一步要改哪裡。</p>"
+  }
+]

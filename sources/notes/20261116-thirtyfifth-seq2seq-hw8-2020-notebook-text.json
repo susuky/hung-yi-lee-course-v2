@@ -1,0 +1,474 @@
+[
+  {
+    "index": 0,
+    "cell_type": "markdown",
+    "source": "# 2020 HW8：讓英文句子真的變成中文\n\n這本 Notebook 從課程發布的三份資料與四個字典開始，接著親手訓練兩個新的小模型。\n前半把 PAD、下一詞目標、注意力和 teacher forcing 拆成可重算的例子；後半用同一組權重比較解碼，最後實際產生只有譯文的文字檔。\n\n原作業：https://speech.ee.ntu.edu.tw/~hylee/ml/2020-spring.php 。原 Colab 的完整保存檔在\n`sources/assignments/ml2020-hw8/original.ipynb`，主講義另比較六種設定、三個 seed。\n本頁的新實驗採 seed 73、訓練集前 6,000 句、四輪，每個模型 188 次更新；dev 500 句、test 2,636 句。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 1,
+    "cell_type": "code",
+    "source": "from pathlib import Path\nimport json, math, sys, shutil, subprocess, warnings\nimport numpy as np\nimport torch\nfrom torch.nn import functional as F\nimport matplotlib.pyplot as plt\nfrom IPython.display import display, Image\n\nROOT = Path.cwd()\nif not (ROOT / 'experiments').exists(): ROOT = ROOT.parent\nsys.path.insert(0, str(ROOT / 'experiments'))\nfrom seq2seq_hw8_2020 import (OUT, DATA, read_data, batch, make_model, load_state,\n    train_run, ids_to_words, score_tokens, sentence_bleu1, teacher_probability, write_json)\nfrom seq2seq_hw8_2020_decode import beam_decode, score_predictions\ntorch.set_num_threads(1)\nif torch.get_num_interop_threads() != 1: torch.set_num_interop_threads(1)\nplt.rcParams.update({'font.family':['Microsoft JhengHei','DejaVu Sans'], 'font.size':11,\n    'axes.spines.top':False, 'axes.spines.right':False, 'figure.dpi':130})\nNBOUT = OUT / 'notebook-seed73'\nNBOUT.mkdir(parents=True, exist_ok=True)\nFIG = ROOT / 'assets/figures/seq2seq-hw8-2020'\nmechanisms = json.loads((OUT/'mechanisms/mechanisms.json').read_text(encoding='utf-8'))\narrays = dict(np.load(OUT/'mechanisms/mechanisms.npz'))\ndef show(name): display(Image(filename=str(FIG/(name+'.png'))))\nprint({'torch':torch.__version__, 'numpy':np.__version__, 'threads':torch.get_num_threads()})",
+    "execution_count": 1,
+    "outputs": [
+      {
+        "type": "stream",
+        "text": "{'torch': '2.15.0+cpu', 'numpy': '2.5.4', 'threads': 1}\n"
+      }
+    ]
+  },
+  {
+    "index": 2,
+    "cell_type": "markdown",
+    "source": "## 先數資料，再決定張量大小\n\n這次沿用作業已發布的切分與字典。英文先經 BPE，中文先經斷詞；查不到的詞會變成 `<UNK>`。\n原壓縮檔也附建資料腳本，字典是在發布的 train/dev/test 切分前建立，因此以下另外數出字典裡未出現在 train 的普通詞。\n自己另做新資料集時，先劃分資料，再以 train 學習字典與 BPE。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 3,
+    "cell_type": "code",
+    "source": "dictionaries, splits = read_data()\ndata_info = json.loads((OUT/'data-analysis.json').read_text(encoding='utf-8'))\nfor split, rows in splits.items():\n    print(split, len(rows), 'source max', max(len(r['x']) for r in rows),\n          'target predictions max', max(len(r['y'])-1 for r in rows))\nprint(data_info['vocabulary'])\nshow('01-sentence-lengths')\nshow('02-vocabulary-unknowns')",
+    "execution_count": 2,
+    "outputs": [
+      {
+        "type": "stream",
+        "text": "training 18000 source max 32 target predictions max 26\nvalidation 500 source max 41 target predictions max 31\ntesting 2636 source max 26 target predictions max 22\n{'en': 3922, 'cn': 3805, 'en_entries_absent_from_training': 12, 'cn_entries_absent_from_training': 8}\n"
+      },
+      {
+        "type": "display_data",
+        "text": "<IPython.core.display.Image object>"
+      },
+      {
+        "type": "display_data",
+        "text": "<IPython.core.display.Image object>"
+      }
+    ]
+  },
+  {
+    "index": 4,
+    "cell_type": "markdown",
+    "source": "## 每一欄都預測下一個詞\n\n例如 `BOS → 這不關 → 你 → 的 → 事 → 。 → EOS`，decoder 輸入讀前一個 token，同欄 target 是要預測的下一個 token。\n`<BOS>` 提供起點，`<EOS>` 是需要學會預測的終點；`<PAD>` 只是讓同一批句子排成矩陣。\n第一句有六個預測位置，最後一欄仍要對 EOS 算 loss。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 5,
+    "cell_type": "code",
+    "source": "for row in splits['training'][:2]:\n    print('English:', ' '.join(row['source']))\n    print('decoder input IDs:', row['y'][:-1])\n    print('target IDs:', row['y'][1:])\nshow('04-target-shift')",
+    "execution_count": 3,
+    "outputs": [
+      {
+        "type": "stream",
+        "text": "English: it 's none of your concern .\ndecoder input IDs: [1, 3300, 8, 6, 67, 4]\ntarget IDs: [3300, 8, 6, 67, 4, 2]\nEnglish: she has a habit of bi@@ ting her na@@ ils .\ndecoder input IDs: [1, 13, 19, 1398, 3, 6, 348, 4]\ntarget IDs: [13, 19, 1398, 3, 6, 348, 4, 2]\n"
+      },
+      {
+        "type": "display_data",
+        "text": "<IPython.core.display.Image object>"
+      }
+    ]
+  },
+  {
+    "index": 6,
+    "cell_type": "markdown",
+    "source": "## 把 PAD embedding 設成零，GRU 仍會更新\n\n下面固定同一組未訓練權重，替兩句話多補七格 PAD。\n`pack_padded_sequence` 依真實長度結束各句的 recurrence；直接讓 GRU 讀完整個矩陣，最後 hidden 會改變。\n注意力也使用同一個長度 mask，把 PAD 位置在 softmax 前設成負無限。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 7,
+    "cell_type": "code",
+    "source": "padding_model = make_model(17, 'attention_teacher', [3922,3805]).double().eval()\nload_state(padding_model, OUT/'mechanisms/padding-model.npz')\npx = torch.tensor(arrays['pad_x'], dtype=torch.long)\npl = torch.tensor(arrays['pad_lengths'], dtype=torch.long)\npextra = F.pad(px, (0,7))\nwith torch.no_grad():\n    packed_change = (padding_model.encode(px,pl,True)[1] - padding_model.encode(pextra,pl,True)[1]).abs().max().item()\n    unpacked_change = (padding_model.encode(px,pl,False)[1] - padding_model.encode(pextra,pl,False)[1]).abs().max().item()\nprint({'packed_hidden_change':packed_change, 'unpacked_hidden_change':unpacked_change})\nassert packed_change == 0\nshow('05-padding-effects')",
+    "execution_count": 4,
+    "outputs": [
+      {
+        "type": "stream",
+        "text": "{'packed_hidden_change': 0.0, 'unpacked_hidden_change': 0.6154415695821294}\n"
+      },
+      {
+        "type": "display_data",
+        "text": "<IPython.core.display.Image object>"
+      }
+    ]
+  },
+  {
+    "index": 8,
+    "cell_type": "markdown",
+    "source": "## 原始 Colab 的三層 Linear 可以合成一層\n\n原 decoder 的分類部分是 Linear 1024→2048→4096→3805，中間沒有 activation。\n固定權重後，它等於一個 affine map：`W = W3 W2 W1`、`b = W3 W2 b1 + W3 b2 + b3`。\n原碼的 GRU 仍包含非線性。這個等價式針對最後三層分類頭，下面用獨立的小矩陣算一次。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 9,
+    "cell_type": "code",
+    "source": "w1,w2,w3 = [arrays['affine_w'+str(i)] for i in (1,2,3)]\nb1,b2,b3 = [arrays['affine_b'+str(i)] for i in (1,2,3)]\nxx = arrays['affine_x']\nchain = ((xx@w1.T+b1)@w2.T+b2)@w3.T+b3\ncollapsed = xx@(w3@w2@w1).T + w3@w2@b1 + w3@b2 + b3\nprint('maximum absolute difference:', np.max(abs(chain-collapsed)))\nprint('original Colab parameter count:', mechanisms['original_parameter_count']['total'])\nshow('06-affine-collapse')",
+    "execution_count": 5,
+    "outputs": [
+      {
+        "type": "stream",
+        "text": "maximum absolute difference:"
+      },
+      {
+        "type": "stream",
+        "text": " 7.105427357601002e-15\noriginal Colab parameter count: 56407517\n"
+      },
+      {
+        "type": "display_data",
+        "text": "<IPython.core.display.Image object>"
+      }
+    ]
+  },
+  {
+    "index": 10,
+    "cell_type": "markdown",
+    "source": "## 注意力的權重與梯度一起算\n\n先用兩維 dot score 練習 mask。第三個位置是 PAD，故意放入 `(5,5)` 讓它的影響看得清楚。\n有效的兩個 source vectors 是 `(1,0)`、`(0,1)`，query 是 `(1,0)`。\n後面的翻譯模型使用 Bahdanau 型加法分數：前一 decoder hidden 先產生注意力，再把 context 送進這一步的 GRU。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 11,
+    "cell_type": "code",
+    "source": "h = torch.tensor(arrays['attention_h'], requires_grad=True)\nq = torch.tensor(arrays['attention_q'], requires_grad=True)\nmask = torch.tensor(arrays['attention_mask'])\nalpha = torch.softmax((h@q).masked_fill(~mask, -torch.inf), dim=0)\ncontext = alpha@h\nloss = .5*((context-torch.tensor(arrays['attention_target']))**2).sum()\nloss.backward()\nprint('alpha:', alpha.detach().numpy(), 'context:', context.detach().numpy())\nprint('dL/dq:', q.grad.numpy(), 'maximum dL/dH difference:', np.max(abs(h.grad.numpy()-arrays['attention_dh'])))\nshow('07-attention-mask')\nshow('08-attention-gradients')",
+    "execution_count": 6,
+    "outputs": [
+      {
+        "type": "stream",
+        "text": "alpha: [0.73105858 0.26894142 0.        ] context: [0.73105858 0.26894142]\ndL/dq: [-0.04677061  0.04677061] maximum dL/dH difference: 2.7755575615628914e-17\n"
+      },
+      {
+        "type": "display_data",
+        "text": "<IPython.core.display.Image object>"
+      },
+      {
+        "type": "display_data",
+        "text": "<IPython.core.display.Image object>"
+      }
+    ]
+  },
+  {
+    "index": 12,
+    "cell_type": "markdown",
+    "source": "## 同一串答案，可以有兩種不同的 CE\n\n真實答案是 A、B、EOS。teacher forcing 下，三步給正確答案的機率是 `.4,.9,.8`。\n若模型第一步自己選了 X，後面沿它的歷史走，對齊同一串答案時會讀到 `.4,.1,.5`。\n第一種 CE 對應參考句的條件似然；第二種量測模型走到自己的 prefix 後，對參考位置的預測。\n原始 validation 程式回報的是第二種。這次同時保存兩種，並分開 token 平均與逐句平均。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 13,
+    "cell_type": "code",
+    "source": "tf_prob = arrays['teacher_target_probability']\nown_prob = arrays['self_target_probability']\nprint({'reference_sequence_probability':float(tf_prob.prod()),\n       'teacher_ce':float(-np.log(tf_prob).mean()), 'own_history_ce':float(-np.log(own_prob).mean())})\nshow('09-history-loss')",
+    "execution_count": 7,
+    "outputs": [
+      {
+        "type": "stream",
+        "text": "{'reference_sequence_probability': 0.28800000000000003, 'teacher_ce': 0.414931599615397, 'own_history_ce': 1.3040076684760487}"
+      },
+      {
+        "type": "stream",
+        "text": "\n"
+      },
+      {
+        "type": "display_data",
+        "text": "<IPython.core.display.Image object>"
+      }
+    ]
+  },
+  {
+    "index": 14,
+    "cell_type": "markdown",
+    "source": "## 排程改變「多久再看答案」\n\n主實驗有線性、指數、inverse sigmoid 三種排程，橫軸都是已完成更新的比例。\ninverse sigmoid 在這裡從 `10/11` 開始，三條最後都到 `.1`；整段平均餵入答案的比例各不相同。\n原 Colab 是每個時間點抽一枚 coin，全批共用；128 句會一起用答案或一起用自己的輸出。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 15,
+    "cell_type": "code",
+    "source": "schedule_table = []\nfor route in ['attention_linear','attention_exponential','attention_inverse']:\n    p = np.array([teacher_probability(route,i,1128) for i in range(1128)])\n    schedule_table.append({'route':route,'start':p[0],'end':p[-1],'mean':p.mean()})\nprint(schedule_table)\nprint('number of teacher-fed examples: mean',128*.4,'shared variance',128**2*.4*.6,\n      'independent variance',128*.4*.6)\nshow('10-sampling-schedules')\nshow('11-shared-teacher-coin')",
+    "execution_count": 8,
+    "outputs": [
+      {
+        "type": "stream",
+        "text": "[{'route': 'attention_linear', 'start': np.float64(1.0), 'end': np.float64(0.1), 'mean': np.float64(0.55)}, {'route': 'attention_exponential', 'start': np.float64(1.0), 'end': np.float64(0.1), 'mean': np.float64(0.39100624665577643)}, {'route': 'attention_inverse', 'start': np.float64(0.9090909090909091), 'end': np.float64(0.1), 'mean': np.float64(0.509469345493603)}]\nnumber of teacher-fed examples: mean 51.2 shared variance 3932.16 independent variance 30.72\n"
+      },
+      {
+        "type": "display_data",
+        "text": "<IPython.core.display.Image object>"
+      },
+      {
+        "type": "display_data",
+        "text": "<IPython.core.display.Image object>"
+      }
+    ]
+  },
+  {
+    "index": 16,
+    "cell_type": "markdown",
+    "source": "## 現在真的訓練兩個新模型\n\n兩組都使用 32 維 embedding、雙向 GRU encoder（每方向 32）、64 維 decoder hidden、32 維加法注意力。\nseed 73、同一個起點、同一份 batch 排序，只改訓練時用答案（p=1）或用 argmax（p=0）。\n使用 train 前 6,000 句，四輪、batch 128、Adam .003、梯度範數 clipping 1；每輪 47 次，共 188 次更新。\n選模用 500 句 dev 的平均 sentence BLEU-1，包含 epoch 0，平手保留較早的權重。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 17,
+    "cell_type": "code",
+    "source": "fresh_results = []\nfor route in ['attention_teacher','attention_self']:\n    fresh_results.append(train_run(73, route, epochs=4, batch_size=128, limit=6000, destination=NBOUT))\nwrite_json(NBOUT/'results.json', fresh_results)\nprint([{k:r[k] for k in ['route','parameter_count','updates','selected_epoch']} for r in fresh_results])",
+    "execution_count": 9,
+    "outputs": [
+      {
+        "type": "stream",
+        "text": "{\"run\": \"attention_teacher-s73\", \"epoch\": 1, \"updates\": 47, \"elapsed\": 26.96, \"bleu1\": 0.10910602294219661, \"tf_token_ce\": 4.761029665630061, \"tf_sentence_ce\": 4.670323119975223, \"free_sentence_ce\": 5.047786507975741, \"eos_fraction\": 1.0, \"candidate_scoring_length\": 3.0, \"reference_scoring_length\": 9.094, \"exact_id_sentence_fraction\": 0.002}\n"
+      },
+      {
+        "type": "stream",
+        "text": "{\"run\": \"attention_teacher-s73\", \"epoch\": 2, \"updates\": 94, \"elapsed\": 52.03, \"bleu1\": 0.11719023279262467, \"tf_token_ce\": 4.525726040266357, \"tf_sentence_ce\": 4.4261569002989525, \"free_sentence_ce\": 5.225702724728941, \"eos_fraction\": 1.0, \"candidate_scoring_length\": 3.182, \"reference_scoring_length\": 9.094, \"exact_id_sentence_fraction\": 0.002}\n"
+      },
+      {
+        "type": "stream",
+        "text": "{\"run\": \"attention_teacher-s73\", \"epoch\": 3, \"updates\": 141, \"elapsed\": 81.96, \"bleu1\": 0.15938812653706697, \"tf_token_ce\": 4.349675613582847, \"tf_sentence_ce\": 4.256231763027097, \"free_sentence_ce\": 5.155016623854061, \"eos_fraction\": 1.0, \"candidate_scoring_length\": 3.924, \"reference_scoring_length\": 9.094, \"exact_id_sentence_fraction\": 0.002}\n"
+      },
+      {
+        "type": "stream",
+        "text": "{\"run\": \"attention_teacher-s73\", \"epoch\": 4, \"updates\": 188, \"elapsed\": 104.03, \"bleu1\": 0.20015660654006937, \"tf_token_ce\": 4.239089158445489, \"tf_sentence_ce\": 4.141412840949941, \"free_sentence_ce\": 5.191932977877519, \"eos_fraction\": 1.0, \"candidate_scoring_length\": 4.512, \"reference_scoring_length\": 9.094, \"exact_id_sentence_fraction\": 0.0}\n"
+      },
+      {
+        "type": "stream",
+        "text": "{\"run\": \"attention_self-s73\", \"epoch\": 1, \"updates\": 47, \"elapsed\": 26.61, \"bleu1\": 0.05430741296831485, \"tf_token_ce\": 4.963583815550345, \"tf_sentence_ce\": 4.885176304448453, \"free_sentence_ce\": 4.871999378951317, \"eos_fraction\": 1.0, \"candidate_scoring_length\": 3.024, \"reference_scoring_length\": 9.094, \"exact_id_sentence_fraction\": 0.0}\n"
+      },
+      {
+        "type": "stream",
+        "text": "{\"run\": \"attention_self-s73\", \"epoch\": 2, \"updates\": 94, \"elapsed\": 51.4, \"bleu1\": 0.20011665482318938, \"tf_token_ce\": 4.809699827720892, \"tf_sentence_ce\": 4.748004824086811, \"free_sentence_ce\": 4.70400770500955, \"eos_fraction\": 1.0, \"candidate_scoring_length\": 6.528, \"reference_scoring_length\": 9.094, \"exact_id_sentence_fraction\": 0.0}\n"
+      },
+      {
+        "type": "stream",
+        "text": "{\"run\": \"attention_self-s73\", \"epoch\": 3, \"updates\": 141, \"elapsed\": 75.93, \"bleu1\": 0.2073605547367835, \"tf_token_ce\": 4.704791427340535, \"tf_sentence_ce\": 4.636516521379584, \"free_sentence_ce\": 4.587671181238831, \"eos_fraction\": 1.0, \"candidate_scoring_length\": 6.824, \"reference_scoring_length\": 9.094, \"exact_id_sentence_fraction\": 0.0}\n"
+      },
+      {
+        "type": "stream",
+        "text": "{\"run\": \"attention_self-s73\", \"epoch\": 4, \"updates\": 188, \"elapsed\": 99.37, \"bleu1\": 0.2197762335719658, \"tf_token_ce\": 4.5795643975569815, \"tf_sentence_ce\": 4.491404669035666, \"free_sentence_ce\": 4.468824142745206, \"eos_fraction\": 1.0, \"candidate_scoring_length\": 5.972, \"reference_scoring_length\": 9.094, \"exact_id_sentence_fraction\": 0.0}\n"
+      },
+      {
+        "type": "stream",
+        "text": "[{'route': 'attention_teacher', 'parameter_count': 542493, 'updates': 188, 'selected_epoch': 4}, {'route': 'attention_self', 'parameter_count': 542493, 'updates': 188, 'selected_epoch': 4}]\n"
+      }
+    ]
+  },
+  {
+    "index": 18,
+    "cell_type": "markdown",
+    "source": "## 看同一條學習曲線上的兩種損失\n\n左邊是開口翻譯時的 dev BLEU；右邊同時畫逐句 teacher CE 與自己的 prefix CE。\n用答案訓練時，模型有機會把「給我正確前文，我就接得好」學得比自行生成快。\n這裡直接讀四輪的新結果，哪一組比較好由保存的數值決定。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 19,
+    "cell_type": "code",
+    "source": "fig,axs = plt.subplots(1,2,figsize=(12,4.5),layout='constrained')\nfor i,r in enumerate(fresh_results):\n    hs=r['history']; color=['#2463a5','#d07925'][i]; label=['Teacher','Self'][i]\n    axs[0].plot([x['epoch'] for x in hs],[x['bleu1'] for x in hs],marker='o',color=color,label=label)\n    axs[1].plot([x['epoch'] for x in hs],[x['tf_sentence_ce'] for x in hs],color=color,label=label+' / true prefix')\n    axs[1].plot([x['epoch'] for x in hs],[x['free_sentence_ce'] for x in hs],color=color,ls='--',label=label+' / own prefix')\nfor ax in axs: ax.set_xticks(range(5));ax.set_xlabel('Epoch');ax.legend(fontsize=9);ax.grid(alpha=.2)\naxs[0].set_ylabel('Mean sentence BLEU-1');axs[1].set_ylabel('Mean CE per sentence')\nplt.show()\nfor r in fresh_results: print(r['route'], 'selected epoch',r['selected_epoch'],r['evaluations']['selected'])",
+    "execution_count": 10,
+    "outputs": [
+      {
+        "type": "display_data",
+        "text": "<Figure size 1560x585 with 2 Axes>"
+      },
+      {
+        "type": "stream",
+        "text": "attention_teacher selected epoch 4 {'validation': {'bleu1': 0.20015660654006937, 'tf_token_ce': 4.239089158445489, 'tf_sentence_ce': 4.141412840949941, 'free_sentence_ce': 5.191932977877519, 'eos_fraction': 1.0, 'candidate_scoring_length': 4.512, 'reference_scoring_length': 9.094, 'exact_id_sentence_fraction': 0.0}, 'testing': {'bleu1': 0.19339516875919055, 'tf_token_ce': 4.3132475287968655, 'tf_sentence_ce': 4.205468923819782, 'free_sentence_ce': 5.240961147318879, 'eos_fraction': 1.0, 'candidate_scoring_length': 4.545523520485585, 'reference_scoring_length': 9.155538694992412, 'exact_id_sentence_fraction': 0.00037936267071320183}}\nattention_self selected epoch 4 {'validation': {'bleu1': 0.2197762335719658, 'tf_token_ce': 4.5795643975569815, 'tf_sentence_ce': 4.491404669035666, 'free_sentence_ce': 4.468824142745206, 'eos_fraction': 1.0, 'candidate_scoring_length': 5.972, 'reference_scoring_length': 9.094, 'exact_id_sentence_fraction': 0.0}, 'testing': {'bleu1': 0.21339962070255858, 'tf_token_ce': 4.669242912069601, 'tf_sentence_ce': 4.570416997557691, 'free_sentence_ce': 4.5522366379898545, 'eos_fraction': 1.0, 'candidate_scoring_length': 5.968512898330804, 'reference_scoring_length': 9.155538694992412, 'exact_id_sentence_fraction': 0.0}}\n"
+      }
+    ]
+  },
+  {
+    "index": 20,
+    "cell_type": "markdown",
+    "source": "## 讓 decoder 自己走，觀察第一句的注意力\n\n下面固定使用 dev 第 1 句，從 BOS 開始，直到 EOS 或四十次預測。\n橫軸是英文輸入（含 BOS/EOS），縱軸是模型真正產生的中文 token。每列的顏色是該步讀取 source 的權重。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 21,
+    "cell_type": "code",
+    "source": "selected_dir = NBOUT/'attention_teacher-s73'\nmodel = make_model(73,'attention_teacher',[3922,3805]).eval()\nload_state(model, selected_dir/'selected.npz')\nsx,sl,sy = batch(splits['validation'],[0])\nwith torch.no_grad():\n    annotations,hidden,valid,keys = model.encode(sx,sl)\n    previous = torch.ones(1,dtype=torch.long)\n    produced,weights = [],[]\n    for t in range(40):\n        logits,hidden,alpha = model.step(previous,hidden,annotations,valid,keys)\n        previous = logits.argmax(1);produced.append(int(previous));weights.append(alpha[0].numpy())\n        if int(previous)==2: break\nnp.savez_compressed(NBOUT/'attention-example.npz',source=sx.numpy(),target=sy.numpy(),\n                    prediction=np.array(produced),attention=np.array(weights))\nfig,ax=plt.subplots(figsize=(max(8,sx.shape[1]*.6),max(3,len(produced)*.4)),layout='constrained')\nim=ax.imshow(weights,aspect='auto',cmap='Blues',vmin=0,vmax=1,interpolation='nearest')\nax.set_xticks(range(sx.shape[1]),[dictionaries['int2word_en'][str(v)] for v in sx[0].tolist()],rotation=45,ha='right')\nax.set_yticks(range(len(produced)),[dictionaries['int2word_cn'][str(v)] for v in produced]);fig.colorbar(im,ax=ax)\nax.set(title='Validation example 0: generated history',xlabel='English source',ylabel='Generated token')\nplt.show()\nprint('source:', ' '.join(splits['validation'][0]['source']))\nprint('reference:', ' '.join(splits['validation'][0]['target']))\nprint('prediction:', ' '.join(ids_to_words(produced,dictionaries['int2word_cn'])))",
+    "execution_count": 11,
+    "outputs": [
+      {
+        "type": "display_data",
+        "text": "<Figure size 1040x390 with 2 Axes>"
+      },
+      {
+        "type": "stream",
+        "text": "source: she re@@ sted her head on her mother 's shoulder .\nreference: 她 把頭 垂 在 她 母親 的 肩上 。\nprediction: 她 <UNK> <UNK> <UNK> 。\n"
+      }
+    ]
+  },
+  {
+    "index": 22,
+    "cell_type": "markdown",
+    "source": "## Beam 為什麼可能改變答案？\n\n第一個詞 little 的機率 .8 高於 young 的 .2，但再接 girl 後，完整兩詞的機率是 .16 與 .20。\n本例把 little 的剩餘 .8 機率分到五個其他詞，讓條件分布加總為 1；最後的 EOS 機率設為 1。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 23,
+    "cell_type": "code",
+    "source": "candidates = mechanisms['beam_toy']['complete']\nassert math.isclose(sum(r['probability'] for r in candidates),1.0)\nprint('greedy:', 'little girl', .8*.2)\nprint('exhaustive best:',candidates[0])\nshow('12-beam-toy')",
+    "execution_count": 12,
+    "outputs": [
+      {
+        "type": "stream",
+        "text": "greedy: little girl 0.16000000000000003\nexhaustive best: {'words': ['young', 'girl', 'EOS'], 'probability': 0.2}\n"
+      },
+      {
+        "type": "display_data",
+        "text": "<IPython.core.display.Image object>"
+      }
+    ]
+  },
+  {
+    "index": 24,
+    "cell_type": "markdown",
+    "source": "## 同一個新模型，保留 1 條或 4 條路\n\n這裡只取 dev 前 50 句做快速比較。排序使用累積 log probability，沒有句長正規化。\n總共保留 K 條 prefix，已完成 EOS 的句子也占一個位置，分數固定；存檔矩陣補的 EOS 不再算一次機率。\n主講義會列出三個主模型在全部 dev/test 上的 K=1、2、4、8 結果。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 25,
+    "cell_type": "code",
+    "source": "beam_rows=[]; beam_arrays={}\nbx,bl,_=batch(splits['validation'],range(50))\nfor width in [1,4]:\n    values,trace=beam_decode(model,bx,bl,width,capture=True)\n    metrics,scores,raw_scores=score_predictions(values['all_sequences'][:,0],splits['validation'][:50],dictionaries['int2word_cn'])\n    metrics.update(beam=width,mean_log_probability=float(values['all_log_probability'][:,0].mean()))\n    beam_rows.append(metrics)\n    for key,value in values.items(): beam_arrays[f'k{width}__'+key]=value\n    beam_arrays[f'k{width}__bleu1']=scores;beam_arrays[f'k{width}__raw_bleu1']=raw_scores\n    for field in ['parents','tokens','scores','finished']:\n        beam_arrays[f'k{width}__trace_'+field]=np.stack([x[field] for x in trace])\nnp.savez_compressed(NBOUT/'beam-first50-dev.npz',**beam_arrays)\nwrite_json(NBOUT/'beam-first50-dev.json',beam_rows)\nfig,axs=plt.subplots(1,3,figsize=(12,4),layout='constrained')\nfor ax,key,title in zip(axs,['bleu1','mean_scoring_length','mean_log_probability'],['BLEU-1','Scoring length','Sequence log probability']):\n    bars=ax.bar(['K=1','K=4'],[r[key] for r in beam_rows],color=['#2463a5','#d07925'])\n    ax.bar_label(bars,fmt='%.4f',padding=4);ax.margins(y=.2);ax.set_title(title)\nplt.show()\nprint(beam_rows)",
+    "execution_count": 13,
+    "outputs": [
+      {
+        "type": "display_data",
+        "text": "<Figure size 1560x520 with 3 Axes>"
+      },
+      {
+        "type": "stream",
+        "text": "[{'bleu1': 0.21129387371618968, 'raw_reference_bleu1': 0.15089411593650653, 'mean_scoring_length': 4.48, 'mean_reference_scoring_length': 9.24, 'eos_fraction': 1.0, 'beam': 1, 'mean_log_probability': -9.007516860961914}, {'bleu1': 0.19251779790011397, 'raw_reference_bleu1': 0.12984392914355367, 'mean_scoring_length': 3.82, 'mean_reference_scoring_length': 9.24, 'eos_fraction': 1.0, 'beam': 4, 'mean_log_probability': -7.851002216339111}]\n"
+      }
+    ]
+  },
+  {
+    "index": 26,
+    "cell_type": "markdown",
+    "source": "## 作業的 BLEU-1 在數什麼？\n\n中文先拆字，ASCII 開頭的 token、數字與 `<UNK>` 保留整個 token。\n逐句計算 unigram clipping precision 乘上 brevity penalty，再平均各句。\n詞序交換仍可能得到 1；只猜一個正確字會被長度懲罰。兩句分別評分再平均，也會與合在一起算 corpus BLEU 不同。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 27,
+    "cell_type": "code",
+    "source": "from nltk.translate.bleu_score import sentence_bleu\nwith warnings.catch_warnings():\n    warnings.simplefilter('ignore')\n    for row in mechanisms['bleu_cases']:\n        reference,candidate=row['reference'],row['candidate']\n        ours=sentence_bleu1(reference,candidate)\n        nltk_value=sentence_bleu([reference],candidate,weights=(1,0,0,0))\n        print(row['name'],ours,nltk_value)\n        assert abs(ours-nltk_value)<1e-12\nshow('13-bleu-cases')\nshow('14-sentence-corpus-bleu')",
+    "execution_count": 14,
+    "outputs": [
+      {
+        "type": "stream",
+        "text": "slide 0.7238699344287676 0.7238699344287677\nperfect 1.0 1.0\nword_order 1.0 1.0\nrepeated 0.25 0.25\nshort 0.049787068367863944 0.049787068367863944\nempty 0.0 0\n"
+      },
+      {
+        "type": "display_data",
+        "text": "<IPython.core.display.Image object>"
+      },
+      {
+        "type": "display_data",
+        "text": "<IPython.core.display.Image object>"
+      }
+    ]
+  },
+  {
+    "index": 28,
+    "cell_type": "markdown",
+    "source": "## 讀三句固定例子\n\n使用 dev 的第 1、2、3 句，保留英文、原始中文、字典映射後的中文與預測。\n原作業評分流程用 ID 還原 reference，少見中文詞可能已變成 `<UNK>`；一起看原始文字，就知道分數對哪一份答案計算。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 29,
+    "cell_type": "code",
+    "source": "preds=np.load(selected_dir/'selected-validation.npz')['predictions']\ncases=[]\nfor index in [0,1,2]:\n    row=splits['validation'][index]\n    entry={'index':index,'source':' '.join(row['source']),'raw_reference':' '.join(row['target']),\n           'mapped_reference':' '.join(ids_to_words(row['y'][1:],dictionaries['int2word_cn'])),\n           'prediction':' '.join(ids_to_words(preds[index],dictionaries['int2word_cn']))}\n    cases.append(entry);print(json.dumps(entry,ensure_ascii=False,indent=2))\nwrite_json(NBOUT/'translation-cases.json',cases)",
+    "execution_count": 15,
+    "outputs": [
+      {
+        "type": "stream",
+        "text": "{\n  \"index\": 0,\n  \"source\": \"she re@@ sted her head on her mother 's shoulder .\",\n  \"raw_reference\": \"她 把頭 垂 在 她 母親 的 肩上 。\",\n  \"mapped_reference\": \"她 <UNK> <UNK> 在 她 母親 的 肩上 。\",\n  \"prediction\": \"她 <UNK> <UNK> <UNK> 。\"\n}\n{\n  \"index\": 1,\n  \"source\": \"he is tall .\",\n  \"raw_reference\": \"他 高 。\",\n  \"mapped_reference\": \"他 高 。\",\n  \"prediction\": \"他 的 <UNK> 。\"\n}\n{\n  \"index\": 2,\n  \"source\": \"hurry up , and you will be in time for the bus .\",\n  \"raw_reference\": \"快點 ， 你 就 能 準時 搭上 公交車 了 。\",\n  \"mapped_reference\": \"快點 ， 你 就 能 準時 <UNK> 公交車 了 。\",\n  \"prediction\": \"我 <UNK> <UNK> <UNK> 。\"\n}\n"
+      }
+    ]
+  },
+  {
+    "index": 30,
+    "cell_type": "markdown",
+    "source": "## 從只有英文的檔案產生譯文\n\n把五句英文寫入新的目錄，只複製解碼需要的兩份字典。\n獨立子程序讀取保存權重，輸出一行一個中文句子；傳入的檔案沒有中文欄位。\n這對應原作業更新後的「資料目錄＋輸出檔案路徑」介面。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 31,
+    "cell_type": "code",
+    "source": "cli_dir=NBOUT/'cli-input';cli_dir.mkdir(exist_ok=True)\nfor name in ['word2int_en.json','int2word_cn.json']: shutil.copyfile(DATA/name,cli_dir/name)\ncli_rows=splits['validation'][:5]\n(cli_dir/'source.txt').write_text('\\n'.join(' '.join(r['source']) for r in cli_rows)+'\\n',encoding='utf-8')\ncli_output=NBOUT/'predictions.txt'\ncommand=[sys.executable,str(ROOT/'experiments/seq2seq_hw8_2020_decode.py'),'--data-dir',str(cli_dir),\n         '--model-dir',str(selected_dir),'--input-name','source.txt','--output',str(cli_output),'--beam','1']\ncompleted=subprocess.run(command,capture_output=True,text=True,encoding='utf-8',check=True)\nlines=cli_output.read_text(encoding='utf-8').splitlines()\nexpected=[' '.join(ids_to_words(row,dictionaries['int2word_cn'])) for row in preds[:5]]\nassert lines==expected\nprint(completed.stdout.strip())\nfor line in lines: print(line)\nwrite_json(NBOUT/'cli-run.json',{'argv':command,'exit_code':completed.returncode,'lines':lines,\n    'sentences':len(lines),'matches_saved_greedy':lines==expected})",
+    "execution_count": 16,
+    "outputs": [
+      {
+        "type": "stream",
+        "text": "{\"sentences\": 5, \"beam_width\": 1, \"seconds\": 0.008400999999139458, \"output\": \"C:\\\\Users\\\\hpisj\\\\learn_cs\\\\李弘毅class\\\\experiments\\\\output\\\\seq2seq-hw8-2020\\\\notebook-seed73\\\\predictions.txt\"}\n她 <UNK> <UNK> <UNK> 。\n他 的 <UNK> 。\n我 <UNK> <UNK> <UNK> 。\n他 <UNK> <UNK> 。\n我 <UNK> <UNK> 。\n"
+      }
+    ]
+  },
+  {
+    "index": 32,
+    "cell_type": "markdown",
+    "source": "## 看三個座標的梯度\n\n從新模型第一批更新前的權重取出兩句，改用 float64。\n分別檢查 encoder、attention、decoder 的一個座標；中央差分只計算 loss，不更新模型。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 33,
+    "cell_type": "code",
+    "source": "audit=dict(np.load(selected_dir/'first-update.npz'))\ncheck_model=make_model(73,'attention_teacher',[3922,3805]).double()\ncheck_model.load_state_dict({k:torch.tensor(audit['before__'+k],dtype=torch.float64) for k in check_model.state_dict()})\ngx=torch.tensor(audit['x'][:2],dtype=torch.long);gl=torch.tensor(audit['source_lengths'][:2],dtype=torch.long)\ngy=torch.tensor(audit['y'][:2],dtype=torch.long)\ndef check_loss():\n    logits=check_model(gx,gl,gy,1.0)[0]\n    return F.cross_entropy(logits.transpose(1,2),gy[:,1:],ignore_index=0)\ncheck_model.zero_grad(); value=check_loss();value.backward()\ncoordinates=[('encoder.weight_ih_l0',(0,0)),('query.weight',(0,0)),('decoder.weight_hh',(0,0))]\nfd=[];params=dict(check_model.named_parameters());eps=1e-5\nfor name,coordinate in coordinates:\n    parameter=params[name];analytic=float(parameter.grad[coordinate]);old=float(parameter[coordinate].detach())\n    with torch.no_grad():\n        parameter[coordinate]=old+eps;plus=float(check_loss())\n        parameter[coordinate]=old-eps;minus=float(check_loss());parameter[coordinate]=old\n    numerical=(plus-minus)/(2*eps)\n    fd.append({'name':name,'coordinate':coordinate,'analytic':analytic,'central_difference':numerical,'absolute_difference':abs(analytic-numerical)})\nwrite_json(NBOUT/'finite-differences.json',fd)\nnp.savez_compressed(NBOUT/'finite-difference-data.npz',x=gx.numpy(),lengths=gl.numpy(),target=gy.numpy())\nprint(fd)\nassert max(r['absolute_difference'] for r in fd)<1e-8",
+    "execution_count": 17,
+    "outputs": [
+      {
+        "type": "stream",
+        "text": "[{'name': 'encoder.weight_ih_l0', 'coordinate': (0, 0), 'analytic': -4.0216143160889314e-05, 'central_difference': -4.021609711912788e-05, 'absolute_difference': 4.6041761433957256e-11}, {'name': 'query.weight', 'coordinate': (0, 0), 'analytic': -3.245700615756079e-07, 'central_difference': -3.246292124003957e-07, 'absolute_difference': 5.915082478779964e-11}, {'name': 'decoder.weight_hh', 'coordinate': (0, 0), 'analytic': -0.00012810064716979299, 'central_difference': -0.00012810073002356148, 'absolute_difference': 8.285376849664558e-11}]\n"
+      }
+    ]
+  },
+  {
+    "index": 34,
+    "cell_type": "markdown",
+    "source": "## 用 dev 選模，讀取保存的 test 結果\n\n對每條路線重新找出歷史中第一個最高 dev BLEU 的 epoch，核對保存的 `selected_epoch`。\ntest 的三種 CE、BLEU、句長與 EOS 比例都由該組保存權重產生。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 35,
+    "cell_type": "code",
+    "source": "selection=[]\nfor result in fresh_results:\n    expected_epoch=max(result['history'],key=lambda r:(r['bleu1'],-r['epoch']))['epoch']\n    assert expected_epoch==result['selected_epoch']\n    row={'route':result['route'],'selected_epoch':expected_epoch,**result['evaluations']['selected']['testing']}\n    selection.append(row)\nprint(json.dumps(selection,ensure_ascii=False,indent=2))\nwrite_json(NBOUT/'selection-and-test.json',selection)",
+    "execution_count": 18,
+    "outputs": [
+      {
+        "type": "stream",
+        "text": "[\n  {\n    \"route\": \"attention_teacher\",\n    \"selected_epoch\": 4,\n    \"bleu1\": 0.19339516875919055,\n    \"tf_token_ce\": 4.3132475287968655,\n    \"tf_sentence_ce\": 4.205468923819782,\n    \"free_sentence_ce\": 5.240961147318879,\n    \"eos_fraction\": 1.0,\n    \"candidate_scoring_length\": 4.545523520485585,\n    \"reference_scoring_length\": 9.155538694992412,\n    \"exact_id_sentence_fraction\": 0.00037936267071320183\n  },\n  {\n    \"route\": \"attention_self\",\n    \"selected_epoch\": 4,\n    \"bleu1\": 0.21339962070255858,\n    \"tf_token_ce\": 4.669242912069601,\n    \"tf_sentence_ce\": 4.570416997557691,\n    \"free_sentence_ce\": 4.5522366379898545,\n    \"eos_fraction\": 1.0,\n    \"candidate_scoring_length\": 5.968512898330804,\n    \"reference_scoring_length\": 9.155538694992412,\n    \"exact_id_sentence_fraction\": 0.0\n  }\n]\n"
+      }
+    ]
+  },
+  {
+    "index": 36,
+    "cell_type": "markdown",
+    "source": "## 把實驗存成可以對照的結果\n\n兩個新模型總共 376 次 Adam 更新。每輪權重、dev 預測、首步梯度與 Adam moments、每批排序及 teacher coin 都隨同保存。\n後面的 beam、有限差分與檔案推論使用固定權重。主講義另保存十八個完整資料模型，四個報告題可從相同資料管線接著重做。",
+    "execution_count": null,
+    "outputs": []
+  },
+  {
+    "index": 37,
+    "cell_type": "code",
+    "source": "summary={'seed':73,'models':len(fresh_results),'updates':sum(r['updates'] for r in fresh_results),\n         'train_rows':6000,'validation_rows':500,'testing_rows':2636,'selection':selection,\n         'beam_first50_dev':beam_rows,'cli_sentences':len(lines),'finite_differences':fd,\n         'torch':torch.__version__,'numpy':np.__version__}\nwrite_json(NBOUT/'notebook-summary.json',summary)\nprint({'new_models':summary['models'],'actual_updates':summary['updates'],'output_directory':str(NBOUT)})",
+    "execution_count": 19,
+    "outputs": [
+      {
+        "type": "stream",
+        "text": "{'new_models': 2, 'actual_updates': 376, 'output_directory': 'C:\\\\Users\\\\hpisj\\\\learn_cs\\\\李弘毅class\\\\experiments\\\\output\\\\seq2seq-hw8-2020\\\\notebook-seed73'}\n"
+      }
+    ]
+  },
+  {
+    "index": 38,
+    "cell_type": "markdown",
+    "source": "## 接回作業的四題\n\nQ1 固定注意力架構，對比 teacher forcing 與完全自行回饋。Q2 固定 teacher forcing，對比固定 context 與逐步注意力。\nQ3 固定模型權重再改 beam width，同時記錄分數、句長、log probability。Q4 比較線性、指數、inverse sigmoid 的整段排程與結果。\n\n公式來源：Bahdanau et al., *Neural Machine Translation by Jointly Learning to Align and Translate*（附錄 A.1）；\nBengio et al., *Scheduled Sampling for Sequence Prediction with Recurrent Neural Networks*（p.3–4）；\nPapineni et al., *BLEU: a Method for Automatic Evaluation of Machine Translation*（p.2–3）。\n本作業的逐句 BLEU-1 實際流程可直接讀原 Colab 的 `compute_bleu`。",
+    "execution_count": null,
+    "outputs": []
+  }
+]

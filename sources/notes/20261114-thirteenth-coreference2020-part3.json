@@ -1,0 +1,78 @@
+{
+  "sections": [
+    {
+      "id": "lab-stories",
+      "title": "先造一篇能逐字檢查的故事",
+      "html": "<p>小實驗裡，每篇故事有三個實體：一位女性、一位男性、一個物品。名字、物品、形容詞與句型會換，群組答案則由故事產生器一起留下。測試集第一篇是：</p>\n<pre tabindex=\"0\"><code>Dina showed Ben her red book . He thanked her . The book pleased him . Her book was heavy . She smiled .</code></pre><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"這篇的11個標準mention；索引從0開始，含兩端\"><table><caption>這篇的11個標準mention；索引從0開始，含兩端</caption><thead><tr><th scope=\"col\">範圍</th><th scope=\"col\">片段</th><th scope=\"col\">群組</th></tr></thead><tbody><tr><td>[0,0]</td><td>Dina</td><td>女性 F</td></tr><tr><td>[2,2]</td><td>Ben</td><td>男性 M</td></tr><tr><td>[3,3]</td><td>her</td><td>女性 F</td></tr><tr><td>[3,5]</td><td>her red book</td><td>物品 O</td></tr><tr><td>[7,7]</td><td>He</td><td>男性 M</td></tr><tr><td>[9,9]</td><td>her</td><td>女性 F</td></tr><tr><td>[11,12]</td><td>The book</td><td>物品 O</td></tr><tr><td>[14,14]</td><td>him</td><td>男性 M</td></tr><tr><td>[16,16]</td><td>Her</td><td>女性 F</td></tr><tr><td>[16,17]</td><td>Her book</td><td>物品 O</td></tr><tr><td>[21,21]</td><td>She</td><td>女性 F</td></tr></tbody></table></div>\n<p>人的代名詞與物品片語有兩處巢狀。模型最後要交出 F、M、O 三群；F 有 5 段，M 與 O 各有 3 段。程式沿用「只輸出有共指連線的群組」這個設定，單獨留下的候選不列為最終群組。</p>\n<p>完整故事、每個 token、span 與群組都在 <a href=\"experiments/output/coreference-2020/corpus.json\" target=\"_blank\" rel=\"noopener\">corpus.json</a></p>"
+    },
+    {
+      "id": "lab-split",
+      "title": "把人名與物品的組合分開，保留沒看過的搭配",
+      "html": "<p>四個女性名、四個男性名、六種物品，組成 4×4×6=96 個三元組。先把這 96 組分成訓練、開發、測試，再對各組產生三種形容詞與四種故事句型。</p>\n<div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"先分組，再產生故事\"><table><caption>先分組，再產生故事</caption><thead><tr><th scope=\"col\">資料</th><th scope=\"col\">人名—物品三元組</th><th scope=\"col\">每組故事</th><th scope=\"col\">篇數</th></tr></thead><tbody><tr><td>訓練</td><td>64</td><td>3種形容詞 × 4種句型</td><td>768</td></tr><tr><td>開發</td><td>16</td><td>12</td><td>192</td></tr><tr><td>測試</td><td>16</td><td>12</td><td>192</td></tr></tbody></table></div>\n<p>每個名字與物品都在訓練資料出現過；測試的是<strong>未看過的人名—物品搭配</strong>。每篇有 24 或 25 個 token、11 個標準 mention，最大 span 寬度設成 3 後，有 47 或 50 個候選。</p>\n<p>這個設計讓我們能逐項改候選數、編碼器和訓練目標，再看相同句型的群組怎麼變。Notebook 會直接列出三組資料的三元組交集與詞彙覆蓋。</p>"
+    },
+    {
+      "id": "lab-model",
+      "title": "30,491個參數，保留完整的span與pair路徑",
+      "html": "<div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"這次實際訓練的模型\"><table><caption>這次實際訓練的模型</caption><thead><tr><th scope=\"col\">部件</th><th scope=\"col\">形狀或設定</th><th scope=\"col\">它在做什麼</th></tr></thead><tbody><tr><td>詞彙與embedding</td><td>33個詞；每詞24維</td><td>提供詞本身的表示</td></tr><tr><td>雙向GRU</td><td>每方向24維，共48維</td><td>讀取前後文</td></tr><tr><td>span向量</td><td>48 + 48 + 24 + 4 = 124維</td><td>起點、終點、加權詞、寬度</td></tr><tr><td>mention網路</td><td>124 → 32 → 1</td><td>範圍打分與候選剪枝</td></tr><tr><td>pair輸入</td><td>124 × 3 + 8 = 380維</td><td>兩個span、相乘項、距離</td></tr><tr><td>pair網路</td><td>380 → 48 → 1</td><td>先行詞相容性</td></tr><tr><td>總參數</td><td>30,491</td><td>全部一起保存到權重檔</td></tr></tbody></table></div>\n<p>距離使用起點差的 8 個對數區間，每個區間有 8 維 embedding。每篇文章一次送進 GRU；候選 span 限制在同一句裡，跨句的關係交給 antecedent 配對。</p>\n<p>這裡的資料沒有說話者、文件類型等額外欄位，pair 特徵就用相對距離。程式與三個階段的權重都保留在 <a href=\"experiments/coreference2020.py\" target=\"_blank\" rel=\"noopener\">coreference2020.py</a> 與 <a href=\"experiments/output/coreference-2020/metrics.json\" target=\"_blank\" rel=\"noopener\">metrics.json</a></p>"
+    },
+    {
+      "id": "lab-training",
+      "title": "先學邊界400步，再把連線一起學1000步",
+      "html": "<p>第一段訓練讓 mention score 對齊 span 標註：正確 mention 是正例，其餘候選是負例，使用加權 binary cross-entropy。第二段保留較小的 mention loss，再加上先行詞的 marginal loss。</p>\n\\[\n\\mathcal L_{\\mathrm{joint}}\n=\\mathcal L_{\\mathrm{antecedent}}\n+0.1\\,\\mathcal L_{\\mathrm{mention}}.\n\\]\n<figure><a href=\"assets/diagrams/coreference-2020/02-training-loss.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/coreference-2020/02-training-loss.png\" width=\"1566\" height=\"652\" decoding=\"async\" alt=\"左圖為全部1400步的mention loss，右圖為後1000步的antecedent marginal loss，兩圖使用對數y軸\" loading=\"lazy\"></a><figcaption>400步的邊界處換了訓練目標；讀每段的下降趨勢時，同時看各面板標題標出的loss。</figcaption></figure>\n<p>每步抽 4 篇訓練文章。Adam 學習率前段 0.003、後段 0.0015，梯度範數裁切為 3，亂數種子固定 20261114。這次實際完成 <strong>1,400 次更新</strong>，保存初始、400 步、1,400 步三份權重。</p>\n<p>後段每篇留下 mention score 最高的 18 段；每個 mention 的正確先行詞集合也由這份保留清單決定。訓練逐步紀錄：<a href=\"experiments/output/coreference-2020/training-log.json\" target=\"_blank\" rel=\"noopener\">training-log.json</a></p>"
+    },
+    {
+      "id": "lab-stages",
+      "title": "找到所有mention後，還有一整套連線要學",
+      "html": "<figure><a href=\"assets/diagrams/coreference-2020/03-stages.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/coreference-2020/03-stages.png\" width=\"1377\" height=\"696\" decoding=\"async\" alt=\"初始、mention訓練400步、完成joint且累計1400步三階段的候選recall和平均群組F1\" loading=\"lazy\"></a><figcaption>每一柱都在同一批192篇測試文章、K=18下計算。</figcaption></figure><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"K=18，三份保存權重的實際結果\"><table><caption>K=18，三份保存權重的實際結果</caption><thead><tr><th scope=\"col\">權重</th><th scope=\"col\">候選mention recall</th><th scope=\"col\">平均群組F1</th><th scope=\"col\">整篇三群全對</th></tr></thead><tbody><tr><td>初始</td><td>39.2519%</td><td>12.2862%</td><td>0 / 192</td></tr><tr><td>mention訓練400步</td><td>100%</td><td>36.9310%</td><td>0 / 192</td></tr><tr><td>joint完成，累計1400步</td><td>100%</td><td>100%</td><td>192 / 192</td></tr></tbody></table></div>\n<p>到 400 步，11 個正確 mention 都進得了每篇的 18 段清單。接下來的 1,000 步，把這些範圍分成女性、男性、物品三群，並讓多出來的候選選 ε。</p>\n<p>同一份測試資料上，若已知所有正確 mention，卻一律接到最近的前一段，整篇會併成一群，平均群組 F1 是 <strong>57.5260%</strong>。這個基準很容易重跑，也讓「找到範圍」與「把範圍接對」各有明確的觀察值。</p>\n<p>分數來自 <a href=\"experiments/output/coreference-2020/metrics.json\" target=\"_blank\" rel=\"noopener\">保存的全測試集結果</a>；平均群組 F1 的三個組成，後面會逐一手算。</p>"
+    },
+    {
+      "id": "lab-pruning",
+      "title": "把K改成6，省下配對，也把答案剪掉了",
+      "html": "<figure><a href=\"assets/diagrams/coreference-2020/04-pruning.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/coreference-2020/04-pruning.png\" width=\"1566\" height=\"667\" decoding=\"async\" alt=\"最終權重在K6、12、18與全部候選的recall和群組F1，以及每篇候選配對數\" loading=\"lazy\"></a><figcaption>固定模型權重，只改候選預算。全部候選平均有1,153組配對；K=6只剩15組。</figcaption></figure><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"同一份最終權重，不同候選數\"><table><caption>同一份最終權重，不同候選數</caption><thead><tr><th scope=\"col\">K</th><th scope=\"col\">候選recall</th><th scope=\"col\">平均群組F1</th><th scope=\"col\">每篇往前配對</th></tr></thead><tbody><tr><td>6</td><td>54.5455%</td><td>40.4024%</td><td>15</td></tr><tr><td>12</td><td>100%</td><td>100%</td><td>66</td></tr><tr><td>18</td><td>100%</td><td>100%</td><td>153</td></tr><tr><td>全部47或50</td><td>100%</td><td>100%</td><td>平均1,153</td></tr></tbody></table></div>\n<p>在這批資料裡，K=12 已保留所有標準 mention；K=6 則每篇只剩 6/11。這裡最有意思的是，錯誤會連帶改變留下來的片段如何分組。下一節直接看第一篇。</p>"
+    },
+    {
+      "id": "lab-six-spans",
+      "title": "留下的六段都像mention，卻被接成同一群",
+      "html": "<div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"第一篇測試故事，K=6時的實際連線\"><table><caption>第一篇測試故事，K=6時的實際連線</caption><thead><tr><th scope=\"col\">留下的片段</th><th scope=\"col\">正確實體</th><th scope=\"col\">模型選的前文</th></tr></thead><tbody><tr><td>her [3,3]</td><td>Dina</td><td>ε</td></tr><tr><td>He [7,7]</td><td>Ben</td><td>her [3,3]</td></tr><tr><td>her [9,9]</td><td>Dina</td><td>her [3,3]</td></tr><tr><td>Her [16,16]</td><td>Dina</td><td>her [9,9]</td></tr><tr><td>Her book [16,17]</td><td>book</td><td>her [9,9]</td></tr><tr><td>She [21,21]</td><td>Dina</td><td>her [9,9]</td></tr></tbody></table></div>\n<p>Dina、Ben 和第一次出現的 her red book 全被剪掉。He 往前找時，清單裡已沒有 Ben；Her book 要找物品時，也沒有前面完整的物品 mention。這次保存的預測把三種實體接成一大群。</p>\n<p>把 K 放回 18，三組都接對。這個對照把失敗位置指得很清楚：先看正確範圍是否仍在清單，再看保留下來的先行詞分數。逐句預測與選項索引：<a href=\"experiments/output/coreference-2020/test-predictions.json\" target=\"_blank\" rel=\"noopener\">test-predictions.json</a></p>"
+    },
+    {
+      "id": "lab-attention",
+      "title": "它最注意red，這個結果也留下來",
+      "html": "<figure><a href=\"assets/diagrams/coreference-2020/05-span-attention.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/coreference-2020/05-span-attention.png\" width=\"1131\" height=\"623\" decoding=\"async\" alt=\"her red book的三個詞在初始、mention訓練後、joint訓練後的span內attention權重\" loading=\"lazy\"></a><figcaption>最終權重約為her 0.006、red 0.934、book 0.060；每列加總為1。</figcaption></figure>\n<p>如果照英文語法直覺猜，你可能預期 book 最重。這次訓練的最大權重落在 red，而且從 mention 階段就開始集中。</p>\n<p>資料生成器把形容詞放在第一個物品片語中；模型又同時拿到兩端的上下文向量。這些線索提供了一個可追問的方向：它是否用形容詞位置辨認這種三詞物品範圍？可以把形容詞移除或換位置，重跑資料與訓練，再比較權重和群組分數。這是針對資料結構提出的假設。</p>\n<p>讀這張圖時，把三個東西一起看：attention 實際偏向哪個詞、span 邊界向量仍帶著什麼資訊、最後群組接成什麼樣。Notebook 會從權重檔重新算出這九個數字。</p>"
+    },
+    {
+      "id": "lab-antecedents",
+      "title": "逐列看softmax：第一個人、第一本書都選ε",
+      "html": "<p>為了把每一列看清楚，下圖把候選固定成這篇的 <strong>11 個標準 mention</strong>，使用最終權重重算先行詞分布。前面 K=18 的整體結果另由完整候選流程產生。</p>\n<figure><a href=\"assets/diagrams/coreference-2020/06-antecedent-probabilities.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/coreference-2020/06-antecedent-probabilities.png\" width=\"1711\" height=\"1131\" decoding=\"async\" alt=\"11個標準mention依原文順序排列，橫軸為epsilon與較早mention，色條0到1\" loading=\"lazy\"></a><figcaption>Dina、Ben、her red book各自第一次出現，選null；後面片段則接回對應群組。</figcaption></figure>\n<p>看 Her book [16,17] 這一列：它把約 0.77 放在 her red book，把約 0.23 放在 The book。兩個先行詞屬於同一本書，marginal loss 會把兩份機率一起算進正確集合。</p>\n<p>再看 Her [16,16]：它在兩個指向 Dina 的 her 之間分配機率。解碼選哪一個，都能接回同一群。這正是多個正確先行詞的情況。</p>"
+    },
+    {
+      "id": "metric-example",
+      "title": "漏一段、多兩段、接錯群：分數要一起處理",
+      "html": "<p>先用 2014 共指評分論文的一個小例子，把三種指標算到最後。標準答案是 {a,b,c}、{d,e,f,g}；預測是 {a,b}、{c,d}、{f,g,h,i}。</p>\n<figure><a href=\"assets/diagrams/coreference-2020/08-cluster-metrics.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/coreference-2020/08-cluster-metrics.png\" width=\"1566\" height=\"681\" decoding=\"async\" alt=\"兩個標準群組與三個預測群組的交集大小，右側列出MUC40%、B cubed45.45%、CEAF e52%\" loading=\"lazy\"></a><figcaption>e被漏掉，h與i多出來，c和d又被接在一起；三種指標從不同角度記這些錯誤。</figcaption></figure>\n<p>字母代表已定位的 mention。評分直接使用兩邊原本的群組：e 在答案裡但預測找不到，h、i 在預測裡但答案沒有。接下來算 MUC、B³、CEAF<sub>e</sub>，最後平均三個 F1。</p>\n<p>來源：<a href=\"sources/papers/coreference-2020/coreference-scoring-2014.pdf#page=4\" target=\"_blank\" rel=\"noopener\">評分例子與未對齊mention的處理</a>；程式中保存了每一項的分子、分母。</p>"
+    },
+    {
+      "id": "metric-muc",
+      "title": "MUC問：原本的群組被拆成幾塊",
+      "html": "<p>三個 mention 要連成一群，最少需要兩條邊；四個 mention 則需要三條。MUC 從這個角度看群組被拆散多少。</p>\n<p>{a,b,c} 在預測裡落成 {a,b} 與 {c} 兩塊，因此保留 3−2=1 個連結，原本需要 2 個。{d,e,f,g} 被分到 {d}、缺失的 {e}、{f,g} 三塊，因此保留 4−3=1 個，原本需要 3 個。</p>\n\\[\nR_{\\mathrm{MUC}}=\\frac{1+1}{2+3}=\\frac25.\n\\]\n<p>反過來從三個預測群組看標準答案，{a,b} 保留 1 個連結，{c,d} 保留 0 個，{f,g,h,i} 保留 1 個，分母同樣是 1+1+3=5。所以 precision 也是 2/5，F1=<strong>0.4</strong>。</p>\n<p>缺失與多出的 mention 在各自那邊形成獨立的一塊，於是錯誤也進入分數。來源：<a href=\"sources/papers/coreference-2020/coreference-scoring-2014.pdf#page=4\" target=\"_blank\" rel=\"noopener\">MUC 在同一例子中的計算</a></p>"
+    },
+    {
+      "id": "metric-b3",
+      "title": "B³讓每個mention各自交一份群組重疊分數",
+      "html": "<p>對一個兩邊都有的 mention，precision 看「它的預測群組裡，有多少也在正確群組」；recall 看「它的正確群組裡，有多少被一起找回」。多出與漏掉的 mention 在相應那邊得到 0。</p>\n<p>這個例子的 precision 可按預測群組合併計算。{a,b} 貢獻 2，{c,d} 貢獻 1，{f,g,h,i} 貢獻 1；預測共有 8 個 mention。</p>\n\\[\n\\begin{aligned}\nP_{B^3}&amp;=\\frac{2+1+1}{8}=\\frac12,\\\\\nR_{B^3}&amp;=\\frac{5/3+5/4}{7}=\\frac5{12},\\\\\nF1_{B^3}&amp;=\\frac5{11}\\approx0.4545.\n\\end{aligned}\n\\]\n<p>recall 的 5/3 來自第一個標準群組，5/4 來自第二個。Notebook 會列出每個群組交集的平方，讓你對上這兩項。</p>\n<p>來源：<a href=\"sources/papers/coreference-2020/coreference-scoring-2014.pdf#page=5\" target=\"_blank\" rel=\"noopener\">B³ 的修正評分方式與例子</a></p>"
+    },
+    {
+      "id": "metric-ceaf",
+      "title": "CEAF先替兩邊的群組找最佳一對一配對",
+      "html": "<p>CEAF<sub>e</sub> 先計算每一對群組的相似度，再找總分最高的一對一配對。相似度採兩倍交集，除以兩群大小的總和。</p>\n\\[\n\\phi(K,R)=\\frac{2|K\\cap R|}{|K|+|R|}.\n\\]\n<p>把 {a,b,c} 配到 {a,b}，得 4/5=0.8；把 {d,e,f,g} 配到 {f,g,h,i}，得 4/8=0.5。最佳總相似度為 1.3，剩下的 {c,d} 沒有配對。</p>\n\\[\n\\begin{aligned}\nP_{\\mathrm{CEAF_e}}&amp;=1.3/3,\\\\\nR_{\\mathrm{CEAF_e}}&amp;=1.3/2,\\\\\nF1_{\\mathrm{CEAF_e}}&amp;=0.52.\n\\end{aligned}\n\\]\n<p>三個 F1 的平均是 (0.4+0.454545+0.52)/3=<strong>0.458182</strong>。前面實驗表格的「平均群組 F1」也使用這三項，分子、分母先跨文章累積，再計算全測試集分數。</p>\n<p>來源：<a href=\"sources/papers/coreference-2020/coreference-scoring-2014.pdf#page=5\" target=\"_blank\" rel=\"noopener\">CEAF 的群組配對例子</a></p>"
+    }
+  ],
+  "frames": [],
+  "plots": [
+    "assets/diagrams/coreference-2020/02-training-loss.png",
+    "assets/diagrams/coreference-2020/03-stages.png",
+    "assets/diagrams/coreference-2020/04-pruning.png",
+    "assets/diagrams/coreference-2020/05-span-attention.png",
+    "assets/diagrams/coreference-2020/06-antecedent-probabilities.png",
+    "assets/diagrams/coreference-2020/08-cluster-metrics.png"
+  ]
+}

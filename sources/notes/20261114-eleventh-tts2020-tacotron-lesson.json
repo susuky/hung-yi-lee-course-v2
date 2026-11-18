@@ -1,0 +1,786 @@
+{
+  "id": "tts-tacotron-2020",
+  "title": "Tacotron：從一行文字，走到 attention、頻譜與停止訊號",
+  "topic": "語音與語言",
+  "summary": "用32張原片關鍵幀、8張實算圖與4段原課音訊讀懂Tacotron。逐步區分v1/v2、teacher forcing與dropout，再實際訓練14,609參數模型，檢查新字串的對齊、停止與postnet邊界。",
+  "level": "進階",
+  "minutes": 100,
+  "prerequisites": [
+    "asr-listen-attend-spell-2020"
+  ],
+  "routes": [
+    "speech",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "updated": "2026-11-14",
+  "keywords": [
+    "TTS",
+    "Tacotron",
+    "CBHG",
+    "attention",
+    "teacher forcing",
+    "dropout",
+    "stop token",
+    "postnet",
+    "WaveNet",
+    "台語"
+  ],
+  "related": [
+    "tts-beyond-tacotron-2020",
+    "asr-listen-attend-spell-2020"
+  ],
+  "sources": [
+    {
+      "id": "DMxKeHW8KdM",
+      "title": "[DLHLP 2020] Speech Synthesis (1/2) - Tacotron",
+      "kind": "video",
+      "year": 2020,
+      "url": "https://www.youtube.com/watch?v=DMxKeHW8KdM",
+      "read": "完整核讀48:35、103段本機medium ASR，依原片關鍵幀與原論文校對版本、公式與表格。"
+    },
+    {
+      "id": "dlhlp2020-tts-official",
+      "title": "DLHLP2020官方課表：4/08 Speech Synthesis",
+      "kind": "course",
+      "year": 2020,
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/dlhlp/2020-spring.php",
+      "read": "核對兩支TTS影片及TTS v4教材。"
+    },
+    {
+      "id": "dlhlp2020-tts-v4",
+      "title": "Speech Synthesis：TTS v4官方投影片",
+      "kind": "slides",
+      "year": 2020,
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/DLHLP20/TTS%20(v4).pdf",
+      "pdf": "sources/pdf/dlhlp2020-tts-v4.pdf",
+      "read": "52頁PDF與PPTX全文、25頁有效speaker notes均已讀；本片對應開頭至第21頁。PPTX第20–21頁四段音訊保留於講義。"
+    },
+    {
+      "id": "tts2020-tacotron2017",
+      "title": "Tacotron: Towards End-to-End Speech Synthesis",
+      "kind": "paper",
+      "year": 2017,
+      "url": "https://www.isca-archive.org/interspeech_2017/wang17n_interspeech.pdf",
+      "pdf": "sources/papers/tts2020-tacotron2017.pdf",
+      "read": "完整5頁，核對CBHG、reduction factor、teacher forcing、L1 loss、補零尾端與MOS條件。"
+    },
+    {
+      "id": "tts2020-tacotron2-2018",
+      "title": "Natural TTS Synthesis by Conditioning WaveNet on Mel Spectrogram Predictions",
+      "kind": "paper",
+      "year": 2018,
+      "url": "https://arxiv.org/pdf/1712.05884",
+      "pdf": "sources/papers/tts2020-tacotron2-2018.pdf",
+      "read": "完整5頁，核對encoder、location-sensitive attention、stop token、postnet、推論pre-net dropout及WaveNet交叉表。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "speech-goal",
+      "title": "一句文字，要補出多少聲音資訊？",
+      "html": "<p>輸入「今天回家吃飯」，模型得決定每個音多長、哪裡停一下、音高怎麼走，最後還要產生每秒數萬個波形取樣點。文字只給了內容，聲音的時間安排要由模型補出來。</p>\n<p>Tacotron 把這個工作拆成兩個相接的部分：文字先變成一串聲學特徵，再交給 vocoder 產生波形。我們會沿著這條路，從輸入 embedding 一直走到停止訊號；後面用一個真正訓練的小模型，把 attention、特徵與停止位置一起攤開。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-000015.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-000015.webp\" loading=\"eager\" fetchpriority=\"high\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"課程任務圖以紅框標出文字輸入、模型與波形輸出的語音合成路線\"></a><figcaption>右上紅框就是本篇要走的路：文字進去，聲音出來。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=15s\" target=\"_blank\" rel=\"noopener\">原片 0:15</a></figcaption></figure>\n<p>本篇對應李宏毅 DLHLP 2020 的 Speech Synthesis 1/2，原片約 48 分 35 秒。課堂同時介紹 Tacotron 2017 與 Tacotron 2；下文把兩代設定分別標清楚。</p>"
+    },
+    {
+      "id": "early-voice",
+      "title": "從手指控制的聲音，到電腦唱歌",
+      "html": "<p>課堂先播 VODER 的歷史示範。操作者用手和踏板控制聲音，讓電子裝置發出可以理解的語句。這裡最有意思的是控制問題：發聲裝置有了，還得有人安排每個聲音在什麼時候出現、怎麼變化。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-000150.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-000150.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"VODER 1939 的黑白示範影片中，操作者雙手正在按控制鍵\"></a><figcaption>這段示範把「發得出聲音」和「把聲音安排成一句話」放在同一個畫面。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=150s\" target=\"_blank\" rel=\"noopener\">原片 2:30</a></figcaption></figure>\n<p>接著是投影片介紹的 1961 年 Bell Labs 電腦語音示範，以及課堂播放的歌聲。後來的 TTS 把操作者原本負責的安排，交給規則、統計模型，再逐步交給神經網路學習。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-000240.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-000240.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"IBM computer 1960s 投影片列出 1961 年 John Larry Kelly Jr. 的語音合成示範與音訊來源\"></a><figcaption>原課用早期語音與歌聲帶出合成的歷史；本篇從後面的模型路線接著看。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=240s\" target=\"_blank\" rel=\"noopener\">原片 4:00</a></figcaption></figure>"
+    },
+    {
+      "id": "concatenative",
+      "title": "把錄好的片段接起來，難在接縫",
+      "html": "<p>Concatenative TTS 先準備大型錄音資料庫，把其中的音節、音素或更細的單位切出來。合成新句子時，系統挑出一串片段，再按照順序接起來。</p>\n<p>挑片段有兩種花費。Target cost 看候選片段是否符合這個位置想要的發音、音高與語境；concatenation cost 看相鄰兩段接起來是否突兀。單獨最像的兩個片段，接在一起可能出現明顯斷點，所以整串選擇要一起考慮。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-000555.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-000555.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"大型語音資料庫中的多個波形片段連到輸出序列，圖下標出 target cost 與 concatenation cost\"></a><figcaption>實線看片段與目標的適合程度，虛線看相鄰接縫。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=555s\" target=\"_blank\" rel=\"noopener\">原片 9:15</a></figcaption></figure>\n<p>這種做法能保留真人錄音的細節；資料庫也跟著成為系統的一部分。想換聲音、換情緒或遇到少見發音時，候選片段的覆蓋程度就很關鍵。</p>"
+    },
+    {
+      "id": "parametric",
+      "title": "改成生成參數，聲音由 vocoder 做出來",
+      "html": "<p>Parametric TTS 學的是「這個語言條件下，聲學參數應該長什麼樣」。圖中的 HTS 把錄音分析成激發參數與頻譜參數，學出 context-dependent HMM 和持續時間模型；合成時由文字條件產生參數，再經激發與濾波器形成聲音。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-000735.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-000735.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"HTS 圖上半是錄音分析與 HMM 訓練，下半是文字分析、參數生成、激發與濾波合成\"></a><figcaption>訓練時由聲音學參數；合成時由文字預測參數，再把參數變回波形。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=735s\" target=\"_blank\" rel=\"noopener\">原片 12:15</a></figcaption></figure>\n<p>用一個 Gaussian 描述某個 state 時，均值給出最典型的特徵位置。若逐框只取相同均值，聲音容易過於平順。實際系統會連同狀態持續時間、動態特徵與整段軌跡一起處理；課堂藉此引出後來用神經網路直接生成連續聲學變化的做法。</p>"
+    },
+    {
+      "id": "deepvoice-map",
+      "title": "Deep Voice 把熟悉的工作換成神經網路",
+      "html": "<p>Deep Voice 的流程仍然能逐站說清楚：文字先轉音素，再預測音素長度與基頻，最後合成聲音。每個模組都能用深度學習完成，訓練時也各有對應的目標。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-000780.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-000780.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"Deep Voice 架構包含 grapheme-to-phoneme、duration、fundamental frequency 與 audio synthesis 四個模組\"></a><figcaption>看箭頭即可分出各模組要回答的問題：發哪個音、發多久、音高如何，以及波形怎麼產生。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=780s\" target=\"_blank\" rel=\"noopener\">原片 13:00</a></figcaption></figure>"
+    },
+    {
+      "id": "phonemes",
+      "title": "CAT 先變成 K、AE、T",
+      "html": "<p>Grapheme 是書寫單位；phoneme 是這裡拿來表示發音的單位。課堂用 CAT 示範：輸入三個字母，前端輸出 K、AE、T，後面的模型都沿用這組發音標記。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-000825.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-000825.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"CAT 經 grapheme-to-phoneme 變成 K AE T，分送 duration、F0 與 audio synthesis\"></a><figcaption>文字與音素長度常常不同。使用音素前端，可以把發音選擇明確放在進入聲學模型之前。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=825s\" target=\"_blank\" rel=\"noopener\">原片 13:45</a></figcaption></figure>\n<p>這樣的分工也提供修改入口：專有名詞讀錯時，可以先改字典或 G2P 的輸出，再檢查後面的合成品質。</p>"
+    },
+    {
+      "id": "duration",
+      "title": "同樣三個音，長度可以差五倍",
+      "html": "<p>課堂給 K、AE、T 的示意長度是 .1、.5、.1 秒。中間母音拉得長，前後兩個音短。把三個音素等分，會把這種時間結構抹掉。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-000870.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-000870.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"Deep Voice 的 duration 預測在 K AE T 上方標出 0.1s、0.5s、0.1s\"></a><figcaption>這一排數字先決定時間怎麼分配，再交給聲音合成模組。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=870s\" target=\"_blank\" rel=\"noopener\">原片 14:30</a></figcaption></figure>\n<p>以 12.5 ms 的音框間距換算，這三段約是 8、40、8 框。後面的 Tacotron 會讓 attention 在某個文字位置多停幾步，間接學到類似的持續時間。</p>"
+    },
+    {
+      "id": "pitch",
+      "title": "F0 只在有基頻的片段上有值",
+      "html": "<p>基頻 F0 描述週期性振動的速率。課堂在 AE 下方寫 100 Hz，在 K、T 下方寫 X，表示這個示意沒有替清音指定週期性基頻。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-000915.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-000915.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"Deep Voice 的 F0 輸出標成 X、100 Hz、X，duration 保留 0.1s、0.5s、0.1s\"></a><figcaption>音素、長度與基頻提供不同資訊；合成器把它們合起來生成聲音。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=915s\" target=\"_blank\" rel=\"noopener\">原片 15:15</a></figcaption></figure>\n<p>同一句話的內容可以相同，F0 軌跡卻隨疑問、強調或情緒改變。因此文字到聲音會是一對多的問題；第二篇會接著加入 reference audio 與風格控制。</p>"
+    },
+    {
+      "id": "neural-modules",
+      "title": "模組之間的接縫，也會影響學習",
+      "html": "<p>Deep Voice 圖中的四個模組都使用深度學習，但中間仍有音素、長度與 F0 這些明確接口。某個前端預測錯了，後面就得接著處理這份輸入。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-000960.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-000960.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"完整 Deep Voice 圖加上輸出波形，底下寫所有組件都以深度學習為基礎\"></a><figcaption>神經網路可以放進每個模組；下一步則是讓更多中間表示由同一個訓練目標一起學出來。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=960s\" target=\"_blank\" rel=\"noopener\">原片 16:00</a></figcaption></figure>\n<p>Tacotron 把文字到頻譜之間的多個步驟放進同一條可微分的路徑：encoder、attention 和 decoder 共同收到聲學預測誤差。讀它的架構時，可以一直追問同一件事：這一步原本由哪個模組負責，現在訊息藏在哪裡？</p>"
+    },
+    {
+      "id": "before-tacotron",
+      "title": "先看輸入、輸出，就能分清幾條早期路線",
+      "html": "<p>課堂把三種端到端聲學模型放在一起。Tacotron 接字元並輸出頻譜；較早的 parametric TTS 工作接音素、輸出給 STRAIGHT 的參數；Char2Wav 接字元、輸出供 SampleRNN 使用的聲學特徵。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-001185.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-001185.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"投影片逐項比較 Tacotron、First Step Towards End-to-end Parametric TTS、Char2Wav 的輸入與輸出\"></a><figcaption>模型名字很多，先問它讀什麼、預測什麼、波形最後由誰產生，就比較容易定位。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=1185s\" target=\"_blank\" rel=\"noopener\">原片 19:45</a></figcaption></figure>\n<p>原始 Tacotron 也做文字正規化，例如把數字展開成文字。接字元的聲學模型，仍然需要一致的輸入寫法。</p><p>來源：<a href=\"sources/papers/tts2020-tacotron2017.pdf#page=3\" target=\"_blank\" rel=\"noopener\">Tacotron §5：資料與文字正規化</a></p>"
+    },
+    {
+      "id": "acoustic-target",
+      "title": "一格頻譜不是一個取樣點",
+      "html": "<p>波形可能每秒有 24,000 個取樣點；聲學模型常以十幾毫秒一格的特徵運作。以 24 kHz、window=1,200 samples、hop=300 samples 為例，分析窗長 50 ms，每 12.5 ms 向前移一次，約每秒 80 次 hop。整段確切框數還會受前後 padding 與中心對齊設定影響。</p>\n<div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"本篇使用的音框尺寸例子\"><table><caption>本篇使用的音框尺寸例子</caption><thead><tr><th scope=\"col\">量</th><th scope=\"col\">數值</th><th scope=\"col\">用途</th></tr></thead><tbody><tr><td>取樣率</td><td>24,000 Hz</td><td>波形每秒的取樣點</td></tr><tr><td>分析窗</td><td>1,200 samples＝50 ms</td><td>每次分析的聲音範圍</td></tr><tr><td>hop</td><td>300 samples＝12.5 ms</td><td>相鄰特徵框的時間間距</td></tr><tr><td>實數 FFT，N=2,048</td><td>1,025 個非負頻率 bins</td><td>線性頻譜的頻率座標</td></tr><tr><td>mel 表示</td><td>80 bands</td><td>以較少的頻帶表示頻譜</td></tr></tbody></table></div>\n<p>原始 Tacotron 使用 mel 頻譜作 decoder 目標，再預測線性頻譜；Tacotron 2 用 80-band mel 頻譜接 WaveNet。Mel 對頻率做了壓縮，magnitude 又省略相位，後面的波形生成方法要配合這個表示。</p><p>來源：<a href=\"sources/papers/tts2020-tacotron2017.pdf#page=3\" target=\"_blank\" rel=\"noopener\">Tacotron §4</a>；<a href=\"sources/papers/tts2020-tacotron2-2018.pdf#page=2\" target=\"_blank\" rel=\"noopener\">Tacotron 2 §2</a></p>"
+    },
+    {
+      "id": "whole-route",
+      "title": "把整張 Tacotron 圖讀成一次資料流動",
+      "html": "<p>左側先把 hello! 轉成一排向量。Decoder 每一步用 attention 從這排向量取出 context，再結合先前聲學輸入與 recurrent state，預測下一組 mel frames。整段 mel 完成後，post-processing network 補上頻譜資訊，最後交給 vocoder。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-001230.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-001230.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"Tacotron 全圖左側是文字 pre-net 與 CBHG，右側有 attention、兩層 RNN、逐步回饋及上方 CBHG 與 vocoder\"></a><figcaption>先沿橘色文字向量往上，再沿 decoder 的時間軸往右，最後往上到波形。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=1230s\" target=\"_blank\" rel=\"noopener\">原片 20:30</a></figcaption></figure>\n<p>圖中的虛線把前一次輸出的最後一框接回下一步。這條回饋線會決定訓練與推論的差異，稍後會用梯度實驗把它單獨拿出來看。</p>"
+    },
+    {
+      "id": "text-encoder",
+      "title": "Encoder 先把字元放進可學的向量空間",
+      "html": "<p>hello! 的每個符號先查一列 embedding。相同符號共用同一列參數，但後面的卷積與雙向 RNN 會讓各位置看到不同上下文，因此兩個 l 的最終表示可以不同。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-001320.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-001320.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"Encoder 投影片先只畫出 hello! 對應的一排 input embeddings\"></a><figcaption>動畫從這一排輸入開始；後面逐步加入局部特徵與前後文。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=1320s\" target=\"_blank\" rel=\"noopener\">原片 22:00</a></figcaption></figure>\n<p>課堂把 encoder 和 G2P 放在一起思考。Encoder 的輸出實際是連續向量，由頻譜 loss 驅動；若要直接讀出音素名稱，就得另加音素標籤與對應的監督目標。</p>"
+    },
+    {
+      "id": "conv-bank",
+      "title": "用幾種寬度，同時看短片段與長一點的片段",
+      "html": "<p>CBHG 的 C 是 convolution bank。同一排向量分別經過不同寬度的一維卷積，再把各組 channel 接起來。寬度 1 看當前位置，較寬的 kernel 把鄰近符號也納進來。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-001365.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-001365.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"CBHG 展開動畫畫出 Conv1D bank、stacking 和沿時間的 max pool，右側 pre-net 標示 dropout\"></a><figcaption>這一階段先聚合局部片段，文字位置的順序仍然保留。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=1365s\" target=\"_blank\" rel=\"noopener\">原片 22:45</a></figcaption></figure>\n<p>接著的 max pooling 用 stride=1。手算 [1,3,2,0]，寬度 2、右側補負無限大，輸出是 [3,3,2,0]。它在鄰域取最大反應；四個位置仍是四個位置。</p>"
+    },
+    {
+      "id": "cbhg-complete",
+      "title": "Residual、highway 與雙向 GRU 接著做什麼？",
+      "html": "<p>卷積投影先把 channel 數轉回適合接殘差的維度，再把原輸入加回來。Highway layer 用一個 gate 決定每個分量保留多少原值、採用多少轉換後的值：</p>\n\\[\n\\begin{aligned}\ng&amp;=\\sigma(W_gx+b_g),\\\\\ny&amp;=g\\odot H(x)+(1-g)\\odot x.\n\\end{aligned}\n\\]\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-001410.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-001410.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"完整 CBHG 由卷積 bank、max pool、projection、residual、highway layers 到最上方的雙向 GRU\"></a><figcaption>局部卷積先整理片段，雙向 GRU 再把左右文脈放進每個位置。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=1410s\" target=\"_blank\" rel=\"noopener\">原片 23:30</a></figcaption></figure>\n<p>雙向 GRU 可以讀到目前文字位置後方的符號。文字在合成開始前已經完整提供，所以這種非因果的 encoder 很自然；decoder 的自回歸生成則沿聲音時間一步步走。</p><p>來源：<a href=\"sources/papers/tts2020-tacotron2017.pdf#page=2\" target=\"_blank\" rel=\"noopener\">Tacotron §3.1 與 CBHG 圖</a></p>"
+    },
+    {
+      "id": "cbhg-lab",
+      "title": "用 384 個參數，實際走過一遍 CBHG",
+      "html": "<p>Notebook 裡的縮小版從 shape [1,7,4] 開始：一筆、七個位置、每個位置四維。三種卷積寬度各輸出兩維，串起來變成 [1,7,6]；max pool 保留長度，projection 和 residual 回到四維，最後兩個方向各三維的 GRU 輸出六維。</p>\n<figure><a href=\"assets/diagrams/tts-tacotron-2020/01-cbhg.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/tts-tacotron-2020/01-cbhg.png\" loading=\"lazy\" decoding=\"async\" width=\"1832\" height=\"584\" alt=\"三張熱圖分別顯示七位置四維輸入、六維卷積 bank 與六維雙向 GRU 輸出\"></a><figcaption>三張圖的橫軸都保留七個文字位置，各圖色階分別對應自身數值範圍。</figcaption></figure><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"小型 CBHG 的參數\"><table><caption>小型 CBHG 的參數</caption><thead><tr><th scope=\"col\">部分</th><th scope=\"col\">參數數量</th></tr></thead><tbody><tr><td>卷積 bank</td><td>54</td></tr><tr><td>兩個 projection</td><td>76＋52</td></tr><tr><td>highway transform 與 gate</td><td>20＋20</td></tr><tr><td>雙向 GRU</td><td>162</td></tr><tr><td>合計</td><td>384</td></tr></tbody></table></div>\n<p>這個維度實驗省略原論文的 batch normalization。固定權重下，第 4 個位置某個輸出對後面三個輸入位置的梯度絕對值總和是 0.0116224，直接看得到未來文字如何影響當前表示。</p>"
+    },
+    {
+      "id": "versions",
+      "title": "Tacotron 1 與 2，改的不只 vocoder",
+      "html": "<p>課堂一邊解釋 v1，一邊補上 v2 的替換方式。把它們放成一張表，後面就能知道每個設計屬於哪一代。</p>\n<div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"兩代 Tacotron 的主要設定\"><table><caption>兩代 Tacotron 的主要設定</caption><thead><tr><th scope=\"col\">部分</th><th scope=\"col\">Tacotron 2017</th><th scope=\"col\">Tacotron 2</th></tr></thead><tbody><tr><td>文字 encoder</td><td>pre-net＋CBHG，含雙向 GRU</td><td>三層卷積＋雙向 LSTM</td></tr><tr><td>attention</td><td>content-based additive attention</td><td>加入累積 attention 的 location-sensitive attention</td></tr><tr><td>每步輸出</td><td>多框；原論文 MOS 實驗 r=2</td><td>r=1</td></tr><tr><td>postnet</td><td>CBHG，從 mel 預測線性頻譜</td><td>五層卷積，預測 mel residual</td></tr><tr><td>停止方式</td><td>訓練包含補零尾端框</td><td>獨立 sigmoid stop token</td></tr><tr><td>聲學 loss</td><td>mel L1＋linear L1</td><td>postnet 前後 mel MSE＋stop BCE</td></tr><tr><td>波形</td><td>Griffin–Lim</td><td>以 mel 為條件的 WaveNet</td></tr></tbody></table></div>\n<p>下方的小模型採 v2 的「累積 attention、stop head、mel residual」路線，再用較小 GRU 和八頻帶數值做可重跑的實驗。版本細節可以回到兩篇論文的架構與訓練設定核對。</p><p>來源：<a href=\"sources/papers/tts2020-tacotron2017.pdf#page=2\" target=\"_blank\" rel=\"noopener\">Tacotron §§3–4</a>；<a href=\"sources/papers/tts2020-tacotron2-2018.pdf#page=2\" target=\"_blank\" rel=\"noopener\">Tacotron 2 §§2–3</a></p>"
+    },
+    {
+      "id": "attention",
+      "title": "Attention 每一步在問：現在該讀哪裡？",
+      "html": "<p>令文字 encoder 的第 i 個向量是 \\(h_i\\)，decoder 的狀態是 \\(s_t\\)。Matching network 給每個位置一個 energy，softmax 轉成權重，再加權得到 context：</p>\n\\[\n\\begin{aligned}\ne_{ti}&amp;=v^\\top\\tanh(W_hh_i+W_ss_t+b),\\\\\na_{ti}&amp;=\\frac{\\exp(e_{ti})}{\\sum_j\\exp(e_{tj})},\\\\\nc_t&amp;=\\sum_i a_{ti}h_i.\n\\end{aligned}\n\\]\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-001455.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-001455.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"兩張 attention 熱圖左邊有清楚向前推進的軌跡，右邊分布較分散\"></a><figcaption>橫軸是 decoder steps，縱軸是文字位置；讀一個音時可以停留多步，再往後移動。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=1455s\" target=\"_blank\" rel=\"noopener\">原片 24:15</a></figcaption></figure>\n<p>在這個任務中，文字與聲音大致按相同順序出現。清楚向前移動的軌跡，讓 decoder 持續取得目前該發的音；若卡住、跳過或返回先前位置，聲音就可能重複或漏掉內容。</p>"
+    },
+    {
+      "id": "implicit-duration",
+      "title": "在同一個位置多停幾步，就是長度線索",
+      "html": "<p>Attention 圖某一列亮得比較寬，表示 decoder 在這個文字位置用了較多步。若每步輸出 r 框、每框相隔 \\(\\Delta\\) 秒，停留 k 步便對應約 \\(kr\\Delta\\) 秒的生成跨度。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-001500.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-001500.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"Attention 圖左側用黃線框出同一文字位置對應的多個 decoder steps，標題加上 Modeling Duration\"></a><figcaption>這段水平跨度把「讀哪個字」連到「在這個字停多久」。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=1500s\" target=\"_blank\" rel=\"noopener\">原片 25:00</a></figcaption></figure>\n<p>這是從軟權重觀察到的時間安排。要把它轉成每個音素的整數 duration，可以逐框取最大權重的位置再計數；第二篇會用這個方法走到 FastSpeech，也會看它在哪些 attention 圖上失效。</p>"
+    },
+    {
+      "id": "autoregression",
+      "title": "第一步從零向量開始，之後餵回上一段",
+      "html": "<p>Decoder 一開始沒有前一框聲音，因此收到一個 GO／zero vector。Attention 先提供文字 context，recurrent state 累積目前的生成進度，輸出層產生第一組聲學特徵。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-001590.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-001590.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"Decoder 的第一個 pre-net 收 zero vector，前一組輸出的最後一框以虛線接回下一步\"></a><figcaption>時間往右走。回饋的是聲學特徵；recurrent state 也有自己橫向傳遞的路。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=1590s\" target=\"_blank\" rel=\"noopener\">原片 26:30</a></figcaption></figure>\n<p>推論時，下一步把模型剛產生的特徵送回 pre-net。這讓模型能延續前面的聲音，也讓前一步誤差有機會影響後面。訓練時可改餵真實前一框，形成 teacher forcing。</p>"
+    },
+    {
+      "id": "reduction",
+      "title": "一次產生 r 框，decoder 要走幾步？",
+      "html": "<p>r 是 reduction factor：每個 decoder step 一口氣輸出幾個 mel frames。若目標有 17 框、r=3，就要 \\(\\lceil17/3\\rceil=6\\) 步。前五步各三框，最後一步只有兩個有效框，剩下的一格依實作的 padding 與 mask 處理。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-001635.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-001635.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"Decoder 每一步上方畫出三條 mel 向量，標示每次生成 r frames\"></a><figcaption>把一組相鄰音框一起預測，可以減少需要走的 recurrent steps。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=1635s\" target=\"_blank\" rel=\"noopener\">原片 27:15</a></figcaption></figure>\n<p>若下一步只接前一組的最後一框，teacher-forcing 輸入依序是 GO、真實第 3、6、9、12、15 框。r 同時改變生成步數與 attention 的時間解析度。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-001815.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-001815.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"相同 decoder 圖加上 r=1 in v2 的標記\"></a><figcaption>Tacotron 2 每一步輸出一框。原始 Tacotron 的論文主實驗使用 r=2；課堂用三框圖解釋一般情況。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=1815s\" target=\"_blank\" rel=\"noopener\">原片 30:15</a></figcaption></figure>"
+    },
+    {
+      "id": "teacher-forcing",
+      "title": "訓練時先給它一個可靠的前一框",
+      "html": "<p>Teacher forcing 把真實前一框送進 decoder。這樣每一步可以從正確的聲學上下文練習，而不是一開始就追著自己的錯誤輸出跑。Recurrent state 仍由前一步傳過來，attention 也持續移動。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-001860.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-001860.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"Decoder pre-net 旁新增 dropout 字樣，圖上保留逐步回饋與 r=1 in v2\"></a><figcaption>Pre-net 先處理前一框，再把資訊交給 recurrent decoder。訓練與推論會在「前一框從哪裡來」這件事上分開。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=1860s\" target=\"_blank\" rel=\"noopener\">原片 31:00</a></figcaption></figure>\n<p>可以把兩種輸入直接寫成：</p>\n\\[\n\\begin{aligned}\n\\text{訓練：}\\quad &amp;u_t=\\operatorname{PreNet}(y^*_{t-1}),\\\\\n\\text{推論：}\\quad &amp;u_t=\\operatorname{PreNet}(\\hat y_{t-1}).\n\\end{aligned}\n\\]\n<p>它們共用同一組網路參數。後面的小模型會讓兩條路各跑一次，直接比較停止位置、attention 與特徵誤差。</p>"
+    },
+    {
+      "id": "dropout-vs-sampling",
+      "title": "Dropout 怎麼幫忙？先看它改了哪個輸入",
+      "html": "<p>課堂說 pre-net dropout 的效果有點像 scheduled sampling：兩者都讓 decoder 比較不依賴一份完美的前一框。把運算拆開，做法就很清楚了。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-001905.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-001905.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"Decoder 圖寫 using teacher forcing，並以 dropout acts like schedule sampling 說明訓練效果\"></a><figcaption>這句話描述的是降低依賴的直覺。實際實作要分清楚遮罩特徵與選擇回饋來源。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=1905s\" target=\"_blank\" rel=\"noopener\">原片 31:45</a></figcaption></figure><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"兩種訓練擾動的實際輸入\"><table><caption>兩種訓練擾動的實際輸入</caption><thead><tr><th scope=\"col\">方式</th><th scope=\"col\">送進 pre-net 的來源</th><th scope=\"col\">改變什麼</th></tr></thead><tbody><tr><td>Teacher forcing＋dropout</td><td>真實前一框，經隨機遮罩／縮放</td><td>部分 feature 暫時消失</td></tr><tr><td>Scheduled sampling</td><td>以某個機率選真實前一框或模型前一框</td><td>整個前一框的來源</td></tr><tr><td>Free-running</td><td>模型自己的前一框</td><td>由模型輸出一路接回來</td></tr></tbody></table></div>\n<p>原始 Tacotron 論文明寫沒有使用 scheduled sampling；他們的初步實驗中，使用它會傷害音訊品質。這也讓課堂的類比有了明確落點：pre-net dropout 保留了 teacher-forcing 的資料路徑。</p><p>來源：<a href=\"sources/papers/tts2020-tacotron2017.pdf#page=3\" target=\"_blank\" rel=\"noopener\">Tacotron §3.3</a></p>"
+    },
+    {
+      "id": "dropout-lab",
+      "title": "輸入平均相同，經過網路後可以不同",
+      "html": "<p>把輸入固定成 [2,4]，每個 feature 以 .5 機率保留，留下的值除以 .5。四個等機率結果是 [0,0]、[0,8]、[4,0]、[4,8]，平均仍是 [2,4]。</p>\n<p>再接一個很小的非線性：</p>\n\\[\nf(z)=\\max(z_1-.25z_2-.5,\\ 0).\n\\]\n<p>四個輸出是 0、0、3.5、1.5，平均 1.25；直接把平均輸入 [2,4] 餵進去，輸出是 .5。Dropout 的隨機性通過非線性後，會改變實際計算結果。</p>\n<figure><a href=\"assets/diagrams/tts-tacotron-2020/02-dropout.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/tts-tacotron-2020/02-dropout.png\" loading=\"lazy\" decoding=\"async\" width=\"1534\" height=\"604\" alt=\"左圖畫出四種 keep mask 的縮放輸入，右圖比較 dropout 後平均輸出1.25與平均輸入的輸出0.5\"></a><figcaption>先平均再過 ReLU，和每種遮罩各過 ReLU 再平均，得到不同數值。</figcaption></figure>\n<p>這也說明推論是否保留 dropout 是模型設計的一部分。要復現某個模型，應照該模型訓練與推論的設定走，而不是只套一條通用規則。</p>"
+    },
+    {
+      "id": "feedback-gradient",
+      "title": "Teacher forcing 仍然會把梯度傳回前一個 state",
+      "html": "<p>Notebook 用兩步 scalar RNN 把路徑攤開。第一步 \\(h_1=\\tanh(.1)\\)、\\(\\hat y_1=1.2h_1\\)。第二步計算：</p>\n\\[\n\\begin{aligned}\nh_2&amp;=\\tanh(.7u_2+.4h_1+.1),\\\\\n\\hat y_2&amp;=1.2h_2,\\qquad L_2=(\\hat y_2-.8)^2.\n\\end{aligned}\n\\]\n<p>Teacher forcing 取 \\(u_2=.5\\)；free-running 取 \\(u_2=\\hat y_1\\)。前者的 \\(L_2\\) 沒有經過 \\(\\hat y_1\\)，但仍經過 .4h₁。程式得到：</p>\n<div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"第二步 loss 的梯度\"><table><caption>第二步 loss 的梯度</caption><thead><tr><th scope=\"col\">路徑</th><th scope=\"col\">對前一預測 y₁</th><th scope=\"col\">對前一 state h₁</th></tr></thead><tbody><tr><td>teacher forcing</td><td>無計算圖連線（圖中畫成0）</td><td>−0.194369</td></tr><tr><td>free-running</td><td>−0.857046</td><td>−1.518196</td></tr></tbody></table></div><figure><a href=\"assets/diagrams/tts-tacotron-2020/03-feedback-gradients.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/tts-tacotron-2020/03-feedback-gradients.png\" loading=\"lazy\" decoding=\"async\" width=\"1069\" height=\"604\" alt=\"兩組柱狀圖比較teacher forcing與free-running對前一預測和recurrent state的梯度\"></a><figcaption>前一預測的回饋邊被換成真實資料後，state 的 recurrent 邊仍然存在。</figcaption></figure>\n<p>完整模型裡也一樣：辨認哪條邊被替換，比把整個模型籠統說成「前一步沒有梯度」更有用。</p>"
+    },
+    {
+      "id": "stop-first",
+      "title": "聲學特徵以外，再學一個「結束了嗎」",
+      "html": "<p>文字有幾個符號，並不足以決定要輸出幾框聲音。Tacotron 2 在預測 mel 的同時，另接一個 sigmoid head，輸出當下已經完成整句的機率。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-001950.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-001950.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"Decoder 第一步上方新增 End? 模組，輸出 N\"></a><figcaption>第一步先預測尚未結束；stop head 讀取 decoder 的生成狀態。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=1950s\" target=\"_blank\" rel=\"noopener\">原片 32:30</a></figcaption></figure>\n<p>令最後一框的編號是 T，stop 的訓練標籤可以寫成 \\(z_t=0\\)（尚未到最後）與 \\(z_t=1\\)（最後一框及其 padding 尾端）。對每框使用 binary cross-entropy，讓模型同時學何時繼續、何時停。</p><p>來源：<a href=\"sources/papers/tts2020-tacotron2-2018.pdf#page=2\" target=\"_blank\" rel=\"noopener\">Tacotron 2 §2.2 stop token</a></p>"
+    },
+    {
+      "id": "stop-complete",
+      "title": "N、N、Y 決定輸出在哪裡截斷",
+      "html": "<p>推論時每步檢查 stop probability。此篇實驗使用第一個 \\(p_t&gt;.5\\) 的位置作為最後一框。若一直沒超過門檻，便由明確設定的最大步數結束。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-001995.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-001995.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"三步 decoder 的 End? 輸出依序是 N、N、Y\"></a><figcaption>第三步發出 Y，這一輪預測的音框就是輸出尾端。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=1995s\" target=\"_blank\" rel=\"noopener\">原片 33:15</a></figcaption></figure>\n<p>原始 Tacotron 2017 的論文使用補零尾端框訓練；獨立的 sigmoid stop head 是 Tacotron 2 的設計。看課堂這組逐步動畫時，把這個版本差別一起記住，就能對上兩篇實作。</p>"
+    },
+    {
+      "id": "postnet",
+      "title": "整段生成完，再一起修頻譜",
+      "html": "<p>Decoder 往前生成時，只接到前面已生成的聲音。Postnet 則可以拿到整段頻譜，利用左右鄰域修正細節。課堂因此特別標上 non-causal。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-002040.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-002040.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"Decoder 產生的 mel frames 合在一起，往上經 non-causal CBHG 形成 mel或linear頻譜\"></a><figcaption>這一步可以同時看目前框的前後鄰居；生成順序和資料可用範圍因此不同。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=2040s\" target=\"_blank\" rel=\"noopener\">原片 34:00</a></figcaption></figure>\n<p>在 Tacotron 2017，post-processing CBHG 把 mel 預測轉成線性頻譜。在 Tacotron 2，postnet 預測 mel residual：</p>\n\\[\n\\hat M_{\\mathrm{post}}=\\hat M_{\\mathrm{raw}}+P(\\hat M_{\\mathrm{raw}}).\n\\]\n<p>這也帶來一個實作細節：先在 stop 處截斷再跑非因果 postnet，和先把 decoder 多展開幾十框、做完 postnet 才切回來，尾端的鄰域會不同。我們在實驗裡保留兩種計算，稍後直接比較。</p>"
+    },
+    {
+      "id": "losses",
+      "title": "讓 decoder 與 postnet 都直接收到學習訊號",
+      "html": "<p>如果只監督最後的輸出，decoder 得到的所有訊號都要穿過 postnet。課堂在兩個輸出旁各畫一個 loss，讓中間頻譜也對準目標。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-002085.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-002085.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"Post-processing 圖在decoder mel與postnet輸出之間標出two losses\"></a><figcaption>兩份誤差分別告訴 decoder 與後處理網路，現在的聲學表示離目標多遠。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=2085s\" target=\"_blank\" rel=\"noopener\">原片 34:45</a></figcaption></figure>\n<p>原始 Tacotron 用 mel 與 linear 的 L1 loss。Tacotron 2 則對 postnet 前後的 mel 使用 MSE，再加 stop loss。本篇小模型沿用後者的路徑，以有效框 mask m 寫成：</p>\n\\[\n\\begin{aligned}\nL_{\\mathrm{raw}}&amp;=\\frac{\\sum_{btf}m_{bt}(\\hat M_{btf}-M^*_{btf})^2}{8\\sum_{bt}m_{bt}},\\\\\nL_{\\mathrm{post}}&amp;=\\frac{\\sum_{btf}m_{bt}(\\tilde M_{btf}-M^*_{btf})^2}{8\\sum_{bt}m_{bt}},\\\\\nL&amp;=L_{\\mathrm{raw}}+L_{\\mathrm{post}}+.2L_{\\mathrm{stop}}.\n\\end{aligned}\n\\]\n<p>分母的 8 是小實驗的頻帶數。Stop BCE 另外包含 batch padding 尾端，讓那些位置維持「已結束」的標記。</p>"
+    },
+    {
+      "id": "vocoder",
+      "title": "頻譜準備好了，波形還要走最後一段",
+      "html": "<p>Griffin–Lim 反覆在時域與頻域間轉換，調整相位，使重建波形的 STFT magnitude 接近指定目標。原始 Tacotron 先預測線性 magnitude，再用這種方式生成波形。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-002175.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-002175.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"投影片在post-processing下方加上vocoder流程，列出v1的Griffin-Lim和v2的WaveNet\"></a><figcaption>綠色的一排是頻譜特徵；最左邊才是可以播放的波形。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=2175s\" target=\"_blank\" rel=\"noopener\">原片 36:15</a></figcaption></figure>\n<p>Tacotron 2 讓 WaveNet 學習「給定 mel 頻譜時，下一個波形取樣值如何分布」。80 個 mel bands 已足以提供有用條件，取樣層級的細節由 vocoder 接手。兩個系統的聲學模型與波形模型可以分別訓練。</p>\n<p>STFT 的複數表示含有 magnitude 和 phase；mel magnitude 進入模型後，波形重建需要補回相位與細節。這正是 vocoder 在這條流程裡的工作。</p>"
+    },
+    {
+      "id": "mos",
+      "title": "MOS 表要連著測試條件一起看",
+      "html": "<p>MOS 是受試者對合成聲音的平均主觀評分。課堂把兩篇論文的結果上下放在一起：2017 的 Tacotron 是 3.82；2018 的 Tacotron 2 是 4.526。兩張表各有自己的評分實驗，適合先看同一張表內的比較。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-002220.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-002220.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"上表列Tacotron2017、parametric、concatenative MOS，下表列Tacotron2、WaveNet、ground truth等六個系統\"></a><figcaption>不同表的 Tacotron baseline 分數也不同；讀取時保留論文與評分場次。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=2220s\" target=\"_blank\" rel=\"noopener\">原片 37:00</a></figcaption></figure><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"兩篇主實驗的條件與結果\"><table><caption>兩篇主實驗的條件與結果</caption><thead><tr><th scope=\"col\">論文</th><th scope=\"col\">資料與評分</th><th scope=\"col\">幾個對照值</th></tr></thead><tbody><tr><td>Tacotron 2017</td><td>24.6小時單一美語女性語料；100個未見短語，每項8次評分</td><td>Tacotron 3.82±.085；parametric 3.69±.109；concatenative 4.09±.119</td></tr><tr><td>Tacotron 2，2018</td><td>沿用24.6小時語料，另做100個未見短語的MOS評分</td><td>Tacotron＋Griffin–Lim 4.001±.087；Tacotron 2 4.526±.066；真人4.582±.053</td></tr></tbody></table></div>\n<p>2018 的另一次成對比較還發現，受試者偏好真人的主要原因包括偶發發音錯誤。聲音自然度已經很高後，文字有沒有被正確念出來，就成為第二篇要處理的重點。</p><p>來源：<a href=\"sources/papers/tts2020-tacotron2017.pdf#page=4\" target=\"_blank\" rel=\"noopener\">Tacotron §5.2 與 Table 2</a>；<a href=\"sources/papers/tts2020-tacotron2-2018.pdf#page=3\" target=\"_blank\" rel=\"noopener\">Tacotron 2 §3.2 與 Table 1</a></p>"
+    },
+    {
+      "id": "vocoder-distribution",
+      "title": "WaveNet 接收到的是哪一種頻譜？",
+      "html": "<p>2018 的 vocoder ablation 把條件特徵與波形生成方法拆開：linear＋Griffin–Lim 的 MOS 是 3.944，linear＋WaveNet 是 4.510，mel＋WaveNet 是 4.526。接著還有一張更值得實作時注意的交叉表。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-002355.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-002355.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"上方表比較linear與mel搭配兩種vocoder，下方表以訓練特徵為列、合成特徵為欄列出MOS\"></a><figcaption>下表的列是 WaveNet 訓練用的特徵，欄是合成時餵入的特徵。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=2355s\" target=\"_blank\" rel=\"noopener\">原片 39:15</a></figcaption></figure><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"WaveNet 的訓練／合成特徵交叉比較\"><table><caption>WaveNet 的訓練／合成特徵交叉比較</caption><thead><tr><th scope=\"col\">訓練特徵</th><th scope=\"col\">合成用 predicted</th><th scope=\"col\">合成用 ground truth</th></tr></thead><tbody><tr><td>predicted</td><td>4.526±.066</td><td>4.449±.060</td></tr><tr><td>ground truth</td><td>4.362±.066</td><td>4.522±.055</td></tr></tbody></table></div>\n<p>只用真實特徵訓練的 vocoder，遇到聲學模型預測特徵時，輸入分布就變了。原論文訓練 WaveNet 的 predicted features 是在 teacher forcing 下取得，保留和原波形的時間對齊；這點讓每個條件框仍對得上要預測的波形。</p><p>來源：<a href=\"sources/papers/tts2020-tacotron2-2018.pdf#page=3\" target=\"_blank\" rel=\"noopener\">Tacotron 2 §3.1：對齊的 predicted features</a>；<a href=\"sources/papers/tts2020-tacotron2-2018.pdf#page=4\" target=\"_blank\" rel=\"noopener\">Tacotron 2 §§3.3.1–3.3.2，Tables 2–3</a></p>"
+    },
+    {
+      "id": "mismatch-lab",
+      "title": "三個參數，也能看出特徵分布的影響",
+      "html": "<p>先把「vocoder 輸入變了」縮成一個線性回歸例子。兩個模型都預測同一個目標 \\(y=1.2x_1-.8x_2+.3\\)。第一個讀原始 x，第二個讀經線性轉換與平移後的 predicted features；每個模型各用 400 筆資料學三個參數。</p>\n<figure><a href=\"assets/diagrams/tts-tacotron-2020/08-feature-mismatch.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/tts-tacotron-2020/08-feature-mismatch.png\" loading=\"lazy\" decoding=\"async\" width=\"800\" height=\"604\" alt=\"2乘2熱圖以訓練特徵為列、測試特徵為欄，同分布格約0，交叉格為0.444664與1.539166\"></a><figcaption>200筆獨立測試資料上的 MSE。對角線的特徵分布和訓練一致，這個可逆線性例子可以精確擬合。</figcaption></figure>\n<p>原始特徵訓練、預測特徵測試，MSE 是 .444664；反過來是 1.539166。這個例子把訓練與合成端的接口問題直接變成數字：即使目標相同，模型讀到的座標變了，原參數也得跟著調整。</p>"
+    },
+    {
+      "id": "inference-dropout",
+      "title": "推論時，Tacotron 2 的 pre-net 仍保留 dropout",
+      "html": "<p>Tacotron 2 論文明確保留 decoder pre-net 的推論 dropout。實作時可以只在這兩層啟用隨機遮罩，其他該用推論模式的層仍照原設定運作。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-002625.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-002625.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"推論技巧投影片在pre-net旁標dropout，左下有with與without dropout兩個音訊示範\"></a><figcaption>原課把兩段合成音訊放在同一張投影片，方便直接比較。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=2625s\" target=\"_blank\" rel=\"noopener\">原片 43:45</a></figcaption></figure><figure><figcaption>課堂示範：有 pre-net dropout（約2.86秒）</figcaption><audio aria-label=\"課堂示範：有 pre-net dropout（約2.86秒）\" controls preload=\"metadata\" src=\"assets/audio/tts-tacotron-2020/prenet-dropout.mp3\">可下載 <a href=\"assets/audio/tts-tacotron-2020/prenet-dropout.mp3\" target=\"_blank\" rel=\"noopener\">課堂示範：有 pre-net dropout（約2.86秒）</a>。</audio></figure><figure><figcaption>課堂示範：沒有 pre-net dropout（約7.47秒）</figcaption><audio aria-label=\"課堂示範：沒有 pre-net dropout（約7.47秒）\" controls preload=\"metadata\" src=\"assets/audio/tts-tacotron-2020/prenet-no-dropout.mp3\">可下載 <a href=\"assets/audio/tts-tacotron-2020/prenet-no-dropout.mp3\" target=\"_blank\" rel=\"noopener\">課堂示範：沒有 pre-net dropout（約7.47秒）</a>。</audio></figure>\n<p>這兩段由官方 PPTX 的第 20 頁嵌入音訊取出，對應投影片左、右兩個播放鍵。播放時可留意內容是否完整、節奏是否順暢，以及聲音是否停在某一段反覆生成。</p>\n<p>後面的小模型在三種推論條件下都能完成簡單的 A–D 資料。把課堂音訊與小實驗並列，可以看出同一個設定如何和模型容量、資料複雜度一起影響結果。</p><p>來源：<a href=\"sources/papers/tts2020-tacotron2-2018.pdf#page=2\" target=\"_blank\" rel=\"noopener\">Tacotron 2 §2.2 pre-net</a></p>"
+    },
+    {
+      "id": "taiwanese",
+      "title": "用台羅拼音接上台語語音資料",
+      "html": "<p>課堂最後示範用台灣媠聲 2.0 的資料訓練 Tacotron。輸入採台羅拼音，讓聲學模型直接學拼音序列與台語聲音之間的關係。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-002805.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-002805.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"台羅拼音經Tacotron輸出波形，下方列出台灣媠聲2.0資料來源與兩個音訊鍵\"></a><figcaption>先固定一種能表達發音的文字形式，模型就能沿同一條文字到頻譜路徑學習。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=2805s\" target=\"_blank\" rel=\"noopener\">原片 46:45</a></figcaption></figure><figure><figcaption>課堂台語示範一（約6.72秒）</figcaption><audio aria-label=\"課堂台語示範一（約6.72秒）\" controls preload=\"metadata\" src=\"assets/audio/tts-tacotron-2020/taiwanese-example-1.mp3\">可下載 <a href=\"assets/audio/tts-tacotron-2020/taiwanese-example-1.mp3\" target=\"_blank\" rel=\"noopener\">課堂台語示範一（約6.72秒）</a>。</audio></figure><figure><figcaption>課堂台語示範二（約4.45秒）</figcaption><audio aria-label=\"課堂台語示範二（約4.45秒）\" controls preload=\"metadata\" src=\"assets/audio/tts-tacotron-2020/taiwanese-example-2.mp3\">可下載 <a href=\"assets/audio/tts-tacotron-2020/taiwanese-example-2.mp3\" target=\"_blank\" rel=\"noopener\">課堂台語示範二（約4.45秒）</a>。</audio></figure>\n<p>兩段音訊出自官方 PPTX 第 21 頁，原課感謝張凱為同學提供實驗。對新語言來說，輸入正規化、拼音規則與資料轉錄的一致性，會直接影響模型學到的對應。</p>"
+    },
+    {
+      "id": "text-front-end",
+      "title": "中文句子怎麼接到台羅輸入？",
+      "html": "<p>若使用者輸入的是中文書寫，流程前面還要先決定台語用詞與發音，再交給台羅到聲音的模型。課堂因此在 Tacotron 上方加上一個 Translation? 方塊，並列出台灣語言工具的連結。</p>\n<figure><a href=\"assets/frames/DMxKeHW8KdM/frame-002850.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/DMxKeHW8KdM/frame-002850.webp\" loading=\"lazy\" decoding=\"async\" width=\"960\" height=\"720\" alt=\"上半新增中文經Translation?到台羅拼音，下半保留台羅到Tacotron波形\"></a><figcaption>把前端語言轉換與後端聲學模型分開，就知道某個發音問題該從哪裡查起。 <a href=\"https://www.youtube.com/watch?v=DMxKeHW8KdM&amp;t=2850s\" target=\"_blank\" rel=\"noopener\">原片 47:30</a></figcaption></figure>\n<p>實際排查時可以保留三份中間結果：原文字、正規化後的發音序列，以及模型輸出的頻譜。若發音序列已錯，先處理前端；若序列正確但漏音、重複或音色有問題，再看 attention、decoder 與 vocoder。</p>"
+    },
+    {
+      "id": "small-data",
+      "title": "我們的小模型，要學的是哪一份資料？",
+      "html": "<p>Notebook 用 A、B、C、D 四個符號生成八頻帶目標。每個符號有一個頻率能量模板，持續時間分別是 2、3、4、2 框；音素內的振幅沿半個正弦略微起伏。每段第一框還混入 12% 的前一符號模板，讓相鄰內容留下些影響。</p>\n<div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"固定資料切分\"><table><caption>固定資料切分</caption><thead><tr><th scope=\"col\">集合</th><th scope=\"col\">字串數</th><th scope=\"col\">字串長度</th><th scope=\"col\">有效音框</th></tr></thead><tbody><tr><td>train</td><td>256</td><td>2–5</td><td>3,235</td></tr><tr><td>test</td><td>64</td><td>2–5</td><td>828</td></tr><tr><td>long</td><td>48</td><td>6</td><td>769</td></tr></tbody></table></div>\n<p>Train 和 test 的完整字串沒有重疊。所有字元與生成規則相同，所以這裡可以直接追蹤模型是否學會新組合的對齊與停止。固定展示測試索引 5（從 0 起算）：BCAAB，真實長度是 \\(3+4+2+2+3=14\\) 框。</p>"
+    },
+    {
+      "id": "small-model",
+      "title": "14,609 個參數，保留哪些路徑？",
+      "html": "<p>小模型先用 12 維 embedding、卷積與雙向 GRU 產生 24 維文字 memory。Decoder 的兩層 pre-net 保留 .5 dropout；attention GRU 結合前一框與上一個 context，matching 另外讀取累積 attention 的卷積特徵。第二個 GRU 產生聲學特徵與 stop logit。</p>\n<div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"模型參數張量的數量（含padding embedding列）\"><table><caption>模型參數張量的數量（含padding embedding列）</caption><thead><tr><th scope=\"col\">部分</th><th scope=\"col\">參數</th></tr></thead><tbody><tr><td>embedding＋encoder卷積</td><td>60＋444</td></tr><tr><td>雙向GRU encoder</td><td>1,872</td></tr><tr><td>兩層pre-net</td><td>144＋204</td></tr><tr><td>attention GRU</td><td>4,464</td></tr><tr><td>memory/query/location/energy投影</td><td>384＋384＋12＋64＋16</td></tr><tr><td>decoder GRU</td><td>5,328</td></tr><tr><td>八頻帶frame head＋stop head</td><td>392＋49</td></tr><tr><td>兩層卷積postnet</td><td>792</td></tr><tr><td>合計</td><td>14,609</td></tr></tbody></table></div>\n<p>例如 attention GRU 的 input size 是 36、hidden size 是 24。PyTorch GRU 的三組 gate 各有 input weight、hidden weight 與兩份 bias，所以參數是 \\(3\\times24\\times(36+24+2)=4464\\)。這個算式可以直接對上程式裡的張量。</p>"
+    },
+    {
+      "id": "small-training",
+      "title": "固定訓練 1,600 步，再讀結果",
+      "html": "<p>每批 32 筆、Adam learning rate=.003，固定更新 1,600 次。每 100 步保存當批 acoustic loss 與 stop BCE；完整跑完後再評估 train、test 與 long。Notebook 會真的執行這段訓練。</p>\n<figure><a href=\"assets/diagrams/tts-tacotron-2020/04-training.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/tts-tacotron-2020/04-training.png\" loading=\"lazy\" decoding=\"async\" width=\"1689\" height=\"604\" alt=\"左圖是1600次Adam更新中的acoustic與stop BCE；右圖比較64測試字串三種回饋設定的固定真實跨度MSE\"></a><figcaption>右圖的 MSE 使用各條 rollout 在真實音框跨度上的 postnet 輸出。後面另列第一個 stop 截斷後的 postnet 結果。</figcaption></figure>\n<p>第一批總 loss 約 .535220，最後記錄的當批總 loss 約 .000282。這條曲線的每個點來自當時那一批訓練資料；測試集的誤差另外計算，方便分清學習過程與最後評估。</p>"
+    },
+    {
+      "id": "learned-alignment",
+      "title": "BCAAB 的兩個 A，也各自占了一段時間",
+      "html": "<p>固定看 BCAAB 的 14 框。真實對齊依序是 B 三框、C 四框、第一個 A 兩框、第二個 A 兩框、B 三框。雖然中間兩個符號同名，模型仍要沿文字位置逐步前進。</p>\n<figure><a href=\"assets/diagrams/tts-tacotron-2020/06-attention.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/tts-tacotron-2020/06-attention.png\" loading=\"lazy\" decoding=\"async\" width=\"2032\" height=\"638\" alt=\"三張attention熱圖比較teacher forcing、free-running有dropout與無dropout，文字位置依序是B C A A B\"></a><figcaption>橫軸是生成音框；兩個 A 用不同的文字位置表示。三種設定都學到依序前進與停留。</figcaption></figure>\n<p>在完整 64 筆 test 的 828 個有效框上，三種設定的最大 attention 位置都和生成規則一致。這個小實驗因此同時有一張可看的圖，也有逐框可重算的對齊答案。</p>"
+    },
+    {
+      "id": "generated-features",
+      "title": "把 attention 對應到真的輸出數值",
+      "html": "<p>看頻帶能量如何依序從 B 的模板移到 C、兩段 A，再回到 B，就能把「讀哪個字」和「輸出什麼聲學特徵」接起來。下圖固定使用第一個 stop 後重新計算的 postnet 輸出。</p>\n<figure><a href=\"assets/diagrams/tts-tacotron-2020/05-features.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/tts-tacotron-2020/05-features.png\" loading=\"lazy\" decoding=\"async\" width=\"1722\" height=\"1258\" alt=\"四排八頻帶熱圖依序是真實BCAAB目標、teacher forcing、free-running有dropout與無dropout輸出\"></a><figcaption>每排14框、8頻帶，色階相同。這些是程式生成的特徵模板，適合逐框比較。</figcaption></figure>\n<p>三種輸出在這份簡單資料上很接近。遇到真實語音資料時，可以沿用同樣的閱讀順序：先看文字與音框對齊，再看頻譜細節，最後接上音訊判斷聲音表現。</p>"
+    },
+    {
+      "id": "learned-stop",
+      "title": "第 14 框，stop probability 穿過門檻",
+      "html": "<p>BCAAB 的輸出在第 14 框超過 .5。圖左為了觀察 stop head 的後續行為，仍把 recurrent decoder 診斷性展開到 45 框；真正取出的聲音特徵以第一個過門檻的位置結束。</p>\n<figure><a href=\"assets/diagrams/tts-tacotron-2020/07-stopping.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/tts-tacotron-2020/07-stopping.png\" loading=\"lazy\" decoding=\"async\" width=\"1690\" height=\"604\" alt=\"左圖兩條stop曲線在BCAAB第14框上升，右圖64筆預測長度全部落在真實長度對角線上\"></a><figcaption>左圖的虛線是14框真實尾端；右圖把整個測試集的第一個stop位置一起畫出來。</figcaption></figure>\n<p>64 筆 test 的長度全對，48 筆六字母 long 也全對。這讓後續的特徵比較可以在相同長度上進行；當你縮短訓練步數時，優先重新檢查這張圖，看看模型是否先學會停止、還是先學會局部頻帶形狀。</p>"
+    },
+    {
+      "id": "postnet-boundary",
+      "title": "同一份權重，尾端邊界讓 MSE 改了多少？",
+      "html": "<p>非因果 postnet 會使用後面的框，所以「先展開45框再算」與「先在stop處切斷再算」有不同的右邊界。這次測試的 missing frames 與 extra frames 都是 0，可以把差異直接定位到 postnet 的鄰域。</p>\n<div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"64個測試字串的 pooled MSE\"><table><caption>64個測試字串的 pooled MSE</caption><thead><tr><th scope=\"col\">模式</th><th scope=\"col\">固定真實跨度的postnet MSE</th><th scope=\"col\">first-stop後postnet MSE</th></tr></thead><tbody><tr><td>teacher forcing＋dropout</td><td>0.000121332</td><td>0.000167279</td></tr><tr><td>free-running＋dropout</td><td>0.000120789</td><td>0.000167306</td></tr><tr><td>free-running、關閉dropout</td><td>0.000121158</td><td>0.000167437</td></tr></tbody></table></div>\n<p>Free-running＋dropout 的 raw MSE 是 .000156024，實際截斷後的 postnet MSE 是 .000167306。這個小模型的 postnet 在真實停止邊界反而稍差；訓練時的 batch 尾端和推論時的單句尾端不同，是值得接著修改的具體位置。若要改善，可以讓訓練 postnet 也逐句使用相同邊界，再比較新結果。</p>\n<p>另外五個固定 dropout 種子的測試都保留正確長度與對齊；六字母 long 的 first-stop postnet MSE 約 .000327105。完整數值保存在 results.json，能繼續檢查每筆結果。</p>"
+    },
+    {
+      "id": "run-the-notebook",
+      "title": "從哪一格開始改，會看到什麼？",
+      "html": "<p>先跑完整 Notebook，再改一個地方。若把第 8 個程式格的訓練改成 400 步，重跑後面的結果格，觀察 attention、停止位置與特徵誤差各自退步多少。若要改音長，調整程式的 DURATIONS，再重新產生資料與訓練。</p>\n<div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"可直接打開的檔案\"><table><caption>可直接打開的檔案</caption><thead><tr><th scope=\"col\">內容</th><th scope=\"col\">檔案</th></tr></thead><tbody><tr><td>已執行Notebook，16個程式格</td><td><a href=\"notebooks/20261114-tts-tacotron2020.ipynb\" target=\"_blank\" rel=\"noopener\">20261114-tts-tacotron2020.ipynb</a></td></tr><tr><td>完整實驗程式</td><td><a href=\"experiments/tts_tacotron_2020.py\" target=\"_blank\" rel=\"noopener\">tts_tacotron_2020.py</a></td></tr><tr><td>結果與參數數量</td><td><a href=\"experiments/output/tts-tacotron-2020/results.json\" target=\"_blank\" rel=\"noopener\">results.json</a></td></tr><tr><td>可重建的全部資料</td><td><a href=\"experiments/output/tts-tacotron-2020/data.json\" target=\"_blank\" rel=\"noopener\">data.json</a></td></tr><tr><td>官方52頁投影片</td><td><a href=\"sources/pdf/dlhlp2020-tts-v4.pdf\" target=\"_blank\" rel=\"noopener\">TTS v4 PDF</a></td></tr><tr><td>含講者備註與原始音訊的投影片</td><td><a href=\"sources/pptx/dlhlp2020-tts-v4.pptx\" target=\"_blank\" rel=\"noopener\">TTS v4 PPTX</a></td></tr></tbody></table></div>\n<pre tabindex=\"0\"><code>.qa/torch-env/Scripts/python.exe experiments/tts_tacotron_2020.py\n.qa/torch-env/Scripts/python.exe experiments/tts_tacotron_2020.py --steps 400</code></pre>\n<p>這裡的排查順序很實用：先檢查前端文字與發音，再看 attention 是否讀完所有位置，接著確認 stop 長度，最後比較頻譜與 vocoder 的輸入分布。下一篇會把 attention 的時間安排顯式變成 duration，並加入可控制的說話風格。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "文字到聲音時，Tacotron的聲學模型主要預測什麼？",
+      "options": [
+        "一句話唯一的說話者編號",
+        "按時間排列的頻譜特徵",
+        "每個詞的語意類別",
+        "每秒所有波形點的固定查表索引"
+      ],
+      "answer": 1,
+      "explanation": "Tacotron先把文字轉成聲學特徵，再由vocoder生成波形。"
+    },
+    {
+      "question": "拼接式TTS的concatenation cost在評估什麼？",
+      "options": [
+        "相鄰兩個錄音片段接起來是否平順",
+        "模型參數總數",
+        "單一片段的字典順序",
+        "FFT每次保留的頻率數"
+      ],
+      "answer": 0,
+      "explanation": "Target cost看片段符合目標的程度；concatenation cost看相鄰接縫。"
+    },
+    {
+      "question": "HTS參數式合成的圖中，文字分析之後會產生什麼？",
+      "options": [
+        "把所有可能句子先錄成資料庫",
+        "供聲音合成使用的聲學參數與時間安排",
+        "直接找出測試錄音的真實逐框標籤",
+        "固定刪除每個母音"
+      ],
+      "answer": 1,
+      "explanation": "圖中由context-dependent模型產生激發與頻譜參數，再形成波形。"
+    },
+    {
+      "question": "課堂Deep Voice例子的CAT經G2P後是什麼？",
+      "options": [
+        "三個相同的AE",
+        "K、AE、T",
+        "0.1、0.5、0.1 Hz",
+        "C、A、T各自的Unicode整數"
+      ],
+      "answer": 1,
+      "explanation": "G2P先提供音素序列；0.1、0.5、0.1秒是後面的duration。"
+    },
+    {
+      "question": "hop為12.5 ms時，0.5秒約對應幾個hop？",
+      "options": [
+        "24",
+        "400",
+        "40",
+        "4"
+      ],
+      "answer": 2,
+      "explanation": "0.5/.0125=40。"
+    },
+    {
+      "question": "課堂在K、T的F0位置寫X，最貼近哪個意思？",
+      "options": [
+        "模型一定漏掉這兩個音",
+        "示意這些片段沒有指定週期性基頻",
+        "X代表音量為零",
+        "每個X的F0都是100 Hz"
+      ],
+      "answer": 1,
+      "explanation": "清音可以有聲學能量，但未形成可用同一基頻描述的週期性振動。"
+    },
+    {
+      "question": "所有Deep Voice模組都採神經網路，圖上仍保留哪些接口？",
+      "options": [
+        "只有一個沒有時間軸的標量",
+        "音素、duration與F0",
+        "完整文字的唯一類別",
+        "每一秒固定一句輸出"
+      ],
+      "answer": 1,
+      "explanation": "這些明確接口分別交給聲學合成模組使用。"
+    },
+    {
+      "question": "24 kHz取樣、window=1200 samples，窗長是多久？",
+      "options": [
+        "80 ms",
+        "500 ms",
+        "12.5 ms",
+        "50 ms"
+      ],
+      "answer": 3,
+      "explanation": "1200/24000=.05秒。hop=300 samples才是12.5 ms。"
+    },
+    {
+      "question": "實數N=2048的FFT，常保留多少個非負頻率bins？",
+      "options": [
+        "1025",
+        "2048",
+        "80",
+        "1024"
+      ],
+      "answer": 0,
+      "explanation": "N/2+1=1025，包含DC與Nyquist頻率。80是本篇提到的mel頻帶數。"
+    },
+    {
+      "question": "hello!裡兩個l經完整encoder後可以不同，原因是什麼？",
+      "options": [
+        "每出現一次l都建立一套新字典",
+        "相同字元不共用embedding",
+        "後面的卷積與雙向RNN會加入不同位置的上下文",
+        "第二個l被強制換成音素T"
+      ],
+      "answer": 2,
+      "explanation": "輸入embedding可以共用；contextual representation會隨周圍符號改變。"
+    },
+    {
+      "question": "寬度2、stride1、右補負無限大的max pool作用在[1,3,2,0]，結果是？",
+      "options": [
+        "[1,3,3,2]",
+        "[3,2]",
+        "[3,3,2,0]",
+        "[2,2.5,1,0]"
+      ],
+      "answer": 2,
+      "explanation": "四個窗口是[1,3]、[3,2]、[2,0]、[0,−∞]，各取最大值。"
+    },
+    {
+      "question": "Highway gate g接近0時，y=gH(x)+(1−g)x接近什麼？",
+      "options": [
+        "x",
+        "0",
+        "H(x)",
+        "H(x)+x"
+      ],
+      "answer": 0,
+      "explanation": "原值路徑權重接近1。"
+    },
+    {
+      "question": "小型CBHG的三種卷積各輸出2個channel，串起來幾維？",
+      "options": [
+        "2",
+        "6",
+        "3",
+        "12"
+      ],
+      "answer": 1,
+      "explanation": "沿channel串接，3×2=6；七個時間位置保留。"
+    },
+    {
+      "question": "小型CBHG最後的雙向GRU，每方向3維，輸出幾維？",
+      "options": [
+        "3",
+        "7",
+        "6",
+        "9"
+      ],
+      "answer": 2,
+      "explanation": "兩個方向的向量串接成6維。"
+    },
+    {
+      "question": "Tacotron 2每個decoder step輸出幾框？",
+      "options": [
+        "3",
+        "2",
+        "1",
+        "5"
+      ],
+      "answer": 2,
+      "explanation": "Tacotron 2使用r=1。原始Tacotron主觀評分實驗使用r=2，課堂也用一般r示意。"
+    },
+    {
+      "question": "Attention context如何由encoder向量得到？",
+      "options": [
+        "只保留文字最後一個字",
+        "依當步attention weights加權求和",
+        "將全部向量排序後取中位數",
+        "把所有encoder參數設成同一個值"
+      ],
+      "answer": 1,
+      "explanation": "c_t=Σ_i a_ti h_i。softmax使同一步的權重和為1。"
+    },
+    {
+      "question": "某文字位置停留4個decoder steps，r=3、hop=12.5 ms，對應跨度約多少？",
+      "options": [
+        "150 ms",
+        "50 ms",
+        "37.5 ms",
+        "400 ms"
+      ],
+      "answer": 0,
+      "explanation": "4×3×12.5=150 ms。"
+    },
+    {
+      "question": "17個目標框、r=3，要幾步，最後幾框有效？",
+      "options": [
+        "5步，最後2框有效",
+        "6步，最後3框有效",
+        "6步，最後2框有效",
+        "17步，最後1框有效"
+      ],
+      "answer": 2,
+      "explanation": "ceil(17/3)=6；17−5×3=2。"
+    },
+    {
+      "question": "r=3且只把前一組最後一框送回，teacher-forcing第二步的輸入是？",
+      "options": [
+        "模型第6框",
+        "真實第3框",
+        "第3個文字embedding",
+        "真實第1框"
+      ],
+      "answer": 1,
+      "explanation": "第一步用GO，第二步接真實上一組的最後一框，即第3框。"
+    },
+    {
+      "question": "Teacher forcing直接換掉的是哪條路？",
+      "options": [
+        "前一個預測框作為下一步聲學輸入的路徑",
+        "postnet到loss的連線",
+        "所有recurrent state的連線",
+        "encoder到attention的全部梯度"
+      ],
+      "answer": 0,
+      "explanation": "真實前一框替換模型前一框；recurrent state仍會向後傳遞。"
+    },
+    {
+      "question": "Scheduled sampling的操作是什麼？",
+      "options": [
+        "只把某些feature設為零",
+        "在真實前一框與模型前一框之間抽選來源",
+        "固定將全部聲學輸入乘2",
+        "把attention強制平均"
+      ],
+      "answer": 1,
+      "explanation": "Dropout是feature遮罩；scheduled sampling改變回饋資料的來源。"
+    },
+    {
+      "question": "輸入[2,4]以.5保留率做inverted dropout，遮罩[1,0]的輸出是？",
+      "options": [
+        "[4,8]",
+        "[1,0]",
+        "[2,0]",
+        "[4,0]"
+      ],
+      "answer": 3,
+      "explanation": "留下的分量除以.5，得到4；第二個分量被遮掉。"
+    },
+    {
+      "question": "四種dropout輸入經f(z)=max(z₁−.25z₂−.5,0)，平均輸出是？",
+      "options": [
+        "1.25",
+        "2",
+        ".5",
+        "4"
+      ],
+      "answer": 0,
+      "explanation": "四個輸出0、0、3.5、1.5，合計5，除以4得到1.25。"
+    },
+    {
+      "question": "兩步scalar RNN的teacher forcing例中，L₂對h₁的梯度如何？",
+      "options": [
+        "等於+1.518196",
+        "因沒有encoder而不存在",
+        "一定為0，因為前一框改用真實資料",
+        "仍非零，約−0.194369"
+      ],
+      "answer": 3,
+      "explanation": "h₂包含.4h₁，所以L₂仍沿recurrent state回傳。"
+    },
+    {
+      "question": "Tacotron 2的獨立stop head輸出什麼？",
+      "options": [
+        "目前已完成整句的機率",
+        "原始錄音的取樣率",
+        "下個字元的詞頻",
+        "每一個音素固定的類別先驗"
+      ],
+      "answer": 0,
+      "explanation": "sigmoid輸出搭配binary cross-entropy學習停止時機。"
+    },
+    {
+      "question": "本篇實驗stop門檻為p>.5，機率[.1,.2,.5,.7]會在第幾框結束？",
+      "options": [
+        "第4框",
+        "第3框",
+        "永不結束",
+        "第1框"
+      ],
+      "answer": 0,
+      "explanation": "嚴格大於.5，所以第3框的.5尚未觸發，第4框的.7觸發。"
+    },
+    {
+      "question": "原始Tacotron 2017與Tacotron 2的停止設計怎麼對應？",
+      "options": [
+        "只有2017有sigmoid stop head",
+        "v2固定輸出和文字數相同的音框",
+        "2017使用補零尾端框訓練，v2加入獨立stop token",
+        "兩篇都沒有尾端處理"
+      ],
+      "answer": 2,
+      "explanation": "版本表依兩篇原論文的訓練與架構描述區分。"
+    },
+    {
+      "question": "Postnet被稱為non-causal，表示什麼？",
+      "options": [
+        "所有運算都沒有梯度",
+        "只能使用最後一個字元",
+        "一定先生成未來的文字",
+        "處理一框時可以使用後面的聲學框"
+      ],
+      "answer": 3,
+      "explanation": "整段聲學特徵生成後，postnet可同時看左右鄰域。"
+    },
+    {
+      "question": "Tacotron 2的postnet主要預測什麼？",
+      "options": [
+        "所有音素的整數標籤",
+        "加回raw mel的residual",
+        "固定F0字典",
+        "下一個文字token"
+      ],
+      "answer": 1,
+      "explanation": "最終mel=raw mel+postnet(raw mel)。"
+    },
+    {
+      "question": "本篇小模型loss中的兩份MSE，對應哪兩個輸出？",
+      "options": [
+        "兩個不同speaker的分類機率",
+        "真實與預測的字串長度",
+        "postnet前後的聲學特徵",
+        "文字輸入與stop機率"
+      ],
+      "answer": 2,
+      "explanation": "兩份特徵loss都用有效音框mask；stop另有BCE。"
+    },
+    {
+      "question": "Griffin–Lim在本篇流程中主要補哪一部分？",
+      "options": [
+        "替每個詞建立speaker ID",
+        "從指定magnitude反覆估計相位並重建波形",
+        "把80個mel bins改成80個字",
+        "把英文翻成中文"
+      ],
+      "answer": 1,
+      "explanation": "波形重建需要相位；原始Tacotron預測線性magnitude後交給Griffin–Lim。"
+    },
+    {
+      "question": "Tacotron 2的WaveNet用什麼作主要聲學條件？",
+      "options": [
+        "每個字的Unicode碼直接當波形",
+        "mel spectrogram",
+        "沒有任何條件的隨機音訊",
+        "只有一個句長整數"
+      ],
+      "answer": 1,
+      "explanation": "Mel保留主要聲學結構，WaveNet生成取樣層級細節。"
+    },
+    {
+      "question": "為什麼2017的MOS3.82與2018表中的Tacotron baseline4.001要保留各自表格條件？",
+      "options": [
+        "2017的3.82是CER",
+        "它們來自不同論文評分場次，應先讀同一表內對照",
+        "4.001表示訓練小時數",
+        "MOS分數可以跨任何資料直接當百分比"
+      ],
+      "answer": 1,
+      "explanation": "受試者、測試集合與評分流程影響MOS；本篇把兩篇表格分開標示。"
+    },
+    {
+      "question": "WaveNet交叉表中，列與欄各代表什麼？",
+      "options": [
+        "列是訓練特徵，欄是合成時特徵",
+        "列是測試字數，欄是speaker數",
+        "列是音框，欄是字元",
+        "列是MOS標準差，欄是取樣率"
+      ],
+      "answer": 0,
+      "explanation": "predicted／ground truth在兩個軸上各代表一個階段的條件特徵。"
+    },
+    {
+      "question": "原文為WaveNet訓練取得predicted features時，為何使用teacher forcing？",
+      "options": [
+        "直接複製WaveNet的全部參數",
+        "把輸入變成未配對資料",
+        "讓預測頻譜保持和原波形的時間對齊",
+        "避免使用mel頻譜"
+      ],
+      "answer": 2,
+      "explanation": "訓練波形模型時，每段聲學條件要對得上原波形。"
+    },
+    {
+      "question": "兩個線性回歸器的分布實驗，每個模型幾個參數？",
+      "options": [
+        "400",
+        "2",
+        "8",
+        "3"
+      ],
+      "answer": 3,
+      "explanation": "兩個feature係數加一個intercept，共3個參數；400是訓練樣本數。"
+    },
+    {
+      "question": "Tacotron 2推論時保留dropout的關鍵位置是哪裡？",
+      "options": [
+        "僅在WaveNet最後一層",
+        "decoder pre-net",
+        "整個模型的所有層都強制改成訓練模式",
+        "只在輸出文字字典"
+      ],
+      "answer": 1,
+      "explanation": "原論文指定pre-net推論也使用dropout；其他層依其原設計處理。"
+    },
+    {
+      "question": "台語例子若原始中文輸入到台羅時已轉錯，應先檢查哪裡？",
+      "options": [
+        "前端語言轉換與發音序列",
+        "只改stop門檻",
+        "刪除全部音訊資料",
+        "直接加大postnet卷積寬度"
+      ],
+      "answer": 0,
+      "explanation": "保留原文、發音序列、頻譜三個中間結果，才能定位錯誤出在哪一段。"
+    },
+    {
+      "question": "小模型固定展示BCAAB，duration為B3、C4、A2，總共幾框？",
+      "options": [
+        "15",
+        "12",
+        "14",
+        "13"
+      ],
+      "answer": 2,
+      "explanation": "B3+C4+A2+A2+B3=14。"
+    },
+    {
+      "question": "小模型train/test切分的完整字串有多少重疊？",
+      "options": [
+        "64",
+        "0",
+        "256",
+        "320"
+      ],
+      "answer": 1,
+      "explanation": "程式先隨機打散不同字串，再取不重疊的train與test部分。"
+    },
+    {
+      "question": "input36、hidden24的PyTorch GRUCell有多少參數？",
+      "options": [
+        "2592",
+        "4320",
+        "14609",
+        "4464"
+      ],
+      "answer": 3,
+      "explanation": "3×24×(36+24+2)=4464，最後的2代表input與hidden兩份bias。"
+    },
+    {
+      "question": "這次64筆test的attention argmax與stop長度結果如何？",
+      "options": [
+        "全部固定輸出45框才算正確",
+        "828個有效框對齊全對，64筆長度全對",
+        "只有第5筆正確",
+        "長度全對但attention全錯"
+      ],
+      "answer": 1,
+      "explanation": "45框是診斷展開上限；實際取第一個stop位置，並逐框比對合成資料的對齊真值。"
+    },
+    {
+      "question": "為何先展開45框再跑postnet，和先stop截斷再跑，尾端可能不同？",
+      "options": [
+        "兩者一定使用不同訓練資料",
+        "stop機率本身是頻譜相位",
+        "非因果postnet讀到的右側鄰域不同",
+        "第一種方法把文字換了"
+      ],
+      "answer": 2,
+      "explanation": "同一份raw前綴配上不同尾端邊界，會改變postnet的卷積輸出。"
+    },
+    {
+      "question": "這次free-running＋dropout的raw MSE約.000156，stop後postnet約.000167，接著最具體的改法是？",
+      "options": [
+        "直接宣稱postnet必然改善所有例子",
+        "刪掉測試長度結果",
+        "把.000167改寫成比較小的數字",
+        "讓訓練postnet也使用相同單句尾端邊界，再重新比較"
+      ],
+      "answer": 3,
+      "explanation": "保存兩種邊界的結果，讓改善方向對準實際觀察到的尾端差異。"
+    }
+  ]
+}

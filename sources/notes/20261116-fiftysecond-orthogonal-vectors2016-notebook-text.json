@@ -1,0 +1,199 @@
+[
+  {
+    "cell": 0,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "# 正交向量：讓每個方向的係數分開\n\n原課三個向量、非零條件、線性獨立的證明與正規化，都可以在這份 Notebook 改數字再看一次。九個小實驗各有自己的輸入；圖和精確結果會一起保留。\n\n環境使用 Python 3、NumPy、SymPy、Matplotlib、Pillow 與 IPython。先由上往下執行，再回到想試的那一格修改參數。",
+    "text_outputs": []
+  },
+  {
+    "cell": 1,
+    "cell_type": "code",
+    "execution_count": 1,
+    "source": "from pathlib import Path\nimport json, random\nimport numpy as np\nimport sympy as sp\nfrom IPython.display import display\nSEED = 73\nOUT = Path(\"experiments/output/orthogonal-vectors-2016/notebook-seed73\")\nOUT.mkdir(parents=True, exist_ok=True)\nprint(\"新例子的 seed =\", SEED)\nprint(\"輸出資料夾：\", OUT.resolve())",
+    "text_outputs": [
+      "新例子的 seed = 73\n輸出資料夾： C:\\Users\\hpisj\\learn_cs\\李弘毅class\\experiments\\output\\orthogonal-vectors-2016\\notebook-seed73\n"
+    ]
+  },
+  {
+    "cell": 2,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 計算與畫圖\n\n下格包含整份 Notebook 使用的函式。輸入的整數、分數與根式先保留精確值，再換成圖上的小數；`custom-results.json` 同時留下各格輸入與精確計算。",
+    "text_outputs": []
+  },
+  {
+    "cell": 3,
+    "cell_type": "code",
+    "execution_count": 2,
+    "source": "CORE_SOURCE = '\"\"\"Exact calculations for Orthogonal Vectors, NTU Linear Algebra 2016.\"\"\"\\nfrom pathlib import Path\\nimport argparse,json,random\\nimport numpy as np\\nimport sympy as sp\\n\\ndef scalar(value):\\n    return value if isinstance(value,sp.Basic) else sp.sympify(str(value),rational=True)\\ndef asmatrix(value):\\n    if isinstance(value,sp.MatrixBase):return value\\n    if isinstance(value,(list,tuple,np.ndarray)):return sp.Matrix(value)\\n    return sp.Matrix([[value]])\\ndef family(vectors):\\n    if not vectors or not vectors[0]:raise ValueError(\"請提供至少一個非空向量。\")\\n    n=len(vectors[0])\\n    if any(len(v)!=n for v in vectors):raise ValueError(\"所有向量要有相同的分量數。\")\\n    V=sp.Matrix.hstack(*[sp.Matrix([scalar(x) for x in v]) for v in vectors])\\n    if any(x.is_real is not True for x in V):raise ValueError(\"本講義使用實數向量。\")\\n    k=V.cols;G=sp.simplify(V.T*V);d=sp.Matrix([G[i,i] for i in range(k)])\\n    off=G-sp.diag(*d);pairs=[(i,j) for i in range(k) for j in range(i+1,k)]\\n    orth=all(x==0 for x in off);rank=V.rank();zeros=[int(x==0) for x in d]\\n    out={\"V\":V,\"gram\":G,\"squared_norms\":d,\"norms\":d.applyfunc(sp.sqrt),\\n         \"off_diagonal\":off,\"zero_flags\":sp.Matrix(zeros),\\n         \"dimensions\":sp.Matrix([n,k]),\"rank\":rank,\"orthogonal_flag\":int(orth),\\n         \"independent_flag\":int(rank==k),\"orthonormal_flag\":int(orth and all(x==1 for x in d))}\\n    if pairs:\\n        out.update({\"pair_indices\":sp.Matrix(pairs),\\n            \"dot_terms\":sp.Matrix([[V[r,i]*V[r,j] for r in range(n)] for i,j in pairs]),\\n            \"pair_dots\":sp.Matrix([G[i,j] for i,j in pairs])})\\n    null=V.nullspace()\\n    if null:out[\"nullspace_basis\"]=sp.Matrix.hstack(*null)\\n    if V.rows==V.cols:out[\"determinant\"]=sp.det(V)\\n    if not any(zeros):\\n        D=sp.diag(*[1/sp.sqrt(x) for x in d]);Q=sp.simplify(V*D)\\n        out.update({\"normalization_diagonal\":D,\"Q\":Q,\"QTQ\":sp.simplify(Q.T*Q),\\n                    \"QQT\":sp.simplify(Q*Q.T),\"normalized_squared_norms\":sp.ones(k,1)})\\n        if Q.rows==Q.cols:out[\"normalized_determinant\"]=sp.simplify(sp.det(Q))\\n    return {key:sp.simplify(asmatrix(value)) for key,value in out.items()}\\n\\ndef combine(vectors,coefficients):\\n    out=family(vectors);V=out[\"V\"];G=out[\"gram\"];k=V.cols\\n    if len(coefficients)!=k:raise ValueError(\"係數數量要等於向量數量。\")\\n    c=sp.Matrix([scalar(x) for x in coefficients])\\n    if any(x.is_real is not True for x in c):raise ValueError(\"係數請使用實數。\")\\n    x=V*c;d=out[\"squared_norms\"];energy=sp.Matrix([c[i]**2*d[i] for i in range(k)])\\n    cross=sp.Matrix([2*c[i]*c[j]*G[i,j] for i in range(k) for j in range(i+1,k)])\\n    out.update({\"coefficients\":c,\"combination\":x,\"inner_products\":sp.simplify(V.T*x),\\n        \"diagonal_expected\":sp.diag(*d)*c,\"off_diagonal_coupling\":out[\"off_diagonal\"]*c,\\n        \"energy_terms\":energy,\"energy_total\":sum(energy),\"cross_total\":sum(cross),\\n        \"combination_squared_norm\":sp.simplify((x.T*x)[0])})\\n    if k>1:out[\"cross_terms\"]=cross\\n    if out[\"orthogonal_flag\"][0]==1 and not any(out[\"zero_flags\"]):\\n        out[\"recovered_coefficients\"]=sp.Matrix([sp.simplify((V.T*x)[i]/d[i]) for i in range(k)])\\n    return {key:sp.simplify(asmatrix(value)) for key,value in out.items()}\\n\\ndef parameter_vectors(a,b,c):\\n    a,b,c=map(scalar,(a,b,c))\\n    return [[a,b,0],[-b,a,0],[0,0,c]]\\n\\ndef parameter_scan(parameters):\\n    if not parameters or any(len(p)!=3 for p in parameters):raise ValueError(\"每組參數請填 a、b、c 三個數。\")\\n    rows=[family(parameter_vectors(*p)) for p in parameters]\\n    out={\"parameters\":sp.Matrix([[scalar(x) for x in p] for p in parameters]),\\n         \"squared_norms\":sp.Matrix.vstack(*[r[\"squared_norms\"].T for r in rows]),\\n         \"ranks\":sp.Matrix([r[\"rank\"][0] for r in rows]),\\n         \"orthogonal_flags\":sp.Matrix([r[\"orthogonal_flag\"][0] for r in rows]),\\n         \"independent_flags\":sp.Matrix([r[\"independent_flag\"][0] for r in rows]),\\n         \"orthonormal_flags\":sp.Matrix([r[\"orthonormal_flag\"][0] for r in rows]),\\n         \"zero_counts\":sp.Matrix([sum(r[\"zero_flags\"]) for r in rows])}\\n    return out\\n\\nclass Store:\\n    def __init__(self):self.arrays={};self.exact={};self.float_keys=[]\\n    def put(self,prefix,items,exact=True):\\n        for name,value in items.items():\\n            key=prefix+\"_\"+name\\n            if exact:\\n                m=asmatrix(value).applyfunc(sp.simplify)\\n                if m.rows*m.cols==0:continue\\n                self.exact[key]=[[str(x) for x in m.row(i)] for i in range(m.rows)]\\n                self.arrays[key]=np.array(m.evalf(),dtype=float).reshape(m.rows,m.cols)\\n            else:self.arrays[key]=np.asarray(value,dtype=float);self.float_keys.append(key)\\n    def save(self,out,metadata):\\n        out=Path(out);out.mkdir(parents=True,exist_ok=True)\\n        np.savez_compressed(out/\"arrays.npz\",**self.arrays)\\n        record={**metadata,\"exact_arrays\":self.exact,\"float_keys\":self.float_keys,\\n                \"array_count\":len(self.arrays),\"saved_values\":sum(x.size for x in self.arrays.values()),\\n                \"training_updates\":0}\\n        (out/\"results.json\").write_text(json.dumps(record,ensure_ascii=False,indent=2,default=str),encoding=\"utf-8\")\\n        return record\\n\\nSOURCE=[[1,2,3],[1,1,-1],[5,-4,1]]\\nHADAMARD=[[1,1,1,1],[1,-1,1,-1],[1,1,-1,-1],[1,-1,-1,1]]\\ndef build(out,seed=52,fresh_count=8):\\n    store=Store();families=[];rng=random.Random(seed)\\n    fixed=[\\n        (\"source\",SOURCE,[1,-2,3]),\\n        (\"zero_extended\",SOURCE+[[0,0,0]],[1,-2,3,7]),\\n        (\"singleton_nonzero\",[[2,-1,2]],[3]),\\n        (\"singleton_zero\",[[0,0,0]],[5]),\\n        (\"independent_nonorthogonal\",[[1,0],[1,1]],[1,2]),\\n        (\"unit_nonorthogonal\",[[1,0],[\"sqrt(2)/2\",\"sqrt(2)/2\"]],[1,2]),\\n        (\"hadamard\",HADAMARD,[1,2,-1,1]),\\n        (\"partial_source\",SOURCE[:2],[1,-2])]\\n    for prefix,vectors,coefficients in fixed:\\n        store.put(prefix,combine(vectors,coefficients))\\n        families.append({\"prefix\":prefix,\"vectors\":vectors,\"coefficients\":coefficients,\"kind\":\"fixed\"})\\n    parameters=[[2,1,3],[0,0,3],[2,1,0],[0,0,0],[-1,2,-3]]\\n    for i in range(fresh_count):\\n        p=[rng.randint(-4,4) for _ in range(3)]\\n        vectors=parameter_vectors(*p);coefficients=[rng.randint(-3,3) for _ in range(3)]\\n        prefix=f\"fresh_{i:02d}\";store.put(prefix,combine(vectors,coefficients))\\n        families.append({\"prefix\":prefix,\"vectors\":[[int(x) for x in v] for v in vectors],\\n            \"coefficients\":coefficients,\"parameters\":p,\"kind\":\"fresh\"})\\n        parameters.append(p)\\n    store.put(\"scan\",parameter_scan(parameters))\\n    metadata={\"lesson_id\":\"orthogonal-vectors-2016\",\"seed\":seed,\"families\":families,\\n        \"parameter_scan_inputs\":parameters,\"fresh_cases\":fresh_count,\\n        \"source\":{\"video_id\":\"legacy-la2016-spring-t01-r025-1\",\"slides\":\"la2016-orthogonal-vector-v2\",\\n            \"vectors\":SOURCE,\"recording_pages\":[1,2,3,4]},\\n        \"definitions\":{\"V\":\"Input vectors are columns of V; metadata vectors lists columns.\",\\n            \"gram\":\"V.T * V; off-diagonal entries test pairwise orthogonality.\",\\n            \"pair_indices\":\"Zero-based pairs i < j. dot_terms sums each row.\",\\n            \"Q\":\"Each nonzero column of V divided by its own norm; also saved for nonorthogonal inputs.\",\\n            \"energy_terms\":\"c_i^2 * ||v_i||^2; cross_total is 2 * sum_{i<j} c_i*c_j*(v_i dot v_j).\",\\n            \"exact\":\"All expressions are SymPy rational/surd values; NPZ contains float64 display values.\"}}\\n    report=store.save(out,metadata)\\n    return report,store.arrays\\n\\nif __name__==\"__main__\":\\n    p=argparse.ArgumentParser();p.add_argument(\"--out\",default=\"experiments/output/orthogonal-vectors-2016/main\")\\n    p.add_argument(\"--seed\",type=int,default=52);p.add_argument(\"--fresh-count\",type=int,default=8);a=p.parse_args()\\n    report,_=build(a.out,a.seed,a.fresh_count)\\n    print(json.dumps({k:report[k] for k in [\"lesson_id\",\"seed\",\"array_count\",\"saved_values\",\"fresh_cases\",\"training_updates\"]},ensure_ascii=False),flush=True)\\n'\nCORE={'__name__':'embedded_orthogonal_vectors_core'}\nexec(CORE_SOURCE,CORE)\nFIGURE_SOURCE = '\"\"\"Figures read saved arrays; the same functions are embedded in the Notebook.\"\"\"\\nfrom pathlib import Path\\nfrom fractions import Fraction\\nimport argparse,json\\nimport numpy as np\\nimport matplotlib\\nmatplotlib.use(\"Agg\")\\nimport matplotlib.pyplot as plt\\nfrom matplotlib.font_manager import FontProperties\\nfrom matplotlib.lines import Line2D\\nfrom PIL import Image\\nfont=next((p for p in [Path(r\"C:\\\\Windows\\\\Fonts\\\\msjh.ttc\"),Path(\"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc\")] if p.exists()),None)\\nFONT=FontProperties(fname=str(font)) if font else FontProperties(family=\"DejaVu Sans\")\\nplt.rcParams.update({\"font.family\":[FONT.get_name(),\"DejaVu Sans\"],\"font.size\":12,\"axes.titlesize\":14,\"axes.labelsize\":12,\"axes.unicode_minus\":False,\"figure.facecolor\":\"white\",\"savefig.facecolor\":\"white\",\"mathtext.fontset\":\"dejavusans\"})\\nB=\"#2867b2\";O=\"#d77019\";G=\"#18765c\";R=\"#b83842\";P=\"#7750a0\";GRAY=\"#66788b\";COLORS=[B,O,G,P,R]\\nMETA=[\\n(\"source-three-directions\",\"三個正交方向，共用同一個原點\",\"原課三個向量是 (1,2,3)、(1,1,-1)、(5,-4,1)。箭頭以相同比例呈現，分量和圖例列在外側。\",\"三維的三個原課向量，外側圖例顯示完整分量。\"),\\n(\"pairwise-products\",\"三組內積，各自抵消成零\",\"三組分量乘積分別是 (1,2,-3)、(5,-8,3)、(5,-4,-1)，每組加總都等於零。\",\"三個並列柱狀圖顯示每一對向量的三項乘積。\"),\\n(\"gram-diagonal\",\"所有兩兩內積，排成一張表\",\"G 的非對角位置全部是零，對角位置則是向量自己的長度平方 14、3、42。\",\"Gram 矩陣的三個非零對角數值和六個零。\"),\\n(\"zero-vector\",\"加入零向量，正交條件仍然成立\",\"加上第四個零向量後，Gram 的最後一列和一欄都是零。係數 (0,0,0,1) 給出非平凡的零線性組合。\",\"四欄向量矩陣的 Gram 表與一個零空間係數。\"),\\n(\"coefficient-isolation\",\"內積把各方向的係數分開\",\"x=v₁-2v₂+3v₃=(14,-12,8)。三個內積 14、-6、126 分別除以 14、3、42，就找回 1、-2、3。\",\"原課向量的長度平方、與 x 的內積、恢復的係數並排。\"),\\n(\"orthogonal-energy\",\"長度平方，逐個方向累加\",\"原課三方向互相正交，因此 ||v₁-2v₂+3v₃||²=14+12+378=404。直接用 x 的分量平方也得到 196+144+64=404。\",\"係數方向與座標方向兩種長度平方分解。\"),\\n(\"normalization-lengths\",\"每個向量除以自己的長度\",\"三個原始長度為 √14、√3、√42；各自除完後，三個長度都成為 1。\",\"正規化前後的向量長度柱狀圖。\"),\\n(\"normalized-directions\",\"三支箭頭都縮放到長度 1\",\"q₁=v₁/√14、q₂=v₂/√3、q₃=v₃/√42，仍然兩兩正交。圖例的十進位數值由精確根式換算。\",\"三維的三個單位正交向量，附外側分量圖例。\"),\\n(\"two-counterexamples\",\"獨立、單位長度，分別在看什麼\",\"左側 (1,0)、(1,1) 獨立但內積為 1；右側把第二支箭頭縮成單位長度，內積仍為 1/√2。\",\"兩張二維向量圖，分別列出內積、秩與長度。\"),\\n(\"four-dimensional-family\",\"四維也能直接檢查正交\",\"四個只含 ±1 的四維向量，長度都為 2，彼此內積都為零。各自除以 2 後得到 QᵀQ=I₄。\",\"四維向量欄矩陣、正規化矩陣與單位 Gram 矩陣。\"),\\n(\"rectangular-columns\",\"欄向量正交單位化後，QᵀQ=I\",\"取原課前兩個單位向量，Q 是 3×2。QᵀQ 是 2×2 單位矩陣；QQᵀ 是另一個 3×3 矩陣。\",\"矩形 Q 與兩種乘法的尺寸和完整數值。\"),\\n(\"parameter-family\",\"正交一直成立，獨立要看零向量\",\"(a,b,0)、(-b,a,0)、(0,0,c) 始終兩兩正交。長度平方是 a²+b²、a²+b²、c²；兩種數值都非零時，秩為 3。\",\"多組 a、b、c 的長度平方與秩對照。\")\\n]\\ndef fmt(x):\\n    x=float(x);f=Fraction(x).limit_denominator(10000)\\n    return str(f) if abs(float(f)-x)<1e-9 and abs(f.numerator)<100000 else f\"{x:.4g}\"\\ndef tup(x):return \"(\"+\", \".join(fmt(v) for v in np.asarray(x).ravel())+\")\"\\ndef val(data,key):return float(np.asarray(data[key]).ravel()[0])\\ndef table(ax,M,title,rowlabels=None,collabels=None,size=13,bbox=None):\\n    M=np.atleast_2d(M);ax.axis(\"off\");ax.set_title(title,pad=18)\\n    t=ax.table(cellText=[[fmt(x) for x in row] for row in M],rowLabels=rowlabels,colLabels=collabels,loc=\"center\",cellLoc=\"center\",bbox=bbox)\\n    t.auto_set_font_size(False);t.set_fontsize(size);t.scale(1,1.8)\\n    for key,cell in t.get_celld().items():\\n        cell.set_edgecolor(\"#d6dee5\")\\n        if key[0]==0 and collabels:cell.set_facecolor(\"#eaf0f5\")\\n    return t\\ndef clean(ax):\\n    ax.spines[[\"top\",\"right\"]].set_visible(False);ax.grid(alpha=.16);ax.set_axisbelow(True)\\ndef bars(ax,values,labels,title,color=B):\\n    v=np.asarray(values).ravel();bars_=ax.bar(range(len(v)),v,color=color)\\n    ax.set_xticks(range(len(v)),labels);ax.set_title(title);clean(ax)\\n    lo=min(0,float(v.min()));hi=max(0,float(v.max()));span=max(hi-lo,1)\\n    ax.set_ylim(lo-.19*span,hi+.22*span);ax.axhline(0,color=GRAY,lw=.8)\\n    for r,x in zip(bars_,v):ax.text(r.get_x()+r.get_width()/2,x+(.035*span if x>=0 else -.045*span),fmt(x),ha=\"center\",va=\"bottom\" if x>=0 else \"top\",fontsize=12)\\ndef vectors3(fig,V,symbol):\\n    ax=fig.add_subplot(111,projection=\"3d\");V=np.asarray(V,float);limit=max(1,float(np.max(np.abs(V)))*1.16)\\n    handles=[]\\n    for i in range(V.shape[1]):\\n        v=V[:,i];color=COLORS[i%len(COLORS)]\\n        ax.quiver(0,0,0,*v,color=color,arrow_length_ratio=.1,linewidth=2.5)\\n        handles.append(Line2D([0],[0],color=color,lw=3,label=f\"{symbol}{i+1} = {tup(v)}\"))\\n    ax.set(xlim=(-limit,limit),ylim=(-limit,limit),zlim=(-limit,limit),xlabel=\"x\",ylabel=\"y\",zlabel=\"z\")\\n    ax.set_box_aspect((1,1,1));ax.view_init(elev=13,azim=17)\\n    for axis in [ax.xaxis,ax.yaxis,ax.zaxis]:axis.set_major_locator(matplotlib.ticker.MaxNLocator(3))\\n    ax.tick_params(labelsize=10,pad=1)\\n    fig.legend(handles=handles,loc=\"lower center\",bbox_to_anchor=(.5,.01),ncol=1,frameon=False,fontsize=11)\\n    fig.subplots_adjust(bottom=.23,top=.88)\\n    return ax\\ndef draw_one(number,data):\\n    slug,title,caption,alt=META[number-1]\\n    if number in [1,8]:\\n        fig=plt.figure(figsize=(7.4,6.8));vectors3(fig,data[\"source_V\" if number==1 else \"source_Q\"],\"v\" if number==1 else \"q\")\\n        fig.suptitle(title,y=.98,fontsize=17)\\n        return fig\\n    if number==2:\\n        fig,axs=plt.subplots(1,3,figsize=(11.4,4.1),layout=\"constrained\")\\n        terms=data[\"source_dot_terms\"];pairs=np.asarray(data[\"source_pair_indices\"],int)\\n        for ax,row,(i,j) in zip(axs,terms,pairs):bars(ax,row,[\"分量 1\",\"分量 2\",\"分量 3\"],f\"v{i+1} · v{j+1} = {fmt(sum(row))}\",[B,O,G])\\n    elif number==3:\\n        fig,ax=plt.subplots(figsize=(6.4,4.2),layout=\"constrained\")\\n        table(ax,data[\"source_gram\"],\"G = VᵀV\",[\"v₁\",\"v₂\",\"v₃\"],[\"v₁\",\"v₂\",\"v₃\"],16)\\n    elif number==4:\\n        fig,axs=plt.subplots(1,2,figsize=(9.7,4.8),layout=\"constrained\")\\n        gram=data[\"zero_extended_gram\"];table(axs[0],gram,\"加入零向量後的 Gram\",size=13)\\n        null=data.get(\"zero_extended_nullspace_basis\",np.zeros((gram.shape[0],1)))\\n        table(axs[1],null,\"Vc = 0 的係數欄\",size=13)\\n        axs[0].set_xlabel(f\"rank(V) = {fmt(val(data,\\'zero_extended_rank\\'))}\")\\n    elif number==5:\\n        fig,ax=plt.subplots(figsize=(9,4.6),layout=\"constrained\")\\n        d=np.c_[data[\"source_squared_norms\"],data[\"source_inner_products\"],data[\"source_recovered_coefficients\"]]\\n        table(ax,d,\"x = \"+tup(data[\"source_combination\"]),[f\"方向 {i+1}\" for i in range(d.shape[0])],[\"長度平方\",\"vᵢ · x\",\"(vᵢ · x) / ||vᵢ||²\"],13)\\n    elif number==6:\\n        fig,axs=plt.subplots(1,2,figsize=(10.2,4.7),layout=\"constrained\")\\n        energy=data[\"source_energy_terms\"].ravel();x=data[\"source_combination\"].ravel()\\n        bars(axs[0],energy,[f\"方向 {i+1}\" for i in range(len(energy))],f\"各方向：總和 {fmt(sum(energy))}\",[COLORS[i%len(COLORS)] for i in range(len(energy))])\\n        bars(axs[1],x*x,[f\"分量 {i+1}\" for i in range(len(x))],f\"各座標：總和 {fmt(sum(x*x))}\",GRAY)\\n    elif number==7:\\n        fig,ax=plt.subplots(figsize=(8.2,4.8),layout=\"constrained\")\\n        norms=data[\"source_norms\"].ravel();qnorms=np.sqrt(data[\"source_normalized_squared_norms\"].ravel());xs=np.arange(len(norms))\\n        a=ax.bar(xs-.19,norms,.38,label=\"正規化前\",color=B);b=ax.bar(xs+.19,qnorms,.38,label=\"正規化後\",color=G)\\n        for group in [a,b]:\\n            for bar in group:ax.text(bar.get_x()+bar.get_width()/2,bar.get_height()+.07,fmt(bar.get_height()),ha=\"center\",fontsize=11)\\n        ax.set_xticks(xs,[f\"向量 {i+1}\" for i in xs]);ax.set_ylim(0,max(norms.max(),1)*1.25);ax.set_ylabel(\"長度\");ax.legend();clean(ax)\\n    elif number==9:\\n        fig,axs=plt.subplots(1,2,figsize=(10,5.4))\\n        fig.subplots_adjust(left=.07,right=.98,bottom=.28,top=.80,wspace=.27)\\n        for ax,prefix,subtitle in zip(axs,[\"independent_nonorthogonal\",\"unit_nonorthogonal\"],[\"原始的兩個方向\",\"各自縮成單位長度\"]):\\n            V=data[prefix+\"_V\"];lim=max(1,float(np.max(np.abs(V)))*1.35)\\n            for j in range(2):\\n                v=V[:,j];ax.quiver(0,0,*v,angles=\"xy\",scale_units=\"xy\",scale=1,color=COLORS[j],width=.012,label=f\"v{j+1}={tup(v)}\")\\n            ax.set(xlim=(min(0,float(V[0].min()))-.22*lim,max(0,float(V[0].max()))+.22*lim),ylim=(min(0,float(V[1].min()))-.22*lim,max(0,float(V[1].max()))+.22*lim),aspect=\"equal\")\\n            ax.set_title(subtitle+f\"\\\\n內積 {fmt(val(data,prefix+\\'_pair_dots\\'))}；秩 {fmt(val(data,prefix+\\'_rank\\'))}\")\\n            position=ax.get_position(original=True)\\n            handles,labels=ax.get_legend_handles_labels()\\n            fig.legend(handles,labels,loc=\"lower center\",bbox_to_anchor=((position.x0+position.x1)/2,.02),frameon=False,fontsize=11)\\n            ax.set_xlabel(\"長度 \"+tup(data[prefix+\"_norms\"]));clean(ax)\\n    elif number==10:\\n        fig,axs=plt.subplots(1,3,figsize=(12,5.2),layout=\"constrained\")\\n        for ax,key,label in zip(axs,[\"V\",\"Q\",\"QTQ\"],[\"四維的欄向量 V\",\"各欄除以自己的長度 Q\",\"QᵀQ\"]):table(ax,data[\"hadamard_\"+key],label,size=12)\\n    elif number==11:\\n        fig,axs=plt.subplots(1,3,figsize=(11.6,5.1),layout=\"constrained\")\\n        for ax,key,label in zip(axs,[\"Q\",\"QTQ\",\"QQT\"],[\"Q\",\"QᵀQ\",\"QQᵀ\"]):\\n            M=data[\"partial_source_\"+key];table(ax,M,f\"{label}  ({M.shape[0]}×{M.shape[1]})\",size=12)\\n    elif number==12:\\n        params=data[\"scan_parameters\"];norms=data[\"scan_squared_norms\"];ranks=data[\"scan_ranks\"].ravel();height=max(4.8,.40*len(params)+1.8)\\n        fig,axs=plt.subplots(1,2,figsize=(10,height),gridspec_kw={\"width_ratios\":[2.7,1]},layout=\"constrained\")\\n        table(axs[0],np.c_[params,norms],\"參數與三個長度平方\",rowlabels=[str(i+1) for i in range(len(params))],collabels=[\"a\",\"b\",\"c\",\"||v₁||²\",\"||v₂||²\",\"||v₃||²\"],size=10 if len(params)>8 else 12,bbox=[0,0,1,1])\\n        y=np.arange(len(params));axs[1].barh(y,ranks,color=[G if r==3 else O for r in ranks]);axs[1].set_ylim(len(params)-.5,-1.5)\\n        axs[1].set_yticks(y,[str(i+1) for i in y]);axs[1].set_xticks([0,1,2,3]);axs[1].set_xlim(0,3.6);axs[1].set_title(\"同列的秩\")\\n        for yi,r in zip(y,ranks):axs[1].text(r+.08,yi,str(int(r)),va=\"center\")\\n        clean(axs[1])\\n    else:raise ValueError(\"沒有這個圖號。\")\\n    fig.suptitle(title,fontsize=17)\\n    return fig\\ndef render(data,out):\\n    out=Path(out);out.mkdir(parents=True,exist_ok=True);manifest=[]\\n    for number,(slug,title,caption,alt) in enumerate(META,1):\\n        fig=draw_one(number,data);path=out/(f\"{number:02d}-\"+slug+\".webp\")\\n        temp=out/(f\"{number:02d}-\"+slug+\".png\");fig.savefig(temp,dpi=125,bbox_inches=\"tight\");plt.close(fig)\\n        with Image.open(temp) as im:im.convert(\"RGB\").save(path,format=\"WEBP\",quality=92);width,height=im.size\\n        temp.unlink();manifest.append({\"index\":number,\"slug\":slug,\"title\":title,\"path\":path.as_posix(),\"caption\":caption,\"alt\":alt,\"width\":width,\"height\":height,\"kind\":\"computed\"})\\n    (out/\"manifest.json\").write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding=\"utf-8\")\\n    return manifest\\nif __name__==\"__main__\":\\n    p=argparse.ArgumentParser();p.add_argument(\"--arrays\",default=\"experiments/output/orthogonal-vectors-2016/main/arrays.npz\");p.add_argument(\"--out\",default=\"assets/figures/orthogonal-vectors-2016\");a=p.parse_args()\\n    with np.load(a.arrays) as z:data={k:z[k] for k in z.files}\\n    result=render(data,a.out);print(json.dumps({\"figures\":len(result),\"manifest\":a.out+\"/manifest.json\"},ensure_ascii=False),flush=True)\\n'\nPLOT={'__name__':'embedded_orthogonal_vectors_figures'}\nexec(FIGURE_SOURCE,PLOT)\n\nget_ipython().run_line_magic(\"matplotlib\",\"inline\")\nCUSTOM=CORE[\"Store\"]()\nCONTROLS={}\ndef commit():\n    np.savez_compressed(OUT/\"custom-arrays.npz\",**CUSTOM.arrays)\n    record={\"seed\":SEED,\"controls\":CONTROLS,\"exact_arrays\":CUSTOM.exact,\"float_keys\":CUSTOM.float_keys,\n            \"array_count\":len(CUSTOM.arrays),\"saved_values\":sum(a.size for a in CUSTOM.arrays.values()),\"training_updates\":0}\n    (OUT/\"custom-results.json\").write_text(json.dumps(record,ensure_ascii=False,indent=2,default=str),encoding=\"utf-8\")\ndef remember(name,kind,parameters,values,exact=True):\n    for key in list(CUSTOM.arrays):\n        if key.startswith(name+\"_\"):\n            CUSTOM.arrays.pop(key);CUSTOM.exact.pop(key,None)\n            if key in CUSTOM.float_keys:CUSTOM.float_keys.remove(key)\n    CUSTOM.put(name,values,exact=exact)\n    CONTROLS[name]={\"kind\":kind,\"parameters\":parameters}\n    commit()\ndef require_orthogonal_nonzero(vectors):\n    result=CORE[\"family\"](vectors)\n    if result[\"orthogonal_flag\"][0]!=1 or any(result[\"zero_flags\"]):\n        raise ValueError(\"這個實驗請使用非零、兩兩正交的向量。\")\n    return result\ndef show(number,overlays,title=None,base=None):\n    data=dict(BASE_ARRAYS if base is None else base)\n    for prefix,values in overlays:\n        for key,value in values.items():data[prefix+\"_\"+key]=np.array(value,dtype=float)\n    original=PLOT[\"META\"][number-1]\n    if title:PLOT[\"META\"][number-1]=(original[0],title,original[2],original[3])\n    fig=PLOT[\"draw_one\"](number,data)\n    PLOT[\"META\"][number-1]=original\n    display(fig)\n    PLOT[\"plt\"].close(fig)\nprint(\"精確計算與繪圖函式已載入。\")",
+    "text_outputs": [
+      "精確計算與繪圖函式已載入。\n"
+    ]
+  },
+  {
+    "cell": 4,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 1．三支箭頭，先看每一對的內積\n\n把 `VECTORS` 的每一列當成一個三維向量。預設三支箭頭的長度都是 3，且兩兩正交。改動一個分量後，看看 Gram 矩陣哪幾格跟著改變。",
+    "text_outputs": []
+  },
+  {
+    "cell": 5,
+    "cell_type": "code",
+    "execution_count": 3,
+    "source": "BASE_REPORT, BASE_ARRAYS = CORE[\"build\"](OUT, seed=SEED, fresh_count=8)\nVECTORS = [[1,2,2], [2,1,-2], [2,-2,1]]\ndata = CORE[\"family\"](VECTORS)\nif data[\"V\"].rows != 3: raise ValueError(\"這張三維圖需要每個向量有三個分量。\")\nremember(\"vectors\", \"family\", {\"vectors\":VECTORS}, data)\nprint(\"Gram 矩陣：\");display(data[\"gram\"])\nprint(\"兩兩正交：\", bool(data[\"orthogonal_flag\"][0]), \"；秩：\",data[\"rank\"][0])\nshow(1, [(\"source\", data)], title=\"你選的三維方向\")",
+    "text_outputs": [
+      "Gram 矩陣：\n",
+      "Matrix([\n[9, 0, 0],\n[0, 9, 0],\n[0, 0, 9]])",
+      "兩兩正交： True ；秩： 3\n",
+      "<Figure size 740x680 with 1 Axes>"
+    ]
+  },
+  {
+    "cell": 6,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 2．把零向量放進來\n\n`ZERO_COUNT` 可以填 1、2 或 3，表示增加幾個零欄。預設多加一個零欄；圖右側的係數欄會給出非平凡的零線性組合。重複的零欄當作有編號的向量族處理。",
+    "text_outputs": []
+  },
+  {
+    "cell": 7,
+    "cell_type": "code",
+    "execution_count": 4,
+    "source": "VECTORS = [[1,2,3], [1,1,-1], [5,-4,1]]\nZERO_COUNT = 1\nif not isinstance(ZERO_COUNT,int) or ZERO_COUNT not in [1,2,3]: raise ValueError(\"ZERO_COUNT 請填 1、2 或 3。\")\nCORE[\"family\"](VECTORS)\nEXTENDED = VECTORS + [[0]*len(VECTORS[0]) for _ in range(ZERO_COUNT)]\ndata = CORE[\"family\"](EXTENDED)\nremember(\"zero_extended\", \"family\", {\"vectors\":EXTENDED,\"zero_count\":ZERO_COUNT,\"original_vectors\":VECTORS}, data)\nprint(\"兩兩正交：\",bool(data[\"orthogonal_flag\"][0]),\"；獨立：\",bool(data[\"independent_flag\"][0]))\nprint(\"零空間係數：\");display(data[\"nullspace_basis\"])\nshow(4, [(\"zero_extended\",data)], title=\"加入零欄後的係數自由度\")",
+    "text_outputs": [
+      "兩兩正交： True ；獨立： False\n零空間係數：\n",
+      "Matrix([\n[0],\n[0],\n[0],\n[1]])",
+      "<Figure size 970x480 with 2 Axes>"
+    ]
+  },
+  {
+    "cell": 8,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 3．內積怎麼找回係數\n\n把 `COEFFICIENTS` 改成另一組數字，先猜 \\(x\\) 與三個內積。這格使用非零、兩兩正交的向量；每個內積除以對應的長度平方，就能找回原係數。",
+    "text_outputs": []
+  },
+  {
+    "cell": 9,
+    "cell_type": "code",
+    "execution_count": 5,
+    "source": "VECTORS = [[1,2,3], [1,1,-1], [5,-4,1]]\nCOEFFICIENTS = [2,1,-1]\nrequire_orthogonal_nonzero(VECTORS)\ndata = CORE[\"combine\"](VECTORS, COEFFICIENTS)\nremember(\"isolation\", \"combine\", {\"vectors\":VECTORS,\"coefficients\":COEFFICIENTS}, data)\nprint(\"x =\",list(data[\"combination\"]))\nprint(\"與各方向的內積 =\",list(data[\"inner_products\"]))\nprint(\"找回係數 =\",list(data[\"recovered_coefficients\"]))\nshow(5, [(\"source\",data)], title=\"你的線性組合：各方向係數\")",
+    "text_outputs": [
+      "x = [-2, 9, 4]\n與各方向的內積 = [28, 3, -42]\n找回係數 = [2, 1, -1]\n",
+      "<Figure size 900x460 with 1 Axes>"
+    ]
+  },
+  {
+    "cell": 10,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 4．負係數的能量仍是正的\n\n改 `COEFFICIENTS`，比較「各正交方向的貢獻」和「最後座標的平方」。兩邊各自加起來，都等於同一個長度平方。係數先平方，負號會在這一步消失。",
+    "text_outputs": []
+  },
+  {
+    "cell": 11,
+    "cell_type": "code",
+    "execution_count": 6,
+    "source": "VECTORS = [[1,2,3], [1,1,-1], [5,-4,1]]\nCOEFFICIENTS = [-1,2,1]\nrequire_orthogonal_nonzero(VECTORS)\ndata = CORE[\"combine\"](VECTORS, COEFFICIENTS)\nremember(\"energy\", \"combine\", {\"vectors\":VECTORS,\"coefficients\":COEFFICIENTS}, data)\nprint(\"方向貢獻 =\",list(data[\"energy_terms\"]))\nprint(\"交叉項總和 =\",data[\"cross_total\"][0],\"；長度平方 =\",data[\"combination_squared_norm\"][0])\nshow(6, [(\"source\",data)], title=\"你的係數：兩種能量分解\")",
+    "text_outputs": [
+      "方向貢獻 = [14, 12, 42]\n交叉項總和 = 0 ；長度平方 = 68\n",
+      "<Figure size 1020x470 with 2 Axes>"
+    ]
+  },
+  {
+    "cell": 12,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 5．各自除以長度\n\n這格接受任何非零實向量。先看正規化前後的長度，再看 \\(Q^TQ\\)：對角線變成 1；原本正交的向量，非對角線仍為 0。試著改 `VECTORS` 的縮放倍數，觀察正負倍數的差別。",
+    "text_outputs": []
+  },
+  {
+    "cell": 13,
+    "cell_type": "code",
+    "execution_count": 7,
+    "source": "VECTORS = [[2,4,6], [-1,-1,1], [5,-4,1]]\ndata = CORE[\"family\"](VECTORS)\nif any(data[\"zero_flags\"]): raise ValueError(\"請將零向量換成非零向量，才能除以長度。\")\nremember(\"normalization\", \"family\", {\"vectors\":VECTORS}, data)\nprint(\"原長度 =\",list(data[\"norms\"]))\nprint(\"正規化後 QᵀQ：\");display(data[\"QTQ\"])\nshow(7, [(\"source\",data)], title=\"你的向量：各自正規化\")",
+    "text_outputs": [
+      "原長度 = [2*sqrt(14), sqrt(3), sqrt(42)]\n正規化後 QᵀQ：\n",
+      "Matrix([\n[1, 0, 0],\n[0, 1, 0],\n[0, 0, 1]])",
+      "<Figure size 820x480 with 1 Axes>"
+    ]
+  },
+  {
+    "cell": 14,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 6．長度變成 1，夾角留著\n\n改 `SECOND` 的兩個分量；第一支箭頭固定為 `(1,0)`。圖左用原向量，圖右把兩支箭頭各自除以長度。內積是否為零，以及兩個方向是否獨立，可以分開從輸出讀出來。",
+    "text_outputs": []
+  },
+  {
+    "cell": 15,
+    "cell_type": "code",
+    "execution_count": 4,
+    "source": "SECOND = [2,1]\nif len(SECOND)!=2: raise ValueError(\"這張圖使用二維向量。\")\nVECTORS = [[1,0], SECOND]\nraw = CORE[\"family\"](VECTORS)\nif any(raw[\"zero_flags\"]): raise ValueError(\"第二個向量請使用非零向量。\")\nUNIT_VECTORS = [[str(x) for x in raw[\"Q\"][:,j]] for j in range(raw[\"Q\"].cols)]\nunit = CORE[\"family\"](UNIT_VECTORS)\nremember(\"comparison_raw\", \"family\", {\"vectors\":VECTORS}, raw)\nremember(\"comparison_unit\", \"family\", {\"vectors\":UNIT_VECTORS}, unit)\nprint(\"原內積 =\",raw[\"pair_dots\"][0],\"；單位化後 =\",unit[\"pair_dots\"][0])\nprint(\"原秩 =\",raw[\"rank\"][0],\"；單位化後秩 =\",unit[\"rank\"][0])\nshow(9,[(\"independent_nonorthogonal\",raw),(\"unit_nonorthogonal\",unit)],title=\"原方向與正規化後的方向\")",
+    "text_outputs": [
+      "原內積 = 2 ；單位化後 = 2*sqrt(5)/5\n原秩 = 2 ；單位化後秩 = 2\n",
+      "<Figure size 1000x540 with 2 Axes>"
+    ]
+  },
+  {
+    "cell": 16,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 7．四維方向加上不同倍數\n\n四個基礎向量都只含 ±1。改 `SCALES`，可拉長、縮短或反轉各欄；填四個非零實數。再改 `COEFFICIENTS`，檢查四維的線性組合與長度平方。",
+    "text_outputs": []
+  },
+  {
+    "cell": 17,
+    "cell_type": "code",
+    "execution_count": 9,
+    "source": "SCALES = [1,-2,3,1]\nCOEFFICIENTS = [1,2,-1,1]\nif len(SCALES)!=4 or any(CORE[\"scalar\"](s)==0 for s in SCALES): raise ValueError(\"SCALES 請填四個非零實數。\")\nVECTORS = [[CORE[\"scalar\"](scale)*x for x in v] for scale,v in zip(SCALES,CORE[\"HADAMARD\"])]\nrequire_orthogonal_nonzero(VECTORS)\ndata = CORE[\"combine\"](VECTORS,COEFFICIENTS)\nremember(\"four_dimensional\", \"combine\", {\"vectors\":VECTORS,\"coefficients\":COEFFICIENTS,\"scales\":SCALES}, data)\nprint(\"長度平方 =\",list(data[\"squared_norms\"]))\nprint(\"x =\",list(data[\"combination\"]),\"；||x||² =\",data[\"combination_squared_norm\"][0])\nshow(10,[(\"hadamard\",data)],title=\"四維向量：縮放與正規化\")",
+    "text_outputs": [
+      "長度平方 = [4, 16, 36, 4]\nx = [-5, 1, -1, 9] ；||x||² = 108\n",
+      "<Figure size 1200x520 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 18,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 8．取一欄、兩欄或三欄\n\n`KEEP` 用 0、1、2 選原課向量，編號不重複。例如 `[0,2]` 取第一、第三支箭頭。看圖上三個矩陣的尺寸；保留幾個單位正交方向，\\(Q^TQ\\) 就是幾階單位矩陣。",
+    "text_outputs": []
+  },
+  {
+    "cell": 19,
+    "cell_type": "code",
+    "execution_count": 10,
+    "source": "KEEP = [0,2]\nif not KEEP or any(type(i) is not int or i not in [0,1,2] for i in KEEP) or len(set(KEEP))!=len(KEEP): raise ValueError(\"KEEP 請填不重複的 0、1、2，至少選一個。\")\nVECTORS = [CORE[\"SOURCE\"][i] for i in KEEP]\ndata = require_orthogonal_nonzero(VECTORS)\nremember(\"partial\", \"family\", {\"vectors\":VECTORS,\"keep\":KEEP}, data)\nprint(\"Q 尺寸：\",data[\"Q\"].shape,\"；QᵀQ：\",data[\"QTQ\"].shape,\"；QQᵀ：\",data[\"QQT\"].shape)\nshow(11,[(\"partial_source\",data)],title=\"你保留的單位正交方向\")",
+    "text_outputs": [
+      "Q 尺寸： (3, 2) ；QᵀQ： (2, 2) ；QQᵀ： (3, 3)\n",
+      "<Figure size 1160x510 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 20,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 9．讓零向量出現，再看秩\n\n每列 `PARAMETERS` 是一組 `(a,b,c)`，產生 \\((a,b,0),(-b,a,0),(0,0,c)\\)。三個兩兩內積一直是零；`a=b=0` 會讓前兩欄歸零，`c=0` 會讓第三欄歸零。先猜秩，再執行這一格。",
+    "text_outputs": []
+  },
+  {
+    "cell": 21,
+    "cell_type": "code",
+    "execution_count": 11,
+    "source": "PARAMETERS = [[2,1,3],[0,0,3],[2,1,0],[0,0,0],[-1,2,-3]]\ndata = CORE[\"parameter_scan\"](PARAMETERS)\nremember(\"parameters\", \"parameter_scan\", {\"parameters\":PARAMETERS}, data)\nprint(\"每組的秩 =\",list(data[\"ranks\"]))\nprint(\"每組的獨立旗標 =\",list(data[\"independent_flags\"]))\nshow(12,[(\"scan\",data)],title=\"你的參數：長度平方與秩\")\nprint(\"已保存\",len(CUSTOM.arrays),\"個自訂陣列，共\",sum(a.size for a in CUSTOM.arrays.values()),\"個數值。\")",
+    "text_outputs": [
+      "每組的秩 = [3, 1, 2, 0, 3]\n每組的獨立旗標 = [1, 0, 0, 0, 1]\n",
+      "<Figure size 1000x480 with 2 Axes>",
+      "已保存 221 個自訂陣列，共 985 個數值。\n"
+    ]
+  },
+  {
+    "cell": 22,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 回到證明\n\n試著把第三格的 \\(x\\) 換成零向量來讀公式：每個方向都給出 \\(c_i\\|v_i\\|^2=0\\)。只要方向非零，係數就只能是零。正規化則再把每個長度平方變成 1，內積直接讀出係數。\n\n原課：李宏毅，2016 線性代數，2016/05/04 Orthogonal Vectors，影片 9:41.632，講到原講稿第 1–4 頁。官方 Suggested Problems 第 7 頁 §7.2 指定 13、54、55、56、57 題；首頁另要求各節所有 True/False 題。",
+    "text_outputs": []
+  }
+]

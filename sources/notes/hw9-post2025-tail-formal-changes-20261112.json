@@ -1,0 +1,58 @@
+{
+  "lesson": "content/lessons/finetuning-forgetting-2025-workshop.json",
+  "before_html": {
+    "which-tokens-learn": "<p>官方把每筆資料整理成單一 <code>text</code> 欄位。在本篇實跑的 TRL 0.24.0 中，這被當成 language modeling 資料，<code>completion_only_loss=False</code>、<code>assistant_only_loss=False</code>。因此示範、問題、角色標記與解答，都會進入下一個 token 的預測目標；padding 的位置會被遮掉。</p>\n<p>用最小形式寫，loss 是</p><p>\\[L=-\\frac{1}{N}\\sum_t\\log p_\\theta(x_t\\mid x_{&lt;t}).\\]</p>\n<p>這裡每一個 \\(x_t\\) 都有前方正確文字作為條件。第一個輸入 token 用來提供上下文，模型從它預測第二個 token，依序往後。於是長示範會占掉更多預測位置，對 loss 的貢獻也會變大。</p>\n<p>如果你的練習目標是「只算最後解答的 loss」，可把資料做成 prompt/completion，讓示範與題目在 prompt，最後答案在 completion。若改用 assistant_only_loss，則要提供對話格式，並使用能回傳 assistant mask 的 chat template。這些是 <a href=\"https://huggingface.co/docs/trl/v0.24.0/en/sft_trainer\">TRL 0.24.0 文件</a> 對應的資料用法。</p>\n<p>先把 loss 算在哪些 tokens 上寫清楚，再討論某條 loss 曲線學到了什麼。對這份官方格式，8-shot 被截掉目標答案後，保留下來的示範文字仍會產生梯度。</p>",
+    "loss-and-answer": "<p>用剛才固定的評估組，取前 4 題真的讓模型從頭生成，設定 greedy、最多 128 個新 tokens。微調前 4 題皆錯；兩組微調到第 32 步後也都還是 0/4，但錯法已經變了。</p><table><thead><tr><th scope=\"col\">測試題的標準答案</th><th scope=\"col\">微調後觀察到的輸出</th><th scope=\"col\">下一個該查的地方</th></tr></thead><tbody><tr><th scope=\"row\">36</th><td>無 warmup 抽到 10；warmup 組抽到 3，推算過程也出現錯誤</td><td>逐步檢查每個數字與算式</td></tr><tr><th scope=\"row\">189</th><td>兩組都重複算式，達到 128-token 上限時尚未輸出最終答案</td><td>重複開始的位置、停止原因與輸出長度</td></tr><tr><th scope=\"row\">65,960</th><td>兩組的 #### 後都是「150 + 490 = $194」</td><td>推理本身與最終欄位格式</td></tr><tr><th scope=\"row\">30</th><td>兩組反覆複製題尾的格式指令，最後抽取結果只剩引號與句點</td><td>模型是否在續寫提示，而非完成答案</td></tr></tbody></table><p>Teacher forcing 評估會在每一步提供正確前文。自由生成則把模型自己剛寫出的文字接回輸入：前面算錯、重複，後面就沿著這條路繼續。於是本篇出現「數學 NLL 已下降，自由生成仍 0/4」的實測組合，下一步該看的是生成紀錄中的具體錯法。</p>\n<p>這四題也幫忙分辨兩種處置：內容被長度上限切掉時，增加輸出額度值得試；已經開始反覆複製同一句時，先看提示格式與訓練內容。把每題輸出留在結果檔，比只留平均 loss 更容易決定下一輪要改哪裡。</p>"
+  },
+  "patch": {
+    "append": {
+      "which-tokens-learn": "<p>對話標記也有自己的 token ID。這份 Llama tokenizer 的回合結束符號 <code>&lt;|eot_id|&gt;</code> 對應 128009，也被設成 <code>eos_token_id</code>。它留在 <code>labels</code> 裡，就會要求模型在適當位置提高「結束這一回合」的機率。作業從已做過指令訓練的 Llama 開始，沿用它原本的聊天格式與 token 表示。</p>\n<p>至於這輪會更新哪些參數，要沿著 <code>requires_grad</code> 看。官方 LoRA 的 <code>target_modules</code> 是 <code>q_proj、k_proj、v_proj、o_proj、gate_proj、up_proj、down_proj</code>；本篇使用的 PEFT 0.17.1 會凍結基底參數，留下 LoRA 的 A、B 可訓練。因此 embedding 與 LM head 的權重在這輪維持固定，回合結束的 loss 則會透過 LoRA 改變中間表示。用 \\(z=W_{\\mathrm{head}}h\\) 想就很直接：\\(W_{\\mathrm{head}}\\) 固定時，調整 \\(h\\) 仍能改變各 token 的分數。</p>\n<pre><code>print(model.get_input_embeddings().weight.requires_grad)   # False\nprint(model.get_output_embeddings().weight.requires_grad)  # False\nprint([name for name, p in model.named_parameters()\n       if p.requires_grad])  # LoRA 的 A、B 參數</code></pre>\n<p>把官方同一份 LoRA 設定放進一層、16 維的隨機 Llama，並只留下最後一個 <code>&lt;|eot_id|&gt;</code> 的 loss，實跑後七組 LoRA 的 B 矩陣都有非零梯度，embedding 與 LM head 的 <code>grad</code> 都是 <code>None</code>。這條梯度路徑把「哪些 token 要預測」和「哪些參數會更新」接在一起。<a href=\"experiments/post2025-special-token-trainability.py\">重跑程式</a>、<a href=\"sources/notes/post2025-special-token-trainability-results.json\">完整結果</a>；對照<a href=\"https://www.youtube.com/watch?v=wEtuqovqUSI&amp;t=11294s\">直播 3:08:14 起的特殊 token 問答</a>。</p>",
+      "loss-and-answer": "<p>如果你的 training loss 幾乎不動，直播下課問答提供了一個好起點：先讓模型回答固定幾筆訓練資料中的原題，對照示範答案，再用同一批資料、相同更新步數比較不同 learning rate。若 loss 已經下降，就把生成結果拿出來看：措辭、計算、停止位置，究竟是哪一項還沒學好？前面的四筆評估輸出，也可以用同一種方式逐題檢查。<a href=\"https://www.youtube.com/watch?v=wEtuqovqUSI&amp;t=11447s\">直播 3:10:47 起的 loss 問答</a>。</p>"
+    },
+    "sources": [
+      {
+        "id": "hw8-post2025-special-token-live",
+        "title": "2025 秋第 8 講直播：特殊 token、loss 與回答改寫的下課問答",
+        "url": "https://www.youtube.com/watch?v=wEtuqovqUSI",
+        "year": 2025,
+        "kind": "video",
+        "read": "本篇採用 3:07:50–3:14:40 尾段；完整讀取原 ASR 尾段 396–413、修復稿 231–248，再以 faster-whisper medium CPU int8、4 threads、無 initial_prompt 重轉這 410 秒，全讀 235 段。特殊 token 與 loss 診斷對回官方 HW8 Notebook；音訊回答改寫映射至 foundation-lifelong-learning-2025 的 live-rewrite-targets。"
+      },
+      {
+        "id": "hw8-peft-frozen-base",
+        "title": "PEFT 0.17.1：LoRA 訓練參數的選擇",
+        "url": "https://github.com/huggingface/peft/blob/v0.17.1/src/peft/tuners/lora/model.py",
+        "year": 2025,
+        "kind": "code",
+        "read": "完整閱讀 _mark_only_adapters_as_trainable，對照官方 Notebook cell 13 的 target_modules 與 bias='none'；以實際安裝 PEFT 0.17.1 的小模型檢查 requires_grad、保留 EOS 的 labels 與單一 EOS loss 的梯度。"
+      },
+      {
+        "id": "hw8-special-token-mechanics",
+        "title": "特殊 token 的 labels 與 LoRA 梯度實算",
+        "url": "experiments/post2025-special-token-trainability.py",
+        "year": 2026,
+        "kind": "code",
+        "read": "完整程式與實跑輸出 sources/notes/post2025-special-token-trainability-results.json；沿官方 LoraConfig 建立一層、hidden_size=16 的隨機 Llama。TRL collator 保留 eot_id=128009，embedding／LM head 凍結，單一 eot loss 回傳到 7 組 LoRA_B。"
+      }
+    ],
+    "exercise": {
+      "question": "沿本作業的 LoRA 設定，embedding 和 LM head 都已凍結，但 labels 保留了回合結束符號。這一格 loss 會怎麼作用？",
+      "options": [
+        "透過 LoRA 改變中間表示，再改變結束符號的預測分數",
+        "自動把 embedding 的 requires_grad 改成 True",
+        "所有參數都凍結，因此整個模型沒有梯度",
+        "把回合結束符號從 labels 中自動移除"
+      ],
+      "answer": 0,
+      "explanation": "預測目標由 labels 指定，可更新參數由 requires_grad 與 LoRA 設定決定。W_head 固定時，中間表示 h 的改變仍會改變 logits；單一 eot loss 的小模型實測讓七組 LoRA_B 得到非零梯度。"
+    }
+  },
+  "status_before_and_after": "ready",
+  "changed_section_ids": [
+    "which-tokens-learn",
+    "loss-and-answer"
+  ],
+  "exercise_count_after": 41,
+  "source_count_after": 11,
+  "parent_peer_correction": "末句改為前面的四筆評估輸出，也可以用同一種方式逐題檢查，避免與訓練原題混讀。"
+}

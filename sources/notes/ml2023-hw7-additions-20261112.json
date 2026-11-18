@@ -1,0 +1,961 @@
+{
+  "schema_version": 1,
+  "status": "draft",
+  "author": "hw10_author",
+  "date": "2026-11-12",
+  "course_item": "ml2023-spring-t02-r010",
+  "integration": "ROOT 合併年度段落；保留原 2021 正文與既有題目，正式狀態及 UI 由 ROOT 完成。",
+  "lesson_additions": [
+    {
+      "lesson_id": "bert-question-answering-workshop",
+      "insert_after": "historical-submission",
+      "sections": [
+        {
+          "id": "hw2023-overview",
+          "title": "2023：同一題，讓 BERT 找位置，再讓語言模型接著寫",
+          "html": "<p>2023 HW7 保留了「從文章找出答案起訖位置」的主線，報告再加上一條生成路徑：把幾組文章、問題、答案放進提示，請語言模型接著回答最後一題。這樣一來，同一句「武昌起義」會出現在兩種輸出裡：BERT 交出兩個位置，生成模型交出一串新 tokens。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-000000.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-000000.webp\" alt=\"2023 HW7 BERT Question Answering 標題畫面\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>2023 的主程式訓練閱讀理解模型，報告則實作三組提示比較。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=0s\" target=\"_blank\" rel=\"noopener\">原片 0:00</a></figcaption></figure><p>前面的 <a href=\"#/lesson/bert-question-answering-workshop?section=three-input-fields\">三種輸入欄位</a>、<a href=\"#/lesson/bert-question-answering-workshop?section=characters-tokens-and-local-positions\">字元與 token 位置</a>、<a href=\"#/lesson/bert-question-answering-workshop?section=decode-a-legal-span\">合法答案範圍</a>可以接著沿用。以下對照 2023 的資料、31 格官方 Notebook、39 頁教材，以及本次真的跑出的兩份跟跑實驗。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"hw2023-setting-table\"><table><caption id=\"hw2023-setting-table\">兩年度程式的起始設定</caption><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">2021</th><th scope=\"col\">2023</th></tr></thead><tbody><tr><th scope=\"row\">問題長度上限</th><td>40 tokens</td><td>60 tokens</td></tr><tr><th scope=\"row\">文章視窗／輸入長度</th><td>150／193 tokens</td><td>150／213 tokens</td></tr><tr><th scope=\"row\">起始訓練設定</th><td>batch 16、lr 10⁻⁴、1 epoch</td><td>batch 8、lr 10⁻⁵、1 epoch</td></tr><tr><th scope=\"row\">報告新內容</th><td>閱讀理解流程</td><td>encoder／decoder 問答，至少 3 組提示對照</td></tr></tbody></table></div><p>2023 檔案在 <a href=\"sources/notebooks/ml2023-hw7-official.ipynb\">官方 Notebook</a>與 <a href=\"sources/pdf/ml2023-hw7-official.pdf\">官方投影片</a>；本次的 <a href=\"experiments/ml2023_hw7_follow_along.ipynb\">預設跟跑 Notebook</a>會保留資料 ID、模型輸出、圖片及每個分數的分母。</p>"
+        },
+        {
+          "id": "hw2023-data-version",
+          "title": "先看你下載的那包資料",
+          "html": "<p>官方 JSON 把資料拆成 <code>paragraphs</code> 與 <code>questions</code>。一題用 <code>paragraph_id</code> 指向文章；訓練與驗證題另有答案字串，以及答案在原文的起訖字元。test 保留相同欄位，答案是空值。先從問題列讀出文章索引，再組成模型輸入。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-000280.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-000280.webp\" alt=\"左側 train/dev 題目有答案位置，右側 test 的答案欄位為空值\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>同一篇文章可以被多題引用；文章陣列的長度和實際被題目使用的文章數要分開數。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=280s\" target=\"_blank\" rel=\"noopener\">原片 4:40</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"hw2023-file-counts\"><table><caption id=\"hw2023-file-counts\">本次從官方 Notebook 有效連結取得的 ZIP</caption><thead><tr><th scope=\"col\">檔案</th><th scope=\"col\">題數</th><th scope=\"col\">儲存文章數</th><th scope=\"col\">題目實際引用文章數</th></tr></thead><tbody><tr><th scope=\"row\">train</th><td>26,918</td><td>15,329</td><td>13,859</td></tr><tr><th scope=\"row\">dev</th><td>2,863</td><td>1,255</td><td>1,255</td></tr><tr><th scope=\"row\">test</th><td>3,524</td><td>1,606</td><td>1,000</td></tr></tbody></table></div><p>投影片第 7 頁把 train／dev 寫成 DRCD 加回譯資料，test 寫成 DRCD 加 ODSQA、共 3,504 題。本次實際下載的 test 有 <strong>3,524 題</strong>；逐題用原始「文章＋問題」字串比對，3,524 組都能對到公開 DRCD dev，另有 606 篇儲存文章未被 test 題目引用。這是目前這包 ZIP 的具體內容；這裡保留教材當年的描述，方便重跑時辨認版本。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-000200.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-000200.webp\" alt=\"投影片列出 train 26918 題、dev 2863 題及 test 3504 題\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>這張原片保留教材的 3,504；本次 ZIP 的實際列數為 3,524，兩個來源各自標明。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=200s\" target=\"_blank\" rel=\"noopener\">原片 3:20</a></figcaption></figure><p><a href=\"sources/code/ml2023-hw7/odsqa-README.md\">ODSQA 原始 README</a>另把真人朗讀、語音辨識後的 ODSQA，與用文字轉語音製作的 DRCD-TTS 分開命名；回譯則是中文經英文再回到中文。資料來源對照與實際文章引用數，保存在 <a href=\"sources/notes/ml2023-hw7-test-version-observation-20261112.json\">test 版本紀錄</a>。</p>"
+        },
+        {
+          "id": "hw2023-dev-overlap",
+          "title": "2,863 題 dev 裡，有哪些原題已出現在 train？",
+          "html": "<p>這次先把每個訓練題轉成三段原始字串：完整文章、問題、答案。接著對每個 dev 題做直接相等比較，保留原本的標點、大小寫與字形，不做裁短或文字正規化。</p><pre><code>key = (paragraphs[q[\"paragraph_id\"]],\n       q[\"question_text\"],\n       q[\"answer_text\"])</code></pre><figure><a href=\"assets/experiments/ml2023-hw7/01-data-overlap.png\"><img src=\"assets/experiments/ml2023-hw7/01-data-overlap.png\" alt=\"左圖為 train、dev、test 題數，右圖把 dev 分成2256題原題相同、2題文章相同及605題未見文章\" loading=\"lazy\" width=\"1721\" height=\"590\"></a><figcaption>右圖三組以 dev 問題為單位，相加為 2,863；完整比較規則在 mechanics.py 的 data_audit。</figcaption></figure><p>結果是 <strong>2,256 題</strong>的文章、問題、答案三者都在 train 出現；另外 <strong>2 題</strong>只有文章相同，問題不同；剩下 <strong>605 題</strong>的文章未在 train 出現。若只數共同文章的不同字串，交集是 1,084 篇；一篇文章有多題，所以這個數字和 2,258 題分別回答「多少篇文章」與「多少個問題」。</p><p>想觀察模型讀新文章的表現，可以固定這 605 題，逐題保留預測與正解；想重現原官方 dev，就照原程式跑完 2,863 題。兩條結果都寫出正確題數與分母，之後改模型才接得上比較。</p>"
+        },
+        {
+          "id": "hw2023-dev-example",
+          "title": "拿一題原文，直接對回 train 的 ID",
+          "html": "<p>dev ID 0 問：「喀麥隆住了超過多少的種族？」答案是「200」。它引用 dev 的 paragraph 515；train ID 2,774 引用 paragraph 3,504，文章字串、問題字串與答案字串全部相同。兩個 paragraph ID 的編號不同，內容仍可逐字對上。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"hw2023-duplicate-examples\"><table><caption id=\"hw2023-duplicate-examples\">兩個直接字串比對實例</caption><thead><tr><th scope=\"col\">dev ID</th><th scope=\"col\">train ID</th><th scope=\"col\">問題</th><th scope=\"col\">答案</th></tr></thead><tbody><tr><th scope=\"row\">0</th><td>2,774</td><td>喀麥隆住了超過多少的種族?</td><td>200</td></tr><tr><th scope=\"row\">2</th><td>4,619</td><td>西貢在 1931 年與哪個地方合併？</td><td>堤岸</td></tr></tbody></table></div><p>第二列的完整問題與文章保存在 <a href=\"sources/notes/ml2023-hw7-exact-overlap-20261112.json\">原題對照紀錄</a>，表內用一句話縮寫問題以便閱讀。重跑 <code>data_audit()</code> 會重新產生這些 ID，並存下 dev／train 的對應列。</p><p>本次小型訓練先從 train 移除所有與官方 dev／test 題目實際引用的文章完全相同的題目，留下 24,658 個候選，再按固定 seed 取不同文章；驗證題則從 605 題中取。這樣可以沿著實際 ID 檢查訓練和驗證文章的交集。</p>"
+        },
+        {
+          "id": "hw2023-evaluation-denominators",
+          "title": "把 .533、7/16 和本次結果放回各自的分母",
+          "html": "<p>官方 Notebook 保存了一個四捨五入後的 dev accuracy：<code>0.533</code>。原碼對 dev 的每個問題計一次 Exact Match：預測字串完全等於標準答案才加一，分母為 2,863。這個保存值沒有附完整逐題預測，因此這裡保留三位小數的原輸出。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"hw2023-evaluation-scopes\"><table><caption id=\"hw2023-evaluation-scopes\">本節會出現的幾種成績</caption><thead><tr><th scope=\"col\">結果</th><th scope=\"col\">題目範圍</th><th scope=\"col\">分母</th></tr></thead><tbody><tr><th scope=\"row\">官方保存 BERT dev：.533</th><td>官方全部 dev</td><td>2,863</td></tr><tr><th scope=\"row\">未見文章評估池</th><td>文章未出現在官方 train 的 dev 題</td><td>605</td></tr><tr><th scope=\"row\">本次預設小 BERT</th><td>固定 seed 2023 取出的新文章 dev 子集</td><td>12</td></tr><tr><th scope=\"row\">本次變參小 BERT</th><td>固定 seed 73 的另一組 dev 子集</td><td>10</td></tr><tr><th scope=\"row\">官方保存 XGLM：7/16</th><td>官方 ICL 練習池</td><td>16</td></tr><tr><th scope=\"row\">本次 Qwen 每個條件</th><td>預先固定的四個 ICL 題目 ID</td><td>4</td></tr></tbody></table></div><p>同一問題可能切成十個視窗，最後仍只交一個答案。評估時先在各窗找候選，再選出該題答案，最後才加總正確題數；這條流程接前面的 <a href=\"#/lesson/bert-question-answering-workshop?section=validation-is-per-question\">逐題驗證</a>。後面的小 BERT 與 Qwen 數字都來自本次新跑，官方保存輸出則留在自己的來源列。</p>"
+        },
+        {
+          "id": "hw2023-question-budget",
+          "title": "問題從 40 格改成 60 格，會留下多少文字？",
+          "html": "<p>2023 把 <code>max_question_len</code> 設為 60。每筆輸入依序是 CLS、問題、SEP、文章視窗、SEP，固定補到 213 格。沿用 2021 的 40 格上限時，總長則是 193 格。</p>\\[\\begin{aligned}L_{2021}&=40+150+3=193\\\\L_{2023}&=60+150+3=213\\end{aligned}\\]<figure><a href=\"assets/frames/MMRScf01Ow0/frame-000520.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-000520.webp\" alt=\"原片列出總輸入長度與 BERT 的512格位置上限，旁邊顯示文章長度分布\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>問題、文章與三個特殊 tokens 一起占用輸入位置；文章超長時，程式使用滑窗。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=520s\" target=\"_blank\" rel=\"noopener\">原片 8:40</a></figcaption></figure><figure><a href=\"assets/experiments/ml2023-hw7/02-question-budget.png\"><img src=\"assets/experiments/ml2023-hw7/02-question-budget.png\" alt=\"問題上限40與60的截短題數，以及193平方與213平方的注意力位置配對數\" loading=\"lazy\" width=\"1721\" height=\"588\"></a><figcaption>使用相同 Chinese BERT tokenizer 逐題計數；每層每個 head 的位置配對從 37,249 增至 45,369。</figcaption></figure><p>train 中超過 40 tokens 的問題有 554 題，超過 60 的有 26 題；dev 從 77 題降成 2 題，test 從 125 題降成 2 題。多出的 20 格讓其中 528 個 train 問題保留完整文字，也把每層每個 head 的位置配對數增加約 21.8%。</p><p>跟跑變參把上限改為 48：train／dev／test 的截短題數變成 115／10／20，總長為 201。這個改法可以直接用「保留多少題的完整問題」和「序列有多長」來衡量。</p>"
+        },
+        {
+          "id": "hw2023-stride-coverage",
+          "title": "滑得更密，先數新增多少窗",
+          "html": "<p><code>doc_stride</code> 是相鄰視窗起點的距離。視窗寬度 150、stride 150 時，文章依序切成 0–149、150–299……；stride 75 時，中間會多出 75–224、225–374……。這些位置從 0 起算，兩端都包含。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-000980.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-000980.webp\" alt=\"原片用不重疊視窗與箭頭說明 doc_stride 是兩個視窗起點的距離\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>2023 的中等 baseline 提示包含修改 doc_stride，目的是讓跨邊界答案有機會完整出現在一窗。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=980s\" target=\"_blank\" rel=\"noopener\">原片 16:20</a></figcaption></figure><figure><a href=\"assets/experiments/ml2023-hw7/03-coverage-and-cost.png\"><img src=\"assets/experiments/ml2023-hw7/03-coverage-and-cost.png\" alt=\"stride150與75的答案未涵蓋題數及全部視窗計數\" loading=\"lazy\" width=\"1721\" height=\"575\"></a><figcaption>左側檢查完整答案是否落在至少一個視窗；右側計算逐題掃過整篇文章的視窗數。train 欄在此也採完整掃描，以便比較幾何覆蓋。</figcaption></figure><p>官方 dev 的 17 題跨窗答案，在 stride 75 都有完整視窗可讀；dev 的總視窗數也從 9,569 增至 17,767。test 則從 12,297 增至 22,901。這些是每題都掃完整篇文章時送入模型的窗數，分數仍在最後按題目計算。</p><p>原訓練流程每次按已知答案抽一個視窗；上圖的 train 視窗數，是另做完整文章掃描得到的 89,500／165,959，用來檢查訓練資料若改以測試方式讀取時，會遇到哪些邊界。</p>"
+        },
+        {
+          "id": "hw2023-boundary-example",
+          "title": "「不怕」剛好被切成「不」和「怕」",
+          "html": "<p>dev ID 46 問「杜鵑怕不怕生長在有污濁的空氣的都市裡？」。原文答案「不怕」位於字元 151–152；經 tokenizer 後位於文章 tokens 149–150。</p><figure><a href=\"assets/experiments/ml2023-hw7/04-real-boundary.png\"><img src=\"assets/experiments/ml2023-hw7/04-real-boundary.png\" alt=\"不怕位於tokens149與150，stride150的兩窗各含一字，stride75新增的一窗同時包含兩字\" loading=\"lazy\" width=\"1721\" height=\"661\"></a><figcaption>圖中放大答案附近的 token 座標；左側標籤列出每個視窗的完整範圍。</figcaption></figure><p>第一窗 0–149 讀到「不」，第二窗 150–299 從「怕」開始。兩窗各自輸出一個連續答案，就找不到完整「不怕」。加入 75–224 這窗後，兩個字一起進入模型，答案起訖位置才有完整落點。</p>\\[\\begin{aligned}\\text{視窗起點 }s&\\le 149\\\\s+149&\\ge 150\\end{aligned}\\]<p>重跑時可先看答案的原文範圍，再看 tokenizer offsets，最後列出包含這兩個 token 的窗。這三步把「字串答案」一路接到模型收到的索引。</p>"
+        },
+        {
+          "id": "hw2023-grid-alignment",
+          "title": "stride 100 為什麼能包住一題，75 卻漏掉？",
+          "html": "<p>本次變參留下了一個很具體的格點例子。train ID 12,994 的答案長 115 tokens，起訖為 207–321。寬度仍是 150：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"hw2023-long-span-windows\"><table><caption id=\"hw2023-long-span-windows\">同一個長答案，對照兩組視窗起點</caption><thead><tr><th scope=\"col\">stride</th><th scope=\"col\">附近視窗</th><th scope=\"col\">是否包住207–321</th></tr></thead><tbody><tr><th scope=\"row\">75</th><td>150–299、225–374</td><td>前窗太早結束，後窗太晚開始</td></tr><tr><th scope=\"row\">100</th><td>200–349</td><td>完整包含</td></tr></tbody></table></div><p>因此，這包 train 的未涵蓋題數在 stride 75 是 1，在 stride 100 是 0；變參 dev 在 stride 100 也為 0，需讀的 dev 視窗為 13,654。相鄰起點變近時，整組起點格子也換了位置，這一題就受到對齊方式影響。</p><p>若想讓任意起點、長度至多 \\(A\\) 的答案都能落在寬 \\(W\\) 的某一窗，相鄰起點距離 \\(\\Delta\\) 可採：</p>\\[\\begin{aligned}\\Delta&\\le W-A+1\\\\A=115,\\;W=150&\\Rightarrow\\Delta\\le36\\end{aligned}\\]<p>推法是數一數合法視窗起點：答案從 \\(a\\) 到 \\(a+A-1\\)，視窗起點可落在 \\(a+A-W\\) 至 \\(a\\)，共有 \\(W-A+1\\) 個整數位置。上面的 75 與 100 都超過 36，所以這裡要直接看資料裡答案與起點格子的實際對齊。原題完整範圍保存在 <a href=\"experiments/output/ml2023-hw7/notebook-default/data-results.json\">預設資料稽核結果</a>。</p>"
+        },
+        {
+          "id": "hw2023-label-audit",
+          "title": "token 位置對了，答案字串仍可能多一個字",
+          "html": "<p>2023 資料也保留了前面 <a href=\"#/lesson/bert-question-answering-workshop?section=recover-original-characters\">取回原文字元</a>會遇到的問題。train ID 458 的標準答案是「6」，指向文章「60％」中的第一個字元；Chinese BERT 把「60」視為一個 token。模型選中這一格，再照完整 token 的 offsets 取原文，會取回「60」。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"hw2023-label-examples\"><table><caption id=\"hw2023-label-examples\">保留官方標註後的可追查例子</caption><thead><tr><th scope=\"col\">題目</th><th scope=\"col\">標準答案</th><th scope=\"col\">直接按位置讀到的內容</th></tr></thead><tbody><tr><th scope=\"row\">train 458</th><td>6</td><td>完整 token 為60</td></tr><tr><th scope=\"row\">dev 188</th><td>1</td><td>完整 token 為1000</td></tr><tr><th scope=\"row\">dev 490</th><td>5年</td><td>起始 token 包含2015</td></tr><tr><th scope=\"row\">train 515</th><td>六甲?</td><td>原字元233–235為六甲的</td></tr></tbody></table></div><p>全資料逐題檢查，train 有 50 題、dev 有 8 題在取回完整 token 範圍後，字串與標準答案不同。其中答案邊界落在 token 內部的是 train 49 題、dev 8 題。train ID 515 的字元邊界本身對齊 token，差在答案字串「六甲?」與原文「六甲的」。結果檔分別保存字元標註、token 邊界及取回字串的檢查，能直接查到是哪一步不同。</p><p>本次小 BERT 對照實驗取完整 token 邊界可對齊、答案能放進視窗的題目，並保存篩選後的 ID。官方資料檔保持原樣，評估仍依各題原本的答案字串。</p>"
+        },
+        {
+          "id": "hw2023-original-loop",
+          "title": "原程式填了 16，更新仍發生在每個 batch",
+          "html": "<p>2023 cell 21 宣告 <code>gradient_accumulation_steps = 16</code>，但建立 <code>Accelerator</code> 時沒有把它傳入，訓練迴圈也在每個 batch 都呼叫 <code>optimizer.step()</code> 和 <code>optimizer.zero_grad()</code>。助教在原片約 23:25 明說：梯度累積需要自己加上。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-001360.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-001360.webp\" alt=\"投影片說明先分成多個microbatches累積梯度，再更新模型參數\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>這一頁給的是要實作的流程；原 Notebook 留有累積次數變數，迴圈仍逐批更新。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=1360s\" target=\"_blank\" rel=\"noopener\">原片 22:40</a></figcaption></figure><figure><a href=\"assets/frames/MMRScf01Ow0/frame-002240.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-002240.webp\" alt=\"原片走讀訓練迴圈，在每個 batch 計算 start/end 位置正確率並累加 loss\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>原碼的更新點要沿著同一個 for data 迴圈往下讀；單看變數名稱會漏掉真正執行的位置。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=2240s\" target=\"_blank\" rel=\"noopener\">原片 37:20</a></figcaption></figure><p>全資料有 26,918 題，每批 8 題，原迴圈的一個 epoch 有：</p>\\[\\left\\lceil\\frac{26918}{8}\\right\\rceil=3365\\quad\\text{次更新}\\]<p>最後一批是 6 題。若實作每 16 個 microbatches 更新一次，並在 epoch 結尾處理剩下的批次，更新次數為：</p>\\[\\left\\lceil\\frac{3365}{16}\\right\\rceil=211\\]<p>最後一組含四個 8 題批次加一個 6 題批次，共 38 題。看到設定值後，接著數 <code>step()</code> 會被執行幾次，才接得上 learning-rate 排程與訓練預算。</p>"
+        },
+        {
+          "id": "hw2023-accumulation-replay",
+          "title": "把原迴圈抽出來，真的跑一次",
+          "html": "<p>跟跑程式用 Python AST 取出官方 cell 21 的 epoch 迴圈，送進真實的小 BERT。CPU 重播把 <code>accelerator.backward(loss)</code> 接到 <code>loss.backward()</code>，optimizer 採目前 PyTorch 的 AdamW，使用 float32；這樣可以直接計數原迴圈的更新行為。</p><figure><a href=\"assets/experiments/ml2023-hw7/05-update-counts.png\"><img src=\"assets/experiments/ml2023-hw7/05-update-counts.png\" alt=\"九題分成4、4、1，原迴圈更新三次，實作累積更新一次；全資料則為3365和211次\" loading=\"lazy\" width=\"1720\" height=\"574\"></a><figcaption>左圖來自真實模型重播；右圖依官方 26,918 題與每批 8 題，逐批計數。</figcaption></figure><p>預設取 9 題、batch 4，依序讀到 4、4、1 題。宣告累積次數填 1 和填 16，兩次都更新 3 次，所有參數的最大差為 0。把真正的累積迴圈補上後，這 9 題形成一組，更新 1 次。</p><p>變參改成 11 題、batch 3、每 3 批累積：原迴圈仍是 4 次更新；實作累積則處理 9 題一組、2 題一組，共 2 次。全部中間 loss、批次大小和更新計數都在 <a href=\"experiments/output/ml2023-hw7/notebook-default/loop-replay-results.json\">迴圈重播結果</a>。</p>"
+        },
+        {
+          "id": "hw2023-weighted-tail",
+          "title": "尾批 4、4、1，loss 要怎麼加？",
+          "html": "<p>每個 microbatch 的 loss 已經是該批的平均。要讓九題各占相同權重，4 題批次的平均要乘 \\(4/9\\)，1 題尾批乘 \\(1/9\\)：</p>\\[\\begin{aligned}L_{\\mathrm{group}}={}&\\frac49L_1+\\frac49L_2\\\\&+\\frac19L_3\\end{aligned}\\]<p>若把三個 batch loss 都除以 3，最後那一題會取得整組三分之一的權重。跟跑程式先數好同組題數，再按各批實際大小加權：</p><pre><code>total = sum(b[\"input_ids\"].shape[0] for b in group)\noptimizer.zero_grad()\nfor batch in group:\n    loss = model(**batch).loss\n    (loss * batch[\"input_ids\"].shape[0] / total).backward()\noptimizer.step()</code></pre><p>輸入張量的第零軸就是該批題數。把分組與最後一組都保存下來，就能重數 9 題或變參的 9＋2 題。</p><p>若沿官方 Accelerate 0.16 寫法走，需在建立物件時傳入 <code>gradient_accumulation_steps</code>，在 <code>accelerator.accumulate(model)</code> 中執行，並使用 <code>prepare()</code> 後的 model／optimizer／loader。<a href=\"sources/code/ml2023-hw7/primary/accelerate016-gradient-accumulation.md\">該版官方指南</a>和 <a href=\"sources/code/ml2023-hw7/primary/accelerate016-accelerator.py\">實作</a>可以對回 loss 縮放及更新時點。</p>"
+        },
+        {
+          "id": "hw2023-adamw-rounding",
+          "title": "相同平均 loss，浮點更新差在哪裡？",
+          "html": "<p>預設九題同時送入大批次，與分成 4、4、1 再按題數加權，float32 的最大梯度差約 \\(1.79\\times10^{-7}\\)。第一次 AdamW 更新後，最大參數差為 \\(6.49\\times10^{-4}\\)，落在 QA 輸出層的 end bias。</p><p>這個 bias 同時加到所有位置的 end logit。把所有 logit 加同一常數，softmax 的分子與分母會一起乘上相同倍率，所以該 bias 的理論梯度為 0。本次兩種加總順序在這一格留下 \\(6.05\\times10^{-9}\\) 與 \\(-3.73\\times10^{-9}\\) 的浮點值；第一次 AdamW 更新的縮放含：</p>\\[\\Delta b=-\\eta\\frac{g}{|g|+\\epsilon},\\qquad\\epsilon=10^{-8}\\]<p>分母與這些殘餘值同量級，更新就會受影響。改用 float64 重播同一組九題後，最大梯度差降到 \\(4.16\\times10^{-16}\\)，更新後最大參數差為 \\(7.33\\times10^{-12}\\)。結果檔保留兩個精度、差異落在哪個參數，以及該格的兩個梯度。</p><p>讀這個實驗時，先對照每題的 loss 權重與更新次數，再看記錄的梯度差。這裡觀察到的最大參數差，有一個可以沿輸出 bias 與 AdamW 分母追到的具體來源。</p>"
+        },
+        {
+          "id": "hw2023-logging-lr",
+          "title": "第 100 步的文字，實際加了幾個 batch？",
+          "html": "<p>官方迴圈的 <code>step</code> 從 1 開始，讀完一個 batch 就加一，再判斷是否為 100 的倍數。因此第一次印出「Step 100」時，已讀的是 99 個 batches，累加的 loss 卻除以 100；最後一行「Step 3300」對應 3,299 個 batches，還有 66 個尾批繼續訓練。</p><p>要讓曲線上的橫軸可以直接回算，可以像跟跑程式一樣：從零計數，完成本次更新後記下 <code>step + 1</code>；同時保存當批題數與 loss，畫圖時使用這個實際更新數。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-000900.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-000900.webp\" alt=\"投影片示範手動線性降低learning rate，以及改用scheduler的兩種方式\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>畫面中的示範起始 lr 是 10⁻⁴；2023 官方 Notebook 的起始設定為 10⁻⁵。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=900s\" target=\"_blank\" rel=\"noopener\">原片 15:00</a></figcaption></figure><p>本次小 BERT 對照實驗另固定 120 次更新，起始 lr 為 0.003，使用：</p>\\[\\eta_k=0.003\\left(1-\\frac{k}{120}\\right),\\quad k=0,\\ldots,119\\]<p>第 120 次更新使用 \\(0.003/120=0.000025\\)。程式保存每次實際使用的 lr；如果改成每幾個 microbatches 才更新，排程的步數也跟著改成 optimizer 的更新次數。</p>"
+        },
+        {
+          "id": "hw2023-environment",
+          "title": "CUDA、float32 與 AMP，各自在哪一行設定",
+          "html": "<p>2023 原 Notebook 安裝 Transformers 4.26.1 與 Accelerate 0.16.0，使用 <code>bert-base-chinese</code> 和它配套的 tokenizer。載入問答模型時，BERT 主體接上新的 start／end 輸出層；畫面上的新初始化權重提示，指出這個 QA head 接下來要靠問答資料訓練。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-002040.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-002040.webp\" alt=\"原片從Hugging Face載入bert-base-chinese與tokenizer，畫面提示問答層有新初始化權重\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>預訓練的語言表示接到新的任務輸出層，loss 會沿這個輸出層回傳。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=2040s\" target=\"_blank\" rel=\"noopener\">原片 34:00</a></figcaption></figure><figure><a href=\"assets/frames/MMRScf01Ow0/frame-001280.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-001280.webp\" alt=\"投影片示範Accelerate0.16的fp16設定，並列出當年不同GPU的訓練時間\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>表中的時間是課程教材在當時設備上的估計；本次 CPU 跟跑的實際執行時間另存在 Notebook 執行紀錄。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=1280s\" target=\"_blank\" rel=\"noopener\">原片 21:20</a></figcaption></figure><p>原片後半的生成範例還出現 <code>torch.set_default_tensor_type(torch.cuda.FloatTensor)</code>。這一行把預設浮點張量放到 CUDA，型別仍是 float32。前面的 AMP 則由 <code>mixed_precision=\"fp16\"</code> 控制；兩行各自設定裝置與混合精度路徑。</p><p>本次兩個實驗都用 CPU float32，PyTorch 2.15.0、Transformers 4.57.3；原 Dataset 與 epoch 迴圈則直接從保存的官方 Notebook 抽出重播。原始載入、改用中文預訓練模型與常見資料流程，可以接 <a href=\"#/lesson/bert-question-answering-workshop?section=tokenizer-is-part-of-the-model\">模型和 tokenizer 的配套</a>。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-001180.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-001180.webp\" alt=\"原片在Hugging Face模型頁面勾選Chinese語言條件\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>2023 教材示範先篩選語言，再讀模型說明；換模型時需一起確認 tokenizer 與輸入欄位。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=1180s\" target=\"_blank\" rel=\"noopener\">原片 19:40</a></figcaption></figure>"
+        },
+        {
+          "id": "hw2023-controlled-crops",
+          "title": "固定同一批題目，移動訓練視窗",
+          "html": "<p>原程式知道訓練答案在哪裡，於是以答案中心決定文章視窗。這讓很多答案落在視窗中間。2023 的 preprocessing 提示就是請你觀察：模型會不會學到「答案通常在中間」這個位置規律？</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-001080.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-001080.webp\" alt=\"原片的 preprocessing 提示列出以答案中點裁切訓練視窗的程式\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>同一套裁切規則反覆產生相近的答案位置，訓練輸入因此帶有規律。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=1080s\" target=\"_blank\" rel=\"noopener\">原片 18:00</a></figcaption></figure><figure><a href=\"assets/frames/MMRScf01Ow0/frame-002100.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-002100.webp\" alt=\"Notebook以答案起訖token的平均求mid，再決定paragraph_start\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>先把字元答案轉成 token 範圍，再用 token 中點取窗；字元索引與 token 索引分別在這兩步使用。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=2100s\" target=\"_blank\" rel=\"noopener\">原片 35:00</a></figcaption></figure><p>本次建立兩個隨機初始化的小 BERT，各有 700,194 個參數：2 層、hidden size 32、4 個 attention heads，使用相同 Chinese BERT 詞表。兩臂載入相同初值，抽到相同題目，使用相同 optimizer、lr 和 120 次更新；一臂置中裁切，另一臂在能完整容納答案的起點中隨機取窗。</p><p>訓練固定 24 題、驗證固定 12 題；兩邊文章完全不重疊。dropout 設為 0，方便追蹤這次改動帶來的輸入差異。每次更新抽 8 題，120 次共保存 960 個答案起點位置。</p>"
+        },
+        {
+          "id": "hw2023-crop-results",
+          "title": "最後一個裁切 batch 是 8/8，整篇滑窗是 8/24",
+          "html": "<p>答案置中的當批 QA loss 從 5.3845 降到 0.1046；隨機有效視窗從 5.3464 降到 1.2851。這些 loss 來自更新前的當批前向計算，曲線以該次更新編號記錄。</p><figure><a href=\"assets/experiments/ml2023-hw7/06-training-and-position.png\"><img src=\"assets/experiments/ml2023-hw7/06-training-and-position.png\" alt=\"左圖為兩種裁切策略的實際loss，右圖為960個訓練視窗的答案起點分布\" loading=\"lazy\" width=\"1719\" height=\"590\"></a><figcaption>置中策略的答案起點大量集中在 70–80 附近；隨機策略分布較廣，靠近文章邊界的題目則受可選起點範圍限制。</figcaption></figure><p>最後一個置中訓練 batch，8 題的 start／end 都對了。完成第 120 次更新後，改以完整文章滑窗評估，同一訓練子集得到 8/24；隨機裁切臂得到 4/24。12 題新文章驗證，兩臂都是 0/12。</p><figure><a href=\"assets/experiments/ml2023-hw7/07-tiny-bert-evaluation.png\"><img src=\"assets/experiments/ml2023-hw7/07-tiny-bert-evaluation.png\" alt=\"固定預設資料子集，置中與隨機臂的完整滑窗train為8/24與4/24，dev皆0/12\" loading=\"lazy\" width=\"1431\" height=\"619\"></a><figcaption>使用最後一次更新的模型，逐題選一個合法答案後計算 Exact Match；圖中直接列出分子與分母。</figcaption></figure><p>這裡可以沿兩個觀察接著查：訓練視窗把答案放在什麼位置，以及模型在整篇文章的其他窗口選了什麼。例如 dev ID 426 正解是「李·亞科卡」，置中臂回傳「裁，亞科」；逐題結果保留了勝出視窗、原文位置與答案，能直接回到那段文章看。</p>"
+        },
+        {
+          "id": "hw2023-reload-and-dev",
+          "title": "最後模型怎麼選答案、怎麼重載",
+          "html": "<p>2023 原 <code>evaluate()</code> 對 start、end 各自取最大值，再把兩個 raw logits 相加比較視窗。若 end 落在 start 前面，就可能取出空字串。原片也把這個狀況列入 postprocessing 提示。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-001220.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-001220.webp\" alt=\"投影片提醒檢查空預測，以及predicted_end_index小於predicted_start_index的情形\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>先找出造成空字串的起訖位置，才知道要改候選範圍或字元還原。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=1220s\" target=\"_blank\" rel=\"noopener\">原片 20:20</a></figcaption></figure><figure><a href=\"assets/frames/MMRScf01Ow0/frame-002180.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-002180.webp\" alt=\"官方evaluate程式分別取start與end的argmax，再比較兩者相加的分數\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>變數名寫 prob，實際讀的是 start_logits 和 end_logits；這裡相加的是原始分數。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=2180s\" target=\"_blank\" rel=\"noopener\">原片 36:20</a></figcaption></figure><p>本次兩臂共同使用前面已說明的合法範圍解碼：只在文章 token 內，枚舉 start 不晚於 end 的連續區間；以 raw start＋end 分數選窗，再依 offsets 取回原文。相同解碼器用在兩臂，結果檔逐題保存視窗位置。</p><p>每臂都保存最後 checkpoint，再從磁碟重載。對固定驗證視窗比較 start／end logits，預設與變參的最大差都為 0。變參使用 20 題訓練、10 題驗證、90 次更新，兩臂的完整滑窗 train 都是 4/20，dev 都是 0/10；其參數量為 699,810，差額來自問題上限 48 對應的較短位置 embedding。</p><p>重現預設可讀 <a href=\"experiments/output/ml2023-hw7/notebook-default/tiny-bert/bert-results.json\">全部小 BERT 預測</a>；變參另存在 <a href=\"experiments/output/ml2023-hw7/variant/results/tiny-bert/bert-results.json\">變參模型結果</a>。</p>"
+        },
+        {
+          "id": "hw2023-encoder-decoder",
+          "title": "報告第一題：兩個位置，或一串新 tokens",
+          "html": "<p>encoder-only 問答模型讀完「問題＋文章」後，對每個輸入位置產生 start 與 end 分數。訓練目標由兩個位置的交叉熵平均而成：</p>\\[\\begin{aligned}L_{\\mathrm{QA}}={}&\\frac12\\mathrm{CE}(z^{s},s^*)\\\\&+\\frac12\\mathrm{CE}(z^{e},e^*)\\end{aligned}\\]<p>這裡的 \\(s^*,e^*\\) 是答案在該筆輸入中的起訖位置；模型選好兩個位置，再從原文取字。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-001520.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-001520.webp\" alt=\"報告Q1要求說明encoder-only與decoder-only如何處理抽取式問答\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>回答時把模型收到的輸入、直接產生的輸出，以及最後答案如何得到串起來。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=1520s\" target=\"_blank\" rel=\"noopener\">原片 25:20</a></figcaption></figure><p>decoder-only 模型的直接輸出是下一個 token 的分數。提示包含文章與問題，在「答案：」後面開始生成 \\(y_1,y_2,\\ldots\\)：</p>\\[\\begin{aligned}p(y\\mid x)&=\\prod_{t=1}^{T}p(y_t\\mid x,y_{&lt;t})\\\\x&=\\text{指令、範例、最後文章與問題}\\end{aligned}\\]<p>生成的字串可能剛好是原文一段，也可能多出說明、日期或另一題的答案。報告可以拿一題具體輸出，說明最後的 Exact Match 如何由新字串計算。官方 Transformers 4.26.1 的 <a href=\"sources/code/ml2023-hw7/primary/bert-426-modeling.py\">BertForQuestionAnswering</a>實作可對回前面的兩個 logits 與 loss 平均。</p>"
+        },
+        {
+          "id": "hw2023-icl-weights",
+          "title": "範例寫進提示時，模型實際讀到什麼",
+          "html": "<p>few-shot 提示把幾組已知答案放在目標題前面。以 2-shot 為例，模型先看到兩篇文章、兩個問題與兩個答案，接著讀最後一篇文章和問題，然後從空著的「答案：」繼續生成。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-001640.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-001640.webp\" alt=\"左側few-shot把數個例子放進提示，右側fine-tuning用每個例子做梯度更新\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>2023 投影片引用 GPT-3 論文 Figure 2.1；左側是在推論時讀範例，右側則在訓練時更新參數。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=1640s\" target=\"_blank\" rel=\"noopener\">原片 27:20</a></figcaption></figure><p>這次 ICL 程式沒有 optimizer，也沒有 backward。範例改變了輸入序列，因而改變推論時的隱藏狀態與下一個 token 分布；模型權重維持載入時的值。若做 fine-tuning，才把誤差反傳成參數更新，下一次載入保存權重也會帶著這次訓練的結果。</p><p><a href=\"sources/papers/spring-intro-genai2025-2005.14165v4.pdf\">GPT-3 論文第 6–7 頁</a>把 zero-shot、one-shot、few-shot 定義成測試時提供 0、1、數個範例的設定；這是 2023 報告用來比較的那個 few-shot 意義。</p>"
+        },
+        {
+          "id": "hw2023-sixteen-examples",
+          "title": "16 題是範例池，K 是每題前面放幾個例子",
+          "html": "<p><code>hw7_in-context-learning-examples.json</code> 有 16 題，原始 ID 是 0、2、4、6、8、10、11、13、16、19、21、23、26、28、31、34。這些題目的文章、問題、答案三段字串，都能對回官方 train 的對應題。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-001700.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-001700.webp\" alt=\"投影片把文章問題答案組成提示，並標明16題練習檔取自訓練資料\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>K=2 表示每個目標題前面加兩個已知範例；16 是整個練習池的題數。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=1700s\" target=\"_blank\" rel=\"noopener\">原片 28:20</a></figcaption></figure><figure><a href=\"assets/frames/MMRScf01Ow0/frame-002420.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-002420.webp\" alt=\"原程式先找目標題在列表的位置，再抽其他位置作示範\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>抽樣時排除目前題目的列表位置，並讓同一個提示內的示範位置互不重複。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=2420s\" target=\"_blank\" rel=\"noopener\">原片 40:20</a></figcaption></figure><p>官方程式逐題抽樣，固定 seed 2；每個目標題排除自己，再挑兩個示範。重跑時，題目順序也影響隨機數被取用的順序，因此本次先完整重播原採樣流程，再用目標 ID 取出對應示範。</p><p>例如目標 ID 26 問哪裡的人口密度很低，兩個示範 ID 是 13、0。三組提示比較都沿用同一對示範；改成 zero-shot 時才把這兩段拿掉。每筆結果保留 <code>demo_ids</code>，可以直接看它前面讀過什麼。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-002380.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-002380.webp\" alt=\"原片程式將K設為2，接著列出question_ids並開啟預測輸出檔\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>原始 ID 有跳號；後面存檔時會對照這一點。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=2380s\" target=\"_blank\" rel=\"noopener\">原片 39:40</a></figcaption></figure>"
+        },
+        {
+          "id": "hw2023-xglm-budget",
+          "title": "把範例放進提示後，再算 2,048 格預算",
+          "html": "<p>原 Notebook 的生成模型是 <code>facebook/xglm-1.7B</code>，以 <code>AutoModelForCausalLM</code> 載入。它和問答用的 BERT 各有自己的 tokenizer；同一段中文在兩者底下的 token 數也可能不同。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-002340.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-002340.webp\" alt=\"原片用AutoTokenizer和AutoModelForCausalLM載入facebook/xglm-1.7B\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>這裡切換到逐 token 生成的模型類別，原始範例採 XGLM 的 tokenizer。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=2340s\" target=\"_blank\" rel=\"noopener\">原片 39:00</a></figcaption></figure><figure><a href=\"assets/experiments/ml2023-hw7/08-xglm-token-budget.png\"><img src=\"assets/experiments/ml2023-hw7/08-xglm-token-budget.png\" alt=\"以原seed2和K2重播16題提示，藍色為XGLM實際輸入token，橘色預留20個生成token\" loading=\"lazy\" width=\"1720\" height=\"588\"></a><figcaption>使用本機保存的真實 XGLM tokenizer 計數；虛線為作業採用的 2,048-token 預算。</figcaption></figure><p>原 seed 2、K=2 的 16 個提示，實際輸入介於 899 到 1,459 tokens；再預留原程式的 20 個新 tokens，最長為 1,479。一次多放一篇完整文章，就會把輸入長度一起拉長。</p>\\[\\begin{aligned}N_{\\mathrm{prompt}}&+N_{\\mathrm{new}}\\le2048\\\\1459+20&=1479\\end{aligned}\\]<p>原 tokenizer 呼叫沒有設定 <code>truncation=True</code>。在 Transformers 4.26.1，XGLM 的 sinusoidal position embedding 會依需要延長內部權重表；要維持課程的 2,048 預算，可先量實際 token 數，超出時減少完整示範或縮短文章，再確認最後一題仍完整留在輸入裡。</p><p>跟跑變參另保存 seed 37、K=3、預留 24 tokens 的計數。這裡重播的是原採樣與 tokenizer；本次新生成使用的模型與參數列在後面。</p>"
+        },
+        {
+          "id": "hw2023-cleaning",
+          "title": "「答案：New York」怎麼最後只剩 New",
+          "html": "<p>原程式把整個輸入和生成結果一起 decode，再用 <code>clean_text()</code> 取最後一個「答案:」之後的內容，接著按第一個 ASCII 空白切開：</p><pre><code>text = text.split(\"答案:\")[-1]\ntext = text.split(\" \")[0]</code></pre><figure><a href=\"assets/frames/MMRScf01Ow0/frame-002460.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-002460.webp\" alt=\"程式以max_new_tokens20生成，decode整個sample，再交給clean_text\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>畫面把生成、整段 decode、清理字串接在一起；可把清理前的文字也印出來核對。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=2460s\" target=\"_blank\" rel=\"noopener\">原片 41:00</a></figcaption></figure><figure><a href=\"assets/experiments/ml2023-hw7/11-output-cleaning.png\"><img src=\"assets/experiments/ml2023-hw7/11-output-cleaning.png\" alt=\"四個手寫字串通過真實XGLM tokenizer encode與decode，再經原clean_text的輸出表\" loading=\"lazy\" width=\"1866\" height=\"503\"></a><figcaption>表內斜線表示輸入字串中的換行；這些輸入是用來測清理規則的手寫例子，兩個後續步驟都實際執行。</figcaption></figure><p>XGLM tokenizer 會把全形冒號正規化成半形，所以「答案：New York」經 encode→decode 變成「答案:New York」，原清理函式得到「New」。若本來是半形冒號後接空白的「答案: New York」，切出的第一段則是空字串。中文日期「2007年1月16日」沒有內部空白，就能完整留下。</p><p>本次 Qwen 實驗直接以輸入長度切出新 token IDs，再 decode 新增部分、去掉頭尾空白。完整續文與最終評分字串都保存，內部空白及模型原本的用字維持原樣。</p>"
+        },
+        {
+          "id": "hw2023-saved-xglm",
+          "title": "原 Notebook 的 7/16，逐題看是哪些字不同",
+          "html": "<p>官方保存的 16 筆 XGLM 結果，清理後有 7 題與標準答案完全相同。這個 7/16 由原 Notebook 已保存的文字輸出重新對照得到；讀者可以在跟跑 Notebook 的來源重播格看到每個 ID、正解與原預測。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"hw2023-archived-xglm-cases\"><table><caption id=\"hw2023-archived-xglm-cases\">官方保存輸出的兩個 Exact Match 例子</caption><thead><tr><th scope=\"col\">原始ID</th><th scope=\"col\">標準答案</th><th scope=\"col\">保存的預測</th></tr></thead><tbody><tr><th scope=\"row\">13</th><td>武昌起義</td><td>1911年10月10日武昌起義</td></tr><tr><th scope=\"row\">21</th><td>7月</td><td>2010年7月</td></tr></tbody></table></div><p>這兩題都多出了時間文字。Exact Match 用完整字串判斷，因此多出的字會改變結果。看完整預測檔時，可把「回答到了相關事件」「邊界多了幾個字」「選到另一個時間」分別記成具體觀察，讓報告回到實際輸出。</p><p>原 16 題練習池來自 train；其用途是讓你改提示、保存輸出與描述差異。BERT 的官方 dev 成績另按 2,863 題計算，兩個來源的分母在前面的表格已列出。</p>"
+        },
+        {
+          "id": "hw2023-three-pairs",
+          "title": "三組比較，每一組先固定什麼",
+          "html": "<p>報告第二題要至少三組提示比較、至少六張預測檔截圖，並寫出觀察。原投影片明列：few-shot 預測的準確率不影響這題給分，重點在比較設計與觀察。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-001580.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-001580.webp\" alt=\"報告Q2要求至少3組提示比較與6張預測檔截圖，並註明準確率不影響此題給分\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>每一組都要讓讀者看得到改了什麼，以及輸出發生什麼變化。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=1580s\" target=\"_blank\" rel=\"noopener\">原片 26:20</a></figcaption></figure><figure><a href=\"assets/frames/MMRScf01Ow0/frame-001800.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-001800.webp\" alt=\"投影片把更換模型及僅增添禮貌詞列為提示比較的討論例子\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>若同時換模型，結果包含模型改變的效果；原片也補充，禮貌詞若確有可描述的改善，仍可提出觀察。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=1800s\" target=\"_blank\" rel=\"noopener\">原片 30:00</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"hw2023-prompt-pairs\"><table><caption id=\"hw2023-prompt-pairs\">本次真的執行的三組提示對照</caption><thead><tr><th scope=\"col\">組別</th><th scope=\"col\">改動</th><th scope=\"col\">同組固定</th></tr></thead><tbody><tr><th scope=\"row\">language_zh／language_en</th><td>最後答案的任務指令改為中文或英文</td><td>同模型、同文章問題、同兩個示範與順序</td></tr><tr><th scope=\"row\">format_fields／format_json</th><td>文章／問題／答案分行欄位，或JSON陣列</td><td>同中文指令、同內容、同示範</td></tr><tr><th scope=\"row\">examples_0／examples_2</th><td>拿掉或加入兩個示範</td><td>同模型、同目標文章問題、同欄位格式</td></tr></tbody></table></div><figure><a href=\"assets/frames/MMRScf01Ow0/frame-001880.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-001880.webp\" alt=\"原片建議比較提示語言，以及描述文章問題答案的格式\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>本次分別實作語言、格式和範例數，組內只動列出的因素。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=1880s\" target=\"_blank\" rel=\"noopener\">原片 31:20</a></figcaption></figure><p>中文／欄位／2-shot 是三組共用的基準。程式仍把這三次生成分別執行並保存；在預設與變參中，三次基準的逐題答案都相同，方便沿著各組直接閱讀。</p>"
+        },
+        {
+          "id": "hw2023-local-model",
+          "title": "本次使用哪個模型、怎麼產生新答案",
+          "html": "<p>本次新生成使用本機已下載的 <code>Qwen/Qwen2.5-0.5B-Instruct</code>，CPU float32、eager attention。它的 chat template 先把一則 user 訊息包成模型輸入；接著設定 greedy decoding、<code>repetition_penalty=1.0</code>。預設每題最多 48 個新 tokens，變參最多 32 個。</p><p>模型的原 generation config 含抽樣設定；本實驗建立新的 <code>GenerationConfig</code>，明確指定這次的 greedy 設定。相同模型、相同輸入與相同生成設定貫穿每組提示比較。</p><pre><code>rendered = tokenizer.apply_chat_template(\n    [{\"role\": \"user\", \"content\": prompt}],\n    tokenize=False, add_generation_prompt=True)\ninputs = tokenizer(\n    rendered, add_special_tokens=False,\n    return_tensors=\"pt\")\nn = inputs[\"input_ids\"].shape[-1]\ngenerated = model.generate(\n    **inputs, generation_config=generation)\ncontinuation = tokenizer.decode(\n    generated[0, n:], skip_special_tokens=True)</code></pre><p>模板已經放進需要的特殊 tokens，後面的 tokenizer 因此使用 <code>add_special_tokens=False</code>。每筆結果保存模板前的提示、模板後的輸入、示範 ID、新 token IDs、完整續文、EOS 狀態與 Exact Match，來源可由 <a href=\"experiments/ml2023_hw7_icl.py\">實際生成程式</a>追到。</p>"
+        },
+        {
+          "id": "hw2023-default-prompt-results",
+          "title": "預設四題全是 0/4，原文仍能看出改動",
+          "html": "<p>預設先固定目標 ID 0、6、13、26，prompt seed 2。六個條件各跑四題，全部為 0/4。逐題讀原文，可以看到分數相同背後的幾種變化：</p><figure><a href=\"assets/experiments/ml2023-hw7/09-real-prompt-comparison.png\"><img src=\"assets/experiments/ml2023-hw7/09-real-prompt-comparison.png\" alt=\"六列條件、四欄原始題目ID的真實Qwen續文，預設全部未與標準答案完全相同\" loading=\"lazy\" width=\"1721\" height=\"1242\"></a><figcaption>格內保留生成文字；長輸出在圖中縮寫並註明完整原文位於結果檔，評分使用保存的完整字串。</figcaption></figure><p>ID 13 的正解是「武昌起義」。中文指令產生「廣東省因為武昌起义而獨立。」，英文指令產生「清朝末期」，JSON 格式則產生「1911年10月10日」。這裡可以分別指出完整句子、簡繁字形與答案種類的變化。</p><p>ID 26 問人口密度低的地方，正解是「從化市」。JSON 條件回傳「2007年1月16日」，恰好等於其示範 ID 0 的答案；保存的 <code>demo_ids=[13,0]</code> 可以直接對回那一段示範。欄位格式的續文則談出生率與自然增長率，兩者都沒有答到這個地名。</p><figure><a href=\"assets/experiments/ml2023-hw7/10-prompt-accuracy-and-cost.png\"><img src=\"assets/experiments/ml2023-hw7/10-prompt-accuracy-and-cost.png\" alt=\"預設六條件的Exact Match都是0/4，右圖列出含chat template的平均輸入tokens\" loading=\"lazy\" width=\"1721\" height=\"648\"></a><figcaption>0-shot 平均 524.75 tokens；共同 2-shot 基準為 1,207.5，JSON 格式為 1,231.5。</figcaption></figure><p>所以這份報告可以同時呈現固定分母、完整輸出差異，以及加入示範的輸入成本。原文保存在 <a href=\"experiments/output/ml2023-hw7/notebook-default/icl/icl-results.json\">預設 24 筆生成紀錄</a>，圖中的縮寫不會改動評分結果。</p>"
+        },
+        {
+          "id": "hw2023-variant-prompt-results",
+          "title": "另一組固定四題：哪一題讓 2/4 變成 3/4",
+          "html": "<p>變參在執行前固定目標 ID 2、19、23、34，prompt seed 37，最多 32 個新 tokens。中文、英文、欄位與 2-shot 條件各為 3/4；JSON 與 0-shot 各為 2/4。</p><figure><a href=\"assets/experiments/ml2023-hw7/variant-09-real-prompt-comparison.png\"><img src=\"assets/experiments/ml2023-hw7/variant-09-real-prompt-comparison.png\" alt=\"變參的六條件四題矩陣，JSON在ID34改成長說明，zero-shot在ID23回傳1990年\" loading=\"lazy\" width=\"1721\" height=\"1242\"></a><figcaption>這張圖使用變參新跑的 24 筆續文，題目 ID 與預設圖不同。</figcaption></figure><p>ID 23 的標準答案是「2008年」。0-shot 回傳「1990年」，加入固定兩個示範後回傳「2008年」；這一題就讓分子從 2 增為 3。ID 34 問大型公眾場合的主要交流語言，欄位格式回傳「普通話」，JSON 格式則開始解釋廣東話與粵語文化。</p><p>ID 19 在六個條件中都回傳「公元前214年」，答案確實出現在目標文章裡，問題要找的卻是更名為廣州市的「1921」。沿著問題問的關係讀文章，就能看出模型選到了另一個時間。</p><figure><a href=\"assets/experiments/ml2023-hw7/variant-10-prompt-accuracy-and-cost.png\"><img src=\"assets/experiments/ml2023-hw7/variant-10-prompt-accuracy-and-cost.png\" alt=\"變參中文英文欄位與2-shot皆3/4，JSON與0-shot為2/4，並列平均輸入token數\" loading=\"lazy\" width=\"1721\" height=\"648\"></a><figcaption>2-shot 平均輸入 1,209 tokens，0-shot 為 404.5；這兩條的題目相同，示範數不同。</figcaption></figure><p>本次保留兩組事先固定的設定與完整結果，閱讀時在每一組內對照提示改動。變參原文在 <a href=\"experiments/output/ml2023-hw7/variant/results/icl/icl-results.json\">另一組 24 筆生成紀錄</a>。</p>"
+        },
+        {
+          "id": "hw2023-format-cutoff",
+          "title": "看到長答案，先查 EOS 還是輸出額度",
+          "html": "<p>預設 ID 6 的 JSON 條件輸出到 48 個新 tokens，末尾停在「因此」；0-shot 也用滿 48 個，停在「佔地區GDP」。變參 ID 34 的 JSON 條件用滿 32 個，保存的 decode 結尾為「粵劇、�」。三筆的 <code>ended_eos</code> 都是 false。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"hw2023-output-stops\"><table><caption id=\"hw2023-output-stops\">同一次生成留下的停止資訊</caption><thead><tr><th scope=\"col\">設定／條件</th><th scope=\"col\">ID</th><th scope=\"col\">新token數</th><th scope=\"col\">遇到EOS</th></tr></thead><tbody><tr><th scope=\"row\">預設／JSON</th><td>6</td><td>48／上限48</td><td>否</td></tr><tr><th scope=\"row\">預設／0-shot</th><td>6</td><td>48／上限48</td><td>否</td></tr><tr><th scope=\"row\">變參／JSON</th><td>34</td><td>32／上限32</td><td>否</td></tr><tr><th scope=\"row\">變參／欄位</th><td>34</td><td>3／上限32</td><td>是</td></tr></tbody></table></div><p>這裡先分開記錄兩種停止狀態：產生 EOS，或用完設定額度。<code>new_tokens</code> 是新增 token IDs 的長度，有 EOS 時也把它算在內；decode 供閱讀時會略過 EOS。以「普通話」為例，兩個文字 tokens 加一個 EOS，共記 3 個。</p><p>要看增加額度的影響，可固定 ID 34、示範 ID、提示全文與模型，只改 <code>max_new_tokens</code>，保存新的完整續文。先前結果中的截斷字串照原樣保留，新的評分則依新一輪的字串計算。</p>"
+        },
+        {
+          "id": "hw2023-ids-and-csv",
+          "title": "列表第 3 列，原始 ID 可能是 4",
+          "html": "<p>原 ICL 程式以 <code>for idx, q in enumerate(...)</code> 逐題輸出，存檔第一欄寫 <code>idx</code>。因此檔案第 3 個資料列的編號是 2，對應的原始題目 ID 則是 4。用這個檔案做截圖時，可以同時列出原始 ID，方便回到 JSON 找題目。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-002500.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-002500.webp\" alt=\"原片打開in-context-learning-result.txt，左側程式印出idx、正解與預測\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>畫面中第一欄跟著迴圈列號前進；原始練習池的 ID 有跳號。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=2500s\" target=\"_blank\" rel=\"noopener\">原片 41:40</a></figcaption></figure><p>本次保存的 CSV 欄位為 <code>Condition, ID, GroundTruth, Prediction, ExactMatch</code>，ID 直接取 <code>q[\"id\"]</code>，以 <code>csv.writer</code> 寫入。答案若含逗號或換行，writer 會用 CSV 引號規則保留內容。</p><p>主作業的 BERT 提交檔仍是 <code>ID,Answer</code>。原 Notebook 用 test 題目的真實 ID 寫列，並移除預測中的逗號。跟跑時可保留一份完整原文紀錄，再依指定欄位產生提交檔，逐列確認題目與答案的對應。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-002280.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-002280.webp\" alt=\"原片測試迴圈使用test_questions[i]的id寫入result.csv，進度條顯示3524題\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>原畫面也能看到 3,524 題的實際測試進度；對回前面的下載版本觀察。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=2280s\" target=\"_blank\" rel=\"noopener\">原片 38:00</a></figcaption></figure><p><a href=\"experiments/output/ml2023-hw7/notebook-default/icl/predictions.csv\">預設 ICL 預測 CSV</a>和 <a href=\"experiments/output/ml2023-hw7/variant/results/icl/predictions.csv\">變參 ICL 預測 CSV</a>都由新跑結果直接寫出。</p>"
+        },
+        {
+          "id": "hw2023-report-grading",
+          "title": "2023 的報告與提交，最後要交代哪些內容",
+          "html": "<p>2023 教材把分數分成報告 4 分、程式 2 分、Kaggle 4 分。報告第一題各說明 encoder-only 與 decoder-only 的問答流程；第二題交出至少三組提示比較、至少六張預測檔截圖，並寫實際觀察。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-001440.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-001440.webp\" alt=\"2023 Kaggle 4 分頁列出截止時間、3,504 題、四級 public 分數門檻與各級 public/private 各 0.5 分\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>這裡保留當年度評分結構；報告的兩題各占 2 分。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=1440s\" target=\"_blank\" rel=\"noopener\">原片 24:00</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"hw2023-historical-baselines\"><table><caption id=\"hw2023-historical-baselines\">2023 投影片列出的 Public Score 門檻</caption><thead><tr><th scope=\"col\">Baseline</th><th scope=\"col\">Public Score</th><th scope=\"col\">該級分數</th></tr></thead><tbody><tr><th scope=\"row\">Simple</th><td>0.46481</td><td>public／private各0.5</td></tr><tr><th scope=\"row\">Medium</th><td>0.67139</td><td>public／private各0.5</td></tr><tr><th scope=\"row\">Strong</th><td>0.75936</td><td>public／private各0.5</td></tr><tr><th scope=\"row\">Boss</th><td>0.84108</td><td>public／private各0.5</td></tr></tbody></table></div><p>當年截止時間是 2023 年 5 月 12 日 23:59；程式壓成 <code>&lt;student ID&gt;_hw7.zip</code>，檔內放程式，資料與模型另留在工作目錄。投影片也列出每日最多五次提交、使用 Hugging Face 預訓練模型等規則；完整當年度內容在第 25–28、37 頁。</p><p>寫本次練習報告時，可以直接交代：資料與題目 ID、固定的模型與生成設定、三組各改什麼、每題原輸出、Exact Match 分子分母，以及長答案是遇到 EOS 或耗盡 token 額度。上述每一項都能在附檔找到對應結果。</p>"
+        },
+        {
+          "id": "hw2023-follow-along",
+          "title": "從原始檔一路跑到新圖片",
+          "html": "<p>開啟 <a href=\"experiments/ml2023_hw7_follow_along.ipynb\">預設跟跑 Notebook</a>，選用專案中已有 PyTorch、Transformers、IPython 的 Python 環境，依序執行全部程式格。Notebook 會從所在目錄往上找到同時含 <code>experiments</code>、<code>sources</code> 的專案根，深層的 <a href=\"experiments/output/ml2023-hw7/variant/follow_along.ipynb\">變參 Notebook</a>也可以直接開啟。</p><figure><a href=\"assets/frames/MMRScf01Ow0/frame-002000.webp\"><img src=\"assets/frames/MMRScf01Ow0/frame-002000.webp\" alt=\"原片的Colab下載並解開hw7_data.zip，顯示四個JSON檔\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>這四個檔案分別供 BERT 訓練、驗證、測試，以及 ICL 報告使用。 <a href=\"https://www.youtube.com/watch?v=MMRScf01Ow0&amp;t=2000s\" target=\"_blank\" rel=\"noopener\">原片 33:20</a></figcaption></figure><p>第一段會重新計數資料、字串交集與滑窗覆蓋；第二段重播官方 Dataset 與訓練迴圈，再真正訓練兩個小 BERT；第三段實際載入 Qwen，生成三組提示比較。每個畫圖格都對新產生的圖檔呼叫 <code>display(Image(...))</code>。</p><p>預設與變參各有 28 格、14 格程式、11 張新圖，兩本都已完整執行。之後補上的浮點診斷、標註分類與圖例位置另真實重跑對應格，最終保存輸出無 stderr；各階段列在 <a href=\"sources/notes/ml2023-hw7-notebook-default-execution-20261112.json\">預設執行紀錄</a>與 <a href=\"sources/notes/ml2023-hw7-notebook-variant-execution-20261112.json\">變參執行紀錄</a>。</p><p>四個程式分別是 <a href=\"experiments/ml2023_hw7_mechanics.py\">資料與原碼重播</a>、<a href=\"experiments/ml2023_hw7_train.py\">小 BERT 訓練</a>、<a href=\"experiments/ml2023_hw7_icl.py\">真實提示生成</a>與 <a href=\"experiments/ml2023_hw7_plots.py\">結果繪圖</a>。要看一個數字的來處，可以從該格輸出連回保存的 JSON 和這四個程式。</p>"
+        },
+        {
+          "id": "hw2023-change-one-parameter",
+          "title": "保留一組基準，再改一個能解釋的因素",
+          "html": "<p>兩份已執行 Notebook 的設定集中在第一格。下面列出主要差異，方便先完整重現，再決定下一輪要問什麼。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"hw2023-run-configs\"><table><caption id=\"hw2023-run-configs\">兩份實跑設定</caption><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">預設</th><th scope=\"col\">變參</th></tr></thead><tbody><tr><th scope=\"row\">BERT seed／訓練題／驗證題</th><td>2023／24／12</td><td>73／20／10</td></tr><tr><th scope=\"row\">問題上限／stride</th><td>60／75</td><td>48／100</td></tr><tr><th scope=\"row\">更新次數／batch／起始lr</th><td>120／8／0.003</td><td>90／5／0.002</td></tr><tr><th scope=\"row\">累積重播題數／batch／累積批數</th><td>9／4／16</td><td>11／3／3</td></tr><tr><th scope=\"row\">原XGLM提示重播 seed／K</th><td>2／2</td><td>37／3</td></tr><tr><th scope=\"row\">新Qwen目標ID</th><td>0、6、13、26</td><td>2、19、23、34</td></tr><tr><th scope=\"row\">新Qwen上限</th><td>48 tokens</td><td>32 tokens</td></tr></tbody></table></div><p>下一輪可以先固定預設的資料 ID，把 <code>bert.steps</code> 改為 240，讀兩臂的完整文章預測是否改變；或固定同一題與提示，只把生成額度從 32 改為 64，觀察長答案怎麼結束。若研究輸入成本，則固定題目與模型，改示範數並重新計 token。</p><p>把 <code>CONFIG[\"output\"]</code> 與 <code>CONFIG[\"figures\"]</code> 改到新的目錄，保存這一輪的設定、原文與新圖。最後用一句可對照數字的話描述變化，例如「ID 23 在同組題目中，0-shot 回傳 1990年，2-shot 回傳 2008年；該組分子從 2 變成 3，分母仍是 4」。</p>"
+        }
+      ],
+      "exercises_append": [
+        {
+          "question": "2023 JSON 的問題列有 id 與 paragraph_id。要取得這題的文章，應如何讀？",
+          "options": [
+            "用 paragraphs[q['paragraph_id']] 取文章",
+            "把問題列在 questions 中的位置當文章位置",
+            "用 paragraphs[q['id']] 取文章",
+            "依答案字串第一次出現的文章取回內容"
+          ],
+          "answer": 0,
+          "explanation": "paragraph_id 是指向文章陣列的索引；id 是題目的身分。不同題目可以引用同一篇文章。"
+        },
+        {
+          "question": "實際 ZIP 的 train 有26,918題、15,329篇儲存文章，題目引用13,859篇。哪個數字是一輪逐題訓練的資料列數？",
+          "options": [
+            "26,918",
+            "13,859",
+            "15,329",
+            "1,470"
+          ],
+          "answer": 0,
+          "explanation": "DataLoader 以 questions 中的每個問題為一筆資料，一輪共有26,918筆。文章陣列中沒有被引用的1,470篇不會自行形成訓練題。"
+        },
+        {
+          "question": "dev 的三組題數為2,256、2、605。最後一組使用什麼判準？",
+          "options": [
+            "完整文章原字串未出現在 train",
+            "答案字串未出現在train",
+            "段落ID的數字未出現在train",
+            "問題字串未出現在train，不檢查文章"
+          ],
+          "answer": 0,
+          "explanation": "本次先比對完整文章字串，再比較問題和答案。605題的文章沒有出現在train，三組相加為2,863題。"
+        },
+        {
+          "question": "dev ID0 與 train ID2774 的 paragraph_id 不同，但文章、問題、答案字串都相同。該如何記錄？",
+          "options": [
+            "先刪掉其中一筆，再計官方dev成績",
+            "因paragraph_id不同，記為未見文章",
+            "只要題號不同，就放入605題組",
+            "記為同一組內容的原題重複，保留兩邊ID"
+          ],
+          "answer": 3,
+          "explanation": "索引編號屬於各自的資料陣列。這次重複比較直接使用原始內容字串，並保存兩邊題目ID和文章ID。"
+        },
+        {
+          "question": "原 Notebook 只保存dev accuracy=0.533，沒有完整逐題預測。講義如何呈現最精確？",
+          "options": [
+            "用0.533×2863算出唯一整數正確題數",
+            "列出保存值0.533與原分母2,863，保留其四捨五入狀態",
+            "改成53.3/100，視為實際評過100題",
+            "把0.533當成605題子集的成績"
+          ],
+          "answer": 1,
+          "explanation": "0.533是原程式保存的三位小數結果；原程式逐題評全部2,863題。精確分子需要原始逐題結果或未四捨五入的計數。"
+        },
+        {
+          "question": "本次小 BERT 從605題未見文章池取12題，最後答對0題。圖上應標哪個數字？",
+          "options": [
+            "12/605",
+            "0/2863",
+            "0/12",
+            "0/605"
+          ],
+          "answer": 2,
+          "explanation": "這次真正送入小模型評估的是固定12題；605是可選評估池大小。每張圖依實際執行的題數作分母。"
+        },
+        {
+          "question": "投影片寫test3,504題，本次有效下載連結得到3,524題。哪種紀錄可讓人重跑時辨認版本？",
+          "options": [
+            "用兩者平均3514題做評估分母",
+            "把投影片數字改寫成3524而不保留來源",
+            "把實際檔案截成3504題以符合投影片",
+            "同列教材數字與實際檔案列數，附取得路徑及內容比對規則"
+          ],
+          "answer": 3,
+          "explanation": "教材與目前下載檔分別保存。本次觀察還包含3,524組文章＋問題鍵能對回公開DRCD dev，以及606篇未被題目引用的文章。"
+        },
+        {
+          "question": "test 儲存1,606篇文章，題目實際引用1,000篇。未被引用的儲存文章有幾篇？",
+          "options": [
+            "3,524",
+            "606",
+            "2,606",
+            "1,000"
+          ],
+          "answer": 1,
+          "explanation": "1,606−1,000=606。題數3,524是另一個量，同一篇文章可被多題引用。"
+        },
+        {
+          "question": "ICL練習池有16題，K=2。處理某一個目標題時，前面放幾個已知答案範例？",
+          "options": [
+            "32個",
+            "2個",
+            "16個",
+            "14個"
+          ],
+          "answer": 1,
+          "explanation": "16是可抽樣的整個練習池；K=2是這次目標題前放兩個示範，抽樣排除目標題自己。"
+        },
+        {
+          "question": "問題上限60、文章視窗150，加CLS及兩個SEP，固定輸入長度是多少？",
+          "options": [
+            "212",
+            "213",
+            "210",
+            "512"
+          ],
+          "answer": 1,
+          "explanation": "60+150+3=213；最後再用PAD補到這個固定長度。512是BERT位置上限相關設定，這份Dataset實際設定為213。"
+        },
+        {
+          "question": "每層每個head的注意力位置配對從193²變成213²，增加約多少？",
+          "options": [
+            "21.8%",
+            "20.0%",
+            "10.4%",
+            "42.6%"
+          ],
+          "answer": 0,
+          "explanation": "193²=37,249，213²=45,369；45,369/37,249≈1.2180。序列長度約增加10.4%，平方的配對量約增加21.8%。"
+        },
+        {
+          "question": "變參把問題上限改為48，dev有10題超過上限。這10題表示什麼？",
+          "options": [
+            "這些題目的問題token序列會被保留前48格",
+            "這10題每題產生48個視窗",
+            "這10題的文章都短於48tokens",
+            "這10題在評估時自動從分母移除"
+          ],
+          "answer": 0,
+          "explanation": "Dataset對問題token做切片。問題截短與文章視窗數、評估分母分別由不同步驟決定。"
+        },
+        {
+          "question": "答案在文章tokens149–150，寬度150、stride150。加入哪個視窗能完整包住答案？",
+          "options": [
+            "225–374",
+            "0–149",
+            "75–224",
+            "150–299"
+          ],
+          "answer": 2,
+          "explanation": "兩個原視窗各含答案的一個token。75–224同時包含149與150，提供完整連續答案的起訖位置。"
+        },
+        {
+          "question": "stride從150改成75，官方dev窗數9,569→17,767，題目仍2,863。最終Exact Match怎麼算？",
+          "options": [
+            "用答對視窗數除以9,569",
+            "改用重疊窗數作分母",
+            "每題先選一個答案，再以2,863題為分母",
+            "把17,767個視窗各當一題"
+          ],
+          "answer": 2,
+          "explanation": "滑窗提供同一問題的多個候選，最終交出該題的一個字串。窗數影響推論工作量，題目成績按原2,863題計。"
+        },
+        {
+          "question": "答案207–321、視窗寬150。stride75附近的150–299與225–374，哪個能完整包含答案？",
+          "options": [
+            "225–374完整包含",
+            "150–299完整包含",
+            "兩個都完整包含",
+            "兩個都沒有完整包含"
+          ],
+          "answer": 3,
+          "explanation": "第一窗結束於299，第二窗起於225；答案從207開始並延伸到321，兩端分別超過這兩個窗。"
+        },
+        {
+          "question": "同一答案207–321，stride100會產生200–349這窗。它的覆蓋結果是什麼？",
+          "options": [
+            "只含答案前半",
+            "只含答案後半",
+            "完整包含答案",
+            "答案比150tokens更長而放不下"
+          ],
+          "answer": 2,
+          "explanation": "207≥200且321≤349；答案長321−207+1=115tokens。這個例子顯示要看實際起點格子的對齊。"
+        },
+        {
+          "question": "要讓長度至多115的任意答案，在寬150的等距視窗中有完整落點，stride可取的上限為何？",
+          "options": [
+            "35",
+            "115",
+            "36",
+            "75"
+          ],
+          "answer": 2,
+          "explanation": "合法起點共有W−A+1個整數位置，因此上限150−115+1=36。這個條件考慮包含兩端的離散token索引。"
+        },
+        {
+          "question": "問題20tokens，文章窗從全篇token75開始；答案全篇149–150。加上CLS與問題後的SEP，答案在模型輸入中的位置是多少？",
+          "options": [
+            "74–75",
+            "94–95",
+            "96–97",
+            "149–150"
+          ],
+          "answer": 2,
+          "explanation": "文章前綴為20+2=22格；答案在窗內是149−75=74與75，分別加22得到96與97。"
+        },
+        {
+          "question": "正解是「6」，tokenizer把原文「60」切成一個token。選中該token再按完整offsets取字，得到什麼？",
+          "options": [
+            "6",
+            "60",
+            "0",
+            "空字串"
+          ],
+          "answer": 1,
+          "explanation": "完整token的字元範圍涵蓋兩個數字，取原文會得到60。結果檔因此另外標記答案邊界落在token內部的題目。"
+        },
+        {
+          "question": "train515的answer_text是「六甲?」，指定字元範圍卻是「六甲的」。該先保存哪個觀察？",
+          "options": [
+            "這題的正確答案應由模型重寫",
+            "答案字串與原標註字元範圍不一致，附原題ID及兩個字串",
+            "tokenizer必定把問號轉成的",
+            "模型把問號預測成的"
+          ],
+          "answer": 1,
+          "explanation": "這個差異在模型執行前就能用原文切片重現。先把資料標註與切片結果保留下來，就能和模型預測錯誤分開追蹤。"
+        },
+        {
+          "question": "26,918題、batch8、不丟尾批，一個epoch有幾個microbatches？",
+          "options": [
+            "3,365",
+            "3,366",
+            "3,364",
+            "211"
+          ],
+          "answer": 0,
+          "explanation": "26,918=3,364×8+6，因此有3,364個滿批和1個6題尾批。"
+        },
+        {
+          "question": "原迴圈每批都step並zero_grad，只把未使用的gradient_accumulation_steps從1改成16，九題重播會發生什麼？",
+          "options": [
+            "兩次都更新3次，參數相同",
+            "最後8題自動留到下一輪",
+            "更新次數從3次變1次",
+            "loss自動除以16"
+          ],
+          "answer": 0,
+          "explanation": "原碼沒有把這個變數接進Accelerator或控制step的條件。實際重播batch4得到4、4、1題，兩次各3次更新，最大參數差為0。"
+        },
+        {
+          "question": "完整資料3,365個microbatches，每16批更新且處理尾組，最後一組有幾題？",
+          "options": [
+            "38",
+            "6",
+            "128",
+            "40"
+          ],
+          "answer": 0,
+          "explanation": "前210組消耗3,360個8題批次，共26,880題；剩下四個8題批次和一個6題批次，共38題。"
+        },
+        {
+          "question": "三個microbatch的題數為4、4、1，各自loss是平均值。九題平均loss應如何組合？",
+          "options": [
+            "(L1＋L2＋L3)/9",
+            "4L1＋4L2＋L3",
+            "4L1/9＋4L2/9＋L3/9",
+            "(L1＋L2＋L3)/3"
+          ],
+          "answer": 2,
+          "explanation": "每批平均需乘回該批占整組的題數比例。加權後九題各占1/9。"
+        },
+        {
+          "question": "把4、4、1題三個批次的平均loss等權平均，尾批那一題的權重是正確每題平均的幾倍？",
+          "options": [
+            "9倍",
+            "1倍",
+            "4倍",
+            "3倍"
+          ],
+          "answer": 3,
+          "explanation": "等批次平均給尾批1/3；九題等權平均應為1/9，兩者比值為3。"
+        },
+        {
+          "question": "11題、batch3、每3個microbatches累積，且處理尾組，更新的題數分組為何？",
+          "options": [
+            "9題一次，剩2題不處理",
+            "11題一次更新",
+            "3、3、3、2題，共4次",
+            "9題與2題，共2次更新"
+          ],
+          "answer": 3,
+          "explanation": "批次依序為3、3、3、2，前三批組成9題，尾組含2題。每組loss按該組實際題數加權。"
+        },
+        {
+          "question": "原step從1開始，每批結束加1，遇到100倍數印出紀錄。第一次Step100已經讀了幾批？",
+          "options": [
+            "99批",
+            "100批",
+            "101批",
+            "16批"
+          ],
+          "answer": 0,
+          "explanation": "初值1經99次加一變成100。原碼此時把99批累加loss除以100，讀紀錄時需對回這個計數方式。"
+        },
+        {
+          "question": "原最後一行Step3300對應3,299批，整輪共3,365批。印完這行後還訓練幾批？",
+          "options": [
+            "0批",
+            "66批",
+            "67批",
+            "65批"
+          ],
+          "answer": 1,
+          "explanation": "3,365−3,299=66；訓練迴圈繼續走到資料結束。"
+        },
+        {
+          "question": "跟跑lr為0.003×(1−k/120)，k從0到119。第120次更新用的lr為何？",
+          "options": [
+            "0.003",
+            "0",
+            "0.00003",
+            "0.000025"
+          ],
+          "answer": 3,
+          "explanation": "最後使用k=119，lr=0.003/120。程式保存的是每次真正用於optimizer的值。"
+        },
+        {
+          "question": "QA head的同一個end bias加到每個位置logit。對位置softmax來說，這個共同平移的理論梯度為何？",
+          "options": [
+            "答案位置機率",
+            "每個位置機率的總和1",
+            "0",
+            "序列長度的倒數"
+          ],
+          "answer": 2,
+          "explanation": "共同常數在softmax分子與分母同時乘出相同因子，位置機率不變，因此交叉熵對這項共同bias的理論梯度為0。"
+        },
+        {
+          "question": "float32在理論零梯度處留下約10⁻⁹的殘餘，AdamW epsilon為10⁻⁸。為何更新差可能比梯度差更顯眼？",
+          "options": [
+            "AdamW直接把梯度乘上序列長度平方",
+            "epsilon會把所有小梯度設成1",
+            "模型自動把float32轉成整數梯度",
+            "更新把g除以與它同量級的|g|＋epsilon"
+          ],
+          "answer": 3,
+          "explanation": "第一次偏差修正後的AdamW方向含g/(|g|+epsilon)。本次最大差落在qa_outputs.bias，float64重播把殘餘與更新差都大幅縮小。"
+        },
+        {
+          "question": "要追查這次大批次與累積的浮點差，哪個重播最直接？",
+          "options": [
+            "保持同組九題、初值及loss權重，只把計算改為float64",
+            "把模型改成另一個預訓練架構",
+            "換另一組題目並加倍lr",
+            "移除尾批再看差異"
+          ],
+          "answer": 0,
+          "explanation": "本次這樣重播，最大梯度差由約1.79e−7降至4.16e−16；資料與數學平均方式固定，方便定位浮點加總的影響。"
+        },
+        {
+          "question": "torch.set_default_tensor_type(torch.cuda.FloatTensor)設定的是什麼？",
+          "options": [
+            "把既有CPU模型量化成4-bit",
+            "預設CUDA上的float32張量型別",
+            "自動開啟所有運算的AMP",
+            "預設CUDA上的float16"
+          ],
+          "answer": 1,
+          "explanation": "FloatTensor對應float32，cuda指裝置。原Notebook的FP16由Accelerator(mixed_precision='fp16')這條路徑設定。"
+        },
+        {
+          "question": "採Accelerate0.16的累積流程，哪些接點要一起接上？",
+          "options": [
+            "只把logging_step改成16",
+            "只宣告gradient_accumulation_steps變數",
+            "建立物件時傳累積次數、使用accumulate區塊及prepare後的物件",
+            "只將每批loss除以16，但仍逐批step和zero_grad"
+          ],
+          "answer": 2,
+          "explanation": "官方指南將累積設定、accumulate(model)區塊和prepared optimizer配合使用；這些接點共同控制backward縮放與更新時點。"
+        },
+        {
+          "question": "載入BERT問答模型時，畫面提示QA輸出層新初始化。下一步的訓練會做什麼？",
+          "options": [
+            "只調整tokenizer的詞表，把輸出層留在初始化狀態",
+            "用start/end標籤訓練這個任務輸出層並回傳梯度",
+            "問答層已包含訓練好的答案位置，直接略過問答訓練",
+            "把每題attention_mask當成start/end的監督標籤"
+          ],
+          "answer": 1,
+          "explanation": "BERT主體接上問答head，head對每個位置輸出start/end分數；問答loss沿這條路徑回傳。"
+        },
+        {
+          "question": "置中與隨機有效視窗的對照中，哪組固定條件最能追蹤裁切改動？",
+          "options": [
+            "同初值、同題目抽樣、同更新預算與optimizer，固定dropout為0",
+            "各挑自己分數最好的checkpoint",
+            "一臂跑完整epoch，另一臂只跑一個batch",
+            "同時換詞表、資料和層數"
+          ],
+          "answer": 0,
+          "explanation": "本次兩臂共用初始化與抽樣序列，只有合法視窗起點的策略不同。每個取出的答案位置也實際保存。"
+        },
+        {
+          "question": "預設120次更新，每次抽8題。答案位置直方圖總共記下幾次抽樣？",
+          "options": [
+            "120",
+            "2,863",
+            "960",
+            "24"
+          ],
+          "answer": 2,
+          "explanation": "120×8=960。這是實際訓練視窗的抽樣次數，同一訓練題會在不同更新中再次出現。"
+        },
+        {
+          "question": "置中臂最後一個訓練batch為8/8，完整滑窗train為8/24。讀者接著最適合檢查哪份結果？",
+          "options": [
+            "刪去另16題後重新命名訓練集",
+            "逐題勝出視窗、答案位置與原文預測",
+            "把完整滑窗分母改成8",
+            "用最後batch分數替整個train寫100%"
+          ],
+          "answer": 1,
+          "explanation": "最後batch是在已知答案決定的裁切視窗中預測；完整滑窗會在整篇各窗選候選。保存的逐題視窗與字串能追到兩種評估的實際輸入。"
+        },
+        {
+          "question": "本次兩臂保存checkpoint的選擇規則為何？",
+          "options": [
+            "保存訓練loss最低的任意批次",
+            "保存dev最高分那次",
+            "用test答案挑checkpoint",
+            "固定保存最後一次更新"
+          ],
+          "answer": 3,
+          "explanation": "預設為120次更新、變參為90次，兩臂都保存最後模型，再以相同解碼器評估並重載核對logits。"
+        },
+        {
+          "question": "qmax由60改48，hidden size32；位置embedding少12列，參數量如何變？",
+          "options": [
+            "少48個，變700,146",
+            "少12個，變700,182",
+            "多384個，變700,578",
+            "少384個，700,194變699,810"
+          ],
+          "answer": 3,
+          "explanation": "兩個設定的固定輸入長度差12，每個位置有32個參數，因此減少12×32=384。其餘小BERT架構保持相同。"
+        },
+        {
+          "question": "BERT抽取式QA與decoder生成式QA，直接輸出分別是什麼？",
+          "options": [
+            "兩者都直接輸出原文的字元索引",
+            "BERT直接輸出新字串，decoder只圈原文",
+            "BERT只輸出一個類別，decoder只輸出兩個位置",
+            "每個位置的start/end分數；下一個token的分數"
+          ],
+          "answer": 3,
+          "explanation": "BERT head在輸入位置上打兩組分數，再取原文字串；decoder按已讀提示與先前生成tokens，逐步延續答案。"
+        },
+        {
+          "question": "start交叉熵為1.2，end為0.8。官方BertForQuestionAnswering的平均QA loss是多少？",
+          "options": [
+            "1.0",
+            "0.4",
+            "2.0",
+            "0.96"
+          ],
+          "answer": 0,
+          "explanation": "該實作用(start_loss+end_loss)/2，所以(1.2+0.8)/2=1.0。"
+        },
+        {
+          "question": "本次few-shot程式加入兩個示範後，模型有哪些量會隨輸入改變？",
+          "options": [
+            "已保存的權重自動完成兩次梯度更新",
+            "詞表的總token數",
+            "推論時的隱藏狀態與下一token分布",
+            "optimizer的動量狀態"
+          ],
+          "answer": 2,
+          "explanation": "範例放在輸入序列中，影響forward的狀態。這段程式沒有optimizer或backward，使用載入時的權重推論。"
+        },
+        {
+          "question": "練習池原始ID依序為0、2、4……。enumerate的idx=2對應哪個原始ID？",
+          "options": [
+            "3",
+            "0",
+            "4",
+            "2"
+          ],
+          "answer": 2,
+          "explanation": "idx是從0起算的列表位置，第三筆資料的原始ID為4。存檔時可直接取q['id']保留身分。"
+        },
+        {
+          "question": "想重現官方seed2在目標ID26抽到的示範，除了seed還應保留什麼？",
+          "options": [
+            "先依答案字數排序，再使用seed2",
+            "整個題目迴圈的原順序及前面已消耗的抽樣流程",
+            "把每個目標都重設seed2且視為同一流程",
+            "只保留目標ID26，再從同seed第一次抽樣"
+          ],
+          "answer": 1,
+          "explanation": "官方逐題消耗隨機數。本次完整重播16題採樣，再按目標ID取得示範，ID26得到13與0。"
+        },
+        {
+          "question": "全形冒號字串「答案：New York」經本次真實XGLM tokenizer encode→decode後，原clean_text回傳什麼？",
+          "options": [
+            "答案：New",
+            "New",
+            "空字串",
+            "New York"
+          ],
+          "answer": 1,
+          "explanation": "tokenizer把全形冒號正規化為半形，得到「答案:New York」；取冒號後再按第一個ASCII空白切開，留下New。"
+        },
+        {
+          "question": "半形冒號後有空白的「答案: New York」，同一清理規則回傳什麼？",
+          "options": [
+            "空字串",
+            "答案",
+            "New York",
+            "New"
+          ],
+          "answer": 0,
+          "explanation": "先按「答案:」切出以空白開頭的字串，再split(' ')[0]取到第一個空段。"
+        },
+        {
+          "question": "原提示最長1,459tokens，預留20個新tokens，以2,048為總預算，還剩幾格？",
+          "options": [
+            "569加EOS另算",
+            "1,479",
+            "569",
+            "589"
+          ],
+          "answer": 2,
+          "explanation": "2048−1459−20=569。max_new_tokens的額度包含生成過程中可能產生的EOS。"
+        },
+        {
+          "question": "原tokenizer呼叫沒有truncation=True。要把新提示控制在課程2,048預算內，應如何操作？",
+          "options": [
+            "量實際提示tokens並加上預留輸出，超出時調整完整示範或文章",
+            "只把max_new_tokens設成2048",
+            "假設tokenizer一定自動截到2048",
+            "只看中文字數是否少於2048"
+          ],
+          "answer": 0,
+          "explanation": "提示長度由模型自己的tokenizer計數；原呼叫沒有指定截短。保留目標題完整內容後，再以實際總長檢查預算。"
+        },
+        {
+          "question": "講義同時有官方保存XGLM7/16與新Qwen變參3/4，適合怎麼寫來源？",
+          "options": [
+            "以3/4直接推算原16題會答對12題",
+            "各列模型、題目ID範圍與輸出來源，再在固定四題內比較提示",
+            "把兩個分數合成10/20當同一模型成績",
+            "把7/16標成此次新跑的Qwen結果"
+          ],
+          "answer": 1,
+          "explanation": "兩條記錄有自己的模型與題目範圍。三組提示的改動則在同一組固定題目與同一模型內比較。"
+        },
+        {
+          "question": "語言組想觀察中文／英文指令的差異，哪種設定符合本次對照？",
+          "options": [
+            "英文組同時增加示範數和輸出額度",
+            "兩組各挑不同且最容易的題目",
+            "中文組用BERT，英文組用Qwen",
+            "同模型、同題目與示範順序，只換任務指令語言"
+          ],
+          "answer": 3,
+          "explanation": "本次language_zh和language_en保留其他條件。兩者平均輸入tokens略有差異，也如實保存在結果中。"
+        },
+        {
+          "question": "本次JSON格式中，最後目標題的物件包含什麼？",
+          "options": [
+            "把兩個示範答案刪掉，目標答案保留",
+            "文章、問題與標準答案",
+            "文章與問題，最後在JSON外接答案提示",
+            "只有標準答案，讓模型接續"
+          ],
+          "answer": 2,
+          "explanation": "示範物件有已知答案；最後目標物件只有文章與問題，接著由模型生成。欄位與JSON兩組保留相同內容和示範。"
+        },
+        {
+          "question": "目標ID26的JSON輸出為「2007年1月16日」，demo_ids為[13,0]，且ID0正解也是這個日期。可直接寫下哪個觀察？",
+          "options": [
+            "目標ID26的標準答案應改為此日期",
+            "該輸出恰與示範ID0的答案相同，並非本題地名「從化市」",
+            "這個日期一定來自模型未見過的資料",
+            "已證明某個特定attention head複製ID0"
+          ],
+          "answer": 1,
+          "explanation": "保存的提示與原答案足以對上這個字串關係；本次沒有記錄或干預個別attention head。"
+        },
+        {
+          "question": "變參ID23在0-shot回傳1990年、2-shot回傳2008年，標準答案為2008年；其他題對錯相同。整組分數如何變？",
+          "options": [
+            "2/4變3/5",
+            "2/4變3/4",
+            "0/4變4/4",
+            "分母由4變成6"
+          ],
+          "answer": 1,
+          "explanation": "新增示範後這一個目標題變成Exact Match；目標題數固定四題，示範不加入評估分母。"
+        },
+        {
+          "question": "ID19的預測「公元前214年」出現在文章裡，但問題問更名為廣州市的年份，正解1921。這一筆錯在何處？",
+          "options": [
+            "選到了文章中的另一個時間關係",
+            "只是CSV欄位順序錯",
+            "因為答案含阿拉伯數字，評分自動忽略",
+            "模型一定產生了文章外的新字"
+          ],
+          "answer": 0,
+          "explanation": "prediction_occurs_in_context為true，逐題Exact Match仍為false。沿問題所問的事件與文章中的年份對照，可以看到選錯關係。"
+        },
+        {
+          "question": "生成新tokens恰為32、上限32，ended_eos=false。結果應記成哪種停止？",
+          "options": [
+            "輸入被自動截成32tokens",
+            "資料集中只有32個詞",
+            "模型產生EOS結束",
+            "用完輸出額度"
+          ],
+          "answer": 3,
+          "explanation": "這筆沒有產生EOS，卻已達設定的max_new_tokens。保存原續文後，可以固定其餘條件增加額度觀察下一輪。"
+        },
+        {
+          "question": "apply_chat_template(tokenize=False)已把模板特殊tokens寫進字串，接著tokenizer為何設add_special_tokens=False？",
+          "options": [
+            "直接將字串當作模型input_ids，省去tokenization",
+            "讓模型完全不讀模板中的特殊tokens",
+            "把已放入模板的EOS從詞表移除",
+            "沿用模板已放入的特殊tokens，避免再次添加"
+          ],
+          "answer": 3,
+          "explanation": "模板後仍要tokenize成IDs，但特殊tokens已由模板安排；本次明列這個設定以固定實際輸入序列。"
+        },
+        {
+          "question": "輸入長度為N，generate回傳輸入＋新tokens。如何取得本次真正新增的文字？",
+          "options": [
+            "直接把全部decode結果當新答案",
+            "decode(generated[0, :N])",
+            "decode(generated[0, N:])",
+            "只取整個序列最後一個token"
+          ],
+          "answer": 2,
+          "explanation": "以輸入長度切出後段，再decode新增部分。完整提示、token IDs與續文都保存，評分使用續文去掉頭尾空白後的字串。"
+        },
+        {
+          "question": "預測字串包含逗號，且練習池原始ID有跳號。本次紀錄CSV採用什麼做法？",
+          "options": [
+            "先移除全部標點，再把資料列重新編號",
+            "只存正確題目，讓CSV行數等於分子",
+            "以idx取代原ID，手動用逗號拼接所有欄位",
+            "以q['id']存ID，csv.writer依欄位規則寫入完整字串"
+          ],
+          "answer": 3,
+          "explanation": "真實ID能回到原JSON；csv.writer可保留含逗號或換行的欄位。每個條件的四題都保存，方便重算分子分母。"
+        },
+        {
+          "question": "2023報告第二題要至少三組提示比較。哪份內容最完整對應要求？",
+          "options": [
+            "只有三句提示文字，沒有輸出",
+            "只有最高準確率的一張圖",
+            "三個不同模型各跑一題的排名",
+            "六個條件的預測檔截圖，加上每組改動、固定條件與逐題觀察"
+          ],
+          "answer": 3,
+          "explanation": "教材要求至少三組比較與六張預測檔截圖，並描述觀察；few-shot準確率本身不影響該報告題給分。"
+        }
+      ],
+      "sources_add": [
+        {
+          "id": "ml2023-hw7-video",
+          "title": "ML2023 HW7 BERT：抽取式問答、三組 ICL 提示報告與原程式走讀",
+          "url": "https://www.youtube.com/watch?v=MMRScf01Ow0",
+          "year": 2023,
+          "kind": "video",
+          "read": "全片 2511.098776 秒；85/85 段 medium/int8/CPU 4 threads、無 initial prompt ASR 全讀（1.14–2509.9 秒）。逐段對照 39 頁 PDF／39 頁 PPTX 及 31 格 Notebook；127 候選幀、11 張接觸表全看，採圖清單與原尺寸檢視記錄見 ml2023-hw7-published-assets／visual-review。"
+        },
+        {
+          "id": "ml2023-hw7-slides",
+          "title": "ML2023 HW7 官方投影片與簡報備註",
+          "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2023-course-data/HW07.pdf",
+          "year": 2023,
+          "kind": "slides",
+          "pdf": "sources/pdf/ml2023-hw7-official.pdf",
+          "read": "39/39 頁全文與超連結；39 張投影片接觸表全看，p7、11、12、23、25、26、30–35 個別原尺寸檢視。另完整讀 PPTX 的 39 頁 XML 文字和 39 份空白 notes。資料版本、評分與程式設定均保留各自來源。"
+        },
+        {
+          "id": "ml2023-hw7-notebook",
+          "title": "ML2023 HW7 官方 Colab：31 格原碼及保存輸出",
+          "url": "https://colab.research.google.com/drive/1m0fQjJfkK9vAovxPj9Nd3-hQuxezB2w1",
+          "year": 2023,
+          "kind": "code",
+          "read": "sources/notebooks/ml2023-hw7-official.ipynb 全 31 格原碼及保存文字輸出；cell29 的 24,848 字元完整讀完。保存 BERT dev .533 與 XGLM 7/16 明列為原輸出。Dataset cell17／訓練迴圈 cell21／ICL cell28–29 另以 AST 抽出實際重播。"
+        },
+        {
+          "id": "ml2023-hw7-data",
+          "title": "ML2023 HW7 官方 Notebook 所連四份 JSON 資料",
+          "url": "https://drive.google.com/uc?export=download&id=1k2BfGrvhk8QRnr9Xvb04oPIKDr1uWFpa",
+          "year": 2023,
+          "kind": "data",
+          "read": "sources/data/ml2023-hw7/hw7_data.zip 的 train26918／dev2863／test3524／ICL16 題全列程式掃描；保留原字串，逐題計數 token、視窗與標註範圍。16 題 ICL 的完整文章／問題／答案，以及正文採用的重複與邊界原題皆讀過；兩組實驗所選原題保存 ID 與完整文字。完整列數、文章交集及 ID 保存於 data-results、exact-overlap、test-version-observation。"
+        },
+        {
+          "id": "ml2023-hw7-odsqa",
+          "title": "ODSQA 原作者 README：真人錄音、DRCD-TTS 與回譯資料",
+          "url": "https://github.com/chiahsuan156/ODSQA",
+          "year": 2018,
+          "kind": "data",
+          "read": "sources/code/ml2023-hw7/odsqa-README.md 全 8432 bytes；讀取真人錄音與辨識流程、20 位錄音者、DRCD-TTS，以及中文→英文→中文回譯。只用於核對教材的資料來源名稱。"
+        },
+        {
+          "id": "ml2023-hw7-drcd-comparison",
+          "title": "DRCD 原始 dev：2023 test 的文章與問題字串對照",
+          "url": "https://github.com/DRCKnowledgeTeam/DRCD/blob/master/DRCD_dev.json",
+          "year": 2018,
+          "kind": "data",
+          "read": "重用 sources/data/drcd-upstream/DRCD_dev.json v1.3；程式讀取全 3524 組文章與問題字串，與目前 HW7 test 逐組直接比較，3524/3524 相同。沿用原 DRCD 來源授權，紀錄在 ml2023-hw7-test-version-observation-20261112.json。"
+        },
+        {
+          "id": "ml2023-hw7-accelerate-guide",
+          "title": "Accelerate v0.16.0：梯度累積使用指南",
+          "url": "https://github.com/huggingface/accelerate/blob/v0.16.0/docs/source/usage_guides/gradient_accumulation.mdx",
+          "year": 2023,
+          "kind": "code",
+          "read": "sources/code/ml2023-hw7/primary/accelerate016-gradient-accumulation.md 全 5045 bytes；核對建構參數、accumulate 區塊、prepare 物件與 optimizer 更新時點。"
+        },
+        {
+          "id": "ml2023-hw7-accelerator-code",
+          "title": "Accelerate v0.16.0 Accelerator 原始碼",
+          "url": "https://github.com/huggingface/accelerate/blob/v0.16.0/src/accelerate/accelerator.py",
+          "year": 2023,
+          "kind": "code",
+          "read": "constructor L204–278、L346–355；accumulate L659–692；backward L1413–1441 完整採用範圍。對回預設累積值 1 與 backward 除法，以及原 Notebook 未傳入宣告值 16 的行為。"
+        },
+        {
+          "id": "ml2023-hw7-bert-code",
+          "title": "Transformers v4.26.1：BertForQuestionAnswering",
+          "url": "https://github.com/huggingface/transformers/blob/v4.26.1/src/transformers/models/bert/modeling_bert.py",
+          "year": 2023,
+          "kind": "code",
+          "read": "BertForQuestionAnswering L1801–1897 完整採用範圍；核對 QA 線性輸出層、start/end logits、兩個交叉熵平均。"
+        },
+        {
+          "id": "ml2023-hw7-xglm-code",
+          "title": "Transformers v4.26.1：XGLM sinusoidal position embedding",
+          "url": "https://github.com/huggingface/transformers/blob/v4.26.1/src/transformers/models/xglm/modeling_xglm.py",
+          "year": 2023,
+          "kind": "code",
+          "read": "XGLMSinusoidalPositionalEmbedding L159–234 完整採用範圍；核對 position weight table 會依輸入需要延長。正文把課程 2048-token 預算與此實作行為分別列明。"
+        },
+        {
+          "id": "ml2023-hw7-xglm-model",
+          "title": "facebook/xglm-1.7B 原模型卡、設定與 tokenizer",
+          "url": "https://huggingface.co/facebook/xglm-1.7B",
+          "year": 2021,
+          "kind": "model",
+          "read": "本機 sources/code/ml2023-hw7/xglm-tokenizer 的 README 7713 bytes、config548／tokenizer_config335／special_tokens276 bytes 全讀；真實 tokenizer 逐筆重播原提示、全形冒號正規化與 clean_text。原模型生成答案採官方 Notebook 保存結果。"
+        },
+        {
+          "id": "ml2023-hw7-qwen-model",
+          "title": "Qwen2.5-0.5B-Instruct：本機提示實驗的實際模型",
+          "url": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct",
+          "year": 2024,
+          "kind": "model",
+          "read": "重用 sources/models/genai2024-hw2-qwen2.5-0.5b-instruct 的實際權重；完整 README／config／generation_config 已讀。新實驗用 FP32 CPU eager、明列 greedy GenerationConfig，每組 24 筆原始續文全部讀完。"
+        },
+        {
+          "id": "ml2023-hw7-gpt3",
+          "title": "Language Models are Few-Shot Learners：測試時範例與 fine-tuning",
+          "url": "https://arxiv.org/abs/2005.14165",
+          "year": 2020,
+          "kind": "paper",
+          "pdf": "sources/papers/spring-intro-genai2025-2005.14165v4.pdf",
+          "read": "v4 PDF p1–7 文字全讀，正文採 p6–7 的 zero／one／few-shot 定義與 Figure2.1；p7 原尺寸圖已看。2023 投影片所用的範例與參數更新對照，精確映射至 hw2023-icl-weights。"
+        }
+      ],
+      "source_updates": []
+    }
+  ],
+  "notebooks": [
+    "experiments/ml2023_hw7_follow_along.ipynb",
+    "experiments/output/ml2023-hw7/variant/follow_along.ipynb"
+  ]
+}

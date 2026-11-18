@@ -1,0 +1,775 @@
+{
+  "id": "asr-overview-2020",
+  "title": "語音辨識從哪裡開始：把聲音與答案表示清楚",
+  "topic": "語音與語言",
+  "summary": "用 one punch man 看懂五種 token，再把真實錄音逐步算成 logmel 與 MFCC。最後實訓三個數字的辨識器，沿著新說話者的 47 筆 zero→one 錯誤追到輸入、特徵與混淆矩陣。",
+  "level": "入門",
+  "minutes": 110,
+  "prerequisites": [],
+  "routes": [
+    "speech",
+    "foundations",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "updated": "2026-11-14",
+  "keywords": [
+    "ASR",
+    "Speech Recognition",
+    "DLHLP 2020",
+    "phoneme",
+    "grapheme",
+    "word",
+    "morpheme",
+    "UTF-8",
+    "token",
+    "logmel",
+    "MFCC",
+    "frame",
+    "FSDD",
+    "WER",
+    "CER",
+    "聲學特徵",
+    "語音辨識"
+  ],
+  "sources": [
+    {
+      "id": "AIKu43goh-8",
+      "title": "[DLHLP 2020] Speech Recognition (1/7) - Overview",
+      "year": 2020,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=AIKu43goh-8",
+      "read": "全片 41:39.814；無公開字幕，完整本機 medium ASR 85 段全文核讀；38 張候選原幀逐張原尺寸檢視。主課範圍為共用投影片第 1–17 頁。"
+    },
+    {
+      "id": "dlhlp2020-asr-v12",
+      "title": "DLHLP 2020：Speech Recognition (v12)",
+      "year": 2020,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/DLHLP20/ASR%20(v12).pdf",
+      "pdf": "sources/pdf/dlhlp2020-asr-v12.pdf",
+      "read": "共用 79 頁全文讀完，前 17 頁全部原尺寸看過；本篇完成影片 1 範圍，其餘頁用於模型銜接。"
+    },
+    {
+      "id": "dlhlp2020-asr-v12-pptx",
+      "title": "Speech Recognition (v12) PowerPoint 與講者備註",
+      "year": 2020,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/DLHLP20/ASR%20(v12).pptx",
+      "read": "依每張 slide relationships 解析 notes；全部 27 頁非空備註讀完，第 14 頁補充 TIMIT 全集與訓練子集時數。"
+    },
+    {
+      "id": "asr1-bytes-li2019",
+      "title": "Bytes are All You Need: End-to-End Multilingual Speech Recognition and Synthesis with Bytes",
+      "year": 2019,
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1811.09021",
+      "pdf": "sources/papers/asr1-bytes-li2019.pdf",
+      "read": "5 頁全文；核對 UTF-8、256 個 byte 值、LAS 輸出頭、跨語言字表與訓練資料需求。"
+    },
+    {
+      "id": "fsdd-v1.0.10",
+      "title": "Free Spoken Digit Dataset v1.0.10",
+      "kind": "code",
+      "url": "https://github.com/Jakobovski/free-spoken-digit-dataset/tree/v1.0.10",
+      "read": "README 與 metadata.py 全文；取得數字 0/1/2、六位說話者共 900 段原始 WAV；來源授權 CC BY-SA 4.0。"
+    },
+    {
+      "id": "torchaudio-melscale-fbanks",
+      "title": "TorchAudio：Mel filterbank 定義",
+      "kind": "documentation",
+      "url": "https://pytorch.org/audio/main/generated/torchaudio.functional.melscale_fbanks.html",
+      "read": "參數、HTK/Slaney、三角濾波器與正規化說明；本篇以 NumPy 明寫前端。"
+    },
+    {
+      "id": "nist-sclite-scoring",
+      "title": "NIST SCTK：Sclite alignment 與 word error scoring",
+      "kind": "documentation",
+      "url": "https://github.com/usnistgov/SCTK/blob/master/doc/sclite.htm",
+      "read": "Alignment 與 word-error-scoring 章節，核對 reference 分母及 substitution/deletion/insertion。"
+    }
+  ],
+  "related": [
+    "phoneme-classification-workshop",
+    "end-to-end-asr-workshop-2020"
+  ],
+  "order": 22.1,
+  "sections": [
+    {
+      "id": "listen-and-write",
+      "title": "聽到一句話，模型要交出什麼？",
+      "html": "\n<p>你說「one punch man」，機器收到的是麥克風取樣的數值。要把它寫回文字，先有兩個很實際的決定：聲音每次交給模型多少資訊？答案每次吐出一個字母、一個字，還是一個單字？這兩個決定會一路影響資料形狀、模型大小與錯誤長相。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-000185.webp\"><img src=\"assets/frames/asr-overview-2020/frame-000185.webp\" width=\"480\" height=\"360\" alt=\"語音辨識圖把輸入標成長度 T、每個向量 d 維，輸出標成 N 個 token 與字表大小 V\" loading=\"eager\" decoding=\"async\"></a><figcaption>先把輸入和輸出看成兩串不同長度的序列。音框數 T 與答案長度 N 各自有自己的單位。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=185s\" target=\"_blank\" rel=\"noopener\">原片 03:05</a>）</figcaption></figure>\n<p>這篇會一直沿著同一條路往下走：拆文字、切錄音、算聲學特徵，最後真的訓練一個辨識 zero、one、two 的小網路。它在新說話者身上答對 103/150 段，錯誤集中在 zero。我們會把那些錯誤攤開，看看一個能訓練成功的流程，遇到新的聲音時實際發生了什麼。</p>"
+    },
+    {
+      "id": "four-symbols",
+      "title": "T、d、N、V：先各放回自己的位置",
+      "html": "\n<p>把錄音切成一小段一小段，每段算出一個向量，就得到輸入 \\(X\\in\\mathbb{R}^{T\\times d}\\)。把文字切成 token，就得到 \\(y_1,\\ldots,y_N\\)，每個 \\(y_i\\) 都從字表的 \\(V\\) 種選項中取一個。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"四個數字各在數什麼\"><table><caption>四個數字各在數什麼</caption><thead><tr><th scope=\"col\">符號</th><th scope=\"col\">意思</th><th scope=\"col\">一個具體例子</th></tr></thead><tbody><tr><td>T</td><td>這段聲音共有幾個音框</td><td>10 ms 往前移一次，約每秒 100 框</td></tr><tr><td>d</td><td>每個音框用幾個數描述</td><td>80 維 logmel 或 39 維 MFCC</td></tr><tr><td>N</td><td>這句答案共有幾個 token</td><td>one punch man 用字元切是 13 個</td></tr><tr><td>V</td><td>整套字表可選幾種 token</td><td>26 個小寫英文字母加空白，這個簡化字表是 27 種</td></tr></tbody></table></div>\n<p>一句話可能只有十幾個文字 token，聲音卻有幾百個音框。後續 LAS、CTC、RNN-T 都要處理這個長度差：哪幾段聲音支援哪個輸出，以及什麼時候往下一個 token 前進。</p>"
+    },
+    {
+      "id": "phoneme-lexicon",
+      "title": "先認出發音，再查回單字",
+      "html": "\n<p>Phoneme 是發音的基本單位。課堂用的符號寫成 <code>W AH N P AH N CH M AE N</code>，總共有 10 個。它們對應 one、punch、man 的發音；其中 <code>CH</code> 雖然由兩個英文字母印出來，在這套符號裡算一個 phoneme。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-000450.webp\"><img src=\"assets/frames/asr-overview-2020/frame-000450.webp\" width=\"480\" height=\"360\" alt=\"上半部列出 one punch man 的音素序列，右側詞典列出單字與音素的對應\" loading=\"lazy\" decoding=\"async\"></a><figcaption>Lexicon 把 word 對應到 phoneme 序列；辨識系統取得音素線索後，再依詞典和上下文找文字。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=450s\" target=\"_blank\" rel=\"noopener\">原片 07:30</a>）</figcaption></figure>\n<p>這個選擇把學習的中間目標放在聲音結構上。代價是要先準備該語言的音素集合與發音詞典，同一個字也可能有多種讀法。建立新語言資料時，要把這些資源一起放進工作清單。音素辨識的實作可接著讀<a href=\"#/lesson/phoneme-classification-workshop\">音素分類作業</a>。</p>"
+    },
+    {
+      "id": "grapheme-spaces",
+      "title": "改成逐字拼，空白也要學",
+      "html": "\n<p>Grapheme 是書寫的基本單位。英文最容易想成字母，但「one punch man」還有兩個空白。課堂用底線把空白畫出來，因此 token 序列是 <code>o n e _ p u n c h _ m a n</code>。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-000520.webp\"><img src=\"assets/frames/asr-overview-2020/frame-000520.webp\" width=\"480\" height=\"360\" alt=\"音素例子下方新增 one_punch_man，標示 N=13 與英文字母加空白\" loading=\"lazy\" decoding=\"async\"></a><figcaption>3 個字母、1 個空白、5 個字母、1 個空白、3 個字母，加起來是 13。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=520s\" target=\"_blank\" rel=\"noopener\">原片 08:40</a>）</figcaption></figure>\n<p>輸出 <code>e</code> 之後，模型還要判斷下一步要不要輸出空白；答案的詞邊界也成了學習的一部分。若標點被放進訓練標籤與字表，模型也能把標點當成可選答案。字表的內容要和標註規則一起決定。</p>"
+    },
+    {
+      "id": "chinese-graphemes",
+      "title": "一拳超人：四個字就能開始",
+      "html": "\n<p>中文可以先用單一漢字當 token：「一」「拳」「超」「人」，所以 \\(N=4\\)。這裡的 \\(N\\) 只數這一句，\\(V\\) 則要容納整份任務資料使用的字。投影片以約 4,000 個常用字幫大家抓規模。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-000668.webp\"><img src=\"assets/frames/asr-overview-2020/frame-000668.webp\" width=\"480\" height=\"360\" alt=\"同頁完整比較英文與中文字元，列出一拳超人四字與 Lexicon free\" loading=\"lazy\" decoding=\"async\"></a><figcaption>用字元做標籤時，訓練資料可直接提供錄音與文字，不必先把每個詞轉成音素序列。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=668s\" target=\"_blank\" rel=\"noopener\">原片 11:08</a>）</figcaption></figure>\n<p>這會把拼字與發音關係交給模型學。英文的同一個聲音可能寫成 c 或 k，中文則常有同音字；模型需要從前後文挑出這次要寫的那個符號。遇到訓練時沒看過的詞，只要組成它的字都在字表中，輸出空間就留著拼出它的路徑。</p>"
+    },
+    {
+      "id": "word-unit",
+      "title": "一次吐出一整個 word，步數少了，選項多了",
+      "html": "\n<p>用 word 當單位時，「one punch man」只要三步。若中文先切成「一拳」「超人」，則是兩步。這讓輸出序列變短，也讓每一步面對更大的字表。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-000813.webp\"><img src=\"assets/frames/asr-overview-2020/frame-000813.webp\" width=\"480\" height=\"360\" alt=\"Word 例子標示英文 N=3、V通常超過10萬，中文切成兩詞並提醒字表可能太大\" loading=\"lazy\" decoding=\"async\"></a><figcaption>一次選整個詞，模型就需要替各個詞保留輸出位置。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=813s\" target=\"_blank\" rel=\"noopener\">原片 13:33</a>）</figcaption></figure>\n<p>新的人名、地名、產品名會一直出現。若它們沒有被放進 word 字表，模型的輸出頭就沒有那個選項。資料準備還得固定斷詞規則，尤其中文沒有英文那樣明確的空白邊界。</p>"
+    },
+    {
+      "id": "productive-words",
+      "title": "土耳其文的例子：詞可以一直長下去",
+      "html": "\n<p>課堂拿土耳其文示範：在一個詞後面接上表示否定、變化、使役等意思的部分，就能繼續造出新詞。投影片最後列出一個 70 字元的長詞，重點是構詞規則可以組合出大量形式。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-000884.webp\"><img src=\"assets/frames/asr-overview-2020/frame-000884.webp\" width=\"480\" height=\"360\" alt=\"土耳其文例子逐步在詞尾加上新片段，最下方顯示70字元的長詞\" loading=\"lazy\" decoding=\"async\"></a><figcaption>當一種語言容易透過拼接造詞，逐詞列舉字表的成本會快速增加。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=884s\" target=\"_blank\" rel=\"noopener\">原片 14:44</a>）</figcaption></figure>\n<p>這時可以把模型的單位放在更小的片段，讓它重用已學過的部分。接下來的 morpheme 與統計式 subword 都是在這個方向上思考。</p>"
+    },
+    {
+      "id": "morpheme-subword",
+      "title": "un、break、able：重用有意思的片段",
+      "html": "\n<p>Morpheme 是能傳達意思的最小單位。<code>unbreakable</code> 可以拆成 <code>un / break / able</code>。課堂再拼出 <code>re / kill / able</code>：就算沒見過這個完整詞，也能從片段猜出「可以再次被殺死」的意思。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-001040.webp\"><img src=\"assets/frames/asr-overview-2020/frame-001040.webp\" width=\"480\" height=\"360\" alt=\"Morpheme 例子將 unbreakable 與 rekillable 分成三個片段，旁邊是阿尼插圖\" loading=\"lazy\" decoding=\"async\"></a><figcaption>比字元大、比完整詞更細的片段，可以在不同詞之間共用。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=1040s\" target=\"_blank\" rel=\"noopener\">原片 17:20</a>）</figcaption></figure>\n<p>片段可由語言學分析指定，也可從大量文字中統計常見組合。統計式 subword 的切分目標通常是編碼或預測效果；若需要每段都對應語意，還要採用相應的語言學標註。做 ASR 時，先固定 tokenizer，再把所有文字轉成同一套 token ID。</p>"
+    },
+    {
+      "id": "utf8-bytes",
+      "title": "把「拳」寫成三個 byte",
+      "html": "\n<p>再往底層走，可以直接預測 UTF-8 的 byte 值。每個 byte 有 \\(2^8=256\\) 種可能，所以換一種文字系統時，這套基本值域仍然相同。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-001204.webp\"><img src=\"assets/frames/asr-overview-2020/frame-001204.webp\" width=\"480\" height=\"360\" alt=\"UTF-8 範例列出一至四個byte的符號編碼，箭頭標示V固定為256\" loading=\"lazy\" decoding=\"async\"></a><figcaption>文字先編成 byte 序列，模型逐個 byte 輸出，再依 UTF-8 解碼回文字。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=1204s\" target=\"_blank\" rel=\"noopener\">原片 20:04</a>）</figcaption></figure><pre tabindex=\"0\"><code>list(&quot;拳&quot;.encode(&quot;utf-8&quot;))\n# [230, 139, 179]\n\n&quot;一拳超人&quot;.encode(&quot;utf-8&quot;).hex(&quot; &quot;)\n# e4 b8 80 e6 8b b3 e8 b6 85 e4 ba ba</code></pre>\n<p>「一拳超人」有 4 個漢字，UTF-8 則有 12 個 byte。模型每步的選項縮小了，解碼步數變長了；它也要學會把 byte 接成有效的文字編碼。</p>"
+    },
+    {
+      "id": "token-tradeoff",
+      "title": "把長度與輸出頭的大小一起算",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一句話，換單位後的 N\"><table><caption>同一句話，換單位後的 N</caption><thead><tr><th scope=\"col\">文字</th><th scope=\"col\">單位</th><th scope=\"col\">N</th></tr></thead><tbody><tr><td>one punch man</td><td>word</td><td>3</td></tr><tr><td>one punch man</td><td>課堂 phoneme</td><td>10</td></tr><tr><td>one punch man</td><td>字元，含空白</td><td>13</td></tr><tr><td>one punch man</td><td>UTF-8 byte</td><td>13</td></tr><tr><td>一拳超人</td><td>word：一拳／超人</td><td>2</td></tr><tr><td>一拳超人</td><td>單一漢字</td><td>4</td></tr><tr><td>一拳超人</td><td>UTF-8 byte</td><td>12</td></tr></tbody></table></div>\n<p>若模型最後一層的輸入是 128 維，線性分類頭需要 \\(128V+V=129V\\) 個權重與 bias。下面用幾種字表大小估算：</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"只有最後一個 Linear 層的參數量\"><table><caption>只有最後一個 Linear 層的參數量</caption><thead><tr><th scope=\"col\">字表設定</th><th scope=\"col\">V</th><th scope=\"col\">參數量</th></tr></thead><tbody><tr><td>26 小寫字母加空白</td><td>27</td><td>3,483</td></tr><tr><td>byte 值</td><td>256</td><td>33,024</td></tr><tr><td>4,000 字示例</td><td>4,000</td><td>516,000</td></tr><tr><td>100,000 詞示例</td><td>100,000</td><td>12,900,000</td></tr></tbody></table></div>\n<p>這些 \\(N\\) 與 \\(V\\) 先計一般文字。實作若另外放入 EOS、BOS、padding 或 blank，要依模型實際使用方式加上。比模型時，把 tokenizer 和特殊符號一起記下來，參數量與輸出長度才接得起來。</p>"
+    },
+    {
+      "id": "bytes-paper",
+      "title": "Byte 字表省下的是哪一部分？",
+      "html": "\n<p>課堂引用 Li 等人的 Audio-to-Byte：把 LAS 的文字輸出改成 UTF-8 bytes。它的輸出層固定為 256 個 byte 值，跨語言時可以共用這套表示。論文同時訓練了錄音、文字與語言資訊之間的對應；新語言加入時，也安排新舊語言資料的混合比例。</p>\n<p>在這個表示法下，少見漢字、日文字或混合語言文字可以拆成既有 byte 值。解碼器要學的依存關係包含字內 byte 的排列，以及字與詞之間的排列。字表大小、序列長度和資料分布，是這個設計一起要看的三個量。詳見\n<a href=\"https://arxiv.org/abs/1811.09021\" target=\"_blank\" rel=\"noopener\">Bytes are All You Need，第 2 節</a>。</p>"
+    },
+    {
+      "id": "token-survey",
+      "title": "課堂的 2019 年調查：大家用了哪些單位？",
+      "html": "\n<p>助教讀了 INTERSPEECH 2019、ICASSP 2019、ASRU 2019 超過 100 篇語音辨識論文，統計輸出單位。最多的是 grapheme 41%，接著 phoneme 32%、morpheme 17%、word 10%。這張圖把當時的研究選擇放在一起，很適合用來理解前面幾種設計為什麼都值得學。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-001280.webp\"><img src=\"assets/frames/asr-overview-2020/frame-001280.webp\" width=\"480\" height=\"360\" alt=\"2019論文調查圓餅圖：grapheme41%、phoneme32%、morpheme17%、word10%\" loading=\"lazy\" decoding=\"async\"></a><figcaption>圖中的比例是本課助教整理的 2019 年論文樣本；講義沿用這個年份來閱讀。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=1280s\" target=\"_blank\" rel=\"noopener\">原片 21:20</a>）</figcaption></figure>"
+    },
+    {
+      "id": "other-outputs",
+      "title": "如果目標是訂票，答案可以直接是地點與時間",
+      "html": "\n<p>聲音的輸出可以依任務改變。課堂先示範 word embeddings，再把英文聲音直接翻成中文；做訂票系統時，還可輸出「買票」的意圖，或標出句子中的地點與時間。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-001430.webp\"><img src=\"assets/frames/asr-overview-2020/frame-001430.webp\" width=\"480\" height=\"360\" alt=\"同一張投影片列出word embeddings、翻譯、intent classification及slot filling四種輸出\" loading=\"lazy\" decoding=\"async\"></a><figcaption>要什麼答案，就把那種答案做成訓練標籤。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=1430s\" target=\"_blank\" rel=\"noopener\">原片 23:50</a>）</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"one ticket to Taipei on March 2nd 的 slot 標籤\"><table><caption>one ticket to Taipei on March 2nd 的 slot 標籤</caption><thead><tr><th scope=\"col\">位置</th><th scope=\"col\">文字</th><th scope=\"col\">標籤</th></tr></thead><tbody><tr><td>1</td><td>one</td><td>NA</td></tr><tr><td>2</td><td>ticket</td><td>NA</td></tr><tr><td>3</td><td>to</td><td>NA</td></tr><tr><td>4</td><td>Taipei</td><td>LOC</td></tr><tr><td>5</td><td>on</td><td>NA</td></tr><tr><td>6</td><td>March</td><td>TIME</td></tr><tr><td>7</td><td>2nd</td><td>TIME</td></tr></tbody></table></div>\n<p>這段共有 7 個 word 位置。如果標籤是 slot 類別，輸出中的 <code>LOC</code> 就是在說第四個位置對應地點。模型是否需要輸出完整逐字稿，應依後續要使用什麼資訊來設計。</p>"
+    },
+    {
+      "id": "short-windows",
+      "title": "聲音先切成 25 ms，才比較像可處理的單位",
+      "html": "\n<p>錄音是一長串振幅取樣。取樣率 16 kHz，表示一秒有 16,000 個取樣值。截取 25 ms，就拿到 \\(16000\\times0.025=400\\) 個值。這段可以直接當 400 維向量，也可以轉成較精簡的聲學特徵。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-001540.webp\"><img src=\"assets/frames/asr-overview-2020/frame-001540.webp\" width=\"480\" height=\"360\" alt=\"波形上框出25ms，旁邊列出16kHz時400sample points、39維MFCC與80維filterbank\" loading=\"lazy\" decoding=\"async\"></a><figcaption>一個音框描述一小段時間；d 則取決於你採用哪種特徵。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=1540s\" target=\"_blank\" rel=\"noopener\">原片 25:40</a>）</figcaption></figure>\n<p>25 ms 與 10 ms 都是時間設定。若原始錄音是 8 kHz，同樣的 25 ms 就是 200 個值。後面 FSDD 實驗保留 8 kHz，所以你會實際看到音框寬度 200、位移 80，而不是 400、160。</p>"
+    },
+    {
+      "id": "window-hop",
+      "title": "窗寬 25 ms，往前走 10 ms",
+      "html": "\n<p>第一框取 0–25 ms，第二框取 10–35 ms，第三框取 20–45 ms。相鄰兩框重疊 15 ms，等於窗寬的 60%。每隔 10 ms 產生一個新向量，所以音框率約為每秒 100 個。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-001590.webp\"><img src=\"assets/frames/asr-overview-2020/frame-001590.webp\" width=\"480\" height=\"360\" alt=\"波形上畫出兩個重疊音框，標出窗寬25ms與位移10ms\" loading=\"lazy\" decoding=\"async\"></a><figcaption>Window 決定一框看多長；hop 決定多久產生下一框。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=1590s\" target=\"_blank\" rel=\"noopener\">原片 26:30</a>）</figcaption></figure>\n<p>這個重疊讓相鄰特徵保留連續變化，也增加了時間上的重複資訊。後續 encoder 常做降採樣或把相鄰框合併，減少需要處理的序列長度。</p>"
+    },
+    {
+      "id": "frame-endpoints",
+      "title": "為什麼程式有時跑出 98 框？",
+      "html": "\n<p>看完整的一秒、16,000 點錄音，窗寬 \\(L=400\\)、位移 \\(H=160\\)。如果只收完整音框，框數是：</p>\n<p>\\[T_{\\mathrm{valid}}=1+\\left\\lfloor\\frac{16000-400}{160}\\right\\rfloor=98.\\]</p>\n<p>最後一框從第 15,520 點開始，右端停在第 15,920 點。若每隔 160 點都開一框，最後不足的部分補零，會得到 100 框。若把音框中心放在 0、10、20…1000 ms，兩邊補零，則得到 101 框。</p>\n<figure><a href=\"assets/diagrams/asr-overview-2020/01-framing-conventions.webp\"><img src=\"assets/diagrams/asr-overview-2020/01-framing-conventions.webp\" width=\"1667\" height=\"677\" alt=\"三種切框方式的開頭與結尾：完整窗98框、每hop開窗100框、中心對齊101框\" loading=\"lazy\" decoding=\"async\"></a><figcaption>三種方式保留相同的 25 ms 窗寬與 10 ms 位移，差別在錄音邊界。（<a href=\"experiments/output/asr-overview2020/results.json\">本次實跑數值</a>）</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一秒音訊的三種邊界慣例\"><table><caption>同一秒音訊的三種邊界慣例</caption><thead><tr><th scope=\"col\">方式</th><th scope=\"col\">T</th><th scope=\"col\">最後一框起點</th><th scope=\"col\">最後一框右端補零</th></tr></thead><tbody><tr><td>valid：只收完整窗</td><td>98</td><td>970 ms</td><td>0 點</td></tr><tr><td>pad_hop：每個 hop 開窗</td><td>100</td><td>990 ms</td><td>240 點</td></tr><tr><td>centered：中心由 0 排到 1000 ms</td><td>101</td><td>987.5 ms</td><td>200 點</td></tr></tbody></table></div>\n<p>本篇後面的實驗統一採 <code>pad_hop</code>。課堂「一秒約 100 框」描述的是時間尺度；把實際框數寫進程式時，就把邊界慣例也固定下來。</p>"
+    },
+    {
+      "id": "spectrogram",
+      "title": "每個音框做 DFT：把聲音攤成頻率",
+      "html": "\n<p>對每框乘上 Hamming window，再計算離散傅立葉轉換。每個複數係數描述一個頻率的振幅與相位；取平方大小，就得到功率。把不同時間的功率並排，形成 spectrogram：橫軸是時間、縱軸是頻率、顏色是功率。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-001770.webp\"><img src=\"assets/frames/asr-overview-2020/frame-001770.webp\" width=\"480\" height=\"360\" alt=\"左側波形經DFT箭頭連到右側聲譜圖\" loading=\"lazy\" decoding=\"async\"></a><figcaption>聲譜圖把每一框的頻率資訊沿時間排開。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=1770s\" target=\"_blank\" rel=\"noopener\">原片 29:30</a>）</figcaption></figure>\n<p>這裡的功率計算採 \\(P_t[k]=|\\operatorname{rFFT}(w\\odot x_t)[k]|^2/N_{\\mathrm{FFT}}\\)。8 kHz 的 200 點音框補到 256 點 FFT，得到 \\(256/2+1=129\\) 個單邊頻率格，格距是 \\(8000/256=31.25\\) Hz。補零讓採樣頻率格更密；25 ms 音框仍是這次實際觀察的時間長度。</p>"
+    },
+    {
+      "id": "phase-example",
+      "title": "波形看起來差很多，頻率強度卻可以一樣",
+      "html": "\n<p>Notebook 合成一段 512 點訊號：500 Hz 的正弦波，加上振幅一半的 1000 Hz 正弦波，再把整段循環位移 7 點。兩條波形的 RMS 差是 1.133966，但 DFT 振幅的最大差只有約 \\(2.84\\times10^{-14}\\)。</p>\n<figure><a href=\"assets/diagrams/asr-overview-2020/04-phase-and-magnitude.webp\"><img src=\"assets/diagrams/asr-overview-2020/04-phase-and-magnitude.webp\" width=\"1667\" height=\"542\" alt=\"左圖兩條循環位移後的波形不同，右圖500Hz與1000Hz的頻譜峰重疊\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這個例子對完整週期直接做 DFT；循環位移改變相位，振幅頻譜保持相同。（<a href=\"experiments/output/asr-overview2020/results.json\">本次實跑數值</a>）</figcaption></figure>\n<p>這說明為什麼把聲音換個表示方式有用：某些在原始取樣上很明顯的差異，在頻率強度上能變成同一個模式。真實語音後面還會經過濾波器、log 與模型，繼續選擇哪些變化值得保留。</p>"
+    },
+    {
+      "id": "filterbank-log",
+      "title": "把相近頻率收成一組，再取 log",
+      "html": "\n<p>Mel filterbank 用一排重疊的三角形權重，對聲譜圖的每一欄做加權加總。低頻端的分組較密，高頻端較寬。用 80 個濾波器，就得到一框 80 個能量值。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-001845.webp\"><img src=\"assets/frames/asr-overview-2020/frame-001845.webp\" width=\"480\" height=\"360\" alt=\"聲譜圖的一欄被送進一排filter，能量向量旁有log箭頭\" loading=\"lazy\" decoding=\"async\"></a><figcaption>一個 filter 對應一個頻帶的加權能量；把所有 filter 的結果排在一起。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=1845s\" target=\"_blank\" rel=\"noopener\">原片 30:45</a>）</figcaption></figure>\n<p>\\[\\begin{aligned}E_t[m]&=\\sum_k P_t[k]B[k,m],\\\\L_t[m]&=\\ln\\max(E_t[m],10^{-12}).\\end{aligned}\\]</p>\n<p>實驗採 HTK 的 Mel 軸 \\(m(f)=2595\\log_{10}(1+f/700)\\)，在 Mel 軸等距擺放三角形的邊界，再轉回 Hz。取自然對數後，原本的乘法尺度變成加法位移；下一段就會用音量加倍把這件事算出來。三角形與正規化選項可對照\n<a href=\"https://pytorch.org/audio/main/generated/torchaudio.functional.melscale_fbanks.html\" target=\"_blank\" rel=\"noopener\">TorchAudio 的 filterbank 說明</a>。</p>"
+    },
+    {
+      "id": "mfcc-dct",
+      "title": "把 80 維 logmel 轉成倒頻譜係數",
+      "html": "\n<p>現在每個音框有 80 個 log 能量值。相鄰 mel 頻帶常一起升降；DCT 把這條沿頻帶變化的曲線，改用一組餘弦基底描述。低編號係數描述較平緩的整體形狀，高編號係數描述較細的起伏。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-001890.webp\"><img src=\"assets/frames/asr-overview-2020/frame-001890.webp\" width=\"480\" height=\"360\" alt=\"特徵流程由波形經DFT、頻譜、filter bank、log，最後新增DCT與MFCC\" loading=\"lazy\" decoding=\"async\"></a><figcaption>課堂這裡把 MFCC 的各個步驟接成一條路。本篇實驗會保留每一步的陣列。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=1890s\" target=\"_blank\" rel=\"noopener\">原片 31:30</a>）</figcaption></figure>\n<p>本次從 80 個值取前 13 個 DCT-II 係數，編號 \\(k=0,\\ldots,12\\)：</p>\n<p>\\[\\begin{aligned}\\theta_{m,k}&=\\frac{\\pi}{80}(m+\\tfrac12)k,\\\\c_{t,k}&=\\alpha_k\\sum_{m=0}^{79}\\ell_{t,m}\\cos\\theta_{m,k},\\\\\\alpha_0&=\\frac1{\\sqrt{80}},\\\\\\alpha_{k>0}&=\\sqrt{\\frac2{80}}.\\end{aligned}\\]</p>\n<p>\\(\\ell_{t,m}\\) 是第 \\(t\\) 框、第 \\(m\\) 頻帶的 log 能量。第 0 維的餘弦全部等於 1，所以 \\(c_{t,0}\\) 與整體 log 能量相連。後面再加上一階、二階時間差分，就得到 \\(13+13+13=39\\) 維。看到「MFCC」這個名字時，把係數數量、是否保留 \\(c_0\\)、差分與正規化設定一起看，才知道實際送進模型的是什麼。</p>"
+    },
+    {
+      "id": "one-recording",
+      "title": "拿一段真的 zero，逐層看陣列",
+      "html": "\n<p>以下用 FSDD 的 <code>0_jackson_0.wav</code>。它有 5,148 個取樣值，取樣率 8,000 Hz，長度 \\(5148/8000=0.6435\\) 秒。採用前面的 <code>pad_hop</code> 規則，會產生 65 個音框。</p>\n<figure><a href=\"assets/diagrams/asr-overview-2020/02-one-recording-front-end.webp\"><img src=\"assets/diagrams/asr-overview-2020/02-one-recording-front-end.webp\" width=\"1663\" height=\"1427\" alt=\"同一段zero錄音的波形、功率頻譜、80維logmel與前13個MFCC係數上下對齊，波形標出第32框\" loading=\"lazy\" decoding=\"async\"></a><figcaption>橘色區域從 0.32 秒開始，寬 25 ms。特徵圖每一欄放在對應音框的中心，方便從上到下追同一段聲音。（<a href=\"experiments/output/asr-overview2020/results.json\">本次實跑數值</a>）</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"這段錄音的形狀\"><table><caption>這段錄音的形狀</caption><thead><tr><th scope=\"col\">步驟</th><th scope=\"col\">形狀</th><th scope=\"col\">每個軸在數什麼</th></tr></thead><tbody><tr><td>原始波形</td><td>5,148</td><td>時間取樣值</td></tr><tr><td>切框後</td><td>65 × 200</td><td>音框 × 每框取樣值</td></tr><tr><td>功率頻譜</td><td>65 × 129</td><td>音框 × 非負頻率 bin</td></tr><tr><td>logmel</td><td>65 × 80</td><td>音框 × mel 濾波器</td></tr><tr><td>靜態 MFCC</td><td>65 × 13</td><td>音框 × DCT 係數</td></tr><tr><td>加上兩階差分</td><td>65 × 39</td><td>音框 × 聲學特徵</td></tr></tbody></table></div>\n<p>本次前端使用 Hamming window、256 點 FFT、80 個 HTK mel 三角濾波器、自然對數與正交 DCT-II。濾波器在連續頻率上峰值為 1，沒有做面積正規化；落到離散 FFT 頻率點後，採樣到的最大值可能小於 1。這些設定都留在程式內，可以對著圖逐步改。</p>\n<p><a href=\"sources/datasets/fsdd-v1.0.10/recordings/0_jackson_0.wav\">聽這段 zero</a>；<a href=\"experiments/asr_overview2020.py\">打開完整前端與訓練程式</a>。</p>"
+    },
+    {
+      "id": "gain-log-dct",
+      "title": "音量乘 2，哪些數字會跟著動？",
+      "html": "\n<p>固定同一框，將波形乘 2，FFT 幅度也乘 2，功率與濾波器能量因此乘 4。只要能量高於程式的 \\(10^{-12}\\) 下限，取自然對數後每個頻帶都增加同一個量：</p>\n<p>\\[\\log(4E_m)-\\log E_m=\\log4=1.386294.\\]</p>\n<figure><a href=\"assets/diagrams/asr-overview-2020/03-gain-log-and-dct.webp\"><img src=\"assets/diagrams/asr-overview-2020/03-gain-log-and-dct.webp\" width=\"1817\" height=\"587\" alt=\"左圖畫出六個mel濾波器，右側對照原始與兩倍振幅的logmel及13個DCT係數\" loading=\"lazy\" decoding=\"async\"></a><figcaption>第 32 框的實算：所有 logmel 值都上移 ln 4；DCT 把這個常數位移集中到第 0 維。（<a href=\"experiments/output/asr-overview2020/results.json\">本次實跑數值</a>）</figcaption></figure>\n<p>把相同常數加到 80 個頻帶，會讓 \\(c_0\\) 增加 \\(\\sqrt{80}\\log4=12.399394\\)。本次其他 12 個係數的最大差約 \\(8.88\\times10^{-15}\\)，接近浮點運算的捨入量。這也說明為什麼前端是否保留、扣除或正規化能量相關成分，會影響模型對音量的反應。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"第 32 框的前三個濾波器：實際中間值\"><table><caption>第 32 框的前三個濾波器：實際中間值</caption><thead><tr><th scope=\"col\">濾波器編號</th><th scope=\"col\">原始能量</th><th scope=\"col\">自然對數</th></tr></thead><tbody><tr><td>0</td><td>0.00000902824</td><td>−11.615153</td></tr><tr><td>1</td><td>0.00005382316</td><td>−9.829807</td></tr><tr><td>2</td><td>0.00022144876</td><td>−8.415319</td></tr></tbody></table></div>\n<p>同一框的前 3 個 MFCC 是 \\(-60.637144,\\ 19.191527,\\ -10.511685\\)。先有能量，再取 log，最後經 DCT；這幾組數字可直接在 Notebook 的輸出中找到。</p>"
+    },
+    {
+      "id": "delta-features",
+      "title": "39 維中的另外 26 維，描述前後怎麼變",
+      "html": "\n<p>一個音框的 13 個係數描述當下的頻譜形狀。若再看前後兩框，就能估計這些係數隨時間變化的方向與速度。本次採用：</p>\n<p>\\[\\begin{aligned}\\Delta c_t&=\\frac{1(c_{t+1}-c_{t-1})+2(c_{t+2}-c_{t-2})}{2(1^2+2^2)}\\\\&=\\frac{(c_{t+1}-c_{t-1})+2(c_{t+2}-c_{t-2})}{10}.\\end{aligned}\\]</p>\n<p>例如某一維連續五框是 \\(0,1,2,3,4\\)，中間框的差分就是 \\(((3-1)+2(4-0))/10=1\\)。把同樣操作用在一階差分上，可得到二階差分。錄音開頭和結尾缺少的鄰居，在本次程式中以最邊緣的值補齊。</p>\n<p>這是沿音框時間軸計算。每個結果仍有 13 維，所以最後把 \\(c,\\Delta c,\\Delta^2c\\) 接在一起，得到每框 39 維。若資料是「特徵 × 時間」排列，寫程式時要先找對時間軸。</p>"
+    },
+    {
+      "id": "feature-survey",
+      "title": "2019 年的調查，最常見的是 filterbank",
+      "html": "\n<p>助教同一批論文調查中，75% 使用 filterbank、18% 使用 MFCC，另外有 2% spectrogram、4% waveform、1% other。這也讓前面手算的流程有了位置：有些模型在 logmel 就停下來，後面的頻譜組合交給神經網路學。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-001950.webp\"><img src=\"assets/frames/asr-overview-2020/frame-001950.webp\" width=\"480\" height=\"360\" alt=\"2019聲學特徵圓餅圖：filterbank75%、MFCC18%、spectrogram2%、waveform4%、other1%\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這是本課整理的 2019 年論文樣本。名稱相同的 filterbank 特徵，仍需記錄頻帶數、對數與正規化設定。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=1950s\" target=\"_blank\" rel=\"noopener\">原片 32:30</a>）</figcaption></figure>\n<p>接下來做小實驗時，我們保留 39 維 MFCC，因為它方便把靜態形狀和時間差分拆開看。後續 LAS、CTC 作業會用完整的音框序列，前端設定則以各份程式實際採用的規格為準。</p>"
+    },
+    {
+      "id": "corpora",
+      "title": "幾個語音資料集，大約是什麼規模？",
+      "html": "\n<p>投影片把 TIMIT、WSJ、Switchboard、LibriSpeech、Fisher 排在一起。時間越長，模型通常能見到更多說話方式、語境與錄音條件；資料內容也決定它主要練到哪種能力。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-002015.webp\"><img src=\"assets/frames/asr-overview-2020/frame-002015.webp\" width=\"480\" height=\"360\" alt=\"橫條圖列出TIMIT約4小時、WSJ80、Switchboard300、LibriSpeech960及Fisher2000小時\" loading=\"lazy\" decoding=\"async\"></a><figcaption>橫條使用課堂中的約數。TIMIT 的 4 小時指訓練部分；PowerPoint 備註另列全集約 5.4 小時、6,300 段。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=2015s\" target=\"_blank\" rel=\"noopener\">原片 33:35</a>）</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"依本課投影片與備註整理的時數\"><table><caption>依本課投影片與備註整理的時數</caption><thead><tr><th scope=\"col\">資料集</th><th scope=\"col\">課堂使用的時數</th><th scope=\"col\">讀圖時保留的設定</th></tr></thead><tbody><tr><td>TIMIT</td><td>約 4 小時</td><td>訓練子集；全集約 5.4 小時</td></tr><tr><td>WSJ</td><td>約 80 小時</td><td>投影片取整數；備註列 81 小時</td></tr><tr><td>Switchboard</td><td>約 300 小時</td><td>課堂列出的資料規模</td></tr><tr><td>LibriSpeech</td><td>約 960 小時</td><td>課堂列出的資料規模</td></tr><tr><td>Fisher</td><td>約 2,000 小時</td><td>課堂列出的資料規模</td></tr></tbody></table></div>\n<p>時數寫進實驗報告時，也把子集名稱寫出來。像 TIMIT 的全集與訓練部分，光看資料集名稱就會差掉一段。</p>"
+    },
+    {
+      "id": "scalar-counts",
+      "title": "MNIST 換成取樣值數量，會有多長？",
+      "html": "\n<p>老師用一個換算幫大家抓資料量的感覺：把影像裡的 scalar 數量，換成每秒 16,000 個值的單聲道聲音。MNIST 訓練集有 \\(60{,}000\\times28\\times28=47{,}040{,}000\\) 個像素值，除以 16,000，得到 2,940 秒，也就是 49 分鐘。</p>\n<p>CIFAR-10 則有 \\(50{,}000\\times32\\times32\\times3=153{,}600{,}000\\) 個通道數值，換算成 9,600 秒，也就是 160 分鐘。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-002238.webp\"><img src=\"assets/frames/asr-overview-2020/frame-002238.webp\" width=\"480\" height=\"360\" alt=\"資料量圖把MNIST、CIFAR與語音資料時數並排，另有ImageNet及當時企業資料的長條\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這個換算統一的是輸入數值的個數。圖上的企業資料量屬於本課引用的歷史資料。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=2238s\" target=\"_blank\" rel=\"noopener\">原片 37:18</a>）</figcaption></figure>\n<p>若問題是儲存空間，還要乘上每個值的位元組數；若問題是訓練難度，就再看標籤、資料分布與模型。先寫清楚當下要比較的量，這個換算就很好用。</p>"
+    },
+    {
+      "id": "two-views",
+      "title": "兩種角度：序列轉換，以及帶有隱狀態的時間過程",
+      "html": "\n<p>把前面接起來，輸入是長度 \\(T\\) 的聲學特徵，輸出是長度 \\(N\\) 的文字 token。從 sequence-to-sequence 的角度，可以讓模型直接學兩串序列之間的對應。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-002315.webp\"><img src=\"assets/frames/asr-overview-2020/frame-002315.webp\" width=\"480\" height=\"360\" alt=\"課堂把語音辨識整理成sequence-to-sequence及HMM-based兩種角度\" loading=\"lazy\" decoding=\"async\"></a><figcaption>兩個角度都面對聲音與文字長度不同的問題，各自安排對齊與機率分解。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=2315s\" target=\"_blank\" rel=\"noopener\">原片 38:35</a>）</figcaption></figure>\n<p>HMM 的角度則把聲音看成隨時間推進的隱狀態序列：狀態可對應發音的某個部分，觀察值是當下的聲學特徵。HMM-based 系統也能用神經網路估計聲學資訊。下一段模型清單會帶你看本系列後續要走到哪裡。</p>"
+    },
+    {
+      "id": "model-map",
+      "title": "LAS、CTC、RNN-T，先記住各自在哪裡安排對齊",
+      "html": "\n<p>這一講先畫地圖。後面各講會把模型裡面的條件機率與訓練方式拆開。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-002355.webp\"><img src=\"assets/frames/asr-overview-2020/frame-002355.webp\" width=\"480\" height=\"360\" alt=\"模型清單依序列出Listen Attend Spell、CTC、RNN Transducer、Neural Transducer與Monotonic Chunkwise Attention\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先用輸入怎麼前進、輸出什麼時候產生，來區分這五個名字。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=2355s\" target=\"_blank\" rel=\"noopener\">原片 39:15</a>）</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"後續模型的閱讀入口\"><table><caption>後續模型的閱讀入口</caption><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">這一講先抓住的動作</th></tr></thead><tbody><tr><td>Listen, Attend and Spell</td><td>Decoder 每次輸出時，用 attention 從聲音表示中取資訊。</td></tr><tr><td>CTC</td><td>每個時間位置分配 token 或 blank 的機率，再把多條對齊路徑合到文字。</td></tr><tr><td>RNN-T</td><td>同時沿聲音時間與已輸出 token 的方向前進。</td></tr><tr><td>Neural Transducer</td><td>把聲音按區塊送入，安排每個區塊要輸出哪些 token。</td></tr><tr><td>Monotonic Chunkwise Attention</td><td>先決定往前走到哪個位置，再在附近的小區塊內取資訊。</td></tr></tbody></table></div>\n<p>讀下一講時，可以先問：目前模型看得到整段錄音，還是只拿到已經到來的部分？解碼器是否使用前面輸出的 token？訓練時，音框與文字的對齊是直接給定，還是由模型在計算中處理？這三個問題會把各種架構放回同一張地圖上。</p>"
+    },
+    {
+      "id": "model-survey",
+      "title": "課堂最後一張調查圖，如何讀？",
+      "html": "\n<p>2019 年的模型調查中，LAS 占 40%、CTC 24%、LAS+CTC 11%、RNN-T 10%、HMM hybrid 15%。LAS+CTC 會同時利用兩種訓練訊號；HMM hybrid 中也包含神經網路。看論文時，把完整模型與損失函數一起讀，比只記一個縮寫更有幫助。</p>\n<figure><a href=\"assets/frames/asr-overview-2020/frame-002410.webp\"><img src=\"assets/frames/asr-overview-2020/frame-002410.webp\" width=\"480\" height=\"360\" alt=\"2019模型圓餅圖列出LAS40%、CTC24%、LAS加CTC11%、RNN-T10%與HMM hybrid15%\" loading=\"lazy\" decoding=\"async\"></a><figcaption>本講到這裡完成概觀。下面把聲音表示與文字單位，接成一個能實際訓練的小型例子。（<a href=\"https://www.youtube.com/watch?v=AIKu43goh-8&amp;t=2410s\" target=\"_blank\" rel=\"noopener\">原片 40:10</a>）</figcaption></figure>"
+    },
+    {
+      "id": "dataset-split",
+      "title": "先用 900 段錄音，問一個清楚的問題",
+      "html": "\n<p>實驗選用 FSDD v1.0.10 的 zero、one、two。六位說話者各說每個數字 50 次，總共 \\(6\\times3\\times50=900\\) 段，合計 388.033 秒。全部錄音都是 8 kHz、單聲道、16-bit PCM。</p>\n<p>這次想知道：用幾位說話者訓練，換一個人來說，還認得出來嗎？因此直接按說話者分組。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"本次實驗使用的說話者切法\"><table><caption>本次實驗使用的說話者切法</caption><thead><tr><th scope=\"col\">用途</th><th scope=\"col\">說話者</th><th scope=\"col\">錄音數</th><th scope=\"col\">總時長</th></tr></thead><tbody><tr><td>訓練</td><td>george、jackson、lucas、nicolas</td><td>600；每類 200</td><td>283.415 秒</td></tr><tr><td>驗證</td><td>theo</td><td>150；每類 50</td><td>53.651 秒</td></tr><tr><td>測試</td><td>yweweler</td><td>150；每類 50</td><td>50.967 秒</td></tr></tbody></table></div>\n<p>FSDD README 的預設切法是按錄音編號 0–4 測試、5–49 訓練；本篇改成上表的說話者切法。重跑或比較結果時，請把這張表一起保留。資料來源與授權為\n<a href=\"https://github.com/Jakobovski/free-spoken-digit-dataset/tree/v1.0.10\" target=\"_blank\" rel=\"noopener\">FSDD v1.0.10，CC BY-SA 4.0</a>；本地保留原始 WAV、README、metadata 與取得紀錄。</p>"
+    },
+    {
+      "id": "pool-and-train",
+      "title": "把一段錄音整理成 78 維，再訓練分類器",
+      "html": "\n<p>每段錄音目前有 \\(T\\times39\\) 個特徵，長度 \\(T\\) 各自不同。先做一個容易追蹤的版本：沿時間計算每一維的平均與標準差，得到 \\(39+39=78\\) 維。標準差使用母體定義，也就是 NumPy 的 <code>ddof=0</code>。</p>\n<p>再用 600 段訓練錄音計算每維的平均與標準差，將訓練、驗證、測試資料都套用同一組正規化。程式把正規化分母的最小值設為 \\(10^{-6}\\)。</p>\n<p>網路是 \\(78\\rightarrow32\\rightarrow3\\)，中間用 ReLU，最後輸出三個 logits：</p>\n<p>\\[\\begin{aligned}\\text{參數量}&=(78\\times32+32)\\\\&\\quad+(32\\times3+3)\\\\&=2{,}627.\\end{aligned}\\]</p>\n<p>一段錄音的標籤是其中一個數字，使用 cross-entropy。600 筆資料一起做一次更新，共做 500 次 Adam 更新；learning rate \\(0.01\\)、weight decay \\(10^{-4}\\)、亂數種子 2020。每次更新後計算驗證集 cross-entropy，保存最低的一次。測試集在選定權重後才進行完整計分。</p>\n<pre tabindex=\"0\"><code>model = nn.Sequential(\n    nn.Linear(78, 32), nn.ReLU(), nn.Linear(32, 3)\n)\noptimizer = torch.optim.Adam(\n    model.parameters(), lr=0.01, weight_decay=1e-4\n)\n# 原程式以 CONFIG 讀取寬度、更新數與說話者切法。</code></pre>\n<p>這裡把任務設定成「一段錄音是一個 word」。模型的輸出字表就是 zero、one、two，這次每段答案長度 \\(N=1\\)，字表大小 \\(V=3\\)。</p>"
+    },
+    {
+      "id": "trained-result",
+      "title": "訓練集全對，換人之後錯在哪裡？",
+      "html": "\n<p>初始訓練 cross-entropy 是 1.094741。最後選到第 500 次更新，訓練 cross-entropy 降到 0.000330，驗證 cross-entropy 是 0.117285。把三組資料各自計分：</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"固定資料切法、種子與選模規則的實跑結果\"><table><caption>固定資料切法、種子與選模規則的實跑結果</caption><thead><tr><th scope=\"col\">資料組</th><th scope=\"col\">答對</th><th scope=\"col\">準確率</th></tr></thead><tbody><tr><td>訓練</td><td>600 / 600</td><td>100%</td></tr><tr><td>驗證</td><td>144 / 150</td><td>96%</td></tr><tr><td>測試</td><td>103 / 150</td><td>68.667%</td></tr></tbody></table></div><figure><a href=\"assets/diagrams/asr-overview-2020/05-trained-word-recognizer.webp\"><img src=\"assets/diagrams/asr-overview-2020/05-trained-word-recognizer.webp\" width=\"1668\" height=\"647\" alt=\"左圖是500次更新的訓練及驗證cross-entropy，右圖是新說話者的三乘三混淆矩陣，zero有47筆被判one\" loading=\"lazy\" decoding=\"async\"></a><figcaption>右圖列是真實數字，欄是預測。新說話者的 one、two 各 50 段全對；zero 只答對 3 段，其餘 47 段都落到 one。（<a href=\"experiments/output/asr-overview2020/results.json\">本次實跑數值</a>）</figcaption></figure>\n<p>如果只看 68.667%，還不知道要從哪裡查。混淆矩陣指出很集中的方向：先挑 zero→one，對照同一人的 one，再找訓練資料中的 zero。下一節就照這個順序走。</p>"
+    },
+    {
+      "id": "confident-error",
+      "title": "這筆 zero，模型給 one 約 99.998%",
+      "html": "\n<p>最有把握的錯誤之一是 <code>0_yweweler_0.wav</code>。三個輸出機率依序為 \\(p(0)=0.00002093,\\ p(1)=0.99997854,\\ p(2)=0.00000048\\)。模型的 logits 經過 softmax 後，幾乎把全部機率放在 one。</p>\n<figure><a href=\"assets/diagrams/asr-overview-2020/07-trace-a-confident-error.webp\"><img src=\"assets/diagrams/asr-overview-2020/07-trace-a-confident-error.webp\" width=\"1816\" height=\"1247\" alt=\"三列分別是訓練者的zero、測試者被判成one的zero，以及測試者被正確判成one的one；波形使用相同振幅刻度，logmel使用相同色階\" loading=\"lazy\" decoding=\"async\"></a><figcaption>第一列是 0_jackson_0，第二列是 0_yweweler_0，第三列是 1_yweweler_0。三列使用共同的時間範圍，特徵色階也相同。（<a href=\"experiments/output/asr-overview2020/results.json\">本次實跑數值</a>）</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"先沿輸入與特徵找差異\"><table><caption>先沿輸入與特徵找差異</caption><thead><tr><th scope=\"col\">錄音</th><th scope=\"col\">長度</th><th scope=\"col\">RMS 振幅</th><th scope=\"col\">平均 c0</th><th scope=\"col\">模型預測</th></tr></thead><tbody><tr><td>訓練 zero：0_jackson_0</td><td>0.643500 秒</td><td>0.136793</td><td>−85.062180</td><td>zero</td></tr><tr><td>測試 zero：0_yweweler_0</td><td>0.387875 秒</td><td>0.011412</td><td>−123.480465</td><td>one</td></tr><tr><td>測試 one：1_yweweler_0</td><td>0.419375 秒</td><td>0.010442</td><td>−139.751244</td><td>one</td></tr></tbody></table></div>\n<p>訓練例子的振幅明顯較大，測試 zero 與 one 的振幅較接近。這給了我們一個可以動手檢查的假設：如果只把那段 zero 放大，模型的判斷會不會改變？</p>\n<p>可以直接對照原音：\n<a href=\"sources/datasets/fsdd-v1.0.10/recordings/0_jackson_0.wav\">訓練 zero</a>、\n<a href=\"sources/datasets/fsdd-v1.0.10/recordings/0_yweweler_0.wav\">測試 zero</a>、\n<a href=\"sources/datasets/fsdd-v1.0.10/recordings/1_yweweler_0.wav\">測試 one</a>。</p>"
+    },
+    {
+      "id": "frozen-gain-probe",
+      "title": "固定模型，把同一段 zero 放大",
+      "html": "\n<p>保留第 500 次更新的權重，也保留訓練集的正規化統計。只將 <code>0_yweweler_0.wav</code> 的振幅乘上一個常數，再從切框開始重算特徵。浮點波形直接進前端，這七次操作都沒有削波。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一段 zero、同一組模型權重\"><table><caption>同一段 zero、同一組模型權重</caption><thead><tr><th scope=\"col\">振幅倍率</th><th scope=\"col\">最大絕對振幅</th><th scope=\"col\">平均 c0</th><th scope=\"col\">p(one)</th><th scope=\"col\">預測</th></tr></thead><tbody><tr><td>0.25</td><td>0.013405</td><td>-148.279253</td><td>99.99861%</td><td>one</td></tr><tr><td>0.5</td><td>0.026810</td><td>-135.879859</td><td>99.99827%</td><td>one</td></tr><tr><td>1</td><td>0.053619</td><td>-123.480465</td><td>99.99785%</td><td>one</td></tr><tr><td>2</td><td>0.107239</td><td>-111.081072</td><td>99.99733%</td><td>one</td></tr><tr><td>4</td><td>0.214478</td><td>-98.681678</td><td>99.99646%</td><td>one</td></tr><tr><td>8</td><td>0.428955</td><td>-86.282284</td><td>99.99499%</td><td>one</td></tr><tr><td>12</td><td>0.643433</td><td>-79.029104</td><td>99.99386%</td><td>one</td></tr></tbody></table></div>\n<p>乘 8 後，平均 \\(c_0\\) 從 −123.480465 移到 −86.282284，已接近訓練例子的 −85.062180；模型仍以約 99.995% 判 one。這次直接改振幅的結果，讓我們把下一步放到其他特徵、時間形狀與訓練分布上。</p>\n<p>這張表是完整測試計分後的錯誤分析。模型與選模結果保持原設定，前面的測試成績仍是 103/150。Notebook 會把每個倍率的機率、最大振幅與平均 \\(c_0\\) 一起保存，方便你逐筆核對。</p>"
+    },
+    {
+      "id": "keep-sequence",
+      "title": "zero one 和 one zero，在哪一步變得一樣？",
+      "html": "\n<p>分類器把時間軸取平均與標準差，得到固定 78 維。這讓一個短字容易訓練；如果想辨識一句話，就要重新看這個操作保留了哪些資訊。</p>\n<p>我們先各自算好 zero 的 65 框特徵與 one 的 52 框特徵，再把兩塊接成 <code>[zero; one]</code> 與 <code>[one; zero]</code>。兩者都是 117 框，差別只在區塊順序。</p>\n<figure><a href=\"assets/diagrams/asr-overview-2020/06-keep-the-time-order.webp\"><img src=\"assets/diagrams/asr-overview-2020/06-keep-the-time-order.webp\" width=\"1517\" height=\"1097\" alt=\"上方兩張MFCC圖把zero與one特徵區塊交換順序，下方兩條78維平均標準差向量重疊\" loading=\"lazy\" decoding=\"async\"></a><figcaption>此處交換的是已算好的特徵區塊。兩個 pooled 向量的最大數值差約 4.26×10⁻¹⁴。（<a href=\"experiments/output/asr-overview2020/results.json\">本次實跑數值</a>）</figcaption></figure>\n<p>平均與標準差只看這批值的分布，對列的排列順序相同。網路接到幾乎相同的 78 維向量，自然會給相同的輸出。要讓模型回答「先 zero 再 one」，就把完整 \\(T\\times39\\) 留給能使用時序的 encoder；下一講 LAS 會接著處理這件事。</p>"
+    },
+    {
+      "id": "wer-cer",
+      "title": "錯的是哪個單位，就用哪個單位對齊",
+      "html": "\n<p>如果參考答案是 <code>one punch man</code>，辨識結果是 <code>one pan man</code>，以 word 對齊時，punch 被替換成 pan：替換 \\(S=1\\)、刪除 \\(D=0\\)、插入 \\(I=0\\)。Word error rate 使用參考答案的單字數：</p>\n<p>\\[\\mathrm{WER}=\\frac{S+D+I}{N_{\\mathrm{reference}}}=\\frac13=33.333\\%.\\]</p>\n<p>改成字元，並明確把空白也計入，參考答案共有 13 個字元。punch→pan 可用一次替換與兩次刪除完成，所以 CER 是 \\(3/13=23.077\\%\\)。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"相同參考句，幾種不同錯誤\"><table><caption>相同參考句，幾種不同錯誤</caption><thead><tr><th scope=\"col\">假設辨識結果</th><th scope=\"col\">評分單位</th><th scope=\"col\">S / D / I</th><th scope=\"col\">錯誤率</th></tr></thead><tbody><tr><td>one pan man</td><td>word</td><td>1 / 0 / 0</td><td>1/3</td></tr><tr><td>one man</td><td>word</td><td>0 / 1 / 0</td><td>1/3</td></tr><tr><td>one big punch man</td><td>word</td><td>0 / 0 / 1</td><td>1/3</td></tr><tr><td>one pan man</td><td>字元，含空白</td><td>1 / 2 / 0</td><td>3/13</td></tr><tr><td>一犬超人；參考為一拳超人</td><td>單一漢字</td><td>1 / 0 / 0</td><td>1/4</td></tr></tbody></table></div>\n<p>Notebook 的小型對齊器把插入、刪除、替換各設成成本 1，用動態規劃找最小編輯距離。若作業指定評分工具，就沿用它的文字正規化、斷詞與對齊規則。WER 的三類錯誤及 reference 分母可對照\n<a href=\"https://github.com/usnistgov/SCTK/blob/master/doc/sclite.htm\" target=\"_blank\" rel=\"noopener\">NIST Sclite 的 scoring 說明</a>。</p>"
+    },
+    {
+      "id": "run-notebook",
+      "title": "從第一格一路跑到自己的結果",
+      "html": "\n<p><a href=\"notebooks/20261114-asr-overview2020.ipynb\">下載已執行 Notebook</a>，或直接看<a href=\"experiments/asr_overview2020.py\">完整 Python 程式</a>。Notebook 按 token、前端、資料切法、訓練、錯誤分析、時序與文字評分排列，保留每格輸出。</p>\n<p>在專案根目錄執行：</p>\n<pre tabindex=\"0\"><code>python experiments/asr_overview2020.py</code></pre>\n<p>程式會使用 <code>sources/datasets/fsdd-v1.0.10/recordings/</code> 裡的 900 段 WAV。本次執行環境記錄如下：</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"實際執行版本\"><table><caption>實際執行版本</caption><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">版本</th></tr></thead><tbody><tr><td>python</td><td>3.12.14</td></tr><tr><td>numpy</td><td>2.5.4</td></tr><tr><td>torch</td><td>2.15.0+cpu</td></tr><tr><td>matplotlib</td><td>3.11.2</td></tr></tbody></table></div>\n<p>數值、測試逐筆預測與模型權重分別寫入\n<a href=\"experiments/output/asr-overview2020/results.json\">results.json</a>、\n<a href=\"experiments/output/asr-overview2020/test-predictions.csv\">test-predictions.csv</a>、\n<code>experiments/output/asr-overview2020/word-classifier.pt</code>。七張圖寫入 <code>assets/diagrams/asr-overview-2020/</code>。權重檔包含模型、訓練正規化統計與設定，重新載入時一起使用。</p>"
+    },
+    {
+      "id": "change-one-thing",
+      "title": "輪到你：先縮小網路，再看哪一格改變",
+      "html": "\n<p>先保留本次結果，把程式開頭 <code>CONFIG[\"hidden_width\"]</code> 從 32 改成 16，從第一格重跑。參數量應變成 \\((78\\times16+16)+(16\\times3+3)=1{,}315\\)。記下選到第幾次更新、驗證 loss、三組準確率，以及測試混淆矩陣。</p>\n<p>接著把寬度恢復 32，單獨將 <code>CONFIG[\"updates\"]</code> 改成 50。比較早停在這個預算時的錯誤分布。這兩次操作各只改一個設定，表格就容易看出差異從哪裡來。</p>\n<p>如果你想追說話者差異，下一個可改的地方是訓練、驗證、測試說話者清單；完整記錄新的切法，再從特徵正規化開始重跑。把「目前辨識的是三個孤立單字」與輸入形狀寫在結果旁邊，之後接到連續語音模型時，就能看清楚任務改在哪裡。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "輸入 X 的形狀是 T×d；答案是 N 個 token，每個 token 從 V 個值中選。哪個對應正確？",
+      "options": [
+        "T 是音框數，d 是每框特徵維度，N 是本句 token 數，V 是整套字表大小",
+        "T 是訓練次數，d 是網路深度，N 是說話者數，V 是錄音數",
+        "T 和 N 永遠相同，d 和 V 也永遠相同",
+        "T 是字表大小，d 是錄音秒數，N 是頻帶數，V 是答案長度"
+      ],
+      "answer": 0,
+      "explanation": "四個符號分別描述輸入長度、輸入維度、輸出長度與輸出字表。聲音每 10 ms 一框時，T 通常比文字 token 數 N 大。"
+    },
+    {
+      "question": "把 one punch man 切成小寫字母與空白，共有幾個 token？",
+      "options": [
+        "13",
+        "3",
+        "11",
+        "27"
+      ],
+      "answer": 0,
+      "explanation": "one 有 3 個字母、punch 有 5 個、man 有 3 個，再加 2 個空白，總共 13。27 是簡化英文字表的種類數。"
+    },
+    {
+      "question": "同一套 27 種字元字表下，把答案從 one 改成 one punch man，哪個量改變？",
+      "options": [
+        "V 從 3 變 13；N 仍是 27",
+        "N 從 3 變 13；V 仍是 27",
+        "N 和 V 都固定為 27",
+        "V 變 13，音框數 T 自動變 13"
+      ],
+      "answer": 1,
+      "explanation": "N 數這一句實際用了幾個位置，V 數模型總共有幾種可選值。兩句可以共用同一個字表。"
+    },
+    {
+      "question": "課堂音素序列 W AH N P AH N CH M AE N 中，CH 算幾個 token？",
+      "options": [
+        "0 個，它只用來標示空白",
+        "依英文字母表大小決定",
+        "2 個",
+        "1 個"
+      ],
+      "answer": 3,
+      "explanation": "這套音素符號把 CH 視為一個發音單位。印刷時用了兩個字母，token 計數仍是 1；整串音素共 10 個。"
+    },
+    {
+      "question": "以 phoneme 為中間輸出時，lexicon 提供什麼資訊？",
+      "options": [
+        "DCT 每一個餘弦基底的頻率",
+        "單字與其音素序列的對應",
+        "訓練集的 optimizer 狀態",
+        "每一段 WAV 的平均音量"
+      ],
+      "answer": 1,
+      "explanation": "Lexicon 記錄 word 和發音序列的關係，讓音素線索能接回文字。新語言或新詞的準備工作也包含這份資源。"
+    },
+    {
+      "question": "若逐詞輸出頭沒有收錄一個新產品名，哪個設計能保留逐段拼出它的輸出路徑？",
+      "options": [
+        "使用已包含所需字元的字元字表",
+        "只增加音框數 T",
+        "把交叉熵換成同一字表上的平方誤差",
+        "把同一個逐詞輸出頭的 temperature 改成 0.5"
+      ],
+      "answer": 0,
+      "explanation": "字元輸出可把既有字元組合成新詞。輸出空間中的必要條件，是組成該名稱的字元已在字表中。"
+    },
+    {
+      "question": "一拳超人以單一漢字與 UTF-8 byte 切分，N 分別是多少？",
+      "options": [
+        "4 與 4",
+        "2 與 256",
+        "12 與 4",
+        "4 與 12"
+      ],
+      "answer": 3,
+      "explanation": "四個漢字各用 3 個 UTF-8 bytes，因此字元序列長 4、byte 序列長 12。256 是 byte 值的種類數。"
+    },
+    {
+      "question": "UTF-8 byte 值的基本字表為什麼有 256 種？",
+      "options": [
+        "每個 byte 是 8 bits，共 2^8 種值",
+        "每種語言恰好有 256 個字",
+        "UTF-8 規定所有字都是 256 bits",
+        "訓練資料固定只有 256 句"
+      ],
+      "answer": 0,
+      "explanation": "一個 byte 有 8 個二元位元，所以有 256 種值。不同文字可以用一個或多個 byte 編碼。"
+    },
+    {
+      "question": "128 維隱向量接到 256 個 byte 值的 Linear 輸出頭，含 bias 有幾個參數？",
+      "options": [
+        "256",
+        "128",
+        "32,768",
+        "33,024"
+      ],
+      "answer": 3,
+      "explanation": "權重是 128×256，bias 是 256，合計 129×256=33,024。"
+    },
+    {
+      "question": "上述 128 維輸出頭若再增加一個獨立 EOS 類別，參數會多幾個？",
+      "options": [
+        "128",
+        "256",
+        "129",
+        "1"
+      ],
+      "answer": 2,
+      "explanation": "每新增一個輸出類別，需要 128 個權重及 1 個 bias，因此增加 129。特殊符號是否獨立加入，依模型實作計算。"
+    },
+    {
+      "question": "把 unbreakable 拆成 un／break／able，課堂想示範什麼？",
+      "options": [
+        "ASR 的輸出一定要使用整個單字",
+        "每個英文單字都恰好包含三個 byte",
+        "所有統計式 subword 都與語言學詞素完全相同",
+        "能傳達意思的片段可以在不同詞中重用"
+      ],
+      "answer": 3,
+      "explanation": "這是 morpheme 的例子。統計式 subword 也重用片段，但切分依其統計或編碼目標決定。"
+    },
+    {
+      "question": "在 one ticket to Taipei on March 2nd 的 slot 例子中，哪個標註符合課堂？",
+      "options": [
+        "每個 word 都標同一個 intent 類別",
+        "只有 ticket 有標籤，其餘位置不輸出",
+        "Taipei 標 LOC；March 和 2nd 都標 TIME",
+        "Taipei 標 TIME；March 標 LOC"
+      ],
+      "answer": 2,
+      "explanation": "這句有 7 個 word 位置，標籤依序為 NA、NA、NA、LOC、NA、TIME、TIME。"
+    },
+    {
+      "question": "16 kHz 錄音的一個 25 ms 音框，包含幾個取樣值？",
+      "options": [
+        "25",
+        "160",
+        "400",
+        "16,000"
+      ],
+      "answer": 2,
+      "explanation": "16,000×0.025=400。若 hop 是 10 ms，位移則是 160 點。"
+    },
+    {
+      "question": "8 kHz 錄音仍使用 25 ms 窗寬，一框有幾個取樣值？",
+      "options": [
+        "400",
+        "80",
+        "200",
+        "8,000"
+      ],
+      "answer": 2,
+      "explanation": "8,000×0.025=200。時間長度固定時，取樣率減半，樣本數也減半。"
+    },
+    {
+      "question": "8 kHz 錄音的 10 ms hop，程式每次往前移幾點？",
+      "options": [
+        "10",
+        "80",
+        "160",
+        "200"
+      ],
+      "answer": 1,
+      "explanation": "8,000×0.010=80。這是本篇 FSDD 前端實際使用的位移。"
+    },
+    {
+      "question": "窗寬 25 ms、hop 10 ms，相鄰兩框重疊多少？",
+      "options": [
+        "35 ms，占窗寬 140%",
+        "15 ms，占窗寬 60%",
+        "10 ms，占窗寬 40%",
+        "25 ms，占窗寬 100%"
+      ],
+      "answer": 1,
+      "explanation": "重疊長度是 25−10=15 ms，比例為 15/25=0.6。"
+    },
+    {
+      "question": "一秒 16,000 點、L=400、H=160，只收完整窗，會得到幾框？",
+      "options": [
+        "98",
+        "101",
+        "100",
+        "40"
+      ],
+      "answer": 0,
+      "explanation": "1+floor((16000−400)/160)=98。這個計數只收完全落在錄音範圍內的窗。"
+    },
+    {
+      "question": "同一秒錄音採本篇 pad_hop，每 160 點開一窗，最後一框需要補多少個零？",
+      "options": [
+        "240 點",
+        "400 點",
+        "160 點",
+        "0 點"
+      ],
+      "answer": 0,
+      "explanation": "第 100 框從 15,840 點開始，右端到 16,240；錄音在 16,000 點結束，所以補 240 點。"
+    },
+    {
+      "question": "若音框中心放在 0、10、20…1000 ms，含兩端，共有幾框？",
+      "options": [
+        "100",
+        "101",
+        "99",
+        "98"
+      ],
+      "answer": 1,
+      "explanation": "從 0 到 1000 ms 每隔 10 ms 取一個中心，共 100 個間隔、101 個位置。邊界外依設定補零。"
+    },
+    {
+      "question": "0_jackson_0.wav 有 5,148 點、取樣率 8,000 Hz，錄音長度是多少？",
+      "options": [
+        "0.5148 秒",
+        "0.32175 秒",
+        "6.435 秒",
+        "0.6435 秒"
+      ],
+      "answer": 3,
+      "explanation": "時間是取樣數除以每秒取樣數：5148/8000=0.6435 秒。"
+    },
+    {
+      "question": "對實數音框做 256 點 rFFT，非負頻率部分有幾個 bin？",
+      "options": [
+        "128",
+        "80",
+        "256",
+        "129"
+      ],
+      "answer": 3,
+      "explanation": "實數 rFFT 保留 DC 到 Nyquist，數量為 256/2+1=129。80 是本次 mel 濾波器數量。"
+    },
+    {
+      "question": "8 kHz、256 點 FFT 的頻率 bin 間距是多少？",
+      "options": [
+        "10 Hz",
+        "129 Hz",
+        "31.25 Hz",
+        "25 Hz"
+      ],
+      "answer": 2,
+      "explanation": "頻率格距為取樣率除以 FFT 點數：8000/256=31.25 Hz。"
+    },
+    {
+      "question": "固定音框，波形振幅乘 2，功率和線性 filterbank 能量會乘多少？",
+      "options": [
+        "4",
+        "0.5",
+        "8",
+        "2"
+      ],
+      "answer": 0,
+      "explanation": "FFT 幅度乘 2，平方大小乘 4；filterbank 是功率的線性加權加總，因此也乘 4。"
+    },
+    {
+      "question": "能量高於 log floor 時，前一題的每個自然 log 能量會增加多少？",
+      "options": [
+        "固定增加 4",
+        "依濾波器編號增加不同常數",
+        "ln 2，約 0.693147",
+        "ln 4，約 1.386294"
+      ],
+      "answer": 3,
+      "explanation": "log(4E)−log(E)=log4。所有頻帶都以同一倍率放大，因此得到相同的加法位移。"
+    },
+    {
+      "question": "本次 80 維 logmel 全部增加 ln 4，正交 DCT 的 c0 會增加多少？",
+      "options": [
+        "sqrt(80)×ln 4，約 12.399394",
+        "13×ln 4",
+        "ln 4／80",
+        "0"
+      ],
+      "answer": 0,
+      "explanation": "c0 的基底是 80 個相同的 1/sqrt(80)，所以常數位移的總和為 sqrt(80)×ln4。"
+    },
+    {
+      "question": "某維連續五框為 0、1、2、3、4，用前後兩框回歸差分，中間框的 delta 是多少？",
+      "options": [
+        "4",
+        "2",
+        "10",
+        "1"
+      ],
+      "answer": 3,
+      "explanation": "分子為 (3−1)+2(4−0)=10，分母為 2(1²+2²)=10，所以 delta=1。"
+    },
+    {
+      "question": "本次每框 39 維 MFCC 是怎麼組成的？",
+      "options": [
+        "13 位說話者各提供 3 個值",
+        "39 個獨立的單字類別",
+        "13 維靜態係數、13 維 delta、13 維 delta-delta",
+        "80 維 logmel 刪掉所有偶數頻帶"
+      ],
+      "answer": 2,
+      "explanation": "三組特徵都保留 13 維，接起來是 39。差分是沿音框時間軸計算。"
+    },
+    {
+      "question": "對完整週期訊號做循環位移，本篇 DFT 實驗中哪個結果成立？",
+      "options": [
+        "波形改變，振幅頻譜保持相同到浮點精度",
+        "振幅頻譜歸零",
+        "頻率峰全部往右移 7 Hz",
+        "樣本數從 512 變成 519"
+      ],
+      "answer": 0,
+      "explanation": "循環位移改變各頻率的相位。這個 512 點例子中，500 與 1000 Hz 的振幅峰維持重疊。"
+    },
+    {
+      "question": "投影片的 TIMIT 約 4 小時，與備註約 5.4 小時，應怎麼一起記錄？",
+      "options": [
+        "任意挑較大的數字，子集名稱可省略",
+        "4 小時是每一位說話者的時數",
+        "把兩個數字相加作為訓練時數",
+        "4 小時是訓練部分；5.4 小時是全集"
+      ],
+      "answer": 3,
+      "explanation": "投影片用訓練部分的約數，備註另列全集約 5.4 小時、6,300 段。報告須連同子集名稱記錄。"
+    },
+    {
+      "question": "MNIST 的 60,000×28×28 個像素值，換成每秒 16,000 值，是多少分鐘？",
+      "options": [
+        "49 分鐘",
+        "4.9 分鐘",
+        "160 分鐘",
+        "960 分鐘"
+      ],
+      "answer": 0,
+      "explanation": "47,040,000/16,000=2,940 秒，除以 60 得 49 分鐘。換算統一的是 scalar 個數。"
+    },
+    {
+      "question": "CIFAR-10 的 50,000×32×32×3 個通道值，用相同規則換算是多少分鐘？",
+      "options": [
+        "49 分鐘",
+        "300 分鐘",
+        "160 分鐘",
+        "80 分鐘"
+      ],
+      "answer": 2,
+      "explanation": "153,600,000/16,000=9,600 秒，也就是 160 分鐘。彩色影像的三個通道要一起計入。"
+    },
+    {
+      "question": "本次 900 段錄音如何分成 train／validation／test？",
+      "options": [
+        "所有說話者各隨機抽相同比例放入三組",
+        "四位說話者 600 段／theo 150 段／yweweler 150 段",
+        "先看測試準確率，再決定哪個人當驗證",
+        "每個數字各放入一個資料組"
+      ],
+      "answer": 1,
+      "explanation": "切分單位是說話者。這讓測試集中的人不參與模型更新或驗證選模。"
+    },
+    {
+      "question": "78 維特徵的正規化平均與標準差，要從哪裡算？",
+      "options": [
+        "只從 600 段訓練錄音算，再套用到三組資料",
+        "把訓練、驗證、測試全部合併計算",
+        "只從那筆最高信心錯誤算",
+        "每次先看答案，再按真實類別分開算"
+      ],
+      "answer": 0,
+      "explanation": "本次用訓練資料建立正規化，驗證與測試沿用同一組統計，並將它們與權重一起保存。"
+    },
+    {
+      "question": "78→32→3、含兩層 bias 的網路，有幾個參數？",
+      "options": [
+        "2,496",
+        "2,627",
+        "2,592",
+        "78×32×3"
+      ],
+      "answer": 1,
+      "explanation": "第一層 78×32+32=2,528；第二層 32×3+3=99；合計 2,627。"
+    },
+    {
+      "question": "這次從 500 次更新中選 checkpoint，使用哪個規則？",
+      "options": [
+        "驗證集 cross-entropy 最低的一次",
+        "讓三組資料的 loss 相加最低",
+        "固定挑訓練 loss 最高的一次",
+        "測試集準確率最高的一次"
+      ],
+      "answer": 0,
+      "explanation": "每次更新後計算驗證 cross-entropy，保留最低值；這次選到第 500 次。測試計分安排在選定權重之後。"
+    },
+    {
+      "question": "測試混淆矩陣中 zero 那列是 [3,47,0]，如何閱讀？",
+      "options": [
+        "有 47 段 one 被判成 zero",
+        "模型總共只遇到 3 段 zero",
+        "zero 的準確率是 47/50",
+        "50 段真實 zero 中，3 段判 zero、47 段判 one"
+      ],
+      "answer": 3,
+      "explanation": "矩陣列是真實類別，欄是預測類別。該列答對 3/50，47 筆錯誤全落在 one。"
+    },
+    {
+      "question": "測試 one 與 two 各 50 段全對，zero 只對 3 段，整體準確率是多少？",
+      "options": [
+        "103/150，約 68.667%",
+        "50/150，33.333%",
+        "3/150，2%",
+        "147/150，98%"
+      ],
+      "answer": 0,
+      "explanation": "正確數為 3+50+50=103，總數 150。混淆矩陣可讓總分接回各類別的錯誤。"
+    },
+    {
+      "question": "一筆真實 zero 卻給 one 99.997854%，本篇接著做哪個可核對的分析？",
+      "options": [
+        "把真實答案改寫成 one",
+        "刪除這筆錄音後重新宣告測試準確率",
+        "直接用最高機率當作全部新說話者的正確率",
+        "並排它、訓練者的 zero 與同一人的 one，查看波形與相同色階的 logmel"
+      ],
+      "answer": 3,
+      "explanation": "三段對照讓振幅、時長與頻譜形狀都可以查看，接著固定權重操作同一段輸入，追查具體假設。"
+    },
+    {
+      "question": "錯誤的 zero 振幅乘 8 後，這次固定權重診斷實際發生什麼？",
+      "options": [
+        "所有測試錄音都被改成八倍音量",
+        "模型自動更新了權重",
+        "預測必定改成 zero，機率變 100%",
+        "平均 c0 接近訓練例子，預測仍是 one"
+      ],
+      "answer": 3,
+      "explanation": "該段平均 c0 變成 −86.282284，接近訓練例子的 −85.062180；p(one) 仍約 99.995%。原測試成績保留 103/150。"
+    },
+    {
+      "question": "交換已算好的 zero、one 特徵區塊後，沿時間取 mean/std 的結果為什麼相同？",
+      "options": [
+        "每個特徵值都被設為零",
+        "兩段錄音的原始波形完全相同",
+        "兩個操作都對列的排列順序不變",
+        "模型已經知道正確單字順序"
+      ],
+      "answer": 2,
+      "explanation": "交換區塊保留同一批數值。每維的平均與標準差相同；本次 78 維向量最大差約 4.26×10⁻¹⁴。"
+    },
+    {
+      "question": "參考 one punch man，辨識 one pan man，以 word 評分的 WER 是多少？",
+      "options": [
+        "3/13",
+        "1/2",
+        "1/3",
+        "1/11"
+      ],
+      "answer": 2,
+      "explanation": "punch→pan 是一次替換，參考句有 3 個 word，所以 WER=(1+0+0)/3。"
+    },
+    {
+      "question": "相同兩句改成字元、空白也計入，這次 CER 是多少？",
+      "options": [
+        "1/3",
+        "3/11",
+        "3/13",
+        "1/13"
+      ],
+      "answer": 2,
+      "explanation": "punch→pan 可用一次替換與兩次刪除完成，參考句含空白共有 13 個字元，所以是 3/13。"
+    },
+    {
+      "question": "參考 one punch man，辨識 one big punch man，多插入 big。WER 的分母是多少？",
+      "options": [
+        "3，使用 reference 單字數",
+        "4，使用 hypothesis 單字數",
+        "7，兩句單字數相加",
+        "1，只數有錯的 word"
+      ],
+      "answer": 0,
+      "explanation": "WER 以 reference 長度為分母。這裡 I=1，S=D=0，所以為 1/3。"
+    },
+    {
+      "question": "把 hidden_width 從 32 改成 16，其餘維度保持 78→hidden→3，參數應有多少？",
+      "options": [
+        "1,296",
+        "2,627",
+        "1,315",
+        "78×16"
+      ],
+      "answer": 2,
+      "explanation": "第一層 78×16+16=1,264，第二層 16×3+3=51，合計 1,315。從第一格重跑會依設定重建模型。"
+    }
+  ]
+}

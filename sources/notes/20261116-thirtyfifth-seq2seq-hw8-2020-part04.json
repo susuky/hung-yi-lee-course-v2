@@ -1,0 +1,42 @@
+[
+  {
+    "id": "attention-reading",
+    "title": "每產生一個中文字，再讀一次英文",
+    "html": "<p>固定 context 模型把整句英文濃縮進decoder初始hidden。Attention則保留每個英文位置的annotation，產生下一個中文token時，依當下狀態重新分配讀取權重。</p><figure><a href=\"assets/frames/seq2seq-hw8-2020/t384000.webp\"><img src=\"assets/frames/seq2seq-hw8-2020/t384000.webp\" width=\"1440\" height=\"1080\" alt=\"Luong注意力示意圖由當步decoder hidden對五個source hidden分配權重並形成context\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這張原課圖取自Luong論文的計算順序：先得到當步decoder hidden，再求attention與context。下面會另外列本篇實作的順序。 <a href=\"https://www.youtube.com/watch?v=-g6eg7Pv8uA&t=384s\">原片 6:24</a></figcaption></figure><p>權重α_t,j回答「第t個輸出步驟讀取第j個英文位置多少」。Context是annotation的加權和，接著影響中文分數。對短句、相似句型或尚未訓練好的模型，圖案可能很分散；實際譯文與權重一起看，才知道這一步在做什麼。</p><p class=\"source-note\"><a href=\"sources/papers/seq2seqhw8-luong2015.pdf#page=3\">Luong et al. 2015 p.3，Figure 2</a></p>"
+  },
+  {
+    "id": "additive-attention",
+    "title": "本篇採用前一個hidden的加法注意力",
+    "html": "<p>這裡用column vector寫公式。H_j是第j個英文annotation，h_t−1是進入這一步前的decoder狀態。先把兩者映射到32維，再求一個分數：</p><div class=\"math\">\\[\\begin{aligned}\ne_{t,j}&=v^\\top\\tanh(W_HH_j+W_qh_{t-1}),\\\\\n\\alpha_t&=\\operatorname{softmax}(e_t\\ \\text{with source mask}),\\\\\nc_t&=\\sum_j\\alpha_{t,j}H_j,\\\\\nh_t&=\\operatorname{GRUCell}([E(y_{t-1});c_t],h_{t-1}),\\\\\nz_t&=W_oh_t+b_o.\n\\end{aligned}\\]</div><p>Source的W_HH_j只要算一次，每個輸出步驟重新算W_qh_t−1。程式以B×T×32儲存keys，以B×1×32的query做broadcast。</p><p>這個順序對應Bahdanau附錄的「先由舊decoder狀態對齊，再更新decoder」方向。本篇使用PyTorch GRUCell，並把context直接串在詞向量後；精確模組以保存程式為準。</p><p class=\"source-note\"><a href=\"sources/papers/autoregressive2017-alignment2014.pdf#page=12\">Bahdanau et al.，附錄A.1 p.12</a></p>"
+  },
+  {
+    "id": "attention-order",
+    "title": "課堂圖和實作的順序，差在哪一步？",
+    "html": "<div class=\"table-wrap table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"兩種注意力連接的先後順序\"><table><caption>兩種注意力連接的先後順序</caption><thead><tr><th scope=\"col\">步驟</th><th scope=\"col\">TA引用的Luong Figure2</th><th scope=\"col\">本篇加法注意力</th></tr></thead><tbody><tr><th scope=\"row\">先取得的decoder狀態</th><td>當步h_t</td><td>舊狀態h_t−1</td></tr><tr><th scope=\"row\">對齊讀取</th><td>h_t對source求score</td><td>h_t−1與source做加法score</td></tr><tr><th scope=\"row\">context的去處</th><td>與h_t合成attentional hidden</td><td>和上一詞embedding一起送進GRU</td></tr><tr><th scope=\"row\">產生分數</th><td>從合成hidden輸出</td><td>從更新後h_t輸出</td></tr></tbody></table></div><p>作業FAQ允許其他attention連接。把你選的順序畫清楚、寫出shape，就能讓讀者從圖追到程式。原Luong p.3 Eq.8的concat那一行印成W_a[h_t;h_s]；這份保存版本沒有列tanh與v向量，本篇公式另引用Bahdanau附錄。</p><p>Luong後面的input feeding還把上一個attentional vector接到下一步輸入。本篇使用前節的context輸入方式，沒有額外保存一條Luong input-feeding向量。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2020-hw8-slides.pdf#page=23\">原作業FAQ p.23：其他attention接法</a></p><p class=\"source-note\"><a href=\"sources/papers/seq2seqhw8-luong2015.pdf#page=5\">Luong p.5：Input-feeding approach</a></p>"
+  },
+  {
+    "id": "attention-numerical",
+    "title": "一個PAD大向量，能把context拉到哪裡？",
+    "html": "<p>先把加法網路換成容易手算的dot score：q=(1,0)，兩個有效H分別是(1,0)、(0,1)，第三格PAD故意放(5,5)。未遮罩分數是1、0、5，第三格會拿走約97.56%的配額。</p><figure><a href=\"assets/figures/seq2seq-hw8-2020/07-attention-mask.png\"><img src=\"assets/figures/seq2seq-hw8-2020/07-attention-mask.png\" width=\"1696\" height=\"674\" alt=\"遮罩後權重約0.731/0.269/0；未遮罩時PAD權重約0.976，context兩座標被拉到接近4.9\" loading=\"lazy\" decoding=\"async\"></a><figcaption>有效位置的masked context約(0.731059,0.268941)；未遮罩時約(4.895662,4.884367)。這是特意放大PAD值的小算例，讓mask的作用容易看見。</figcaption></figure><p>遮罩後只需算 \\(\\operatorname{softmax}(1,0)=(0.731059,0.268941)\\)，再做加權平均。第三格既不占分母，也不進入context。</p><p>實際模型經pack後的補齊annotation是零。Mask仍有作用：若讓這些零向量參加softmax，它們會分走配額，壓低有效context的量級。</p><p class=\"source-note\"><a href=\"experiments/output/seq2seq-hw8-2020/mechanisms/mechanisms.json\">attention實算與保存陣列</a></p>"
+  },
+  {
+    "id": "attention-gradient",
+    "title": "Source同時當key與value，梯度有兩條路",
+    "html": "<p>沿用上一例，設定目標context為(.5,−.2)，loss為一半的平方距離。H_j既參與分數e_j=H_jᵀq，也直接進入加權和，所以反傳有「改讀取比例」和「改被讀內容」兩個分量。</p><div class=\"math\">\\[\\begin{aligned}\ng_c&=c-c^*,\\qquad g_{\\alpha_j}=H_j^\\top g_c,\\\\\ng_{e_j}&=\\alpha_j\\!\\left(g_{\\alpha_j}-\\sum_k\\alpha_k g_{\\alpha_k}\\right),\\\\\ng_q&=\\sum_jg_{e_j}H_j,\\\\\ng_{H_j}&=\\alpha_jg_c+g_{e_j}q.\n\\end{aligned}\\]</div><figure><a href=\"assets/figures/seq2seq-hw8-2020/08-attention-gradients.png\"><img src=\"assets/figures/seq2seq-hw8-2020/08-attention-gradients.png\" width=\"1556\" height=\"646\" alt=\"Source向量梯度熱圖與query梯度，masked PAD的兩座標皆為零\" loading=\"lazy\" decoding=\"async\"></a><figcaption>Query梯度約(−0.046771,+0.046771)。左側H的梯度包含兩條路；PAD因mask而兩條皆為零。手算與Torch autograd的最大差小於4.2×10⁻¹⁷。</figcaption></figure><p>真正的加法注意力還會經過tanh與線性層。這個二維例子保留softmax與加權和的共同核心，Notebook可直接逐值重算。</p><p class=\"source-note\"><a href=\"experiments/seq2seq_hw8_2020_mechanisms.py\">獨立手算與autograd對照</a></p>"
+  },
+  {
+    "id": "clip-and-adam",
+    "title": "一次更新：先平均loss，再clip，再Adam",
+    "html": "<p>每批CE先對所有非PAD target取平均。反傳後，把全模型梯度串起來的L2範數限制在1，接著交給Adam。Clipping處理的是送進optimizer的梯度，Adam還會使用自己的歷史矩。</p><div class=\"math\">\\[\\begin{aligned}\ng'&=g\\cdot\\min\\!\\left(1,\\frac{1}{\\lVert g\\rVert_2+10^{-6}}\\right),\\\\\nm_t&=.9m_{t-1}+.1g',\\\\\nv_t&=.999v_{t-1}+.001(g')^2.\n\\end{aligned}\\]</div><p>本篇learning rate=.003、eps=10⁻⁸，沒有weight decay。每個模型保存完整首步的權重、raw gradient、clipped gradient、Adam兩個moment與更新後權重；每一步另保存loss、範數、clip係數與teacher使用次數。</p><p>Notebook還從首批取兩句、改用float64，對encoder、attention、decoder的三個座標做中央差分。它讓你能從一個loss數字往回追到實際參數。</p><p class=\"source-note\"><a href=\"experiments/seq2seq_hw8_2020.py\">train_run 的更新順序與first-update保存欄位</a></p>"
+  },
+  {
+    "id": "six-paired-routes",
+    "title": "六條路線共用資料順序，差異才容易讀",
+    "html": "<div class=\"table-wrap table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"六條配對路線\"><table><caption>六條配對路線</caption><thead><tr><th scope=\"col\">路線</th><th scope=\"col\">Attention</th><th scope=\"col\">Teacher probability</th></tr></thead><tbody><tr><th scope=\"row\">fixed_teacher</th><td>無</td><td>1</td></tr><tr><th scope=\"row\">attention_teacher</th><td>有</td><td>1</td></tr><tr><th scope=\"row\">attention_self</th><td>有</td><td>0</td></tr><tr><th scope=\"row\">attention_linear</th><td>有</td><td>線性下降</td></tr><tr><th scope=\"row\">attention_exponential</th><td>有</td><td>指數下降</td></tr><tr><th scope=\"row\">attention_inverse</th><td>有</td><td>inverse sigmoid下降</td></tr></tbody></table></div><p>每條路線使用seed17、29、43，共18個模型。每個模型讀完18,000句八輪，batch128，每輪141次更新，共1,128次。相同seed的路線使用相同的句子排列與teacher亂數表。</p><p>同seed的attention路線全部從同一組權重開始。固定context路線也沿用共同張量與對應的decoder輸入權重欄。這讓Q1聚焦回饋方式，Q2聚焦是否逐步讀取source。</p><p>每輪都保存dev預測與權重。三seed表格的誤差範圍使用樣本標準差，表示這三個起點之間的變動。</p><p class=\"source-note\"><a href=\"experiments/output/seq2seq-hw8-2020/protocol.json\">實驗protocol</a></p>"
+  },
+  {
+    "id": "select-on-dev",
+    "title": "從epoch0就開始選，平手留下較早那份",
+    "html": "<p>選模規則先固定：逐輪看500句dev的平均sentence BLEU-1，只在分數嚴格變高時更換最佳權重。Epoch0也在候選裡，平手保留最早的那一輪。</p><p>最後保存selected與final兩套權重，並各自評估dev/test。結果表以selected為主，讀者也能從final結果檢查最後一輪是否退步。這一題的目標是產生譯文，因此主選模指標使用BLEU；teacher CE與free-history CE保留作為診斷。</p><p>Greedy最多呼叫decoder40次。本資料target扣掉BOS後的最大預測長度是train26、dev31、test22，因此40步涵蓋所有發布參考句。轉成文字時在第一個EOS結束；為了計算與原validation一致的free-history CE，保存的評估迴圈仍會繼續對齊剩餘參考位置。</p><p class=\"source-note\"><a href=\"experiments/output/seq2seq-hw8-2020/protocol.json\">選模與解碼上限</a></p><p class=\"source-note\"><a href=\"experiments/output/seq2seq-hw8-2020/data-analysis.json\">發布資料的長度範圍</a></p>"
+  }
+]

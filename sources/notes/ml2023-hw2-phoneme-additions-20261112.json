@@ -1,0 +1,522 @@
+{
+  "schema_version": 1,
+  "status": "draft",
+  "author": "hw10_author",
+  "date": "2026-11-12",
+  "lesson_id": "phoneme-classification-workshop",
+  "insert_after": "ml2022-reproduce",
+  "sections": [
+    {
+      "id": "ml2023-start",
+      "title": "2023 HW2：先把年份、資料和比較條件對齊",
+      "html": "<p>2023 HW2 延續逐音框分類：一列輸入描述一小段聲音，模型在 41 個音素類別中選一個答案。這次最值得動手追的地方，是資料切分裡連續兩次 shuffle、左右上下文的配置，以及報告要求的深窄／淺寬比較。</p><p>下面會讀取 2023 實際發放的資料，從互不重疊的訓練與驗證語句中，固定取 24 句和 8 句跑八個小模型。你會看到同樣九格、同樣參數量，把一部分未來音框換成過去音框後，哪些格答對了、哪些格反而答錯。</p><figure><a href=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000110.webp\"><img src=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000110.webp\" alt=\"2023 HW2 把語音音框對應到音素類別\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>原片的任務仍是逐音框分類。前面的 2021 基礎與 2022 操作可沿用；這一段依 2023 的檔案、起始程式與報告條件實跑。 <a href=\"https://www.youtube.com/watch?v=GnpLeYSCrjo&amp;t=110s\" target=\"_blank\" rel=\"noopener\">原片 1:50</a></figcaption></figure><p>若剛開始接觸音素、MFCC 或串接音框，先讀本篇的<a href=\"#/lesson/phoneme-classification-workshop?section=wave-to-mfcc\">聲音轉成 MFCC</a>與<a href=\"#/lesson/phoneme-classification-workshop?section=ml2022-context\">上下文形狀</a>。以下的每組數字都使用 2023 資料與本文的固定切分。</p>"
+    },
+    {
+      "id": "ml2023-data",
+      "title": "3,429 句有標籤，857 句拿來預測",
+      "html": "<p>解開 2023 的 <code>libriphone.zip</code>，會看到 <code>feat/train</code>、<code>feat/test</code> 和 <code>train_labels.txt</code>。每個 <code>.pt</code> 是一整句的特徵矩陣，列數隨語句長度改變，每列固定 39 維。標籤檔在語句 ID 後面接上各音框的類別索引，範圍是 0–40。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"2023 發放資料實際計數\"><table><thead><tr><th>用途</th><th>語句數</th><th>音框數</th><th>標籤</th></tr></thead><tbody><tr><td>發放的 train</td><td>3,429</td><td>2,116,794</td><td>每格一個，0–40</td></tr><tr><td>發放的 test</td><td>857</td><td>527,364</td><td>發放檔案未附</td></tr><tr><td>兩份 ID 的交集</td><td>0</td><td>—</td><td>按語句分開</td></tr></tbody></table></div><p>上表是逐一載入 4,286 個特徵檔、核對所有訓練標籤長度後的計數。前一年度的 train 有 4,286 句；2023 把這批 ID 重新分成 3,429／857。這次訓練與選模型只讀取 2023 的標籤檔，test 保留到最後產生預測。</p><figure><a href=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000280.webp\"><img src=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000280.webp\" alt=\"2023 作業列出 3,429 句訓練、857 句測試及資料使用規則\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>3,429／857 約占發放資料的 80%／20%，分別用於 train／test。模型調整用的 validation，要再從 3,429 句 train 裡切出。 <a href=\"https://www.youtube.com/watch?v=GnpLeYSCrjo&amp;t=280s\" target=\"_blank\" rel=\"noopener\">原片 4:40</a></figcaption></figure><figure><a href=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000330.webp\"><img src=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000330.webp\" alt=\"libriphone 檔案樹與 39 維 MFCC、CMVN 說明\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>先以語句 ID 配對特徵與標籤，再把選定語句的音框串成訓練資料。 <a href=\"https://www.youtube.com/watch?v=GnpLeYSCrjo&amp;t=330s\" target=\"_blank\" rel=\"noopener\">原片 5:30</a></figcaption></figure>"
+    },
+    {
+      "id": "ml2023-one-utterance",
+      "title": "同一句的特徵和標籤，沿時間一格一格對上",
+      "html": "<p>本次預設抽到的第一句是 <code>198-129977-0015</code>，特徵形狀為 892×39，標籤長度為 892。圖中只畫前 150 格：上面是實際 MFCC 數值，下面是同位置的音素索引。橫軸一致，所以在音素切換的位置，可以往上追當時的特徵變化。</p><figure><a href=\"assets/experiments/ml2023-hw2/02-real-mfcc.png\"><img src=\"assets/experiments/ml2023-hw2/02-real-mfcc.png\" alt=\"第一句語音前 150 格 MFCC 熱圖與音素標籤階梯\" loading=\"lazy\" width=\"1756\" height=\"799\"></a><figcaption>上圖每欄是一格、每列是一個 MFCC 維度；下圖的階梯只表示類別編號，數值大小沒有發音高低或類別距離的意義。</figcaption></figure><p>例如標籤從 10 換到 30，只表示音素類別切換。用 41 個 logits 表示各類的分數，再依正確索引計算 cross entropy，才能把這個類別意義保留下來。單句處理完，才與下一句接在一起；串上下文時也在各自的語句邊界內完成。</p><figure><a href=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000400.webp\"><img src=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000400.webp\" alt=\"不同長度語句各自形成 T 乘 39 的特徵矩陣\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>每句的列數可以不同。標籤長度對上各自的 T，後續串上下文只改每列的輸入寬度。 <a href=\"https://www.youtube.com/watch?v=GnpLeYSCrjo&amp;t=400s\" target=\"_blank\" rel=\"noopener\">原片 6:40</a></figcaption></figure>"
+    },
+    {
+      "id": "ml2023-source-code",
+      "title": "把原片的起始設定抄成一張可核對的表",
+      "html": "<p>原片展示的 Colab 起始值如下。公開保存的 2023 Notebook 也有同一組設定，且保留 <code>MLTA 2023</code> 檔頭；官方原 Colab 與投影片連出的 Kaggle 程式頁在本次讀取時回傳 404，因此程式走讀對照原片畫面與這份公開保存本。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"2023 起始 Notebook 設定\"><table><thead><tr><th>項目</th><th>原起始值</th></tr></thead><tbody><tr><td>串接音框數</td><td>3</td></tr><tr><td>train ratio／seed</td><td>0.75／1213</td></tr><tr><td>batch size／epochs</td><td>512／10</td></tr><tr><td>learning rate</td><td>0.0001</td></tr><tr><td>hidden_layers／hidden_dim</td><td>2／64</td></tr><tr><td>optimizer</td><td>Adam</td></tr><tr><td>loss</td><td>CrossEntropyLoss</td></tr></tbody></table></div><figure><a href=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-001580.webp\"><img src=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-001580.webp\" alt=\"Colab 顯示 concat_nframes 3、train_ratio 0.75 及 2023 起始超參數\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>這裡的 hidden_layers 會在第一個隱藏區塊之後再加區塊；實際網路深度稍後逐層數。 <a href=\"https://www.youtube.com/watch?v=GnpLeYSCrjo&amp;t=1580s\" target=\"_blank\" rel=\"noopener\">原片 26:20</a></figcaption></figure><figure><a href=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-001610.webp\"><img src=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-001610.webp\" alt=\"原片訓練程式使用 CrossEntropyLoss 與 Adam\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>分類器輸出原始 logits，直接送入 CrossEntropyLoss。這次保存本沒有訓練輸出；後面的曲線由隨附程式重新訓練產生。 <a href=\"https://www.youtube.com/watch?v=GnpLeYSCrjo&amp;t=1610s\" target=\"_blank\" rel=\"noopener\">原片 26:50</a></figcaption></figure><p>下載<a href=\"sources/notebooks/ml2023-hw2-fafa-archive.ipynb\" download>公開保存的起始 Notebook</a>，可從資料讀取、<code>Classifier</code>、訓練、測試到 CSV 一路對照。本文縮小模型實驗另設 120 次更新與 learning rate 0.001，設定與結果放在各自輸出目錄。</p>"
+    },
+    {
+      "id": "ml2023-two-shuffles",
+      "title": "seed 設一次，兩次 shuffle 仍會得到兩個排列",
+      "html": "<p>先看起始程式的呼叫順序：<code>same_seeds(seed)</code> 執行一次，接著先呼叫 <code>preprocess_data(split='train')</code>，再呼叫 <code>preprocess_data(split='val')</code>。兩次呼叫都重新讀取完整 ID 清單，也都執行 <code>random.shuffle(usage_list)</code>；函式內沒有重設 random seed。</p><figure><a href=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-001600.webp\"><img src=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-001600.webp\" alt=\"同一格先設定 seed，再依序呼叫 train 與 val 的 preprocess_data\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>兩次 preprocess_data 沿用同一個亂數產生器的連續狀態。 <a href=\"https://www.youtube.com/watch?v=GnpLeYSCrjo&amp;t=1600s\" target=\"_blank\" rel=\"noopener\">原片 26:40</a></figcaption></figure><figure><a href=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-001515-4.webp\"><img src=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-001515-4.webp\" alt=\"preprocess_data 內對 usage_list 執行 random.shuffle 後切前段或後段\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>train 取第一次排列的前段；validation 取第二次排列的後段。 <a href=\"https://www.youtube.com/watch?v=GnpLeYSCrjo&amp;t=1515s\" target=\"_blank\" rel=\"noopener\">原片 25:15</a></figcaption></figure><p>seed 固定後，整個過程可以重播；第二次 shuffle 仍會繼續消耗下一批亂數。因此這個例子的兩次排列不同。要看它對資料切分的影響，可以把問題縮成八個 ID：</p><pre><code>random.seed(1213)\nfirst = [f\"u{i}\" for i in range(8)]\nrandom.shuffle(first)\nsecond = [f\"u{i}\" for i in range(8)]\nrandom.shuffle(second)\ntrain = first[:6]\nvalid = second[6:]</code></pre><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"八個 ID 的連續 shuffle\"><table><thead><tr><th>步驟</th><th>實際結果</th></tr></thead><tbody><tr><td>第一次排列</td><td>u5, u6, u0, u3, u2, u1, u4, u7</td></tr><tr><td>第二次排列</td><td>u3, u6, u1, u5, u2, u4, u0, u7</td></tr><tr><td>train：第一次前六個</td><td>u5, u6, u0, u3, u2, u1</td></tr><tr><td>valid：第二次後兩個</td><td>u0, u7</td></tr><tr><td>兩邊都有</td><td>u0</td></tr></tbody></table></div><p><code>u0</code> 的資料已參與參數更新，又進入驗證分數。這時 validation 混合了訓練見過與未見過的語句，讀分數時會失去原本「在未參與更新的語句上評估」的條件。</p>"
+    },
+    {
+      "id": "ml2023-fixed-split",
+      "title": "真實 3,429 句裡，有 641 個 ID 同時進入兩邊",
+      "html": "<p>把保存本的切分函式抽出，套在完整 2023 ID 清單上重播，<code>int(3429×0.75)=2571</code>。兩邊各取 2,571／858 個 ID，交集是 641：驗證語句中約 74.71% 也出現在訓練清單。另有 641 句兩邊都沒選到。</p><figure><a href=\"assets/experiments/ml2023-hw2/01-split-membership.png\"><img src=\"assets/experiments/ml2023-hw2/01-split-membership.png\" alt=\"兩次 shuffle 與固定一次切分的 ID 分組數量，以及八個 ID 的成員表\" loading=\"lazy\" width=\"1867\" height=\"732\"></a><figcaption>上方的四種顏色把 3,429 個 ID 分成互斥群組：只在 train 1,930、只在 validation 217、兩邊都有 641、兩邊都沒用 641。下方固定切分保留 2,571／858，交集為零。</figcaption></figure><p>後面的主實驗先產生一份固定排列，再從同一份排列切前後段：</p><pre><code>ids = original_train_ids.copy()\nrandom.Random(1213).shuffle(ids)\ncut = int(len(ids) * 0.75)\ntrain_ids = ids[:cut]\nvalid_ids = ids[cut:]</code></pre><p>固定後的完整 train 有 1,588,590 格，validation 有 528,204 格；本次再取各自清單前 24／8 句，得到 17,458／4,363 格。所有模型共用這兩份語句清單。這樣換上下文或網路寬度時，分數改變能對回同一批資料。</p><p>上述逐 ID 結果和八句例子，可在跟跑 Notebook 的切分格直接讀到。完整紀錄保留兩種切法的 ID，後面的訓練採固定、無交集的版本。</p>"
+    },
+    {
+      "id": "ml2023-asymmetric-context",
+      "title": "同樣九格，可以看前四後四，也可以看前六後二",
+      "html": "<p>原片示範每格 39 維、串接十一格得到 429 維。到了現場問答，老師提醒：左右不必放一樣多。固定九格時，前四＋中央＋後四是 351 維，前六＋中央＋後二也是 351 維；輸入寬度和第一層參數量相同，改變的是模型能讀到哪一段聲音。</p><figure><a href=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000490.webp\"><img src=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000490.webp\" alt=\"原片以十一個 39 維音框串成 429 維輸入\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>中央標籤固定不動，左右音框提供發音前後文。 <a href=\"https://www.youtube.com/watch?v=GnpLeYSCrjo&amp;t=490s\" target=\"_blank\" rel=\"noopener\">原片 8:10</a></figcaption></figure><p>設左邊取 \\(L\\) 格、右邊取 \\(R\\) 格，一句共有 \\(T\\) 格。預測第 \\(t\\) 格時，對每個相對位移 \\(d=-L,\\ldots,R\\)，取：</p>\\[\\begin{aligned}i(t,d)&=\\min(T-1,\\max(0,t+d)),\\\\D&=39(L+1+R).\\end{aligned}\\]<p>超過句首就重複第一格，超過句尾就重複最後一格。整列的標籤仍是第 \\(t\\) 格，串接順序則由較早音框排到較晚音框。</p><figure><a href=\"assets/experiments/ml2023-hw2/03-context-directions.png\"><img src=\"assets/experiments/ml2023-hw2/03-context-directions.png\" alt=\"八格語句使用前四後四與前六後二時的來源索引矩陣\" loading=\"lazy\" width=\"1793\" height=\"826\"></a><figcaption>橘框標出中央音框。第一列前六後二會重複七次索引 0，再接 1、2；這些重複值都來自同一句的邊界。</figcaption></figure>"
+    },
+    {
+      "id": "ml2023-future-frames",
+      "title": "未來兩格與未來四格，差在等待哪個時間點",
+      "html": "<p>本資料以 25 ms 的聲音視窗計算特徵，每 10 ms 移動一次。當中央格的特徵已準備好，前四後四還要讀到往後第四格的特徵位置；前六後二則只讀到往後第二格。這裡增加的音框前瞻分別是 40 ms 與 20 ms。</p><p>若整句錄音已經在磁碟上，兩種上下文都能直接取得。若改成邊收音邊預測，右邊取幾格就直接影響等候時間；特徵的 25 ms 分析視窗與其他處理時間，還要在實際串流流程中一起計算。</p><p>這也給比較結果一個明確問題：在相同 351 維、相同 33,513 個參數下，少看兩格未來、改讀兩格較早的聲音，固定驗證集的分類結果如何改變？下個實驗就用同一批音框回答。</p>"
+    },
+    {
+      "id": "ml2023-experiment-budget",
+      "title": "八個模型都拿到同一串 30,720 次抽樣",
+      "html": "<p>主實驗固定 train 24 句、validation 8 句，訓練 seed 為 2023。八個模型都用 Adam、learning rate 0.001、batch size 256，更新 120 次。小批次從 17,458 個訓練音框等機率、有放回抽樣；先生成完整索引，再把同一串索引交給每個模型。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"八個實驗的對照條件\"><table><thead><tr><th>組別</th><th>上下文</th><th>隱藏區塊</th><th>參數量</th></tr></thead><tbody><tr><td>基準</td><td>前1／後1</td><td>3×64</td><td>18,537</td></tr><tr><td>對稱上下文</td><td>前4／後4</td><td>3×64</td><td>33,513</td></tr><tr><td>非對稱上下文</td><td>前6／後2</td><td>3×64</td><td>33,513</td></tr><tr><td>深窄</td><td>前1／後1</td><td>7×64</td><td>35,177</td></tr><tr><td>淺寬</td><td>前1／後1</td><td>3×98</td><td>35,027</td></tr><tr><td>Dropout 三組</td><td>前1／後1</td><td>3×98；p=.25／.5／.75</td><td>各 35,027</td></tr></tbody></table></div><p>120×256=30,720 次抽樣，實際涵蓋 14,468 個不同訓練音框。這個訓練預算用更新次數表示；有放回抽樣會重複讀到部分音框，也會留下還沒抽到的音框。</p><p>每隔 30 次更新，切到 <code>eval()</code>，重新跑完整 17,458 個訓練音框與 4,363 個驗證音框。accuracy 以答對格數除總格數；cross entropy 先加總所有音框，再除以總格數。表格中的 train／validation 因而使用同一種評估模式。</p>"
+    },
+    {
+      "id": "ml2023-context-results",
+      "title": "九格比三格多讀前後文，兩種九格則直接比位置",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"固定驗證集的上下文實跑\"><table><thead><tr><th>上下文</th><th>訓練答對率</th><th>驗證答對數／4,363</th><th>驗證答對率</th></tr></thead><tbody><tr><td>前1／後1</td><td>43.02%</td><td>1,909</td><td>43.75%</td></tr><tr><td>前4／後4</td><td>47.07%</td><td>1,949</td><td>44.67%</td></tr><tr><td>前6／後2</td><td>47.35%</td><td>1,958</td><td>44.88%</td></tr></tbody></table></div><p>先看三格到九格：輸入層變寬，整網參數從 18,537 增加到 33,513。接著比較兩種九格，才是在同寬度、同參數量下更換上下文位置。這一次前六後二多答對 9 格，約 0.206 個百分點。</p><figure><a href=\"assets/experiments/ml2023-hw2/05-context-learning.png\"><img src=\"assets/experiments/ml2023-hw2/05-context-learning.png\" alt=\"三種上下文的驗證 accuracy 曲線與完整訓練集平均 CE 曲線\" loading=\"lazy\" width=\"1865\" height=\"705\"></a><figcaption>左圖的分母固定為 4,363 個驗證音框，右圖用完整訓練子集重算 loss。各模型都從自己的初始化開始，使用相同的小批次索引。</figcaption></figure><p>accuracy 與 CE 也給出不同排序：前四後四的驗證 CE 為 1.9424，前六後二為 1.9665。前六後二多判對幾格；前四後四對正確類別給出的整體機率表現較好。這次 checkpoint 和模型選擇按作業的 accuracy 進行，所以選到前六後二。</p>"
+    },
+    {
+      "id": "ml2023-paired-frames",
+      "title": "淨多九格，背後其實有 355 格交換了對錯",
+      "html": "<p>只看 1,949 與 1,958，容易想成第二個模型單純修好了九格。把兩份預測逐格對上答案，實際情況更豐富：</p><figure><a href=\"assets/experiments/ml2023-hw2/08-context-disagreements.png\"><img src=\"assets/experiments/ml2023-hw2/08-context-disagreements.png\" alt=\"兩種九格上下文在相同 4,363 格上的對錯交叉分類\" loading=\"lazy\" width=\"1577\" height=\"706\"></a><figcaption>兩者都答對 1,776 格；只有前四後四答對 173 格；只有前六後二答對 182 格；兩者都錯 2,232 格。</figcaption></figure><p>淨差是 \\(182-173=9\\)，而交換對錯的共有 \\(182+173=355\\) 格。若要接著改善模型，這 355 格很值得逐句追：中央音框靠近哪個音素邊界？較遠的過去音框帶來了什麼，較遠的未來音框又幫了哪些位置？<code>prediction-audit.json</code> 保留了完整驗證標籤與各模型預測，可以直接找出這四組索引。</p><p>這批驗證資料中，類別 0 占 991／4,363，約 22.71%；類別 1、17、20、34 沒有出現。這份結果適合讀取本批資料上的差異。想觀察所有 41 類，下一次就增加固定驗證語句數，再一起看逐類答對數。</p>"
+    },
+    {
+      "id": "ml2023-hidden-blocks",
+      "title": "hidden_layers=6，程式裡其實有七個隱藏區塊",
+      "html": "<p>原程式先放一個 <code>BasicBlock(input_dim, hidden_dim)</code>，再額外重複 <code>hidden_layers</code> 個同寬區塊，最後接輸出 41 類的線性層。每個 BasicBlock 是 <code>Linear → ReLU</code>。所以參數名為 6 時，共有七個隱藏區塊；為 2 時，共有三個。</p><figure><a href=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-001542.webp\"><img src=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-001542.webp\" alt=\"BasicBlock 包含 nn.Linear 與 nn.ReLU\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>數層時先把固定的第一個 BasicBlock 算進去，再數後面重複的區塊。 <a href=\"https://www.youtube.com/watch?v=GnpLeYSCrjo&amp;t=1542s\" target=\"_blank\" rel=\"noopener\">原片 25:42</a></figcaption></figure><p>令輸入寬度為 \\(D\\)、隱藏寬度為 \\(w\\)、額外區塊數為 \\(h\\)，每個 Linear 都含 bias：</p>\\[\\begin{aligned}P(D,h,w)&=(D+1)w\\\\&\\quad+h(w+1)w\\\\&\\quad+(w+1)\\times41.\\end{aligned}\\]<p>第一行是輸入層，第二行是 \\(h\\) 個同寬線性層，第三行是輸出層。ReLU 與 Dropout 沒有可訓練參數。把這三段分開數，比只看「幾層、幾維」容易核對。</p>"
+    },
+    {
+      "id": "ml2023-report-parameters",
+      "title": "2023 報告的寬模型是 1,750；串幾格也會影響參數差",
+      "html": "<p>2023 報告第一題給的比較例子是 <code>hidden_layers=6, hidden_dim=1024</code>，對上 <code>hidden_layers=2, hidden_dim=1750</code>。前面的 2022 版本寬度為 1,700；讀不同年份的報告時，要連輸入音框數一起帶進參數公式。</p><figure><a href=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000730.webp\"><img src=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000730.webp\" alt=\"2023 報告比較 6／1024 與 2／1750，並要求三種 Dropout 的 train 與 validation accuracy\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>兩題都要求訓練與驗證結果。第一題控制參數量附近的深寬配置，第二題觀察 Dropout。 <a href=\"https://www.youtube.com/watch?v=GnpLeYSCrjo&amp;t=730s\" target=\"_blank\" rel=\"noopener\">原片 12:10</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"2023 報告模型的實際參數量\"><table><thead><tr><th>串接格數</th><th>輸入 D</th><th>7×1024</th><th>3×1750</th></tr></thead><tbody><tr><td>1</td><td>39</td><td>6,380,585</td><td>6,270,291</td></tr><tr><td>3</td><td>117</td><td>6,460,457</td><td>6,406,791</td></tr><tr><td>5</td><td>195</td><td>6,540,329</td><td>6,543,291</td></tr><tr><td>11</td><td>429</td><td>6,779,945</td><td>6,952,791</td></tr></tbody></table></div><figure><a href=\"assets/experiments/ml2023-hw2/04-report-parameters.png\"><img src=\"assets/experiments/ml2023-hw2/04-report-parameters.png\" alt=\"七個 1024 區塊與三個 1750 區塊的參數量隨串接音框數改變\" loading=\"lazy\" width=\"1430\" height=\"704\"></a><figcaption>兩條線的斜率不同，因為輸入層每增加一維，分別增加 1,024 或 1,750 個權重。串五格時兩者只差 2,962 個參數。</figcaption></figure><p>這張表直接建立原始 Classifier 後逐個加總參數。報告可以先寫清 \\(D,h,w\\) 與總參數，再放 train／validation 結果，讀者就能知道比較是否維持了相近的模型容量。</p>"
+    },
+    {
+      "id": "ml2023-depth-run",
+      "title": "縮小到三萬多參數，先看兩種模型怎麼學",
+      "html": "<p>跟跑版把同一個比較縮小：輸入 117 維、深模型為七個 64 維隱藏區塊，共 35,177 個參數；淺模型為三個 98 維區塊，共 35,027 個參數。寬度 98 是程式搜尋整數寬度、讓兩者總參數最接近後得到的值。</p><figure><a href=\"assets/experiments/ml2023-hw2/06-depth-width.png\"><img src=\"assets/experiments/ml2023-hw2/06-depth-width.png\" alt=\"七層 64 維與三層 98 維模型的訓練 loss 及各自最佳驗證 checkpoint\" loading=\"lazy\" width=\"1866\" height=\"705\"></a><figcaption>左圖兩組使用相同 120 次更新與小批次索引；右圖的 train、validation 都在 eval 模式下重算。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"縮小深寬比較的結果\"><table><thead><tr><th>模型</th><th>訓練 accuracy</th><th>驗證 accuracy</th><th>訓練 CE</th></tr></thead><tbody><tr><td>7×64</td><td>25.99%</td><td>28.47%</td><td>2.7612</td></tr><tr><td>3×98</td><td>45.09%</td><td>44.49%</td><td>1.9884</td></tr></tbody></table></div><p>深模型在訓練集的 loss 也明顯較高。下一步可以先增加更新次數，觀察它是否持續下降；若仍下降很慢，再固定切分，調整 learning rate 或加入合適的正規化。這份曲線顯示的是兩種架構在同一個短訓練預算下的學習進度。</p><p>正式報告採用原題的百萬參數模型時，也沿用這個閱讀順序：先確認兩邊都有效學到訓練資料，再比較驗證結果與差距。</p>"
+    },
+    {
+      "id": "ml2023-dropout-run",
+      "title": "Dropout 的三個比例，要連訓練表現一起讀",
+      "html": "<p>接著固定三個 98 維區塊，在每個 ReLU 後放 Dropout，分別試 0.25、0.5、0.75。訓練時，Dropout 隨機把部分活化設成零，保留下來的值依 \\(1/(1-p)\\) 放大；評估時關閉這個抽樣，所以四組的 train／validation 評估條件一致。</p><figure><a href=\"assets/experiments/ml2023-hw2/07-dropout.png\"><img src=\"assets/experiments/ml2023-hw2/07-dropout.png\" alt=\"相同淺寬模型在四個 Dropout 比例下的 train 與 validation accuracy\" loading=\"lazy\" width=\"1575\" height=\"704\"></a><figcaption>p=0 是前一節的淺寬模型。這批資料與 120 次更新下，p 增大時兩邊 accuracy 都下降。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Dropout 實跑結果\"><table><thead><tr><th>p</th><th>訓練 accuracy</th><th>驗證 accuracy</th></tr></thead><tbody><tr><td>0</td><td>45.09%</td><td>44.49%</td></tr><tr><td>0.25</td><td>42.77%</td><td>43.39%</td></tr><tr><td>0.5</td><td>38.67%</td><td>39.15%</td></tr><tr><td>0.75</td><td>27.95%</td><td>31.19%</td></tr></tbody></table></div><p>這一次 p=0.75 的訓練表現只到 27.95%。若把目標放在提高驗證 accuracy，先試更長訓練或較小 p，觀察能否補回學習進度。報告要求兩個分數，正好能讓「正規化效果」與「目前學到了多少」都有具體依據。</p><p>Dropout 的抽樣只在訓練 forward 生效。若想重播每次更新，還要保留初始化與亂數設定；只保存最後一張柱狀圖，會少掉這些可以接續比較的條件。</p>"
+    },
+    {
+      "id": "ml2023-checkpoints",
+      "title": "先選每個模型的 checkpoint，再從八個模型裡選一個",
+      "html": "<p>實驗每 30 步驗證一次，從正更新步數中保存最高 validation accuracy；遇到平手保留較早的那次。步數 0 用來看初始化，沒有參加 checkpoint 選擇。本次八組最佳 checkpoint 都落在 step 120。</p><p>接著比較八組各自的最佳分數，選到前六後二模型。它的權重存成 <code>best.pt</code>，最後一次更新另存 <code>last.pt</code>。本次最佳與最後剛好相同；改動訓練長度後，兩份檔案可以落在不同步數。</p><p>重新建立同一個 Classifier、載入保存權重，再對同一批輸入算 logits，最大絕對差為 0。初始化與訓練後的 logits 則確實改變。這個重載步驟把「訓練得到哪份模型」和「之後拿哪份模型產生 CSV」接起來。</p><p>原片 19:19–22:29 的問答也談到做過多個版本、後來找不到當時較好程式的情況。實作上把設定、語句清單、best／last 權重和 CSV 放在同一個輸出目錄，下一次就能依紀錄重新跑回同一組配置。</p>"
+    },
+    {
+      "id": "ml2023-csv",
+      "title": "4 句試跑輸出 2,166 列，完整測試集則是 527,364 列",
+      "html": "<p>選定模型後，依 2023 <code>test_split.txt</code> 的順序處理四句測試語音；每句仍先各自串上下文，再輸出每個音框的 argmax。最後接成一份 <code>prediction-mini.csv</code>：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"四句測試的 CSV 範圍\"><table><thead><tr><th>語句 ID</th><th>音框數</th><th>全檔 Id 範圍</th></tr></thead><tbody><tr><td>1578-140049-0002</td><td>440</td><td>0–439</td></tr><tr><td>163-122947-0007</td><td>961</td><td>440–1,400</td></tr><tr><td>2136-5143-0032</td><td>534</td><td>1,401–1,934</td></tr><tr><td>196-122152-0022</td><td>231</td><td>1,935–2,165</td></tr></tbody></table></div><p>CSV 首列為 <code>Id,Class</code>，Class 落在 0–40。這四句產生 2,166 筆預測；若處理完整 857 句測試資料，應輸出 527,364 筆，Id 由 0 到 527,363。列數根據各句特徵長度相加得到。</p><figure><a href=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000630.webp\"><img src=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000630.webp\" alt=\"2023 Kaggle 提交格式 Id,Class 與 3 月 24 日截止時間\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>畫面列出 2023 當年的檔案格式與期限。跟跑版的 CSV 使用同一種欄位格式，資料量為明列的四句測試子集。 <a href=\"https://www.youtube.com/watch?v=GnpLeYSCrjo&amp;t=630s\" target=\"_blank\" rel=\"noopener\">原片 10:30</a></figcaption></figure><p>這些測試語句沒有公開標籤，結果紀錄保存的是預測列數、順序和類別範圍。模型比較已在固定的有標籤 validation 完成；要追一筆 CSV，先用上表找回語句，再減掉該句起始 Id，便得到句內音框索引。</p>"
+    },
+    {
+      "id": "ml2023-rubric",
+      "title": "2023 的分數、報告與截止時間放在同一張表",
+      "html": "<p>2023 HW2 共占課程 10%：程式 2%、Kaggle 4%、報告 4%。Kaggle 四級 baseline 在 public 與 private 各占 0.5%，因此四級乘兩份榜得到 4%。當年的數值如下：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"2023 HW2 baseline\"><table><thead><tr><th>等級</th><th>accuracy</th></tr></thead><tbody><tr><td>Simple</td><td>0.49798</td></tr><tr><td>Medium</td><td>0.66440</td></tr><tr><td>Strong</td><td>0.74944</td></tr><tr><td>Boss</td><td>0.83017</td></tr></tbody></table></div><figure><a href=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000560.webp\"><img src=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000560.webp\" alt=\"2023 HW2 的 simple、medium、strong、boss baseline 與計分\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>這四個門檻對應當年的完整競賽測試評估。本文小型實驗的 4,363 格 validation 分數，旁邊明列自己的分母與切分。 <a href=\"https://www.youtube.com/watch?v=GnpLeYSCrjo&amp;t=560s\" target=\"_blank\" rel=\"noopener\">原片 9:20</a></figcaption></figure><p>報告第一題比較相近參數量的深窄／淺寬模型；第二題試三個 Dropout 比例。每個模型都填 train／validation accuracy。Gradescope 顯示的每題 2 分，對應兩題合計的課程 4%。</p><figure><a href=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000790.webp\"><img src=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000790.webp\" alt=\"Gradescope 的 Q2 分別填寫 training 與 validation accuracy\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>填表前先把 p、模型大小、checkpoint 和兩個分數排成一列，便能追到是哪次實驗。 <a href=\"https://www.youtube.com/watch?v=GnpLeYSCrjo&amp;t=790s\" target=\"_blank\" rel=\"noopener\">原片 13:10</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"2023 HW2 歷史提交規則\"><table><thead><tr><th>項目</th><th>當年規則</th></tr></thead><tbody><tr><td>Kaggle</td><td>每日最多 5 次；最後勾選 2 份進 private</td></tr><tr><td>計數重置</td><td>UTC 日界，臺灣時間 08:00</td></tr><tr><td>Kaggle／NTU COOL</td><td>2023/3/24 23:59（UTC+8）</td></tr><tr><td>Gradescope</td><td>投影片寫 2023/3/24 24:00，即 3/25 00:00</td></tr></tbody></table></div><figure><a href=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000850.webp\"><img src=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000850.webp\" alt=\"2023 三個提交平台的截止時間\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>原片把 Kaggle、程式與報告分列。這裡保留原年度時間，方便重讀作業規則。 <a href=\"https://www.youtube.com/watch?v=GnpLeYSCrjo&amp;t=850s\" target=\"_blank\" rel=\"noopener\">原片 14:10</a></figcaption></figure>"
+    },
+    {
+      "id": "ml2023-generative-question",
+      "title": "同樣一個語音模型，可以用不同的訓練目標",
+      "html": "<p>現場有人問：語音辨識會輸出一串文字，為什麼又會聽到「生成式」或「判別式」？老師用 HMM 說明：除了看模型如何表示聲音與文字，也要看訓練究竟最大化哪個量。聯合機率 \\(p(x,y)\\) 與條件機率 \\(p(y\\mid x)\\) 的分母不同，參數更新的偏好就可能不同。</p><figure><a href=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000980.webp\"><img src=\"assets/frames/ml2023-hw2/GnpLeYSCrjo-frame-000980.webp\" alt=\"主講者回覆結構化輸出、生成式與判別式訓練的直播問答\" loading=\"lazy\" width=\"640\" height=\"360\"></a><figcaption>這段問答從約 15:50 開始，以 HMM 的訓練方式說明。下面用兩類、兩種觀測的完整機率表把分母算出來。 <a href=\"https://www.youtube.com/watch?v=GnpLeYSCrjo&amp;t=980s\" target=\"_blank\" rel=\"noopener\">原片 16:20</a></figcaption></figure><p>自己造一個小例子：正確類別是 A，觀測到 \\(x\\)，A、B 的先驗各為 0.5。觀測只有 \\(x\\) 與 other 兩種，表中每個類別的兩個機率相加都等於 1。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"手算訓練目標的兩份機率表\"><table><thead><tr><th>條件機率</th><th>設定一</th><th>設定二</th></tr></thead><tbody><tr><td>p(x|A)／p(other|A)</td><td>0.4／0.6</td><td>0.5／0.5</td></tr><tr><td>p(x|B)／p(other|B)</td><td>0.1／0.9</td><td>0.4／0.6</td></tr><tr><td>p(x,A)</td><td>0.2</td><td>0.25</td></tr><tr><td>p(A|x)</td><td>0.8</td><td>5/9 ≈ 0.5556</td></tr></tbody></table></div>\\[\\begin{aligned}p(A\\mid x)&=\\frac{p(x\\mid A)p(A)}{\\sum_c p(x\\mid c)p(c)},\\\\p(A\\mid x)_{\\text{設定二}}&=\\frac{0.5\\times0.5}{0.5\\times0.5+0.4\\times0.5}\\\\&=\\frac59.\\end{aligned}\\]<p>設定二提高了正確配對的聯合機率 0.2→0.25，同時也大幅提高競爭類別 B 產生 \\(x\\) 的機率；條件機率於是從 0.8 降到 5/9。聯合負 log likelihood 從 1.6094 降為 1.3863，條件負 log likelihood 卻從 0.2231 升到 0.5878。</p><p>因此選訓練目標時，直接問「這次 loss 要獎勵哪一個機率？」輸出一串文字時，還會另外處理序列的長度與前後關係。這個機率表的<a href=\"experiments/ml2023_hw2_objectives.py\" download>可重算程式</a>與<a href=\"experiments/output/ml2023-hw2/objective-example.json\">結果</a>一起保存。</p>"
+    },
+    {
+      "id": "ml2023-follow-along",
+      "title": "把預設實驗從頭跑一次，再改一個條件",
+      "html": "<p>下載<a href=\"experiments/ml2023_hw2_follow_along.ipynb\" download>2023 HW2 跟跑 Notebook</a>。它依序重播切分、讀取真實 MFCC、計算上下文與參數量、訓練八個模型、重載 checkpoint、輸出 CSV，並顯示當次產生的八張圖。程式會由 Notebook 所在位置往上尋找含 <code>experiments</code> 與 <code>sources</code> 的專案目錄。</p><p>資料放在 <code>sources/data/ml2023-hw2/libriphone</code>。已保存的資料壓縮檔是<a href=\"sources/data/ml2023-hw2/libriphone.zip\" download>2023 libriphone.zip</a>；原作業提供的下載入口列在來源中。執行環境需有 PyTorch、NumPy、Matplotlib 與 IPython；本次實跑使用 Python 3.12.14、PyTorch 2.15.0+cpu。</p><p>Notebook 的 <code>CONFIG</code> 可改切分 seed、語句數、上下文、隱藏寬度、更新次數與 Dropout。先保持資料清單固定，只把 <code>steps</code> 從 120 改為 240；把 <code>OUTPUT</code> 改成新的資料夾，再從設定格往下跑。先看深模型的訓練 CE 是否繼續下降，再看 validation 與最佳 checkpoint 步數。</p><pre><code>python experiments/ml2023_hw2_train.py --output experiments/output/ml2023-hw2/my-run</code></pre><p>上面的命令使用預設設定；若要用自己的 JSON 設定，加上 <code>--config your-config.json</code>。<a href=\"experiments/ml2023_hw2_mechanics.py\" download>資料／模型機制</a>、<a href=\"experiments/ml2023_hw2_train.py\" download>訓練程式</a>、<a href=\"experiments/ml2023_hw2_plots.py\" download>繪圖程式</a>都能單獨讀。預設完整結果在<a href=\"experiments/output/ml2023-hw2/notebook-default/results.json\">results.json</a>。</p>"
+    },
+    {
+      "id": "ml2023-variant",
+      "title": "另一組完整跟跑：七格上下文的結果換了順序",
+      "html": "<p><a href=\"experiments/output/ml2023-hw2/variant/follow_along.ipynb\" download>變參 Notebook</a>另存一組完整實跑：切分 seed 97、train ratio 0.8、train／validation 20／6 句、訓練 seed 17、寬度 48、100 次更新。基準看前二後零，兩組對照則看前三後三與前五後一，兩者都輸入 273 維、各 19,865 個參數。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"變參組自己的固定驗證集\"><table><thead><tr><th>上下文</th><th>答對數／3,840</th><th>accuracy</th></tr></thead><tbody><tr><td>前2／後0</td><td>1,336</td><td>34.79%</td></tr><tr><td>前3／後3</td><td>1,416</td><td>36.875%</td></tr><tr><td>前5／後1</td><td>1,400</td><td>36.46%</td></tr></tbody></table></div><p>在這組固定條件內，前五後一比前三後三少答對 16 格：只有前三後三答對 139 格、只有前五後一答對 123 格。兩份預設與變參結果各自保留完整的設定、資料清單、預測與圖，從圖的標題就能讀到當次上下文。</p><p>如果你想研究「把未來移到過去」的效果，下一次固定這組資料和訓練設定，只改 <code>comparison_contexts</code>。這樣每次新增的比較都有清楚的問題，也能直接重算兩份預測的對錯交叉表。</p><p>變參完整結果在<a href=\"experiments/output/ml2023-hw2/variant/notebook/results.json\">獨立 results.json</a>。原片後半的 Colab 儲存、執行順序與環境設定，接到<a href=\"#/lesson/course-tools-workshop?section=execution-order\">Notebook 執行順序</a>及<a href=\"#/lesson/course-tools-workshop?section=ml2023-env-scope\">2023 環境補充</a>。</p>"
+    }
+  ],
+  "exercises_append": [
+    {
+      "question": "2023 發放的 train 有 3,429 句、test 有 857 句。要調整模型的超參數，validation 從哪裡取得？",
+      "options": [
+        "從 3,429 句有標籤 train 再切出固定語句",
+        "先把 test 併回舊年度 train，讀取舊標籤",
+        "直接把 857 句 test 當 validation"
+      ],
+      "answer": 0,
+      "explanation": "本次的標籤來源是 2023 train_labels.txt。從其中分出互不重疊的 train／validation，模型選定後才對 2023 test 產生預測。"
+    },
+    {
+      "question": "一句特徵為 892×39，使用前六後二的上下文。模型收到多少列、每列幾維？",
+      "options": [
+        "892 列，每列 273 維",
+        "892 列，每列 351 維",
+        "884 列，每列 351 維"
+      ],
+      "answer": 1,
+      "explanation": "前六＋中央＋後二共有九格，9×39=351。句首、句尾重複最近實際音框，因此列數維持 892。"
+    },
+    {
+      "question": "音素索引從 10 換成 30，特徵圖下方的階梯上升應如何讀？",
+      "options": [
+        "發音頻率增加 20 個單位",
+        "第 30 類在語音上比第 10 類更高",
+        "類別改變；索引差 20 不表示發音距離"
+      ],
+      "answer": 2,
+      "explanation": "索引用來辨認類別。模型輸出 41 類分數，用正確類別取 loss；數值高低不賦予類別順序。"
+    },
+    {
+      "question": "起始程式只在兩次 preprocess_data 前設定一次 seed。第二次 random.shuffle 會怎麼使用亂數？",
+      "options": [
+        "因原始清單相同而必然得到相同排列",
+        "自動回到剛設定 seed 的狀態",
+        "接續第一次使用後的亂數狀態"
+      ],
+      "answer": 2,
+      "explanation": "seed 決定整段亂數序列；shuffle 消耗其中一段，下一次繼續用後面的值。固定 seed 可重播整個過程，兩個排列仍可不同。"
+    },
+    {
+      "question": "八句例子中 train=[u5,u6,u0,u3,u2,u1]，valid=[u0,u7]。哪個 ID 會同時參與訓練與驗證？",
+      "options": [
+        "u0",
+        "u4",
+        "u7"
+      ],
+      "answer": 0,
+      "explanation": "u0 出現在兩份清單。u4 兩邊都沒有；u7 只在 validation。"
+    },
+    {
+      "question": "完整 2023 ID 重播兩次 shuffle 後，validation 858 句中有多少句也進入 train？",
+      "options": [
+        "217 句",
+        "858 句",
+        "641 句"
+      ],
+      "answer": 2,
+      "explanation": "641 是交集；217 是只在 validation 的語句。641+217=858，交集占約 74.71%。"
+    },
+    {
+      "question": "兩次 shuffle 的 train-only=1930、valid-only=217、兩邊皆有=641、皆無=641。四項相加的分母是什麼？",
+      "options": [
+        "只有 train 的 2,571 個 ID",
+        "train 與 validation 的音框總數",
+        "完整 3,429 個不同語句 ID"
+      ],
+      "answer": 2,
+      "explanation": "四項是互斥群組，將全體 3,429 個 ID 分完。交集只在這個分組計數裡算一次。"
+    },
+    {
+      "question": "要保留 2,571／858 的數量且讓兩邊不重疊，最直接的切法是？",
+      "options": [
+        "先按音框隨機切，再任意串回語句",
+        "train、validation 各自 shuffle，再各取需要數量",
+        "只生成一份排列，前 2,571 個給 train，剩下給 validation"
+      ],
+      "answer": 2,
+      "explanation": "同一份排列的前後段互斥，也完整覆蓋原清單。以語句切分能讓同一句的相鄰音框留在同一邊。"
+    },
+    {
+      "question": "八句例子第一次排列尾端為 u4,u7。若固定一次排列再切，validation 是哪一組？",
+      "options": [
+        "u4,u7",
+        "u0,u7",
+        "u5,u6"
+      ],
+      "answer": 0,
+      "explanation": "固定切分直接取第一次排列後兩個。u0,u7 是連續第二次 shuffle 後的尾端。"
+    },
+    {
+      "question": "前四後四與前六後二都用 64 維、三個隱藏區塊。哪個條件一致？",
+      "options": [
+        "輸入 351 維、整網 33,513 個參數",
+        "未來前瞻都為 40 ms",
+        "兩者讀到相同的九個時間位置"
+      ],
+      "answer": 0,
+      "explanation": "九格都各有 39 維，網路形狀與參數量相同；左右位置改變，未來格數分別為四與二。"
+    },
+    {
+      "question": "八格語句的第 0 格採前六後二，來源索引應如何排列？",
+      "options": [
+        "前六格補成零向量，再接 0,1,2",
+        "0,0,0,0,0,0,0,1,2",
+        "0,1,2,3,4,5,6,7,7"
+      ],
+      "answer": 1,
+      "explanation": "超過句首的位置重複第一個實際音框，包含中央在內共有七個索引 0，再接 1、2。"
+    },
+    {
+      "question": "特徵每 10 ms 一格。前六後二相較前四後四，額外的未來音框前瞻減少多少？",
+      "options": [
+        "40 ms",
+        "25 ms",
+        "20 ms"
+      ],
+      "answer": 2,
+      "explanation": "右側由四格變兩格，差兩個 hop，即 20 ms。25 ms 是單個特徵的分析視窗長度。"
+    },
+    {
+      "question": "本次 120 次更新、batch size 256、有放回抽樣，共處理多少次訓練音框？",
+      "options": [
+        "30,720 次抽樣",
+        "17,458 次，剛好一輪",
+        "120×17,458 次"
+      ],
+      "answer": 0,
+      "explanation": "每次更新讀 256 格，總計 120×256。抽樣允許重複，實際不同音框數為 14,468。"
+    },
+    {
+      "question": "為什麼八個模型預先共用同一串小批次索引？",
+      "options": [
+        "讓不同形狀的權重值一定完全相同",
+        "讓模型比較讀取相同的音框與順序",
+        "讓所有模型得到相同梯度"
+      ],
+      "answer": 1,
+      "explanation": "固定抽樣資料可減少資料順序造成的差異。網路形狀、上下文與 dropout 不同，梯度仍會不同。"
+    },
+    {
+      "question": "每次評估把所有音框的 CE 加總，再除以音框數。這樣做的目的為何？",
+      "options": [
+        "讓較短語句和較長語句各占一半",
+        "讓每個音框在平均值裡具有相同權重",
+        "讓每個 batch 無論大小都占相同權重"
+      ],
+      "answer": 1,
+      "explanation": "分母是總音框數。若先取各 batch 平均再直接平均，最後較小 batch 可能被給到過大的權重。"
+    },
+    {
+      "question": "前四後四答對 1,949，前六後二答對 1,958，分母為 4,363。accuracy 差約為？",
+      "options": [
+        "2.06 個百分點",
+        "0.206 個百分點",
+        "9 個百分點"
+      ],
+      "answer": 1,
+      "explanation": "9/4363≈0.0020628，乘 100 後為約 0.206 個百分點。"
+    },
+    {
+      "question": "前六後二 accuracy 較高，前四後四 CE 較低。這次依什麼選到前六後二？",
+      "options": [
+        "預先指定用 validation accuracy 選模型",
+        "因為右側音框較少，所以自動優先",
+        "因 CE 越高越好"
+      ],
+      "answer": 0,
+      "explanation": "accuracy 計算 argmax 對錯，CE 讀正確類別的機率大小，排序可以不同。這份流程按 validation accuracy 選擇。"
+    },
+    {
+      "question": "只有前四後四答對 173 格，只有前六後二答對 182 格。交換對錯的格數是多少？",
+      "options": [
+        "355 格",
+        "9 格",
+        "1,776 格"
+      ],
+      "answer": 0,
+      "explanation": "交換對錯是兩組相加 173+182；9 是淨差；1,776 是兩者都答對。"
+    },
+    {
+      "question": "固定驗證集沒有出現類別 17。接著要評估這一類，應如何安排？",
+      "options": [
+        "把 class 17 的答對率填成 0/0=0",
+        "增加固定驗證語句，確保含該類並列出分母",
+        "從無標籤 test 中挑外觀像 17 的音框當答案"
+      ],
+      "answer": 1,
+      "explanation": "逐類評估需要該類的有標籤樣本。分母為零時，先補足資料條件，再計算該類答對率。"
+    },
+    {
+      "question": "Classifier 先放一個 BasicBlock，再重複 hidden_layers=6 次。隱藏區塊總數是多少？",
+      "options": [
+        "8 個",
+        "6 個",
+        "7 個"
+      ],
+      "answer": 2,
+      "explanation": "固定第一個輸入區塊，加上後面六個同寬區塊，合計七個。最後的 41 類輸出 Linear 另計。"
+    },
+    {
+      "question": "參數公式中的 (D+1)w，多出的 1 對應什麼？",
+      "options": [
+        "多加的一個音框",
+        "ReLU 的一個可訓練參數",
+        "每個輸出單元的一個 bias"
+      ],
+      "answer": 2,
+      "explanation": "Linear(D,w) 有 D×w 個權重與 w 個 bias，合寫成 (D+1)w。"
+    },
+    {
+      "question": "2023 報告例子的淺寬模型使用哪一組設定？",
+      "options": [
+        "hidden_layers=2、hidden_dim=1700",
+        "hidden_layers=6、hidden_dim=1750",
+        "hidden_layers=2、hidden_dim=1750"
+      ],
+      "answer": 2,
+      "explanation": "2023 原題使用 2／1750；2022 例子是 2／1700。程式內的實際隱藏區塊數為 h+1。"
+    },
+    {
+      "question": "輸入維度增加一維時，7×1024 與 3×1750 各增加多少參數？",
+      "options": [
+        "7,168 與 5,250",
+        "各增加 41",
+        "1,024 與 1,750"
+      ],
+      "answer": 2,
+      "explanation": "只有第一個 Linear 的輸入寬度改變，新增一列連到所有隱藏單元的權重；後續層形狀維持。"
+    },
+    {
+      "question": "串五格時兩個報告模型有 6,540,329 與 6,543,291 個參數。相差多少？",
+      "options": [
+        "172,846",
+        "2,962",
+        "53,666"
+      ],
+      "answer": 1,
+      "explanation": "6,543,291−6,540,329=2,962。輸入維度會改變兩個模型的參數差。"
+    },
+    {
+      "question": "短訓練中，深模型 train accuracy 25.99%、validation 28.47%，train CE 也較高。下一步最直接追什麼？",
+      "options": [
+        "增加更新次數，看訓練 CE 是否持續下降",
+        "先以很大的 dropout 壓低訓練表現",
+        "只挑較高的 validation 畫在報告"
+      ],
+      "answer": 0,
+      "explanation": "訓練 loss 顯示目前還有明顯學習進度可追。固定資料增加更新，能先確認最佳化是否逐步改善。"
+    },
+    {
+      "question": "Dropout 比例從 0 增到 .75，train／validation 都明顯下降。這次應優先閱讀什麼？",
+      "options": [
+        "相同預算下模型學習了多少，以及較小 p 或更長訓練的曲線",
+        "只根據參數量判斷 p=.75 和 p=0 結果相同",
+        "因差距縮小，直接判為最佳模型"
+      ],
+      "answer": 0,
+      "explanation": "Dropout 不增加可訓練參數，但改變訓練 forward。兩邊都下降時，先追學習進度與實際驗證分數。"
+    },
+    {
+      "question": "為了比較 Dropout 組的 train／validation accuracy，本文如何評估？",
+      "options": [
+        "兩邊都只評估最後一個小批次",
+        "train 保留隨機遮蔽、validation 關閉，再直接比大小",
+        "兩邊都切到 eval 模式，重跑完整選定資料"
+      ],
+      "answer": 2,
+      "explanation": "eval 模式關閉 dropout 抽樣。完整重算兩份固定資料，才能讓兩個分數用相同評估模式。"
+    },
+    {
+      "question": "某模型在 step 90 與 120 的 validation accuracy 相同，本文 checkpoint 規則會選哪個？",
+      "options": [
+        "step 90",
+        "初始化的 step 0",
+        "step 120"
+      ],
+      "answer": 0,
+      "explanation": "程式只有嚴格提高時更新 best，平手保留較早 checkpoint；step 0 只供曲線觀察。"
+    },
+    {
+      "question": "載入 best.pt 後，同輸入 logits 最大差為 0，這次確認了什麼？",
+      "options": [
+        "保存和重載後回到同一個已訓練模型狀態",
+        "best.pt 一定和初始化權重相同",
+        "該模型在所有新語句上都會有相同 accuracy"
+      ],
+      "answer": 0,
+      "explanation": "同架構重載後對同輸入得到相同 logits，證明保存權重與使用權重的接點一致。初始化到訓練後的 logits 已改變。"
+    },
+    {
+      "question": "四句測試中，第二句從全檔 Id=440 開始。全檔 Id=500 對應該句哪個音框索引？",
+      "options": [
+        "60",
+        "940",
+        "500"
+      ],
+      "answer": 0,
+      "explanation": "句內索引=全檔 Id−該句第一個 Id，所以 500−440=60。"
+    },
+    {
+      "question": "完整 2023 test 有 527,364 個音框，CSV 的最後一個零起算 Id 應為？",
+      "options": [
+        "527,363",
+        "857",
+        "527,364"
+      ],
+      "answer": 0,
+      "explanation": "每格一列，從 0 編到 N−1。857 是語句數。"
+    },
+    {
+      "question": "2023 Kaggle 四級 baseline 各有 public／private 兩份分數，每份 .5%。合計占課程多少？",
+      "options": [
+        "2%",
+        "8%",
+        "4%"
+      ],
+      "answer": 2,
+      "explanation": "4 級×2 份榜×0.5%=4%；另有程式 2% 與報告 4%。"
+    },
+    {
+      "question": "2023 Gradescope 投影片寫 3/24 24:00（UTC+8），換成一般日期時間是？",
+      "options": [
+        "3/25 08:00（UTC+8）",
+        "3/25 00:00（UTC+8）",
+        "3/24 00:00（UTC+8）"
+      ],
+      "answer": 1,
+      "explanation": "24:00 指當天結束、隔天開始的午夜。08:00 是另一項每日 Kaggle 計數重置的臺灣時間。"
+    },
+    {
+      "question": "機率表中 p(x,A) 從 .2 升到 .25，但 p(A|x) 從 .8 降到 5/9，直接原因是？",
+      "options": [
+        "競爭類別 B 產生 x 的機率也大幅增加，條件分母變大",
+        "所有觀測機率都少加了一個 softmax",
+        "先驗 A 被改成 0"
+      ],
+      "answer": 0,
+      "explanation": "兩份表的先驗均為 .5。設定二 p(x|B)=.4，使 p(x)=.25+.2=.45，故 posterior=.25/.45=5/9。"
+    },
+    {
+      "question": "變參組前3後3答對1416格，前5後1答對1400格。要研究位置改變，接著怎麼做比較最清楚？",
+      "options": [
+        "同時換資料、步數、寬度，再把全部差異歸給右側格數",
+        "直接把變參 accuracy 與另一個切分的預設組相減作位置效果",
+        "固定這組資料與訓練設定，只改 comparison_contexts"
+      ],
+      "answer": 2,
+      "explanation": "同一資料、預算和架構下的上下文對照，能讓差異對回具體時間位置。"
+    },
+    {
+      "question": "Notebook 重跑時，怎麼讓新曲線與設定一起留下？",
+      "options": [
+        "只複製上一張 PNG，不重算模型",
+        "設定新的 OUTPUT，重跑設定格之後的計算與 display 格",
+        "只改 Markdown 裡的圖說數字"
+      ],
+      "answer": 1,
+      "explanation": "Notebook 從當次結果繪圖並 display 新檔；獨立 OUTPUT 讓設定、權重、預測與圖保留在同一組。"
+    }
+  ],
+  "sources_add": [
+    {
+      "id": "ml2023-hw2-video",
+      "title": "ML2023 HW2 Classification：作業說明、問答與環境補充",
+      "url": "https://www.youtube.com/watch?v=GnpLeYSCrjo",
+      "year": 2023,
+      "kind": "video",
+      "pdf": "sources/pdf/ml2023-hw2-slides.pdf",
+      "read": "全片 4093.631565 秒；medium/int8/CPU4 無提示 ASR 130/130 段全文（1.97–4086.77 秒），片尾靜止；另將 1185–1350 秒低聲問答以非 batch、無 VAD medium 重轉，71/71 段全讀。對照 35 頁 HW2 PDF、26 頁 environment PDF、公開保存 Notebook 與原尺寸原幀；逐段映射見 sources/notes/ml2023-hw2-source-mapping-20261112.json。影片上傳 2023/3/6，畫面課堂日期 2023/3/3。"
+    },
+    {
+      "id": "ml2023-hw2-slides",
+      "title": "ML2023 HW2 Classification 官方作業投影片",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2023-course-data/HW02+%E8%81%BD%E6%B8%AC.pdf",
+      "year": 2023,
+      "kind": "slides",
+      "pdf": "sources/pdf/ml2023-hw2-slides.pdf",
+      "read": "35/35 頁完整抽字與頁面接觸表全看；作業正文採 p1–32，p33–35 為當年另行招募的聽覺評估活動。原起始超參數對照 25:15–26:50 程式畫面。"
+    },
+    {
+      "id": "ml2023-hw2-archive",
+      "title": "Fafa-DL 公開保存的 ML2023Spring HW2 Notebook（檔頭 MLTA 2023）",
+      "url": "https://github.com/Fafa-DL/Lhy_Machine_Learning/blob/HEAD/2023%20ML/%E4%BD%9C%E4%B8%9A/HW2%20Classification/ML2023Spring_HW2.ipynb",
+      "year": 2023,
+      "kind": "code",
+      "read": "本機 sources/notebooks/ml2023-hw2-fafa-archive.ipynb 全 26 cells／13 code 全讀，無保存訓練輸出。preprocess_data、same_seeds 呼叫、Classifier、hyperparameters、Adam 與影片原幀核對。官方 Colab 1wzeiVy2g7HpSjlidUr0Gi50NnHBWTkvN 及 PDF p25 Kaggle 程式入口本次為 404。另讀 Zhouzhao 的修改本全 37 cells 作比較，不採其模型或設定。"
+    },
+    {
+      "id": "ml2023-hw2-data",
+      "title": "2023 HW2 官方 Notebook 提供的 libriphone.zip 備用資料入口",
+      "url": "https://drive.google.com/file/d/1qzCRnywKh30mTbWUEjXuNT2isOCAPdO1/view",
+      "year": 2023,
+      "kind": "code",
+      "read": "完整下載並解壓 sources/data/ml2023-hw2/libriphone.zip；載入全部 4,286 個 .pt，核對 3,429 train 語句全部標籤與 857 test 形狀。2,116,794 train frames／527,364 test frames，train/test ID 交集 0。年度 ID 比對只讀 metadata，本次訓練僅讀 2023 train_labels。audit 見 sources/notes/ml2023-hw2-data-audit-20261112.json。"
+    },
+    {
+      "id": "ml2023-hw2-official-row",
+      "title": "Machine Learning 2023 Spring 官方 HW2 課表",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/2023-spring.php",
+      "year": 2023,
+      "kind": "code",
+      "read": "完整核對 ml2023-spring-t02-r005 的主片、HW02 PDF、environment PDF、先備 O2/QW6/zzbr/HYUX/BAB 與 optional RNN xCG/rT。除本次 Gnp、O2，其他來源已有正式講義，精確對應見 source-mapping。"
+    }
+  ],
+  "source_updates": []
+}

@@ -1,0 +1,464 @@
+{
+  "date": "2026-11-13",
+  "author": "ml2023_lectures",
+  "status": "merged_pending_root_ui",
+  "video_ids": [
+    "XcAmPtMQqS8",
+    "6xRAiKAYPxU"
+  ],
+  "reading_record": "sources/notes/gan-english2021-part34-reading-20261113.json",
+  "purpose": "英文 GAN 第3–4部完整閱讀映射，補 GON 的取碼／高階梯度與 StarGAN 共享參數／缺標籤訓練。",
+  "changes": [
+    {
+      "lesson_id": "gan-evaluation-conditional",
+      "insert_after_section_id": "learn-the-latent-codes",
+      "sections": [
+        {
+          "id": "gon-origin-en2021",
+          "title": "每次從零出發，讓重建梯度當 latent code",
+          "html": "<p>前一節的 GLO 替每張圖保留一個可學習的 code，再一起調整 code 與生成器。英文課接著列出另一條路：<strong>Gradient Origin Networks（GON）每次從零向量出發，直接用資料的重建梯度產生 code。</strong>這樣遇到一張新圖時，就有一個明確的取碼步驟。</p><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-000888.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-000888.webp\" alt=\"每張動畫臉旁放一個 latent 向量，下方網路重建其中一張臉；最下方列出 GLO 與 Gradient Origin Networks 的論文。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原片先問「能否替圖片配一個向量，直接學重建」，再列出 GLO 與 GON。以下沿 GON 原論文式 8，把這個取碼動作算出來。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=888s\" target=\"_blank\" rel=\"noopener\">14:48</a></figcaption></figure><p>設 decoder 為 \\(F_\\theta\\)，輸入圖片寫成向量 \\(x\\)。本例把每筆損失定義為半平方和，從 \\(z_0=0\\) 做兩次 forward：</p><p>\\[\\begin{aligned}L_{\\rm in}(x,z_0;\\theta)&=\\tfrac12\\|F_\\theta(z_0)-x\\|^2,\\\\z_\\theta(x)&=-\\left.\\nabla_{z_0}L_{\\rm in}\\right|_{z_0=0},\\\\\\hat x&=F_\\theta(z_\\theta(x)),\\\\L_{\\rm out}(\\theta)&=\\tfrac12\\|\\hat x-x\\|^2.\\end{aligned}\\]</p><p>第一次 forward 看「零向量會重建成什麼」，反向傳播則問「把零向量往哪個方向移，重建誤差會下降」。這個負梯度就是 code；第二次 forward 才用它重建圖片。訓練時更新的是 \\(\\theta\\)，所以下一次取碼的規則也會跟著改變。</p><h3>先縮成一個 w</h3><p>令 \\(F_w(z)=wz\\)、目標 \\(x=2\\)。內層導數是 \\(w(wz_0-x)\\)，在原點取負號後：</p><p>\\[\\begin{aligned}z&=wx,\\\\\\hat x&=wz=w^2x,\\\\L_{\\rm out}&=\\tfrac12x^2(w^2-1)^2.\\end{aligned}\\]</p><p>從 \\(w=0.5\\) 出發，code 是 1，重建是 0.5，損失是 1.125。這個 \\(w\\) 同時出現在取碼與解碼兩個地方，因此完整導數為：</p><p>\\[\\frac{dL_{\\rm out}}{dw}=2x^2w(w^2-1)=-3.\\]</p><p>若在取到 \\(z\\) 後執行 <code>z.detach()</code>，當下的重建值仍是 0.5；反向傳播會把 \\(z\\) 視為固定，留下的導數是 \\((wz-x)z=-1.5\\)。用相同學習率 0.1，各走一步再重新取碼：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"從同一個 w＝0.5 出發，各更新一次\"><table><caption>從同一個 w＝0.5 出發，各更新一次</caption><thead><tr><th scope=\"col\">梯度路徑</th><th scope=\"col\">使用的導數</th><th scope=\"col\">更新後 w</th><th scope=\"col\">重新取到的 z</th><th scope=\"col\">重新計算的損失</th></tr></thead><tbody><tr><th scope=\"row\">完整取碼＋解碼</th><td>−3</td><td>0.8</td><td>1.6</td><td>0.259200</td></tr><tr><th scope=\"row\">取碼後 detach</th><td>−1.5</td><td>0.65</td><td>1.3</td><td>0.6670125</td></tr></tbody></table></div><p>完整導數可拆成「直接改 decoder」與「經由 code 再影響 decoder」兩條路：</p><p>\\[\\begin{aligned}\\frac{dL}{d\\theta}&=\\frac{\\partial L}{\\partial\\theta}+\\frac{\\partial L}{\\partial z}\\frac{\\partial z_\\theta}{\\partial\\theta},\\\\\\frac{\\partial z_\\theta}{\\partial\\theta}&=-\\frac{\\partial^2L_{\\rm in}}{\\partial\\theta\\,\\partial z_0}.\\end{aligned}\\]</p><p>這就是程式會用到 <code>create_graph=True</code> 的原因：取梯度這個動作本身，也要留在外層的運算圖中。</p><figure><a href=\"assets/figures/gan-english2021-part34/01-gon-nested-gradient.png\"><img src=\"assets/figures/gan-english2021-part34/01-gon-nested-gradient.png\" alt=\"左圖以對數刻度比較保留取碼梯度與 detach 的二十步重建損失；右圖顯示初始導數分別是負三與負一點五。\" width=\"1800\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一筆 x＝2、相同起點與學習率的實算，左圖縱軸採對數刻度。前兩步完整梯度下降較快；本例的 detach 導數恰好減半，等同把完整梯度的步幅減半，後段也更快貼近 w＝1。</figcaption></figure><p>這個純量例子中，兩條路都會收斂到 \\(w=1\\) 附近。它最方便的地方，是能直接算出少掉的梯度。若從 \\(w=0\\) 開始，code、重建與對 \\(w\\) 的導數都為 0，會停在這個點；本例選 0.5 作起點。原論文也把 detach 當成消融實驗，對照保留完整取碼路徑時的重建效果。</p><p>來源：<a href=\"sources/papers/gan-en2021-gon-v5.pdf#page=3\">GON §3.1–3.3、式 8</a>與<a href=\"sources/papers/gan-en2021-gon-v5.pdf#page=5\">表 1</a>。完整二十步數字在<a href=\"experiments/gan_english2021_part34_follow_along.ipynb\">跟做 Notebook 第 3–4 格</a>。</p>"
+        },
+        {
+          "id": "gon-geometry-en2021",
+          "title": "非線性 decoder，為什麼取碼的等值線還是直線？",
+          "html": "<p>把 decoder 換成一個非線性函數，原點取碼仍然很好算。對固定參數、逐筆運算的 \\(F_\\theta:\\mathbb R^k\\to\\mathbb R^m\\)，令 \\(J_F(0)\\) 是原點的 Jacobian。半平方和給出：</p><p>\\[z_\\theta(x)=J_F(0)^\\top[x-F_\\theta(0)].\\]</p><p>右側的 \\(J_F(0)\\) 與 \\(F_\\theta(0)\\) 都固定，因此 <strong>code 對 \\(x\\) 是仿射函數</strong>。decoder 本身可以彎曲；這次取碼只會用到它在原點的值與切線。GON 原論文 §3.1 也指出，這類 mean-field likelihood 的單步編碼對資料是線性的；條件式自回歸 likelihood 或多步取碼會改變這個結構。</p><p>用一個只有四個參數的 decoder 看清楚：</p><p>\\[\\begin{aligned}F_\\theta(z)&=\\begin{bmatrix}a\\tanh(z+b)\\\\c\\tanh(2z+d)\\end{bmatrix},\\\\\\theta&=(0.7,\\;0.2,\\;0.5,\\;-0.1),\\\\x&=(0.8,\\;0.4).\\end{aligned}\\]</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"把原點的值與導數代進去\"><table><caption>把原點的值與導數代進去</caption><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">實算值</th></tr></thead><tbody><tr><th scope=\"row\">F(0)</th><td>(0.1381627242, −0.0498339973)</td></tr><tr><th scope=\"row\">J<sub>F</sub>(0)</th><td>(0.6727300881, 0.9900662908)<sup>T</sup></td></tr><tr><th scope=\"row\">z＝J<sup>T</sup>[x−F(0)]</th><td>0.8906033261</td></tr><tr><th scope=\"row\">F(z)</th><td>(0.5579687704, 0.4665089819)</td></tr><tr><th scope=\"row\">½‖F(z)−x‖²</th><td>0.0315012804</td></tr></tbody></table></div><h3>沿著同一條等值線，兩個輸入會共用 code</h3><p>把 Jacobian 的兩個元素寫成 \\(j_1,j_2\\)。向量 \\((j_2,-j_1)\\) 與它垂直，所以取：</p><p>\\[\\begin{aligned}x'&=x+0.2(j_2,-j_1)\\\\&=(0.9980132582,\\;0.2654539824).\\end{aligned}\\]</p><p>\\(J^\\top(x'-x)=0\\)，因此 \\(x'\\) 也得到 code 0.8906033261，重建也落在同一點。這個一維表示保留了沿 \\(J\\) 的投影；沿垂直方向移動，這次取碼的結果維持原樣。</p><figure><a href=\"assets/figures/gan-english2021-part34/02-gon-code-geometry.png\"><img src=\"assets/figures/gan-english2021-part34/02-gon-code-geometry.png\" alt=\"灰色平行直線標示 latent code 的等值線；兩個輸入 x 和 x′ 的箭頭指向同一個重建點，藍色曲線是非線性 decoder 所能輸出的點。\" width=\"1200\" height=\"825\" loading=\"lazy\" decoding=\"async\"></a><figcaption>自製四參數例子。灰線是取碼的等值線，藍線是 decoder 的輸出曲線；相同 code 經過相同 decoder，自然得到相同重建。</figcaption></figure><h3>更新參數時，切線也跟著轉</h3><p>現在對原本的 \\(x=(0.8,0.4)\\) 求外層導數。下表把直接解碼與經由 code 的兩條路分開，兩欄相加就是完整梯度：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一個外層損失，四個參數的梯度\"><table><caption>同一個外層損失，四個參數的梯度</caption><thead><tr><th scope=\"col\">參數</th><th scope=\"col\">直接解碼</th><th scope=\"col\">經由 code</th><th scope=\"col\">完整梯度</th></tr></thead><tbody><tr><th scope=\"row\">a</th><td>−0.1929226680</td><td>−0.0267568619</td><td>−0.2196795299</td></tr><tr><th scope=\"row\">b</th><td>−0.0617770369</td><td>0.0334052199</td><td>−0.0283718170</td></tr><tr><th scope=\"row\">c</th><td>0.0620540748</td><td>−0.0526025379</td><td>0.0094515370</td></tr><tr><th scope=\"row\">d</th><td>0.0043057077</td><td>0.0213373982</td><td>0.0256431058</td></tr></tbody></table></div><p>尤其看 \\(c\\)：兩條路的方向相反，合起來只剩 0.0094515370。以學習率 0.1 做一次完整更新，參數變為：</p><p>\\[\\begin{aligned}a'&=0.7219679530,\\\\b'&=0.2028371817,\\\\c'&=0.4990548463,\\\\d'&=-0.1025643106.\\end{aligned}\\]</p><p>重新從原點取碼，得到 \\(z'=0.8997760594\\)，重建為 \\((0.5786109205,0.4666319786)\\)，損失降到 <strong>0.0267264726</strong>。若只沿直接解碼梯度更新，同樣重新取碼後的損失是 0.0271833130。</p><p>這組數字在<a href=\"experiments/gan_english2021_part34_follow_along.ipynb\">Notebook 第 7–12 格</a>。可以先換一筆 \\(x\\)，再改一個 decoder 參數：前者改變投影結果，後者連投影方向與重建曲線都會改。公式來源見<a href=\"sources/papers/gan-en2021-gon-v5.pdf#page=3\">GON §3.1–3.2</a>；四參數與兩個輸入是本篇的實算設定。</p>"
+        },
+        {
+          "id": "gon-implementation-en2021",
+          "title": "把取碼寫進 PyTorch，先決定每筆損失怎麼算",
+          "html": "<p>把上面的四個動作寫成程式，關鍵集中在這幾行。假設 <code>x</code> 的形狀為 <code>[B, m]</code>，<code>decoder(z0)</code> 逐筆輸出相同形狀，latent 維度為 <code>k</code>：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"GON 保留取碼梯度的核心程式\"><code class=\"language-python\">z0 = torch.zeros(B, k, requires_grad=True)\ninner_each = 0.5 * (decoder(z0) - x).square().sum(dim=1)\nz = -torch.autograd.grad(\n    inner_each.sum(), z0, create_graph=True\n)[0]\nreconstructed = decoder(z)\nouter = 0.5 * (reconstructed - x).square().sum(dim=1).mean()\noptimizer.zero_grad()\nouter.backward()\noptimizer.step()</code></pre><p>內層先對每筆資料的特徵加總，再把 batch 中各筆損失加起來；每個 \\(z_{0,i}\\) 因而收到自己那筆半平方和的導數。外層則平均各筆重建誤差，控制整批的更新尺度。</p><h3>為什麼內層的 sum 和 mean 會改變 code？</h3><p>回到 \\(F_w(z)=wz,\\;w=0.5,\\;x=2\\)，把同一筆資料複製成 \\(B\\) 筆。若內層平均整個 batch，每個 code 都會多除以 \\(B\\)。這個縮放發生在第二次 forward 之前，所以重建值也跟著改：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"只改 batch 大小與內層 reduction\"><table><caption>只改 batch 大小與內層 reduction</caption><thead><tr><th scope=\"col\">B</th><th scope=\"col\">內層用 sum：每筆 z</th><th scope=\"col\">內層用 mean：每筆 z</th><th scope=\"col\">mean 取碼後的重建</th><th scope=\"col\">mean 取碼後的外層平均損失</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>1</td><td>1</td><td>0.5</td><td>1.125</td></tr><tr><th scope=\"row\">2</th><td>1</td><td>0.5</td><td>0.25</td><td>1.53125</td></tr><tr><th scope=\"row\">4</th><td>1</td><td>0.25</td><td>0.125</td><td>1.7578125</td></tr></tbody></table></div><p>因此，改 batch 大小或 reduction 時，要沿著「梯度值 → code → 第二次 forward」重新看一次。官方 <a href=\"sources/code/gan-en2021-gon.py\">GON.py</a> 採 <code>((g-x)**2).sum(1).mean()</code>：影像先沿 channel 加總，再對 batch 與空間位置平均，設定 batch＝64，decoder 也含 BatchNorm。上方小例子明列逐筆的半平方和，方便觀察取碼尺度；若使用訓練模式的 BatchNorm，各樣本還會透過 batch 統計量相連。</p><h3>新資料、重新取碼與隨機生成</h3><p>GLO 會保留訓練資料各自的 code；GON 則從新資料 \\(x\\) 與目前的 decoder 重新算出 code。讀取新資料時，\\(z_0\\) 的求導要保持啟用；要訓練 decoder，就用 <code>create_graph=True</code> 讓外層繼續回傳。只想取得 code 與重建時，可以關掉這個高階運算圖。</p><p>要從隨機向量生成新樣本，原論文另提出 <strong>variational GON</strong>：在 decoder 裡安排 \\(\\mu,\\sigma\\) 與重新參數化的抽樣層，用 VAE 的目標訓練。論文的 implicit GON 則把座標 \\(c\\) 與 latent code 串接，讓同一網路回答「這個樣本在座標 \\(c\\) 的值是多少」。圖片重建、隨機抽樣與連續座標表示，於是各有對應的訓練設定。</p><p><a href=\"experiments/gan_english2021_part34_follow_along.ipynb\">跟做 Notebook</a>保留了這三節的 code、二十步更新與四參數梯度。先改 batch 大小、再改 \\(x\\)，最後改 decoder 參數，會很容易看出每個改動從哪裡影響結果。來源：<a href=\"sources/papers/gan-en2021-gon-v5.pdf#page=4\">GON §3.3–3.4、式 9–12</a>與官方實作。</p>"
+        }
+      ],
+      "additional_insertions": [
+        {
+          "insert_after_section_id": "use-this-in-your-next-run",
+          "sections": [
+            {
+              "id": "eval-en2021-map",
+              "title": "英文課的判讀練習：文字、品質與多樣性",
+              "html": "<p>英文第三部先追問訓練怎麼卡住，再問「生成結果該怎麼看」。下面把完整前半段接回已能手算的段落；想沿老師的順序讀，就照表往下。圖中幾個動畫揭示也保留下來，方便直接比較變化。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"英文第三部 0:00–36:34.94 的閱讀順序\"><table><caption>英文第三部 0:00–36:34.94 的閱讀順序</caption><thead><tr><th scope=\"col\">原片範圍</th><th scope=\"col\">這段在問什麼</th><th scope=\"col\">接著讀</th></tr></thead><tbody><tr><th scope=\"row\">0:00–3:47.33</th><td>WGAN 回顧、G 與 D 的共同訓練</td><td><a href=\"#/lesson/gan?section=gan-en2021-training\">把兩邊更新放在一起看</a></td></tr><tr><th scope=\"row\">3:47.33–7:38.87</th><td>選成離散 token 後，分數微調如何影響輸出</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=discrete-token-gradient\">argmax 與梯度</a></td></tr><tr><th scope=\"row\">7:38.87–10:21.49</th><td>文字 GAN、ScratchGAN 的訓練組合</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=score-function-gradient\">score-function 梯度與 baseline</a></td></tr><tr><th scope=\"row\">10:21.49–13:24.74</th><td>VAE、Flow 與其他生成方法</td><td><a href=\"#/lesson/image-generation-model-families-2023\">生成模型放在同一張地圖</a></td></tr><tr><th scope=\"row\">13:24.74–14:58.66</th><td>替資料配 code：GLO 與 GON</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=learn-the-latent-codes\">GLO 更新</a>、<a href=\"#/lesson/gan-evaluation-conditional?section=gon-origin-en2021\">GON 取碼</a></td></tr><tr><th scope=\"row\">14:58.66–19:03.31</th><td>人評、辨識模型與單張品質</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=recognizable-images\">先看單張圖能否辨識</a></td></tr><tr><th scope=\"row\">19:03.31–21:54.87</th><td>Mode collapse</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=mode-collapse\">生成結果擠在一起</a></td></tr><tr><th scope=\"row\">21:54.87–23:53.54</th><td>Mode dropping 與生成樣式缺漏</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=mode-dropping\">哪些類型沒有生成</a></td></tr><tr><th scope=\"row\">23:53.54–27:14.57</th><td>每張分類分布、平均分布與 IS</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=inception-score-calculation\">用三類機率算 IS</a></td></tr><tr><th scope=\"row\">27:14.57–30:45.47</th><td>FID 特徵、Gaussian 與樣本量</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=fid-correlated-features\">相關特徵的 FID</a>、<a href=\"#/lesson/gan-evaluation-conditional?section=fid-finite-samples\">有限樣本實算</a></td></tr><tr><th scope=\"row\">30:45.47–34:09.40</th><td>不同 GAN 的比較與訓練預算</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=compare-models-with-a-budget\">同預算比較</a></td></tr><tr><th scope=\"row\">34:09.40–36:34.94</th><td>複製資料、左右翻轉與評估方法</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=memorization\">追查生成圖的來源</a></td></tr></tbody></table></div><h3>文字被選成 token 之後，梯度走到哪裡？</h3><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-000187.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-000187.webp\" alt=\"生成器與判別器互相提供訊號，兩邊各有無法改善的對話框，底下寫出需要彼此匹配。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這張圖把訓練看成互相影響的兩個更新。讀 loss 時，可以同時看 G、D 的輸出與梯度；完整實算接回〈GAN〉的英文訓練段。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=187s\" target=\"_blank\" rel=\"noopener\">3:07</a></figcaption></figure><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-000287.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-000287.webp\" alt=\"Decoder 輸出四個向量，經過標為 max 的選字步驟後形成機器學習四個 token，再交給判別器。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先看輸出介面：Decoder 給的是向量，D 收到的是選出的文字。圖中的 max 在這裡指選出 token 索引。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=287s\" target=\"_blank\" rel=\"noopener\">4:47</a></figcaption></figure><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-000431.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-000431.webp\" alt=\"Decoder 及四個分數向量旁出現微小變化符號，選出的四個 token 與上方判別分數都標成 unchanged。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>分數只要還沒跨過選字邊界，選出的句子就維持相同。score-function 梯度改由抽到句子的機率與回饋來更新；推導與二類例子見前面的〈離散 token〉兩節。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=431s\" target=\"_blank\" rel=\"noopener\">7:11</a></figcaption></figure><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-000544.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-000544.webp\" alt=\"ScratchGAN 投影片以 FED 長條圖列出大 batch、判別器 regularization、預訓練 embeddings 與 REINFORCE value baseline 等改動。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這裡值得逐項讀圖：橫軸是 FED，改善來自一組訓練設計。ScratchGAN 的生成器訓練與預訓練 embeddings 的角色，接回〈score-function 梯度〉中的來源說明。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=544s\" target=\"_blank\" rel=\"noopener\">9:04</a></figcaption></figure><p>影片接著談 VAE、Flow，以及直接學 latent code。這三條路可接到<a href=\"#/lesson/image-generation-model-families-2023\">生成模型的共同地圖</a>、<a href=\"#/lesson/gan-evaluation-conditional?section=learn-the-latent-codes\">GLO</a>與本次新增的<a href=\"#/lesson/gan-evaluation-conditional?section=gon-origin-en2021\">GON</a>。</p><h3>先看單張，再看整批</h3><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-001107.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-001107.webp\" alt=\"單張圖經過現成影像分類器，輸出集中在 class 2 的分類機率。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>單張分類分布集中，表示分類器很確定它看到哪一類。下一步把整批分布攤開，才看得到生成樣式的涵蓋情況。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=1107s\" target=\"_blank\" rel=\"noopener\">18:27</a></figcaption></figure><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-001245.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-001245.webp\" alt=\"藍色星星分散在多個位置，橘色生成星星聚集在中央；右側放出動畫臉樣本格。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖用幾何位置表示 mode collapse：大量生成結果擠在少數區域。讀右側樣本時，可以固定看姿態、五官配置與構圖，再看髮色等局部差異。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=1245s\" target=\"_blank\" rel=\"noopener\">20:45</a></figcaption></figure><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-001378.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-001378.webp\" alt=\"上方兩團真實藍星只有左團混入生成橘星；下方並列 BEGAN 在 t 與 t加1 的兩組人臉結果，每組各有兩排樣本。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>Mode dropping 看的是缺掉的區域：上方右團只有真實資料。下方把相同樣本位置的兩次輸出並列，讓訓練中的外觀變動更容易比較。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=1378s\" target=\"_blank\" rel=\"noopener\">22:58</a></figcaption></figure><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-001467.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-001467.webp\" alt=\"三張圖的分類機率都集中在 class 2，右側平均分布也集中在 class 2，標示 low diversity。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>三張都被判成同一類時，單張可以很明確，整批的類別涵蓋卻集中。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=1467s\" target=\"_blank\" rel=\"noopener\">24:27</a></figcaption></figure><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-001558.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-001558.webp\" alt=\"三張圖分別集中在 class 2、class 1、class 3，右側平均機率較平均，頂端標示 Inception Score。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把三張圖換成不同類別後，平均分布變得分散。IS 用每張分布與平均分布的 KL 距離，把這兩個條件放進同一個分數；前面的三類實算可直接代入。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=1558s\" target=\"_blank\" rel=\"noopener\">25:58</a></figcaption></figure><p>分類器的類別定義也會影響你看到的差異。動畫臉若都落在同一種分類標籤，髮色、眼睛與角色差異就要改看適合這份資料的特徵或檢查項目。這個問題接到下一張 FID 圖。</p><h3>FID、訓練預算與複製資料</h3><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-001812.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-001812.webp\" alt=\"影像先經 CNN 抽取 softmax 前的特徵；紅橘與藍色點各用一個 Gaussian 橢圓表示，並註記需要很多樣本。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>FID 在特徵空間比較兩組資料的均值與協方差。讀完圖後，可用〈相關特徵的 FID〉算矩陣平方根，再用〈有限樣本〉看同分布抽樣時的分數變化。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=1812s\" target=\"_blank\" rel=\"noopener\">30:12</a></figcaption></figure><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-001915.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-001915.webp\" alt=\"上方列出數種 GAN 損失，下方是四個資料集上不同方法的 FID 盒鬚分布，左下方誤寫為 FIT。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>盒鬚圖來自 Are GANs Created Equal? 的圖 5：每種模型抽 100 組超參數。固定設定改初始化 seed 的實驗則在原文表 3／圖 16。投影片的 FIT 依口頭更正讀為 FID。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=1915s\" target=\"_blank\" rel=\"noopener\">31:55</a></figcaption></figure><p>這張圖的比較單位可以沿<a href=\"sources/papers/gan-evaluation-compare-1711.10337v1.pdf#page=7\">原文第 7 頁圖 5</a>核對。課堂談到的架構、搜尋預算與初始化，會各自改變結果分布；實作時把它們記成同一份比較條件，詳見<a href=\"#/lesson/gan-evaluation-conditional?section=compare-models-with-a-budget\">同預算比較</a>。</p><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-002082.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-002082.webp\" alt=\"上下對應相同角色樣本，投影片標示 Same as real data，並指出此時 FID 很小。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先拿最直接的記憶例子：把資料原樣輸出，兩組特徵統計自然會接近。這時可以回到訓練集，查每張生成圖最近的來源。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=2082s\" target=\"_blank\" rel=\"noopener\">34:42</a></figcaption></figure><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-002142.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-002142.webp\" alt=\"上下兩排對應相同角色樣本，仍顯示 Same as real data → Very small FID，游標指向下排第一張生成圖。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這裡先看生成圖與訓練圖的逐張比對；老師在35:47.81接著提出把輸出左右翻轉的例子。〈追查生成圖的來源〉會把翻轉對齊一起比較。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=2142s\" target=\"_blank\" rel=\"noopener\">35:42</a></figcaption></figure>"
+            },
+            {
+              "id": "conditional-en2021-map",
+              "title": "英文課的條件生成示範：從文字到畫面",
+              "html": "<p>後半段的問題換成「條件有沒有真的進入生成結果」。先看文字與圖的配對，再看 pix2pix 如何兼顧位置與細節，最後用聲音與人物控制觀察條件改變時的輸出。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"英文第三部 36:34.94–片尾的閱讀順序\"><table><caption>英文第三部 36:34.94–片尾的閱讀順序</caption><thead><tr><th scope=\"col\">原片範圍</th><th scope=\"col\">這段在問什麼</th><th scope=\"col\">接著讀</th></tr></thead><tbody><tr><th scope=\"row\">36:34.94–39:38.49</th><td>文字條件、隨機輸入與動畫臉</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=conditional-generation\">帶條件生成</a></td></tr><tr><th scope=\"row\">39:38.49–41:20.36</th><td>D 只看圖時的訓練訊號</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=a-blind-discriminator\">條件翻轉的實算</a></td></tr><tr><th scope=\"row\">41:20.36–42:51.55</th><td>把條件與圖一起交給 D</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=conditional-discriminator\">聯合配對與判別器</a></td></tr><tr><th scope=\"row\">42:51.55–43:45.77</th><td>真圖配錯文字也作負例</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=matching-negative-mixture\">三類樣本的權重</a></td></tr><tr><th scope=\"row\">43:45.77–44:56.23</th><td>pix2pix 的成對資料與應用</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=pix2pix-pairs\">影像與條件的空間對齊</a></td></tr><tr><th scope=\"row\">44:56.23–46:14.34</th><td>逐像素監督與模糊輸出</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=pix2pix-l1\">L1、中位數與多種答案</a></td></tr><tr><th scope=\"row\">46:14.34–46:56.97</th><td>對抗項與局部細節</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=patchgan-gradients\">兩像素的 PatchGAN 梯度</a></td></tr><tr><th scope=\"row\">46:56.97–47:26.72</th><td>合併兩種損失</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=pix2pix-combined-loss\">對抗項加 λL1</a></td></tr><tr><th scope=\"row\">47:26.72–48:20.40</th><td>從影片蒐集聲音與畫面配對</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=sound-image-pairs\">聲音條件的資料流程</a></td></tr><tr><th scope=\"row\">48:20.40–49:42.44</th><td>音量變化、瀑布與快艇示範</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=turn-up-the-volume\">對照聲音與生成圖</a></td></tr><tr><th scope=\"row\">49:42.44–50:06.82</th><td>聲音生圖的失敗例子</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=turn-up-the-volume\">檢查難辨識的結果</a></td></tr><tr><th scope=\"row\">50:06.82–50:32.82</th><td>Talking-head 與人臉控制</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=talking-heads\">landmark 與人物表示</a></td></tr><tr><th scope=\"row\">50:32.82–50:41.07</th><td>下課與作業說明轉場</td><td><a href=\"#/lesson/gan-evaluation-conditional?section=use-this-in-your-next-run\">把評估流程帶回實作</a></td></tr></tbody></table></div><h3>把條件也放進判別器的視野</h3><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-002371.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-002371.webp\" alt=\"上方是文字條件與隨機向量共同進入生成器；下方兩排分別展示紅髮綠眼與藍髮紅眼的生成臉。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>固定文字條件、改變隨機輸入，可以得到多種外觀；換條件時，再逐項對照髮色與眼睛。這張完整揭示的畫面保留了兩排結果。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=2371s\" target=\"_blank\" rel=\"noopener\">39:31</a></figcaption></figure><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-002450.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-002450.webp\" alt=\"G 同時接收紅眼條件與雜訊，但下方原始 D 只接收影像 y，旁邊指出生成器可能忽略條件。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>D 的輸入只有 y，就只會把「圖像真不真」的訊號送回去。前面的條件翻轉實算把兩類整體分布排得一樣，卻把條件對應反過來，正好可以算出這個缺口。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=2450s\" target=\"_blank\" rel=\"noopener\">40:50</a></figcaption></figure><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-002515.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-002515.webp\" alt=\"改良的 D 同時接收影像 y 與文字 x，右側寫出真實性與配對是否相符兩個判斷。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把 x、y 一起交給 D，訓練資料的文字與圖片配對便能形成訊號。後續再加上「真圖配錯文字」的負例；三類樣本的權重與最佳判別器見〈三類樣本的權重〉。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=2515s\" target=\"_blank\" rel=\"noopener\">41:55</a></figcaption></figure><h3>同一棟房子，三種損失留下不同結果</h3><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-002660.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-002660.webp\" alt=\"多組成對影像展示標籤到街景、標籤到建築立面、黑白到彩色、空照到地圖、白天到夜晚、線稿到皮包。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>pix2pix 把一種影像當作條件。這些例子的輸入與目標都有空間對齊關係，資料準備會直接影響逐像素監督的意義。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=2660s\" target=\"_blank\" rel=\"noopener\">44:20</a></figcaption></figure><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-002739.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-002739.webp\" alt=\"建築標籤圖進入生成器，真實建築圖提供監督；底下測試輸入旁先出現一張模糊建築結果。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先只看 supervised 的結果：主要位置能對上，細節較模糊。原 pix2pix 這個比較使用 L1；L1 對多種可能答案的取捨，可接回中位數的算例。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=2739s\" target=\"_blank\" rel=\"noopener\">45:39</a></figcaption></figure><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-002799.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-002799.webp\" alt=\"同一個建築測試輸入旁新增 GAN 輸出，窗框與屋頂較銳利，上方加入接收條件與生成圖的 D。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>再看對抗項的結果：窗框、屋頂有更清楚的局部紋理。把它和左側條件圖逐格比較，能看見細節與輸入位置各自如何對應。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=2799s\" target=\"_blank\" rel=\"noopener\">46:39</a></figcaption></figure><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-002838.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-002838.webp\" alt=\"底下完整並列輸入、supervised、GAN、GAN加supervised 四張建築圖，上方同時保留配對監督與判別器。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>最後合併兩種訊號。右側同時考慮成對資料的 L1 與對抗項；本篇的 λL1、兩像素 PatchGAN 梯度能把這個合併算成實際更新。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=2838s\" target=\"_blank\" rel=\"noopener\">47:18</a></figcaption></figure><h3>聲音的條件從哪裡來？</h3><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-002888.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-002888.webp\" alt=\"上方把狗叫聲送進 G 生成圖像；下方影片影格與同時間的波形區段以紅箭頭配對。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>影片提供時間同步的聲音與畫面，先據此收集訓練配對。原研究還有內容篩選與聲音表示的步驟，已接在〈聲音條件的資料流程〉。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=2888s\" target=\"_blank\" rel=\"noopener\">48:08</a></figcaption></figure><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-002972.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-002972.webp\" alt=\"瀑布與快艇各有四張生成結果，頂端 Louder 箭頭由左往右；瀑布白色水花與快艇周圍水痕逐漸增加。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>老師把相同種類的聲音調大，示範圖中的瀑布水花、快艇水痕隨之改變。需要對照音量本身時，可播放 48:58–49:42；圖上的視覺變化已完整保留。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=2972s\" target=\"_blank\" rel=\"noopener\">49:32</a></figcaption></figure><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-002999.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-002999.webp\" alt=\"上半保留瀑布與快艇的音量變化，下方新增四張難以辨識主體的生成圖，旁邊各有音訊圖示。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一張示範頁接著放出較難辨識的結果。課堂以鋼琴、狗叫等聲音說明這些例子；把成功與失敗放在一起，能對照不同輸入聲音下的輸出品質。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=2999s\" target=\"_blank\" rel=\"noopener\">49:59</a></figcaption></figure><h3>用動作條件帶動畫面中的人物</h3><figure><a href=\"assets/frames/XcAmPtMQqS8/frame-003027.webp\"><img src=\"assets/frames/XcAmPtMQqS8/frame-003027.webp\" alt=\"右側是蒙娜麗莎原畫，左側並列三張頭部方向與表情不同的合成近照，下方附 talking-head 論文連結。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這段接到少樣本 talking-head 模型：人物表示提供外觀，landmark 等控制訊息提供動作。原圖保留三個不同結果；想看動作連續性時，再播放 50:06–50:32。 <a href=\"https://www.youtube.com/watch?v=XcAmPtMQqS8&amp;t=3027s\" target=\"_blank\" rel=\"noopener\">50:27</a></figcaption></figure>"
+            }
+          ]
+        }
+      ],
+      "exercises_to_add": [
+        {
+          "question": "GON 的原點取碼使用半平方重建誤差。從 z₀＝0 出發，code 是哪一個量？",
+          "options": [
+            "decoder 在原點的輸出 Fθ(0)",
+            "只對參數 θ 求出的梯度",
+            "對 z₀ 的重建損失負梯度"
+          ],
+          "answer": 2,
+          "explanation": "先算 Fθ(0) 與 x 的重建誤差，再對 z₀ 求導並取負號，得到 zθ(x)。第二次 forward 用這個 code 重建 x。"
+        },
+        {
+          "question": "純量 decoder Fw(z)＝wz，x＝2、w＝0.5；內層使用 ½(wz₀−x)²。原點取碼 z 是多少？",
+          "options": [
+            "1",
+            "0.5",
+            "2"
+          ],
+          "answer": 0,
+          "explanation": "在 z₀＝0，內層導數為 −wx；取負號後 z＝wx＝1。"
+        },
+        {
+          "question": "沿用 w＝0.5、x＝2、z＝1，第二次 forward 的重建與外層半平方誤差分別是多少？",
+          "options": [
+            "重建 1，損失 0.5",
+            "重建 0.5，損失 1.125",
+            "重建 0.5，損失 2.25"
+          ],
+          "answer": 1,
+          "explanation": "重建 wz＝0.5；外層是 ½(0.5−2)²＝1.125。"
+        },
+        {
+          "question": "Lout＝½x²(w²−1)²，x＝2、w＝0.5。保留取碼與解碼兩條路的完整導數 dLout/dw 是多少？",
+          "options": [
+            "−1.5",
+            "−3",
+            "3"
+          ],
+          "answer": 1,
+          "explanation": "完整導數為 2x²w(w²−1)，代入得到 2×4×0.5×(−0.75)＝−3。"
+        },
+        {
+          "question": "在 w＝0.5、x＝2、z＝1 時，若取碼後執行 z.detach()，外層對 w 的導數會變成多少？",
+          "options": [
+            "0",
+            "−3",
+            "−1.5"
+          ],
+          "answer": 2,
+          "explanation": "detach 讓這次反傳把 z 當成固定值；剩下 (wz−x)z＝(0.5−2)×1＝−1.5。"
+        },
+        {
+          "question": "從 w＝0.5 用完整導數 −3、學習率 0.1 更新，並重新從原點取碼，新的 w 與損失是哪一組？",
+          "options": [
+            "w＝0.8，損失 0.2592",
+            "w＝0.8，損失 1.125",
+            "w＝0.65，損失 0.6670125"
+          ],
+          "answer": 0,
+          "explanation": "w′＝0.5−0.1(−3)＝0.8；新 code＝1.6、重建＝1.28，所以損失為 ½(1.28−2)²＝0.2592。"
+        },
+        {
+          "question": "GON 訓練時，內層 torch.autograd.grad 使用 create_graph=True 的用途是什麼？",
+          "options": [
+            "讓所有 code 都固定為零",
+            "把所有訓練圖片的 code 存成獨立參數",
+            "讓外層損失繼續對取碼這個求導動作反向傳播"
+          ],
+          "answer": 2,
+          "explanation": "code 由 θ 決定的梯度算出。保留求導運算圖，外層才能收到經由 code 的混合二階導數路徑。"
+        },
+        {
+          "question": "固定參數、逐筆運算的 decoder，搭配原點取碼與半平方誤差，z(x)＝JF(0)ᵀ[x−F(0)]。code 對 x 的關係是什麼？",
+          "options": [
+            "只要 decoder 非線性，code 對 x 就一定非線性",
+            "仿射函數",
+            "與 x 無關的常數"
+          ],
+          "answer": 1,
+          "explanation": "JF(0) 與 F(0) 都固定，所以 code 是固定矩陣乘 x 再加常數。decoder 的輸出曲線本身仍可彎曲。"
+        },
+        {
+          "question": "一維 code 的 Jacobian 為 J＝(j₁,j₂)ᵀ。為什麼 x′＝x＋0.2(j₂,−j₁) 會得到相同 code？",
+          "options": [
+            "Jᵀ(x′−x)＝0，新增位移落在取碼的零空間",
+            "兩個輸入的每一個元素都相等",
+            "任何兩張圖經過 GON 都會得到相同 code"
+          ],
+          "answer": 0,
+          "explanation": "(j₂,−j₁) 與 J 垂直，投影差為零。本篇四參數例子因此讓兩個不同輸入共享 code 與重建點。"
+        },
+        {
+          "question": "四參數 GON 例子中，c 的直接梯度約 0.062054，經由 code 的梯度約 −0.052603。完整梯度約為多少？",
+          "options": [
+            "0.009452",
+            "0.114657",
+            "−0.052603"
+          ],
+          "answer": 0,
+          "explanation": "兩條路相加：0.062054−0.052603≈0.009452。這一項的兩條梯度方向相反。"
+        },
+        {
+          "question": "將 x＝2 複製成 B＝4 筆，Fw(z)＝0.5z；每筆有獨立 z₀，內層改用四筆半平方誤差的 mean。每筆 code 是多少？",
+          "options": [
+            "4",
+            "1",
+            "0.25"
+          ],
+          "answer": 2,
+          "explanation": "單筆負梯度原為 wx＝1。對四筆取 mean，導數多除以 4，code 變成 0.25；第二次 forward 的輸入也隨之縮小。"
+        },
+        {
+          "question": "一張新圖進入 GON 時，講義採用哪個取碼流程？",
+          "options": [
+            "從訓練資料找一個已存 code 直接套用",
+            "用目前 decoder 與這張圖，在原點重新計算重建負梯度",
+            "先把這張圖的類別標籤改成隨機值"
+          ],
+          "answer": 1,
+          "explanation": "GON 的 code 由新資料與目前 decoder 計算。要取得這個梯度，z₀ 求導需啟用；訓練 θ 時再保留高階運算圖。"
+        }
+      ],
+      "sources_to_add": [
+        {
+          "id": "XcAmPtMQqS8",
+          "title": "[ML 2021 (English version)] Lecture 16:  Generative Adversarial Network (GAN) (3/4)",
+          "url": "https://www.youtube.com/watch?v=XcAmPtMQqS8",
+          "year": 2021,
+          "kind": "video",
+          "transcript": "sources/transcripts/XcAmPtMQqS8.en-US.json",
+          "read": "完整閱讀1381段creator en-US字幕，原片3041.071020秒；42候選原幀全以960×720逐張實看、採25張。完整來源段落與原片／字幕末端差異見作者閱讀紀錄。"
+        },
+        {
+          "id": "gradient-origin-networks-iclr2021-v5",
+          "title": "Gradient Origin Networks（ICLR 2021，arXiv v5）",
+          "url": "https://arxiv.org/abs/2007.02798v5",
+          "year": 2021,
+          "kind": "paper",
+          "local_path": "sources/papers/gan-en2021-gon-v5.pdf",
+          "read": "完整16頁；§3.1–3.4、式8–12、表1、附錄A原點估計條件；p3/4/5原尺寸頁圖覆核。"
+        },
+        {
+          "id": "gon-official-code-20261113",
+          "title": "GON 官方 GON.py",
+          "url": "https://github.com/cwkx/GON/blob/master/GON.py",
+          "kind": "code",
+          "local_path": "sources/code/gan-en2021-gon.py",
+          "read": "完整90行；create_graph、channel sum與batch/空間mean、BatchNorm與固定batch64。"
+        }
+      ]
+    },
+    {
+      "lesson_id": "gan-cycle-consistency",
+      "insert_after_section_id": "stargan",
+      "sections": [
+        {
+          "id": "stargan-targets-en2021",
+          "title": "StarGAN：把目的地交給同一個生成器",
+          "html": "<p>兩個領域的 CycleGAN 有去程 \\(G\\) 與回程 \\(F\\)。領域增加時，可以把「這次要去哪裡」一起交給生成器：<strong>\\(G(x,c)\\) 接收影像與目標領域標籤 \\(c\\)，回程再把同一個 \\(G\\) 的標籤換回來源 \\(c'\\)。</strong></p><figure><a href=\"assets/frames/6xRAiKAYPxU/frame-000937.webp\"><img src=\"assets/frames/6xRAiKAYPxU/frame-000937.webp\" alt=\"上方比較每對領域各建模型與 StarGAN 共用一個生成器；下方依序畫出 D 訓練、帶目標標籤的去程、帶原始標籤的回程與目標領域分類。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>英文課用這張圖把 CycleGAN 接到 StarGAN。下方中間兩格都寫 G：去程與回程使用相同參數，差別在目標標籤。 <a href=\"https://www.youtube.com/watch?v=6xRAiKAYPxU&amp;t=937s\" target=\"_blank\" rel=\"noopener\">15:37</a></figcaption></figure><p>若替 \\(K\\) 個領域的每個有向配對各訓練一個生成器，會有 \\(K(K-1)\\) 個；四個領域就是 12 個。StarGAN 共用一個 \\(G\\) 與一個 \\(D\\)，條件輸入、分類輸出的寬度則隨標籤數增加。原論文把目標標籤複製到每個像素位置，再與影像沿 channel 串接。</p><p>資料仍然提供每張真實圖的來源標籤 \\((x,c')\\)，訓練時另外選目標 \\(c\\)。D 有兩個輸出：<code>D_src</code> 給真實性分數，<code>D_cls</code> 判斷領域。先把它們的工作分清楚：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"一筆 StarGAN 訓練資料的三條路\"><table><caption>一筆 StarGAN 訓練資料的三條路</caption><thead><tr><th scope=\"col\">更新對象</th><th scope=\"col\">送入的資料</th><th scope=\"col\">要學的目標</th></tr></thead><tbody><tr><th scope=\"row\">D 的分類頭</th><td>真實 x 與已知來源 c′</td><td>把真實圖分到它的來源領域</td></tr><tr><th scope=\"row\">G 的去程</th><td>G(x,c) 與指定目標 c</td><td>生成圖的分類結果靠近目標領域</td></tr><tr><th scope=\"row\">G 的往返</th><td>G(G(x,c),c′) 與原始 x</td><td>回到來源領域時重建原始內容</td></tr></tbody></table></div><p>原論文先用 logistic GAN 寫概念式，實際影像實驗在 §4 換成 WGAN-GP。沿官方 solver 的更新方式，最小化的損失寫成：</p><p>\\[\\begin{aligned}L_D={}&\\mathbb E[D_{\\rm src}(G(x,c))]\\\\&-\\mathbb E[D_{\\rm src}(x)]\\\\&+\\lambda_{\\rm cls}L_{\\rm cls}^{\\rm real}+\\lambda_{\\rm gp}L_{\\rm gp},\\\\L_G={}&-\\mathbb E[D_{\\rm src}(G(x,c))]\\\\&+\\lambda_{\\rm cls}L_{\\rm cls}^{\\rm fake}+\\lambda_{\\rm rec}L_{\\rm rec}.\\end{aligned}\\]</p><p>這裡 \\(D_{\\rm src}\\) 輸出實數；領域分類頭依標籤形式使用 binary cross-entropy 或 softmax cross-entropy。三個輔助項是：</p><p>\\[\\begin{aligned}L_{\\rm cls}^{\\rm real}&=\\mathbb E[-\\log D_{\\rm cls}(c'|x)],\\\\L_{\\rm cls}^{\\rm fake}&=\\mathbb E[-\\log D_{\\rm cls}(c|G(x,c))],\\\\L_{\\rm rec}&=\\mathbb E[\\|G(G(x,c),c')-x\\|_1].\\end{aligned}\\]</p><p>原論文設定 \\(\\lambda_{\\rm cls}=1,\\lambda_{\\rm rec}=10,\\lambda_{\\rm gp}=10\\)。實作的重建項對 batch 與像素取平均；GP 放在 D 的更新中，G 則沿真實性分數、目標分類與往返誤差取得梯度。</p><p>接下來用三筆資料把整個更新算完。真實性分數與 GP 的幾何，可接回<a href=\"#/lesson/gan-wasserstein?section=gp-lp-en2021\">GP 與 LP 的比較</a>；雙向重建則接回<a href=\"#/lesson/gan-cycle-consistency?section=cycle-loss\">CycleGAN 的往返損失</a>。來源：<a href=\"sources/papers/gan-en2021-stargan-cvpr2018.pdf#page=3\">StarGAN 圖 3、§3.1–4</a>與<a href=\"sources/code/gan-en2021-stargan-solver.py\">官方 solver</a>。</p>"
+        },
+        {
+          "id": "stargan-one-batch-en2021",
+          "title": "三筆資料跑一次：D 先學真實性與來源標籤",
+          "html": "<p>把影像縮成一維觀測，保留標籤、兩個 D 輸出與共享往返。三筆資料是 \\(x=(-1,0,1)\\)，來源領域為 \\((0,1,2)\\)，目標依序換成 \\((1,2,0)\\)。生成器只有四個參數：</p><p>\\[\\begin{aligned}G(x,c)&=ax+b_c,\\\\(a,b_0,b_1,b_2)&=(0.8,-0.4,0.1,0.5).\\end{aligned}\\]</p><p>這裡 \\(c\\) 直接寫類別索引；用 one-hot 向量表示時，\\(b_c\\) 就是 \\(b^\\top c\\)。先算去程與回程：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一個 G 用兩次\"><table><caption>同一個 G 用兩次</caption><thead><tr><th scope=\"col\">x</th><th scope=\"col\">來源 c′</th><th scope=\"col\">目標 c</th><th scope=\"col\">去程 G(x,c)</th><th scope=\"col\">回程 G(G(x,c),c′)</th><th scope=\"col\">絕對重建誤差</th></tr></thead><tbody><tr><th scope=\"row\">−1</th><td>0</td><td>1</td><td>−0.7</td><td>−0.96</td><td>0.04</td></tr><tr><th scope=\"row\">0</th><td>1</td><td>2</td><td>0.5</td><td>0.5</td><td>0.5</td></tr><tr><th scope=\"row\">1</th><td>2</td><td>0</td><td>0.4</td><td>0.82</td><td>0.18</td></tr></tbody></table></div><p>平均重建誤差是 \\((0.04+0.5+0.18)/3=0.24\\)。D 的真實性分數與領域 logits 定義為：</p><p>\\[\\begin{aligned}D_{\\rm src}(x)&=sx+t,\\\\\\ell_j(x)&=k_jx+q_j,\\\\D_{\\rm cls}(j|x)&=\\operatorname{softmax}(\\ell(x))_j.\\end{aligned}\\]</p><p>D 共八個參數：\\(s=0.6,t=0.1\\)，\\(k=(-1,0.2,0.9)\\)，\\(q=(0.1,-0.1,0.05)\\)。用三筆真實資料各自的來源標籤做 CE，正確類別機率分別是 0.7200092553、0.2955749183、0.6310533404，把這三個機率依序記為 p₀、p₁、p₂，因此：</p><p>\\[\\begin{aligned}L_{\\rm cls}^{\\rm real}&=-\\tfrac13(\\log p_0+\\log p_1+\\log p_2)\\\\&=0.6692296810.\\end{aligned}\\]</p><p>真實 \\(x\\) 平均為 0，生成值平均為 \\(1/15\\)，所以 fake 分數平均減去 real 分數平均是 \\(0.6/15=0.04\\)。線性 critic 在每個插值點的輸入導數都是 0.6，GP 因而是 \\((0.6-1)^2=0.16\\)。三項加起來：</p><p>\\[L_D=0.04+0.6692296810+10(0.16)=2.3092296810.\\]</p><p>固定這批生成資料，用學習率 0.01 更新 D。下表列出全部八個參數，後面 G 的計算會使用更新後的值：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"一次 D 更新：θ ← θ − 0.01∇L\"><table><caption>一次 D 更新：θ ← θ − 0.01∇L</caption><thead><tr><th scope=\"col\">參數</th><th scope=\"col\">初值</th><th scope=\"col\">導數</th><th scope=\"col\">更新後</th></tr></thead><tbody><tr><th scope=\"row\">s</th><td>0.6</td><td>−7.9333333333</td><td>0.6793333333</td></tr><tr><th scope=\"row\">t</th><td>0.1</td><td>0</td><td>0.1</td></tr><tr><th scope=\"row\">k₀</th><td>−1</td><td>0.1264052612</td><td>−1.0012640526</td></tr><tr><th scope=\"row\">k₁</th><td>0.2</td><td>0.0307231747</td><td>0.1996927683</td></tr><tr><th scope=\"row\">k₂</th><td>0.9</td><td>−0.1571284360</td><td>0.9015712844</td></tr><tr><th scope=\"row\">q₀</th><td>0.1</td><td>0.0600834382</td><td>0.0993991656</td></tr><tr><th scope=\"row\">q₁</th><td>−0.1</td><td>−0.0857171216</td><td>−0.0991428288</td></tr><tr><th scope=\"row\">q₂</th><td>0.05</td><td>0.0256336834</td><td>0.0497436632</td></tr></tbody></table></div><p>斜率 \\(s\\) 的導數可以直接核對：\\(1/15+20(0.6-1)=-7.9333333333\\)。其餘六個分類參數依 softmax CE 更新；真實性分數的共同偏移 \\(t\\) 在兩個平均相減時抵消，導數為 0。相同資料重新計算，D loss 降到 <strong>1.7422577382</strong>。</p><h3>接著讓 G 看更新後的 D</h3><p>G 參數此時還沒改，所以三個 fake 仍是 \\((-0.7,0.5,0.4)\\)。用新的 D，目標類別機率變成 \\((0.2204084214,0.4968968286,0.2292227568)\\)，目標 CE 為 1.2282356222；負的真實性分數平均是 −0.1452888889。因此 G 在更新前的總損失為：</p><p>\\[\\begin{aligned}L_G&=-0.1452888889+1.2282356222\\\\&\\quad+10(0.24)\\\\&=3.4829467333.\\end{aligned}\\]</p><p>這是自製三筆資料的完整小步驟；原論文影像訓練每五次 D 更新接一次 G 更新，這裡先走一次各自的更新來看清計算。<a href=\"experiments/gan_english2021_part34_follow_along.ipynb\">Notebook 第 13–16 格</a>保留每個類別機率、八個 D 導數與更新前後數字。</p>"
+        },
+        {
+          "id": "stargan-shared-gradient-en2021",
+          "title": "同一個 G 去了又回，參數會收到兩份梯度",
+          "html": "<p>現在固定剛才更新後的 D，對 G 求導。最容易漏掉的是回程：<strong>去程與回程都使用同一組 \\(a,b_0,b_1,b_2\\)，所以這組參數會從兩個位置收到梯度。</strong></p><p>第 \\(i\\) 筆資料的回程值是：</p><p>\\[\\hat x_i=a(ax_i+b_{c_i})+b_{c'_i}.\\]</p><p>對共享斜率與領域偏移求導：</p><p>\\[\\begin{aligned}\\frac{\\partial\\hat x_i}{\\partial a}&=2ax_i+b_{c_i},\\\\\\frac{\\partial\\hat x_i}{\\partial b_j}&=a\\,1[c_i=j]+1[c'_i=j].\\end{aligned}\\]</p><p>上一節三筆回程誤差 \\(\\hat x-x=(0.04,0.5,-0.18)\\)，絕對值的導數方向是 \\((+1,+1,-1)\\)。乘上上式、再對三筆平均，得到：</p><p>\\[\\nabla L_{\\rm rec}=\\left(-\\tfrac{11}{15},\\;\\tfrac1{15},\\;\\tfrac35,\\;-\\tfrac1{15}\\right).\\]</p><p>如果寫成 <code>G(fake.detach(), original_label)</code>，這一步只會從回程那次 G 收到梯度，變成 \\((-0.2,\\;1/3,\\;1/3,\\;-1/3)\\)。把去程也留在運算圖中，兩段才會一起調整。</p><h3>三個目標在同一個參數上怎麼合起來？</h3><p>下面把對抗、目標分類與乘上 10 的往返梯度分開；最後一欄相加就是實際使用的 G 導數：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"G 的四個參數各收到哪些更新訊號\"><table><caption>G 的四個參數各收到哪些更新訊號</caption><thead><tr><th scope=\"col\">參數</th><th scope=\"col\">對抗項</th><th scope=\"col\">目標分類</th><th scope=\"col\">10 × 往返</th><th scope=\"col\">總導數</th></tr></thead><tbody><tr><th scope=\"row\">a</th><td>0</td><td>0.6306196517</td><td>−7.3333333333</td><td>−6.7027136817</td></tr><tr><th scope=\"row\">b₀</th><td>−0.2264444444</td><td>0.4177987361</td><td>0.6666666667</td><td>0.8580209583</td></tr><tr><th scope=\"row\">b₁</th><td>−0.2264444444</td><td>−0.2128209156</td><td>6</td><td>5.5607346400</td></tr><tr><th scope=\"row\">b₂</th><td>−0.2264444444</td><td>−0.1984370849</td><td>−0.6666666667</td><td>−1.0915481960</td></tr></tbody></table></div><p>用學習率 0.001，四個參數更新成 \\(a=0.8067027137\\)、\\(b_0=-0.4008580210\\)、\\(b_1=0.0944392654\\)、\\(b_2=0.5010915482\\)。重算去程、回程與三項損失：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"固定同一個 D，比較 G 更新前後\"><table><caption>固定同一個 D，比較 G 更新前後</caption><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">更新前</th><th scope=\"col\">更新後</th></tr></thead><tbody><tr><th scope=\"row\">對抗項</th><td>−0.1452888889</td><td>−0.1440825724</td></tr><tr><th scope=\"row\">目標分類 CE</th><td>1.2282356222</td><td>1.2330883264</td></tr><tr><th scope=\"row\">往返平均絕對誤差</th><td>0.2400000000</td><td>0.2315802455</td></tr><tr><th scope=\"row\">總 G loss</th><td>3.4829467333</td><td>3.4048082086</td></tr></tbody></table></div><p><strong>這一步主要在修往返重建。</strong>分類 CE 稍微升高、對抗項也稍微升高；往返項乘上 10 後的下降幅度更大，所以總損失下降。看訓練紀錄時，把這三項分開，就能看見更新正在往哪個目標移動。</p><figure><a href=\"assets/figures/gan-english2021-part34/03-stargan-shared-gradient.png\"><img src=\"assets/figures/gan-english2021-part34/03-stargan-shared-gradient.png\" alt=\"左圖把四個 G 參數的對抗、目標分類與十倍往返梯度並排；右圖對照三筆資料更新前後的回程值與原始觀測。\" width=\"1800\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>實算的同一次 G 更新。左側 a、b₁ 的往返梯度最顯著；右側的三個回程值合計更接近原始資料，平均絕對誤差從 0.24 降到 0.231580。</figcaption></figure><p>官方 solver 的順序是：D 更新時使用 <code>fake.detach()</code>；輪到 G 時重新計算 fake，再把完整 fake 接進同一個 G 做重建。這樣 D 的更新與 G 的更新各自取得所需的梯度，而 G 的去程、回程保持相連。可對照<a href=\"sources/code/gan-en2021-stargan-solver.py\">官方程式 train／train_multi</a>與<a href=\"experiments/gan_english2021_part34_follow_along.ipynb\">Notebook 第 17–18 格</a>的手算導數。</p>"
+        },
+        {
+          "id": "stargan-mask-en2021",
+          "title": "兩份資料的標籤不一樣，讓 mask 決定這次看哪一組",
+          "html": "<p>StarGAN 還能同時用多份資料。原論文把 CelebA 的外觀屬性與 RaFD 的表情標籤放在一起；每份資料只知道自己那一組標籤。做法是在條件向量後面，加上表示資料集的 one-hot mask。</p><p>用一個七格例子：資料集 A 有兩個獨立的二元屬性，資料集 B 有一個三選一類別。條件向量排成：</p><p>\\[\\tilde c=[\\,c_A^{(2)};\\ c_B^{(3)};\\ m^{(2)}\\,].\\]</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一個條件向量，標出這次哪一組標籤有意義\"><table><caption>同一個條件向量，標出這次哪一組標籤有意義</caption><thead><tr><th scope=\"col\">資料</th><th scope=\"col\">A 的兩格</th><th scope=\"col\">B 的三格</th><th scope=\"col\">資料集 mask</th><th scope=\"col\">完整向量</th></tr></thead><tbody><tr><th scope=\"row\">A：第一屬性有、第二屬性無</th><td>[1,0]</td><td>[0,0,0]</td><td>[1,0]</td><td>[1,0,0,0,0,1,0]</td></tr><tr><th scope=\"row\">B：選中間類別</th><td>[0,0]</td><td>[0,1,0]</td><td>[0,1]</td><td>[0,0,0,1,0,0,1]</td></tr></tbody></table></div><p>G 讀取完整向量；D 的分類頭輸出五個 logits，損失只選取這份資料有標註的那一組。來源標籤與目標標籤都採相同配置，回程也因此知道該恢復哪一組屬性。</p><h3>同樣五個 logits，兩份資料會更新不同位置</h3><p>令分類 logits 為 \\((0.4,-0.7;\\,-0.3,0.6,0.2)\\)。對 A 的標籤 \\([1,0]\\)，兩個 binary cross-entropy 相加：</p><p>\\[\\begin{aligned}L_A&=\\operatorname{softplus}(0.4)-0.4\\\\&\\quad+\\operatorname{softplus}(-0.7)\\\\&=0.9162013013.\\end{aligned}\\]</p><p>對五個 logits 的導數是 \\((-0.4013123399,\\;0.3318122278,\\;0,\\;0,\\;0)\\)。B 的三個位置沒有進入這一步損失，所以導數為零。</p><p>換成 B 的中間類別，三類 softmax 機率為 \\((0.1957589075,0.4814892179,0.3227518747)\\)，CE 是 \\(-\\log0.4814892179=0.7308714408\\)。導數改為 \\((0,\\;0,\\;0.1957589075,\\;-0.5185107821,\\;0.3227518747)\\)。</p><figure><a href=\"assets/figures/gan-english2021-part34/04-stargan-label-mask.png\"><img src=\"assets/figures/gan-english2021-part34/04-stargan-label-mask.png\" alt=\"左圖顯示 A 資料只更新前兩個分類 logits，B 資料只更新後三個；右圖比較只算 A 與把未知 B 三格當成零標籤做 BCE 時的額外梯度。\" width=\"1800\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>自製兩份資料的分類例子。未知欄位填零供 G 組裝條件向量；D 的分類損失依資料集選擇對應輸出。</figcaption></figure><p>若把 A 樣本未知的 B 三格也當作「標籤為 0」送進 BCE，會多出 \\((0.4255574832,0.6456563062,0.5498339973)\\) 三個正導數，更新時把三個 logits 都往下壓。原論文的 mask 與分類切片讓這些未知欄位保持不參與分類損失。</p><p>在<a href=\"sources/code/gan-en2021-stargan-solver.py\">官方 solver</a>中，CelebA 使用 binary CE 總和除以 batch 大小，RaFD 使用 softmax CE；<code>train_multi</code> 在計算分類項前，依資料集切出 <code>out_cls</code> 的對應欄位。原論文<a href=\"sources/papers/gan-en2021-stargan-cvpr2018.pdf#page=8\">圖 7</a>也直接比較正確與錯誤 mask：把表情條件配上另一個資料集的 mask，輸出轉而改變年齡外觀。</p><p><a href=\"experiments/gan_english2021_part34_follow_along.ipynb\">Notebook 第 19–20 格</a>保留三種損失與全部導數。可以把 A 的第二個屬性改成 1，再看是哪一個梯度翻轉；接著把 B 的目標從中間改成第一類，觀察三類 softmax 如何一起改變。</p>"
+        }
+      ],
+      "additional_insertions": [
+        {
+          "insert_after_section_id": "try-the-numbers",
+          "sections": [
+            {
+              "id": "cycle-en2021-map",
+              "title": "英文課的往返示範：從兩包圖片到文字風格",
+              "html": "<p>英文第四部把「沒有配對答案時怎麼學」從圖片一路講到文字與語音。下面保留這條完整閱讀路線；往返誤差、兩個方向的梯度與二十四種映射，前面都已有能直接執行的例子。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"英文第四部完整閱讀順序\"><table><caption>英文第四部完整閱讀順序</caption><thead><tr><th scope=\"col\">原片範圍</th><th scope=\"col\">這段在問什麼</th><th scope=\"col\">接著讀</th></tr></thead><tbody><tr><th scope=\"row\">0:00–2:12.08</th><td>成對／未配對資料與課堂作業銜接</td><td><a href=\"#/lesson/gan-cycle-consistency?section=two-folders\">從兩包資料開始</a></td></tr><tr><th scope=\"row\">2:12.08–3:31.96</th><td>照片域與動畫域</td><td><a href=\"#/lesson/gan-cycle-consistency?section=image-distribution\">要對齊哪些分布</a></td></tr><tr><th scope=\"row\">3:31.96–6:08.64</th><td>從照片出發，讓 DY 看輸出</td><td><a href=\"#/lesson/gan-cycle-consistency?section=domain-judge\">領域判別器</a></td></tr><tr><th scope=\"row\">6:08.64–8:17.33</th><td>輸出像動畫，卻丟掉輸入資訊</td><td><a href=\"#/lesson/gan-cycle-consistency?section=collapse\">塌縮映射的代價</a></td></tr><tr><th scope=\"row\">8:17.33–9:53.47</th><td>加入回程重建</td><td><a href=\"#/lesson/gan-cycle-consistency?section=round-trip\">往返一次</a></td></tr><tr><th scope=\"row\">9:53.47–11:05.86</th><td>保留足以重建的差異</td><td><a href=\"#/lesson/gan-cycle-consistency?section=preserve-information\">為何需要保留資訊</a></td></tr><tr><th scope=\"row\">11:05.86–13:30.90</th><td>眼鏡、痣與左右翻轉等特殊對應</td><td><a href=\"#/lesson/gan-cycle-consistency?section=twenty-four-mappings\">二十四種零往返誤差映射</a></td></tr><tr><th scope=\"row\">13:30.90–14:34.04</th><td>兩個方向與兩個領域判別器</td><td><a href=\"#/lesson/gan-cycle-consistency?section=both-directions\">補齊兩個方向</a></td></tr><tr><th scope=\"row\">14:34.04–15:19.88</th><td>DiscoGAN、DualGAN、CycleGAN</td><td><a href=\"#/lesson/gan-cycle-consistency?section=three-papers\">三篇論文的共同想法</a></td></tr><tr><th scope=\"row\">15:19.88–15:42.23</th><td>StarGAN 多領域共享</td><td><a href=\"#/lesson/gan-cycle-consistency?section=stargan-targets-en2021\">同一個 G 的標籤與更新</a></td></tr><tr><th scope=\"row\">15:42.23–16:58.41</th><td>Selfie2Anime 的兩個結果</td><td><a href=\"#/lesson/gan-cycle-consistency?section=selfie-to-anime\">照片轉動畫的判讀</a></td></tr><tr><th scope=\"row\">16:58.41–18:43.16</th><td>文字風格與兩包情緒語料</td><td><a href=\"#/lesson/gan-cycle-consistency?section=text-style\">以文字當兩個領域</a></td></tr><tr><th scope=\"row\">18:43.16–20:01.25</th><td>文字去程、回程與離散輸出</td><td><a href=\"#/lesson/gan-cycle-consistency?section=discrete-cycle\">序列重建與 policy gradient</a></td></tr><tr><th scope=\"row\">20:01.25–22:02.29</th><td>胃痛、上班與燒烤的轉換例子</td><td><a href=\"#/lesson/gan-cycle-consistency?section=text-examples\">逐句看內容保留了多少</a></td></tr><tr><th scope=\"row\">22:02.29–22:36.76</th><td>長文件與摘要</td><td><a href=\"#/lesson/gan-cycle-consistency?section=beyond-images\">未配對資料的延伸方向</a></td></tr><tr><th scope=\"row\">22:36.76–23:28.43</th><td>未配對翻譯</td><td><a href=\"#/lesson/gan-cycle-consistency?section=beyond-images\">語言域之間的映射</a></td></tr><tr><th scope=\"row\">23:28.43–24:40.32</th><td>未配對語音／文字與結尾</td><td><a href=\"#/lesson/gan-cycle-consistency?section=beyond-images\">音素辨識的來源定位</a></td></tr></tbody></table></div><h3>先把兩包資料放好</h3><figure><a href=\"assets/frames/6xRAiKAYPxU/frame-000078.webp\"><img src=\"assets/frames/6xRAiKAYPxU/frame-000078.webp\" alt=\"左右兩個資料群各有自己的樣本編號，中間標為 unpaired；下方連到 HW3 pseudo labeling 與 HW5 back translation。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>影片先從當年作業的 pseudo labeling、back translation 接過來，再轉向兩個資料域的未配對學習。可以先確認手上有的是逐筆配對，還是只知道每筆屬於哪一域。 <a href=\"https://www.youtube.com/watch?v=6xRAiKAYPxU&amp;t=78s\" target=\"_blank\" rel=\"noopener\">1:18</a></figcaption></figure><figure><a href=\"assets/frames/6xRAiKAYPxU/frame-000177.webp\"><img src=\"assets/frames/6xRAiKAYPxU/frame-000177.webp\" alt=\"左邊是一群真人照片、右邊是一群動畫臉，兩域之間標示 unpaired，最上方是待學的影像轉換網路。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>照片與動畫各自有很多樣本；訓練資料沒有指定哪張照片對應哪張動畫。這讓下一個問題變得具體：輸出要保留照片裡哪些差異？ <a href=\"https://www.youtube.com/watch?v=6xRAiKAYPxU&amp;t=177s\" target=\"_blank\" rel=\"noopener\">2:57</a></figcaption></figure><h3>從「看起來像動畫」走到「還能回來」</h3><figure><a href=\"assets/frames/6xRAiKAYPxU/frame-000447.webp\"><img src=\"assets/frames/6xRAiKAYPxU/frame-000447.webp\" alt=\"真人照片送進 G 後變成一張與來源外觀差異很大的動畫臉；DY 只判斷生成圖是否屬於動畫域，輸入下方標示 ignore input。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>DY 對動畫域的判斷，會鼓勵輸出往那個域移動。圖中 G 卻可以丟掉輸入差異；接著把輸出送回來源域，讓輸入資訊也參與目標。 <a href=\"https://www.youtube.com/watch?v=6xRAiKAYPxU&amp;t=447s\" target=\"_blank\" rel=\"noopener\">7:27</a></figcaption></figure><figure><a href=\"assets/frames/6xRAiKAYPxU/frame-000574.webp\"><img src=\"assets/frames/6xRAiKAYPxU/frame-000574.webp\" alt=\"照片經過去程 G 到未知動畫圖，再經回程 G 回到原照片，紅色虛線把兩端照片連起來，動畫輸出另送進 DY。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>第一次加入回程：中間圖要能被反向模型還原，左右兩端以重建誤差比較。此處只有 Y 域判別器，正在說明一個方向的建構。 <a href=\"https://www.youtube.com/watch?v=6xRAiKAYPxU&amp;t=574s\" target=\"_blank\" rel=\"noopener\">9:34</a></figcaption></figure><figure><a href=\"assets/frames/6xRAiKAYPxU/frame-000647.webp\"><img src=\"assets/frames/6xRAiKAYPxU/frame-000647.webp\" alt=\"中間未知圖換成戴眼鏡的動畫角色，紅色文字說它與輸入相關、因而有可能重建。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>眼鏡是課堂用來追蹤資訊的例子。往返要求中間表示留下足以還原的差異；可以接著用前面的二十四種映射，看看哪些對應能得到相同的往返誤差。 <a href=\"https://www.youtube.com/watch?v=6xRAiKAYPxU&amp;t=647s\" target=\"_blank\" rel=\"noopener\">10:47</a></figcaption></figure><figure><a href=\"assets/frames/6xRAiKAYPxU/frame-000853.webp\"><img src=\"assets/frames/6xRAiKAYPxU/frame-000853.webp\" alt=\"上排真人到動畫再回真人，下排動畫到真人再回動畫，左右各有一個領域判別器，兩排都畫上重建虛線。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把另一個方向補齊後，有兩個生成方向、兩個領域判別器與兩條往返損失。前面的完整 batch 更新把這四個網路的參數都列出來算。 <a href=\"https://www.youtube.com/watch?v=6xRAiKAYPxU&amp;t=853s\" target=\"_blank\" rel=\"noopener\">14:13</a></figcaption></figure><p>老師也談到眼鏡變成痣、翻轉再翻回來等特別的編碼。這些例子最適合對照<a href=\"#/lesson/gan-cycle-consistency?section=twenty-four-mappings\">二十四種零往返誤差映射</a>：先列出可重建的對應，再依任務檢查你希望保留的內容。</p><figure><a href=\"assets/frames/6xRAiKAYPxU/frame-000908.webp\"><img src=\"assets/frames/6xRAiKAYPxU/frame-000908.webp\" alt=\"同一頁並列 DiscoGAN、DualGAN、CycleGAN 的架構圖與三篇 arXiv 連結。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>三篇工作都利用雙向關係與重建來學未配對轉換。模型的名稱與發表時間可接回〈三篇論文〉；多領域共享則接到本次 StarGAN 的四節實作。 <a href=\"https://www.youtube.com/watch?v=6xRAiKAYPxU&amp;t=908s\" target=\"_blank\" rel=\"noopener\">15:08</a></figcaption></figure><figure><a href=\"assets/frames/6xRAiKAYPxU/frame-001010.webp\"><img src=\"assets/frames/6xRAiKAYPxU/frame-001010.webp\" alt=\"上排照片轉動畫保留短髮與衣領，下排張口照片的動畫結果出現不對稱眼睛與變形的口部。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>Selfie2Anime 的兩個示範放在同一頁。除了風格是否改變，也逐項對照眼睛、嘴部、輪廓與來源姿態，會更容易描述輸出差在哪裡。 <a href=\"https://www.youtube.com/watch?v=6xRAiKAYPxU&amp;t=1010s\" target=\"_blank\" rel=\"noopener\">16:50</a></figcaption></figure><h3>文字風格變正面之後，內容去了哪裡？</h3><figure><a href=\"assets/frames/6xRAiKAYPxU/frame-001086.webp\"><img src=\"assets/frames/6xRAiKAYPxU/frame-001086.webp\" alt=\"左右各有負面與正面短句集合，下方 Seq2Seq 把你真笨轉成你真聰明。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把兩個域換成負面與正面句子，條件就變成文字風格。這些資料可以分別收集；去程要產生目標風格，回程要讀得回來源句子。 <a href=\"https://www.youtube.com/watch?v=6xRAiKAYPxU&amp;t=1086s\" target=\"_blank\" rel=\"noopener\">18:06</a></figcaption></figure><figure><a href=\"assets/frames/6xRAiKAYPxU/frame-001162.webp\"><img src=\"assets/frames/6xRAiKAYPxU/frame-001162.webp\" alt=\"負面句經 G 變成正面句，再經 R 回到原句；正面判別器看生成句與真實正面句，底部紅線標出重建誤差。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>文字版的往返也有兩條訊號：目標域的判別回饋與原句重建。離散 token 的更新方式與 teacher-forced CE，接回〈序列重建與 policy gradient〉。 <a href=\"https://www.youtube.com/watch?v=6xRAiKAYPxU&amp;t=1162s\" target=\"_blank\" rel=\"noopener\">19:22</a></figcaption></figure><figure><a href=\"assets/frames/6xRAiKAYPxU/frame-001240.webp\"><img src=\"assets/frames/6xRAiKAYPxU/frame-001240.webp\" alt=\"前兩個負面句已出現正面改寫：胃疼改成生日快樂，上班改成睡覺；下方兩個例子尚未揭示答案。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先看前兩句：語氣變得正面，同時也替換了事件內容。把「情緒轉換」與「原句資訊」各自列一欄，就能描述這些輸出的實際效果。 <a href=\"https://www.youtube.com/watch?v=6xRAiKAYPxU&amp;t=1240s\" target=\"_blank\" rel=\"noopener\">20:40</a></figcaption></figure><figure><a href=\"assets/frames/6xRAiKAYPxU/frame-001310.webp\"><img src=\"assets/frames/6xRAiKAYPxU/frame-001310.webp\" alt=\"四個改寫全部揭示，胃疼與肚子痛用紅線標出，對應的生日快樂用藍線標出；另有上班到睡覺與變態狂到帥狂。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>完整揭示後，兩個腹痛說法都被換成生日快樂，呈現一種穩定但奇特的對應。前面的文字例子逐句拆開內容與風格，讀者可以直接沿這張圖做同樣判讀。 <a href=\"https://www.youtube.com/watch?v=6xRAiKAYPxU&amp;t=1310s\" target=\"_blank\" rel=\"noopener\">21:50</a></figcaption></figure><h3>再把兩個域換成其他資料</h3><figure><a href=\"assets/frames/6xRAiKAYPxU/frame-001449.webp\"><img src=\"assets/frames/6xRAiKAYPxU/frame-001449.webp\" alt=\"三排依序是文件與摘要、兩種語言、音訊與文字，每排附對應論文連結。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>最後列出摘要、翻譯與未配對語音的延伸。閱讀原論文時，先看每篇用什麼單位表示資料、哪些項目提供訓練訊號；前面的延伸表已分出詞向量、句子與音素辨識等設定。 <a href=\"https://www.youtube.com/watch?v=6xRAiKAYPxU&amp;t=1449s\" target=\"_blank\" rel=\"noopener\">24:09</a></figcaption></figure>"
+            }
+          ]
+        }
+      ],
+      "exercises_to_add": [
+        {
+          "question": "StarGAN 的去程是 G(x,c)，回程是 G(G(x,c),c′)。c 與 c′ 各代表什麼？",
+          "options": [
+            "c 是來源，c′ 是目標",
+            "c 是目標，c′ 是來源",
+            "兩者都是固定亂數"
+          ],
+          "answer": 1,
+          "explanation": "去程指定要到達的領域 c；回程把目標切回原始領域 c′，重建原始 x。"
+        },
+        {
+          "question": "StarGAN 往返中的兩次 G 使用哪種參數安排？",
+          "options": [
+            "共用同一組參數，靠領域條件切換方向",
+            "兩次 G 各自有完全獨立的參數",
+            "回程沒有可學習參數"
+          ],
+          "answer": 0,
+          "explanation": "同一組參數在去程與回程各出現一次，因此更新時要把兩段梯度加在一起。"
+        },
+        {
+          "question": "StarGAN 更新 D 的領域分類頭時，分類損失使用哪一組資料與標籤？",
+          "options": [
+            "fake 圖與任意標籤",
+            "真實圖與隨機目標標籤",
+            "真實圖與它的來源標籤"
+          ],
+          "answer": 2,
+          "explanation": "D 的分類頭從真實圖及已知來源標籤學領域判別；G 的分類損失再要求 fake 被判成指定目標領域。"
+        },
+        {
+          "question": "沿 StarGAN 實際 WGAN-GP 實作，Dsrc 的輸出應如何理解？",
+          "options": [
+            "每個樣本三類 softmax 機率",
+            "一個實數真實性分數",
+            "固定限制在 0 與 1 的類別機率"
+          ],
+          "answer": 1,
+          "explanation": "Dsrc 是 WGAN critic 的實數分數；Dcls 才負責各領域的分類輸出。"
+        },
+        {
+          "question": "本篇小模型 G(x,c)＝ax＋bc 有三個領域；Dsrc＝sx＋t，三個分類 logits 各為 kjx＋qj。G 與 D 分別有幾個參數？",
+          "options": [
+            "G 有 3 個，D 有 6 個",
+            "G 有 6 個，D 有 4 個",
+            "G 有 4 個，D 有 8 個"
+          ],
+          "answer": 2,
+          "explanation": "G 有 a 與 b₀、b₁、b₂，共 4 個；D 有 s、t 與三組 k、q，共 8 個。"
+        },
+        {
+          "question": "G(x,c)＝0.8x＋bc，b＝(−0.4,0.1,0.5)。第一筆 x＝−1，來源 0、目標 1，去程輸出是多少？",
+          "options": [
+            "−0.7",
+            "−1.2",
+            "0.1"
+          ],
+          "answer": 0,
+          "explanation": "目標是 1，所以取 b₁＝0.1，得到 0.8×(−1)＋0.1＝−0.7。"
+        },
+        {
+          "question": "三筆回程的絕對誤差為 0.04、0.5、0.18，使用 batch 平均的 Lrec 是多少？",
+          "options": [
+            "0.24",
+            "0.72",
+            "2.4"
+          ],
+          "answer": 0,
+          "explanation": "(0.04＋0.5＋0.18)/3＝0.24。乘上 λrec＝10 後，它對 G 總損失的貢獻才是 2.4。"
+        },
+        {
+          "question": "一維線性 critic Dsrc(x)＝0.6x＋0.1，採 (|∂D/∂x|−1)² 的 gradient penalty。GP 是多少？",
+          "options": [
+            "0.4",
+            "0.36",
+            "0.16"
+          ],
+          "answer": 2,
+          "explanation": "每個插值點的導數皆為 0.6，GP＝(0.6−1)²＝0.16。"
+        },
+        {
+          "question": "D 的 fake−real 分數差為 0.04，真實標籤 CE＝0.6692296810，GP＝0.16，λcls＝1、λgp＝10。D loss 是多少？",
+          "options": [
+            "0.8692296810",
+            "2.3092296810",
+            "3.4829467333"
+          ],
+          "answer": 1,
+          "explanation": "0.04＋0.6692296810＋10×0.16＝2.3092296810。"
+        },
+        {
+          "question": "本篇 D 斜率 s 的導數是 1/15＋20(s−1)。從 s＝0.6、學習率 0.01 更新後，s 約為多少？",
+          "options": [
+            "0.5206666667",
+            "0.6006666667",
+            "0.6793333333"
+          ],
+          "answer": 2,
+          "explanation": "導數為 −7.9333333333；s′＝0.6−0.01×(−7.9333333333)＝0.6793333333。"
+        },
+        {
+          "question": "共享往返 x̂＝a(ax＋bc)＋bc′ 對 a 的完整導數是哪一個？",
+          "options": [
+            "2ax＋bc",
+            "ax＋bc",
+            "x"
+          ],
+          "answer": 0,
+          "explanation": "外層 a 的導數給 ax＋bc，內層 a 的導數再給 ax，相加得到 2ax＋bc。"
+        },
+        {
+          "question": "若把回程寫成 G(fake.detach(), original_label)，往返損失對共享 G 的梯度會怎麼變？",
+          "options": [
+            "去程與回程兩段都保留",
+            "只保留回程那次 G 的路徑",
+            "D 的 gradient penalty 會自動變大"
+          ],
+          "answer": 1,
+          "explanation": "detach 切斷 fake 對去程參數的連結。當下回程值相同，反傳只從回程的 G 回到共享參數。"
+        },
+        {
+          "question": "這次 G 更新後，分類 CE 與對抗項都略升，總 loss 卻從 3.482947 降到 3.404808。是哪一項主導下降？",
+          "options": [
+            "D 的分類 loss 被加進 G loss",
+            "乘上 10 的往返重建項",
+            "所有分類標籤都改成零"
+          ],
+          "answer": 1,
+          "explanation": "往返平均絕對誤差由 0.24 降到 0.231580，乘 10 的下降幅度超過另兩項的上升。"
+        },
+        {
+          "question": "A 有兩個二元屬性、B 有三類，條件排成 [A兩格；B三格；資料集mask兩格]。A 樣本標籤 [1,0] 的完整向量是哪一個？",
+          "options": [
+            "[1,0,0,0,0,1,0]",
+            "[1,0,0,0,0,0,1]",
+            "[1,0,1,1,1,1,0]"
+          ],
+          "answer": 0,
+          "explanation": "A 的兩格放已知標籤，B 的未知三格填零，最後用 [1,0] 指定 A 資料集。"
+        },
+        {
+          "question": "A 樣本只計算前兩個 logits 的分類損失時，後三個 B logits 對這個分類損失的導數是多少？",
+          "options": [
+            "一律為 1",
+            "等於 B 三類 softmax 機率",
+            "三個都是 0"
+          ],
+          "answer": 2,
+          "explanation": "B 的輸出沒有進入這筆分類損失；它們對此項的導數為零。G 讀完整條件向量，D 的分類項則選已知標籤切片。"
+        },
+        {
+          "question": "若把 A 樣本未知的 B 三格當成三個負標籤做 BCE，已知這三格 logits 為 −0.3、0.6、0.2，會新增什麼更新方向？",
+          "options": [
+            "三個正導數，梯度下降把三個 logits 往下壓",
+            "三個零導數，完全沒有影響",
+            "只更新 A 的第二個屬性"
+          ],
+          "answer": 0,
+          "explanation": "對零標籤的 BCE，導數是 sigmoid(logit)，此處約為 0.425557、0.645656、0.549834。原本未知的標籤因此被額外當成負樣本。"
+        }
+      ],
+      "sources_to_add": [
+        {
+          "id": "6xRAiKAYPxU",
+          "title": "[ML 2021 (English version)] Lecture 17:  Generative Adversarial Network (GAN) (4/4)",
+          "url": "https://www.youtube.com/watch?v=6xRAiKAYPxU",
+          "year": 2021,
+          "kind": "video",
+          "transcript": "sources/transcripts/6xRAiKAYPxU.en-US.json",
+          "read": "完整閱讀631段creator en-US字幕，原片1480.318549秒；25候選原幀全以960×720逐張實看、採14張。完整來源段落與原片／字幕末端差異見作者閱讀紀錄。"
+        },
+        {
+          "id": "stargan-cvpr2018",
+          "title": "StarGAN: Unified Generative Adversarial Networks for Multi-Domain Image-to-Image Translation",
+          "url": "https://openaccess.thecvf.com/content_cvpr_2018/html/Choi_StarGAN_Unified_Generative_CVPR_2018_paper.html",
+          "year": 2018,
+          "kind": "paper",
+          "local_path": "sources/papers/gan-en2021-stargan-cvpr2018.pdf",
+          "read": "正式CVPR版完整9頁；圖3、式2–8、WGAN-GP實際設定、共享G與資料集mask；p3/4/5/8原尺寸頁圖覆核。"
+        },
+        {
+          "id": "stargan-official-model-20261113",
+          "title": "StarGAN 官方 model.py",
+          "url": "https://github.com/yunjey/stargan/blob/master/model.py",
+          "kind": "code",
+          "local_path": "sources/code/gan-en2021-stargan-model.py",
+          "read": "完整88行；條件沿空間複製、G共享、Dsrc／Dcls兩個輸出。"
+        },
+        {
+          "id": "stargan-official-solver-20261113",
+          "title": "StarGAN 官方 solver.py",
+          "url": "https://github.com/yunjey/stargan/blob/master/solver.py",
+          "kind": "code",
+          "local_path": "sources/code/gan-en2021-stargan-solver.py",
+          "read": "完整582行；real/fake分類損失、D/G更新、GP、mean L1、train_multi的mask與分類切片。"
+        }
+      ]
+    }
+  ],
+  "new_sections": 10,
+  "new_exercises": 28,
+  "canonical_modified": true,
+  "remaining": [
+    "root 桌面與手機 UI"
+  ],
+  "new_original_frames": 39,
+  "new_computed_figures": 4,
+  "experiment": {
+    "script": "experiments/gan_english2021_part34.py",
+    "results": "experiments/output/gan-english2021-part34/results.json",
+    "notebook": "experiments/gan_english2021_part34_follow_along.ipynb",
+    "notebook_cells": 25,
+    "executed_code_cells": 12,
+    "execution_exit_code": 0
+  },
+  "catalog_handoff": "sources/notes/gan-english2021-part34-catalog-handoff-20261113.json",
+  "author_full_text_read": {
+    "sections": 10,
+    "questions": 28,
+    "all_captions_and_tables": true
+  },
+  "author_check": "sources/notes/gan-english2021-part34-author-check-20261113.json",
+  "peer_review": {
+    "status": "passed",
+    "path": "sources/notes/peer-gan-english2021-part34-by-theory-20261113.json"
+  }
+}

@@ -1,0 +1,47 @@
+[
+  {
+    "id": "experience-replay",
+    "title": "先存經驗，再把不同時刻混成一批",
+    "html": "<p>一局裡相鄰狀態很相似，若只追著最新一步更新，網路會長時間看到同一段局面。Experience replay 把經驗存下來，再從近期資料中隨機抽 batch，讓一次更新混入不同時刻的狀態。</p><p>本篇 buffer 保留最近 512 筆轉移；收到第 64 筆後開始更新，每次抽 32 筆，允許重複抽中。舊經驗還能再次使用，因此同一個環境步可以參與不只一次梯度更新。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"從 replay buffer 形成一批資料\"><code># t 是目前環境步的索引；trans 已記下最新轉移\nindices = rng.integers(max(0, t - 511), t + 1, size=32)\nbatch = trans[indices]\nstates = batch[:, 0].astype(int)\nactions = batch[:, 1].astype(int)\nrewards = batch[:, 2]\nnext_states = batch[:, 3].astype(int)\ndone = batch[:, 4]</code></pre><p>保存的 <code>batch_indices</code> 直接指向全程轉移紀錄，能回查某次 loss 到底用了哪些樣本。訓練使用當時收集的動作，target 則取目前目標網路的最大 Q，延續 Q-learning 的 off-policy 更新。<a href=\"https://www.nature.com/articles/nature14236\">DQN 原論文：Experience replay</a>。</p>"
+  },
+  {
+    "id": "target-network",
+    "title": "右邊的答案先留一陣子，左邊再慢慢追",
+    "html": "<p>若同一個網路同時估目前 Q 和下一步 target，更新參數時兩邊一起移動。DQN 留一份 target network \\(Q_{\\bar\\theta}\\)，用它產生 bootstrap 目標，當前網路 \\(Q_\\theta\\) 負責追這份目標。</p>{{c:11|實訓第一組的前 700 次更新：當前網路每步變動，target 網路每 100 次更新才複製一次。圖中固定追蹤狀態 0 的繼續動作。}}\\[y_i=r_i+\\gamma(1-d_i)\\max_{a'}Q_{\\bar\\theta}(s_i',a').\\]<p>本篇先用舊 target 完成第 100 次更新，再把更新後的 \\(\\theta\\) 複製成 \\(\\bar\\theta\\)，供下一批開始使用。2015 年原始 DQN 的設定是每 10,000 次更新複製一次；小遊戲採 100，讓這個機制在短實驗裡看得見。<a href=\"https://www.nature.com/articles/nature14236\">DQN Methods 與超參數表</a>。</p>"
+  },
+  {
+    "id": "dqn-loss-gradient",
+    "title": "只拉動這次做過的動作分數",
+    "html": "<p>batch 裡每筆資料實際只做過一個動作，因此 loss 取目前網路對那個動作的輸出。下一狀態的最大 Q 已經放進固定 target。</p>\\[L(\\theta)=\\frac1B\\sum_{i=1}^B\\left[Q_\\theta(s_i,a_i)-y_i\\right]^2.\\]<pre tabindex=\"0\" role=\"region\" aria-label=\"DQN 平方誤差與輸出層梯度\"><code>q, hidden = forward(theta, states)        # [B, 2]\nprediction = q[np.arange(B), actions]    # [B]\nerror = prediction - targets\nloss = np.mean(error ** 2)\n\ndq = np.zeros_like(q)\ndq[np.arange(B), actions] = 2 * error / B\n# 再經第二層、tanh、第一層往回傳\n</code></pre><p>若同一狀態在 batch 出現好幾次，第一層對那個 one-hot 位置的梯度要累加。本篇用 NumPy 明寫反傳，146 個參數逐一做中央差分；最大絕對差約 \\(6.01\\times10^{-10}\\)。Adam 的學習率 0.003，\\(\\beta_1=0.9,\\beta_2=0.999,\\epsilon=10^{-8}\\)，全程 float64。</p><p>完整 target、輸出、梯度和更新後參數都保留在 NPZ；Notebook 會從零重跑，再把結果與保存的實驗逐項對上。</p>"
+  },
+  {
+    "id": "dqn-training",
+    "title": "網路版真的跑起來：前期會來回改主意",
+    "html": "<p>三組 DQN 各收 6,000 步資料；前 63 步只存 buffer，從第 64 步開始每步更新一次，因此每組有 5,937 次梯度更新。三組合計 17,811 次。</p>{{c:08|左圖先出現來回跳動，表示當前 greedy 動作排序改變；右圖用全部 12 個 Q 值的誤差看數值學習。}}<p>早期某一格估高了，greedy 策略就可能突然改路；共享網路更新後又會改回來。最後三組都得到六格全繼續，從狀態 0 的精確期望回報皆為 2.952033。這項評估解的是當前策略在真實環境模型下的期望，所以不受剛好抽到幾次滑退的評估噪聲影響。</p>"
+  },
+  {
+    "id": "loss-and-randomness",
+    "title": "loss 後面還有起伏，從哪裡來？",
+    "html": "<p>同樣的狀態和動作，有時前進、有時滑退；對應的 sampled target 不同。網路學的是這些結果的期望，因此在單筆或單批資料上，平方誤差會持續受到抽樣影響。</p>{{c:10|圖上是實際 replay batch MSE 的 50 次移動平均。初期明顯下降，後期仍有較小波動。}}<p>診斷時可以分開看：loss 是否突然爆大、greedy 策略回報是否變差、Q 數值是否持續漂移。這個小環境另外有精確 \\(Q^*\\)，所以能直接看到剩下多少估計誤差；換成未知遊戲時，就以固定評估程序的回報和成功率追蹤策略品質。</p><p>target network 更新會改變標籤，replay 抽到的樣本也會變，跨批 loss 並非固定資料集上的同一條下降曲線。看圖時把更新來源一起帶上，通常比只盯最後一個 loss 數字更有用。</p>"
+  },
+  {
+    "id": "final-q-values",
+    "title": "路選對了，分數還能估得更細",
+    "html": "<p>最後的離場 Q 接近 0.8；繼續 Q 隨接近終點升高。三組網路都把繼續排在離場前面，但每個數字還有小差距。</p>{{c:12|虛線為精確 Q*，三條實線為三個種子的最後輸出。左、右圖使用不同縱軸範圍，好看清離場與繼續各自的誤差。}}<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"六組實驗的最後 Q 誤差\"><table><thead><tr><th scope=\"col\">種子</th><th scope=\"col\">表格 RMSE</th><th scope=\"col\">DQN RMSE</th><th scope=\"col\">兩者最後策略價值</th></tr></thead><tbody><tr><th scope=\"row\">20261115</th><td>0.05048</td><td>0.08779</td><td>2.952033</td></tr><tr><th scope=\"row\">20261116</th><td>0.04374</td><td>0.03762</td><td>2.952033</td></tr><tr><th scope=\"row\">20261117</th><td>0.06573</td><td>0.09149</td><td>2.952033</td></tr></tbody></table></div><p>若目標是玩好這款遊戲，最後策略已達本模型的最佳回報；若目標是研究價值估計，就繼續比較 Q 的偏差、方差和資料量。兩張曲線各有清楚的用途。</p>"
+  },
+  {
+    "id": "double-q",
+    "title": "每次挑最高分，容易挑中剛好被高估的那個",
+    "html": "<p>原片展示 Double DQN 的動機。假設兩個動作真實價值都為 0，估計誤差各自平均也為 0；取兩者最大時，卻常挑中偏正的誤差。</p>{{v:2835|Double DQN 投影片以一排估值示意 max 的偏高傾向。}}{{c:13|十萬次抽樣，每個估計誤差為標準差 0.5 的獨立高斯。相同估計負責選和評，最大值平均 0.2830；另一組獨立估計負責評分，平均約 0.00059。}}<p>兩個獨立零均值高斯的最大值期望為 \\(\\sigma/\\sqrt{\\pi}\\)，這裡約 0.2821。Double DQN 把選動作和評分拆開：online 網路選，target 網路評。</p>\\[\\begin{aligned}\na^*&=\\arg\\max_{a'}Q_\\theta(s',a'),\\\\\ny_{\\mathrm{Double}}&=r+\\gamma(1-d)Q_{\\bar\\theta}(s',a^*).\n\\end{aligned}\\]<p>實際兩個網路會共享歷史參數與資料；圖中的完全獨立誤差是用來把選最大值的機制算清楚。Double DQN 的公式與 Rainbow 的組合見<a href=\"https://arxiv.org/abs/1710.02298v1\">Rainbow 原論文第 2–4 頁</a>。</p>"
+  },
+  {
+    "id": "rainbow-components",
+    "title": "講者說的「七種」，和 Rainbow 的六個擴充怎麼對上？",
+    "html": "<p>影片在 Double DQN 附近提到把多種方法組成 Rainbow，口頭以「七種」概括。Rainbow 原論文明列六個擴充；把原本 DQN 算成一項，就能寫成 DQN 加六項。表格依論文列元件，方便對照真正的更新流程。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Rainbow 六個擴充與基礎 DQN\"><table><thead><tr><th scope=\"col\">元件</th><th scope=\"col\">動到哪裡</th><th scope=\"col\">怎麼讀它的用途</th></tr></thead><tbody><tr><th scope=\"row\">基礎 DQN</th><td>神經 Q、replay、target network</td><td>由取樣轉移建立 bootstrap 學習迴圈</td></tr><tr><th scope=\"row\">Double</th><td>target 的選動作與評分</td><td>減少 max 偏好高估的影響</td></tr><tr><th scope=\"row\">Prioritized replay</th><td>資料抽樣及權重</td><td>多看當前還沒學好的經驗</td></tr><tr><th scope=\"row\">Dueling</th><td>Q 網路的輸出分解</td><td>共享狀態整體好壞，另學動作差異</td></tr><tr><th scope=\"row\">Multi-step</th><td>target 裡的回報長度</td><td>先累積幾步真實 reward，再 bootstrap</td></tr><tr><th scope=\"row\">Distributional</th><td>預測回報分布</td><td>保留期望值以外的回報形狀</td></tr><tr><th scope=\"row\">Noisy networks</th><td>參數噪聲與探索</td><td>學習帶狀態關聯的探索方式</td></tr></tbody></table></div><p>原論文消融是在固定 Atari 與其餘元件的組合下比較拿掉某項的變化。想逐項手算，可接<a href=\"#/lesson/q-learning-advanced-2018\">Q-learning 六個進階改動</a>；此處先抓每個元件接在迴圈的哪個位置。<a href=\"https://arxiv.org/abs/1710.02298v1\">Rainbow，2017 年預印本</a>。</p>"
+  },
+  {
+    "id": "dueling-value-head",
+    "title": "Dueling 的 V head，是怎麼被定義出來的？",
+    "html": "<p>Dueling 將 Q 拆成一個共同狀態分數，加上各動作的差異。常用的組合法會扣掉動作 advantage 的算術平均，讓這個分解固定下來。</p>\\[\\begin{aligned}\\bar u(s)&=\\frac1{|\\mathcal A|}\\sum_bu(s,b),\\\\Q(s,a)&=v(s)+u(s,a)-\\bar u(s).\\end{aligned}\\]<figure><a href=\"assets/experiments/q-learning-2018/20-dueling.webp\"><img src=\"assets/experiments/q-learning-2018/20-dueling.webp\" width=\"1504\" height=\"595\" loading=\"lazy\" decoding=\"async\" alt=\"Q 為 1、2、3，零平均 advantage 讓 V head 為 2；以策略 0.7、0.2、0.1 加權則得到 1.4\"></a><figcaption>Q=(1,2,3) 時，這種組合令 v=2；若策略機率為 (0.7,0.2,0.1)，按策略加權的 Vπ 則是 1.4。</figcaption></figure><p>直接把三個 Q 平均，advantage 部分消去，因此這個 \\(v\\) 等於動作的算術平均。前面真正的 \\(V^\\pi\\) 則按 \\(\\pi\\) 加權。讀網路圖時，看到 value head 就回到組合公式，確認它被訓練成哪一種量；這樣也容易理解為什麼相同的符號在不同架構中需要附上定義。<a href=\"https://arxiv.org/abs/1710.02298v1\">Rainbow 對 dueling 的組合式</a>。</p>"
+  }
+]

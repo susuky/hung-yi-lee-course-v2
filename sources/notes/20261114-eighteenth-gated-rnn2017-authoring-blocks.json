@@ -1,0 +1,288 @@
+{
+  "sections": [
+    {
+      "id": "remember-the-last-write",
+      "title": "中間插了很多雜訊，你還記得最後一次改成幾嗎？",
+      "html": "<p>先做一個很小的任務：看到 W2，記住 2；後來看到 W5，改記 5；再遇到 W1，就把答案改成 1。A、B、C 是干擾，最後讀到 READ 才回答。這件事同時要求模型做兩種選擇：有新指令時更新，沒新指令時繼續保留。</p><figure><a href=\"assets/experiments/gated-rnn-sequence-generation-2017/01-memory-task.webp\"><img src=\"assets/experiments/gated-rnn-sequence-generation-2017/01-memory-task.webp\" width=\"1282\" height=\"372\" loading=\"eager\" fetchpriority=\"high\" decoding=\"async\" alt=\"16 步記憶序列，三次寫入依序為 2、5、1，最後在 READ 回答 1\"></a><figcaption>這是本篇保存的實際前向樣本。寫入發生在第 1、4、9 步，後面的七步仍要守住最後的 1。</figcaption></figure><p>LSTM 與 GRU 的門控可以放進這個問題理解。接著把輸出接回輸入，模型就能一個字一個字造句；再讓它每一步挑選要讀的輸入位置，就接到 attention。這份講義沿著原片約兩小時的路線，從記憶更新一路走到整句 reward，並用六種記憶模型、三種生成訓練方式與完整小算例，把箭頭變成可重算的數字。</p><p class=\"source-note\">來源：<a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM\">Gated RNN and Sequence Generation，2017 原片</a>；<a href=\"experiments/output/gated-rnn-sequence-generation-2017/results.json\">本篇實驗結果</a>；<a href=\"notebooks/20261114-gated-rnn2017.ipynb\">已執行 Notebook</a>。</p>"
+    },
+    {
+      "id": "one-function-many-times",
+      "title": "RNN 每一步做同一件事，變的是輸入和記憶",
+      "html": "<p>把時間展開後，圖上看起來有很多個方塊；它們使用同一組參數。第 t 步收到目前輸入 xₜ 和上一刻狀態 hₜ₋₁，算出新的 hₜ，再決定輸出。句子長一倍，需要執行的步數增加，參數數量則維持原來的大小。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-000330.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-000330.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"三個連續時間步共用函數 f，狀態沿時間向右傳遞\"></a><figcaption>每個 f 的權重相同。向右傳的是這一段輸入累積出的狀態，讓下一步能接著處理。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=330s\">原片 05:30</a></figcaption></figure><div class=\"math-block\">\\[h_t=f_\\theta(x_t,h_{t-1}),\\qquad p_t=\\operatorname{softmax}(Vh_t+b_y)\\]</div><p>例如隱藏狀態有 16 個數，長度 20 與長度 200 的序列都用這 16 個數接力。訓練時會保存沿途狀態，讓後面的錯誤能回傳到前面的計算；推論時若只需最後答案，就能逐步更新目前狀態。模型的容量、執行步數、訓練保存的中間值，分別由不同因素決定。</p><p class=\"source-note\">來源：<a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses/ML_2017_2/Lecture/seq1.pdf\">官方 seq1 投影片：RNN 展開</a>。</p>"
+    },
+    {
+      "id": "depth-and-direction",
+      "title": "往上堆一層，和從右邊再讀一次，各增加什麼？",
+      "html": "<p>多層 RNN 把一層在每個時間點的輸出，交給上一層重新整理。雙向 RNN 則安排兩條時間路徑：一條由左往右，一條由右往左，再合併同一位置的兩份狀態。前者增加表示的層次，後者讓一個位置同時取得前文與後文。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-000555.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-000555.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"正向函數 f1 與反向函數 f2 各讀序列，f3 合併同一位置的兩個狀態\"></a><figcaption>讀完整段文字後替每個字標籤，前後文都能派上用場；即時產生下一字時，右邊尚未生成的字還不存在。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=555s\">原片 09:15</a></figcaption></figure><p>在 encoder 裡，整段來源句通常已經給定，可以使用雙向狀態；在自回歸 decoder 裡，第 t 個字的條件只能包含已取得的輸入與先前生成的字。看架構圖時，先沿箭頭問「這份資訊此刻拿得到嗎」，就能決定哪一段適合雙向。</p><p class=\"source-note\">來源：<a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses/ML_2017_2/Lecture/seq1.pdf\">官方 seq1 投影片：bidirectional RNN</a>。</p>"
+    },
+    {
+      "id": "plain-rnn-and-gradient",
+      "title": "最簡單的 RNN，為什麼容易被一路乘下去？",
+      "html": "<p>先用 tanh 寫一個最小版本。把 xₜ 和 hₜ₋₁ 接起來乘矩陣，再壓到 −1 到 1。它既要接收新東西，也要把舊東西轉進下一刻的狀態；兩者共用這一次變換。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-000645.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-000645.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"原片的 naive RNN 由輸入和上一刻狀態計算新狀態，再接輸出層\"></a><figcaption>圖中的狀態非線性用 σ 泛稱。本篇實驗明確使用 tanh；讀出類別機率時使用 softmax。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=645s\">原片 10:45</a></figcaption></figure><div class=\"math-block\">\\[\\begin{aligned}h_t&=\\tanh(W_xx_t+W_hh_{t-1}+b),\\\\J_t&=\\frac{\\partial h_t}{\\partial h_{t-1}}=\\operatorname{diag}(1-h_t^2)W_h.\\end{aligned}\\]</div><p>把第 2 步的影響追到第 100 步，要連乘一串 J。某個方向每一步縮小一點，遠處的訊號就很弱；某個方向持續放大，更新又會變得很猛。Gradient clipping 會在梯度範數太大時，把整支向量等比例縮短，保留方向，限制送進 optimizer 的梯度範數。</p><p>真正要觀察的是長距離訊號能否穿過計算鏈。總梯度可以由近處的損失撐得很大，同時遠處那一小段影響已經淡掉。後面的兩步 LSTM 算例會把直接路徑和其他回傳路徑拆開。</p><p class=\"source-note\">來源：<a href=\"https://proceedings.mlr.press/v28/pascanu13.pdf\">Pascanu 等，On the difficulty of training recurrent neural networks</a>。</p>"
+    },
+    {
+      "id": "two-states",
+      "title": "LSTM 多留一條 c，讓「存著」和「露出來」有各自的開關",
+      "html": "<p>LSTM 把狀態分成 cₜ 與 hₜ。cₜ 是沿時間攜帶的 cell state；hₜ 是這一步對外露出的表示，會交給下一步的門控，也能交給輸出層。要保留一個數，未必需要每一步都完整地把它送到輸出。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-000735.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-000735.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"LSTM 同時傳遞 cell state c 與 hidden state h，naive RNN 只有 h\"></a><figcaption>上方 c 的通道負責累積與保留，h 則是經輸出門調整後的可見狀態。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=735s\">原片 12:15</a></figcaption></figure><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-000825.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-000825.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"原片把 c 描述為較慢、h 描述為較快的狀態\"></a><figcaption>速度來自門的數值：f 接近 1、i 接近 0 時 c 變得慢；遇到需要改寫的輸入，c 也可以立即大幅改變。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=825s\">原片 13:45</a></figcaption></figure><div class=\"math-block\">\\[c_t-c_{t-1}=(f_t-1)\\odot c_{t-1}+i_t\\odot g_t\\]</div><p>這個差分式直接告訴你，舊記憶少掉多少、新候選加進多少。每個座標都能有自己的更新節奏，所以同一個 LSTM 裡，可以有些單元追近期線索，有些單元長時間保存背景。</p>"
+    },
+    {
+      "id": "candidate-first",
+      "title": "先提出想寫的新內容：候選 gₜ",
+      "html": "<p>把目前輸入和上一刻 h 接在一起，做 affine transformation，再過 tanh，得到候選 gₜ。它可以是正值，也可以是負值，代表這一步想往 cell state 加入的內容。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-000960.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-000960.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"輸入與前一刻 h 經 tanh 形成候選 z；講義改記為 g\"></a><figcaption>原片用 z 表示 LSTM 候選。後文 GRU 也用 z 表示 update gate，因此這裡統一把候選叫 g，閱讀時更容易追箭頭。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=960s\">原片 16:00</a></figcaption></figure><div class=\"math-block\">\\[g_t=\\tanh\\!\\left(W_g[x_t;h_{t-1}]+b_g\\right)\\]</div><p>候選提出來之後，還要決定要寫多少。想像 W5 到來時，模型提出與 5 對應的新向量；A、B、C 雜訊到來時，它也照樣會算候選。能否把雜訊擋在主要記憶外，取決於後面的門。</p>"
+    },
+    {
+      "id": "three-gates",
+      "title": "三個門各有一組參數，對每個座標給 0 到 1 的比例",
+      "html": "<p>Input gate i 決定新候選寫進多少，forget gate f 決定舊 cell state 留下多少，output gate o 決定目前記憶露出多少。三個門都收到 xₜ 與 hₜ₋₁，但有各自的矩陣與 bias，所以能學到不同的決策。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-001050.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-001050.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"四條平行分支包含一個 tanh 候選和三個 sigmoid 門\"></a><figcaption>sigmoid 門的每個座標都落在 0 到 1；同一時刻可以保留部分資訊、改寫另一部分。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=1050s\">原片 17:30</a></figcaption></figure><div class=\"math-block\">\\[\\begin{aligned}i_t&=\\sigma(W_i[x_t;h_{t-1}]+b_i),\\\\f_t&=\\sigma(W_f[x_t;h_{t-1}]+b_f),\\\\o_t&=\\sigma(W_o[x_t;h_{t-1}]+b_o).\\end{aligned}\\]</div><p>門向量的寬度和 c 相同。若 hidden width 是 16，就有 16 個 i、16 個 f、16 個 o。每個座標使用自己的連續比例，訓練時也能沿這些比例微分。</p>"
+    },
+    {
+      "id": "write-and-retain",
+      "title": "舊記憶乘 f，新內容乘 i，再相加",
+      "html": "<p>先沿新內容的路徑看：gₜ 逐元素乘 iₜ，得到真正寫入的量。接著沿舊路徑看：cₜ₋₁ 逐元素乘 fₜ，得到保留量。兩份相加，就是新的 cₜ。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-001275.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-001275.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"LSTM 的候選經 input gate 進入新 cell state\"></a><figcaption>這一幀亮出的是 i⊙g 的寫入路徑；下方完整公式同時列有舊記憶項。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=1275s\">原片 21:15</a></figcaption></figure><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-001320.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-001320.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"舊 cell state 經 forget gate，與新候選寫入量相加\"></a><figcaption>若 f 接近 1、i 接近 0，這條通道近似原樣搬運舊記憶；若 f 很小、i 很大，就偏向改寫。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=1320s\">原片 22:00</a></figcaption></figure><div class=\"math-block\">\\[c_t=f_t\\odot c_{t-1}+i_t\\odot g_t\\]</div><p>相加讓新寫入量可以直接疊到舊值上。標準 LSTM 的 c 沒有每步都被 tanh 壓回固定區間；後面讀出 h 時才再做一次壓縮。因此要分清楚「候選的 tanh」與「cell 輸出的 tanh」這兩個位置。</p>"
+    },
+    {
+      "id": "read-the-cell",
+      "title": "記憶還在，這一步可以只露出一點",
+      "html": "<p>算完 c 後，先過 tanh，再乘 output gate 得到 h。假設 c 的某個座標存了稍後才用的線索，o 可以暫時壓低這個座標的對外影響；下次需要時再打開。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-001410.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-001410.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"新的 c 經 tanh 和 output gate 形成 h\"></a><figcaption>輸出門改變的是 h 的可見程度；這一操作本身沒有把 c 擦掉。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=1410s\">原片 23:30</a></figcaption></figure><div class=\"math-block\">\\[h_t=o_t\\odot\\tanh(c_t)\\]</div><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-001455.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-001455.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"LSTM 的 h 經讀出層及 softmax 形成輸出分布 y\"></a><figcaption>產生八類答案時，讀出層把 16 維 h 映成八個 logits，再正規化為機率。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=1455s\">原片 24:15</a></figcaption></figure><p>本篇的記憶題只在 READ 時計分類 loss，所以前面步驟不用立刻猜答案。模型仍然每步更新 c 與 h，最後由 h 的線性讀出決定是哪個 WRITE 類別。這個訓練目標，會影響它選擇把資訊存在什麼狀態裡。</p>"
+    },
+    {
+      "id": "three-scalar-cases",
+      "title": "拿一個座標算：保留、改寫、暫時藏起來",
+      "html": "<p>設舊記憶 cₜ₋₁=0.8。保留時取 f=0.99、i=0.01、候選 g=0.2，得到 c=0.794；配上 o=0.7，h≈0.462468。改寫時讓 f=0.1、i=0.9、g=−0.6，c 就變成 −0.46，h≈−0.301059。</p><figure><a href=\"assets/experiments/gated-rnn-sequence-generation-2017/07-scalar-gates.webp\"><img src=\"assets/experiments/gated-rnn-sequence-generation-2017/07-scalar-gates.webp\" width=\"1142\" height=\"593\" loading=\"lazy\" decoding=\"async\" alt=\"同樣舊記憶 0.8，在保留、改寫、隱藏輸出三種門設定下的 c 與 h\"></a><figcaption>第三組保留第一組的 c=0.794，只把 o 從 0.7 降到 0.05，h 就縮成 0.033033。</figcaption></figure><div class=\"math-block\">\\[\\begin{aligned}c_{\\rm keep}&=0.99(0.8)+0.01(0.2)=0.794,\\\\c_{\\rm replace}&=0.1(0.8)+0.9(-0.6)=-0.46.\\end{aligned}\\]</div><p>「忘掉」與「這次沒輸出」因此有直接的數值差別。判斷一個單元是否保有資訊時，可以一起看 c、o、h；h 接近零時，資訊可能仍留在被 output gate 暫時壓住的 cell state。</p><p class=\"source-note\">來源：<a href=\"experiments/output/gated-rnn-sequence-generation-2017/mechanisms.json\">三個純量算例的實際輸出</a>。</p>"
+    },
+    {
+      "id": "peepholes-and-unrolling",
+      "title": "讀公式時，注意 c 有沒有直接進入門",
+      "html": "<p>有些 LSTM 會額外讓門直接讀 cell state，這些連線叫 peephole。課堂用簡化圖把 cₜ₋₁ 一起送進多條分支；Greff 論文的 vanilla LSTM 則讓 i、f 看 cₜ₋₁，o 看剛更新的 cₜ。寫程式時要依採用的公式逐項接線。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-001185.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-001185.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"原片將先前 c 一起接到候選與門的示意圖\"></a><figcaption>這是課堂對可加入 cell 訊號的示意。本篇六模型實驗採用前面列出的無 peephole 公式。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=1185s\">原片 19:45</a></figcaption></figure><p>時間展開後，同一顆 cell 會接著處理下一個 x。傳過去的是新的 cₜ、hₜ；權重仍共用。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-001545.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-001545.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"連續兩個時間步的 LSTM，c 與 h 分別往右傳遞\"></a><figcaption>右側單元對外輸出的 h 在原投影片仍標為 hᵗ；依時間位置應讀成 hᵗ⁺¹，老師在口述中也修正了這個標記。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=1545s\">原片 25:45</a></figcaption></figure><p class=\"source-note\">來源：<a href=\"https://arxiv.org/pdf/1503.04069v2\">Greff 等，LSTM: A Search Space Odyssey，vanilla LSTM 方程</a>。</p>"
+    },
+    {
+      "id": "forget-bias",
+      "title": "Forget bias 設為 1，最初到底多留了多少？",
+      "html": "<p>若一開始輸入項與 recurrent 項都接近零，forget gate 主要由 bias 決定。bias=0 時，σ(0)=0.5；bias=1 時，σ(1)≈0.7311。連續乘十次，前者剩約 0.000977，後者剩約 0.043604。兩者都在衰減，但起始時間尺度差很多。</p><figure><a href=\"assets/experiments/gated-rnn-sequence-generation-2017/06-forget-retention.webp\"><img src=\"assets/experiments/gated-rnn-sequence-generation-2017/06-forget-retention.webp\" width=\"1179\" height=\"644\" loading=\"lazy\" decoding=\"async\" alt=\"固定 forget gate 為 sigmoid(0)、sigmoid(1)、sigmoid(2) 時，直接記憶路徑隨步數衰減\"></a><figcaption>縱軸是對數尺度。圖把其他門與 recurrent 回饋固定，單獨看 fᵏ 這條通道。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"forget bias 與固定門保留率\"><table><thead><tr><th scope=\"col\">bias</th><th scope=\"col\">f</th><th scope=\"col\">十步後 f¹⁰</th><th scope=\"col\">半衰步數</th></tr></thead><tbody><tr><th scope=\"row\">0</th><td>0.5000</td><td>0.000977</td><td>1.000</td></tr><tr><th scope=\"row\">1</th><td>0.7311</td><td>0.043604</td><td>2.213</td></tr><tr><th scope=\"row\">2</th><td>0.8808</td><td>0.281034</td><td>5.461</td></tr></tbody></table></div><p>正的 forget bias 讓訓練起跑時較願意保留。之後 f 會依 x、h 和學到的參數逐步改變；如果想長時間維持某份資訊，就要在需要的座標與時段學出更接近 1 的 f，或配合新的寫入補償。</p><p class=\"source-note\">來源：<a href=\"https://proceedings.mlr.press/v37/jozefowicz15.pdf\">Jozefowicz 等，forget bias 實驗</a>；<a href=\"experiments/output/gated-rnn-sequence-generation-2017/mechanisms.json\">固定門保留率</a>。</p>"
+    },
+    {
+      "id": "direct-path-is-a-path",
+      "title": "沿 c 直接回傳的梯度，還有旁邊那些路",
+      "html": "<p>把門暫時固定，cₜ 對 cₜ₋₁ 的直接偏導是 fₜ。跨很多步時，這條直接通道的倍率就是 forget gates 的乘積。完整計算圖還包含 c→h→下一刻門與候選的路徑，微分時會把它們一起加上。</p><div class=\"math-block\">\\[\\left.\\frac{\\partial c_T}{\\partial c_0}\\right|_{\\text{direct path}}=\\prod_{t=1}^{T}f_t\\]</div><figure><a href=\"assets/experiments/gated-rnn-sequence-generation-2017/08-full-vs-direct-gradient.webp\"><img src=\"assets/experiments/gated-rnn-sequence-generation-2017/08-full-vs-direct-gradient.webp\" width=\"996\" height=\"562\" loading=\"lazy\" decoding=\"async\" alt=\"兩步純量 LSTM 的直接路徑為 0.522348，完整導數為 0.593986\"></a><figcaption>這個例子把 h₀ 固定為 0.2、c₀ 設為可微分的 0.8；第二步門會讀到第一步 h，因此多出回傳貢獻。</figcaption></figure><p>Notebook 使用 f=σ(0.5h+0.2x+0.8)、i=σ(−0.4h+0.1x−0.2)、g=tanh(0.6h+0.3x+0.1)、o=σ(0.2h−0.1x+0.3)，依序輸入 0.3、−0.1。實算 f₁f₂≈0.522348，而 dc₂/dc₀≈0.593986。遇到「LSTM 的梯度就是 f 的連乘」這種簡寫，沿圖標出它在談哪條路，公式就能讀得精確。</p><p class=\"source-note\">來源：<a href=\"experiments/output/gated-rnn-sequence-generation-2017/mechanisms.json\">兩步 autograd 與固定門計算</a>。</p>"
+    },
+    {
+      "id": "gru-two-gates",
+      "title": "GRU 把狀態合在一起，留下 reset 與 update 兩個門",
+      "html": "<p>GRU 使用一條 h 狀態。Reset gate r 決定算新候選時要讀多少舊 h；update gate z 決定最後保留多少舊 h。本篇沿用課堂與 Cho 論文的記號：z 越大，舊狀態保留越多。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-001635.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-001635.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"GRU 從 x 和上一刻 h 計算 reset gate r 與 update gate z\"></a><figcaption>兩個 sigmoid 分支仍各有自己的參數。先算好門，再建立候選。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=1635s\">原片 27:15</a></figcaption></figure><div class=\"math-block\">\\[\\begin{aligned}r_t&=\\sigma(W_rx_t+U_rh_{t-1}+b_r),\\\\z_t&=\\sigma(W_zx_t+U_zh_{t-1}+b_z),\\\\g_t&=\\tanh(W_gx_t+U_g(r_t\\odot h_{t-1})+b_g).\\end{aligned}\\]</div><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-001680.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-001680.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Reset gate 先乘舊 h，再把結果交給候選計算\"></a><figcaption>r 只調節「算候選」這一支路；旁邊保留舊 h 的路徑仍完整存在。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=1680s\">原片 28:00</a></figcaption></figure><p>因此 r≈0 時，新候選可以主要根據目前輸入建立；z≈1 時，即使候選已經換了，最後狀態也可以繼續沿用舊 h。把 r 和 z 看成各處理一個位置，就不容易把它們都籠統說成「忘記」。</p><p class=\"source-note\">來源：<a href=\"https://aclanthology.org/D14-1179.pdf\">Cho 等，RNN Encoder–Decoder</a>。</p>"
+    },
+    {
+      "id": "gru-interpolation",
+      "title": "把舊 h 和新候選按比例混合",
+      "html": "<p>GRU 的最後一步很短：舊 h 乘 z，新候選乘 1−z，再相加。每個座標都是這兩個值之間的插值。若 z=0.9，這一步會偏向保留；若 z=0.1，就偏向改寫。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-001725.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-001725.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"GRU 的舊 h 經 z、新候選經 1−z，兩條路在加號合併\"></a><figcaption>跟著係數讀：圖中的 z 控制舊狀態，1−z 控制新候選。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=1725s\">原片 28:45</a></figcaption></figure><div class=\"math-block\">\\[h_t=z_t\\odot h_{t-1}+(1-z_t)\\odot g_t\\]</div><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-001995.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-001995.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"完整 GRU 包含兩個門、候選、插值與輸出讀出層\"></a><figcaption>沒有獨立的 c 與 output gate；讀出層直接使用更新後的 h。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=1995s\">原片 33:15</a></figcaption></figure><p>LSTM 的 coupled input–forget gates 也會把 i 設成 1−f，但它仍可保留獨立 c、output gate 與輸出 tanh。兩者都能控制新舊混合，實際計算結構各自有完整定義。遇到另一篇文章把 z 寫在新候選前面，只要連同 1−z 的位置一起讀，就能對回同一個插值概念。</p><p class=\"source-note\">來源：<a href=\"https://aclanthology.org/D14-1179.pdf\">Cho 等，第 2.3 節</a>；<a href=\"https://arxiv.org/pdf/1503.04069v2\">Greff 等，CIFG 變體</a>。</p>"
+    },
+    {
+      "id": "reset-before-matrix",
+      "title": "Reset gate 放在矩陣前面，數字會差在哪裡？",
+      "html": "<p>課堂採用 U(r⊙h)。另一種常見實作把 reset 放在 recurrent projection 後，形成 r⊙(Uh)。矩陣會把不同座標混合，因此移動 r 的位置，通常會改變候選。這也是手寫 GRU 和套件 GRU 比輸出前，值得先對齊的一個細節。</p><div class=\"math-block\">\\[U=\\begin{bmatrix}1&2\\\\-1&0.5\\end{bmatrix},\\quad h=\\begin{bmatrix}0.8\\\\-0.4\\end{bmatrix},\\quad r=\\begin{bmatrix}0.1\\\\0.9\\end{bmatrix}\\]</div><figure><a href=\"assets/experiments/gated-rnn-sequence-generation-2017/19-gru-reset-order.webp\"><img src=\"assets/experiments/gated-rnn-sequence-generation-2017/19-gru-reset-order.webp\" width=\"1067\" height=\"583\" loading=\"lazy\" decoding=\"async\" alt=\"同一組 U、h、r，先 reset 再投影得到 −0.64、−0.26，反過來得到 0、−0.9\"></a><figcaption>候選的輸入項與 bias 在這個算例設為零，讓差異直接出現在 recurrent 項。</figcaption></figure><p>先乘門時，r⊙h=(0.08,−0.36)，再乘 U 得到 (−0.64,−0.26)。先乘 U 時，Uh=(0,−1)，再乘 r 得到 (0,−0.9)。本篇所有 GRU 保存權重與前向結果都採用第一種寫法。</p><p class=\"source-note\">來源：<a href=\"experiments/output/gated-rnn-sequence-generation-2017/gru-reset-order.json\">實際矩陣計算</a>。</p>"
+    },
+    {
+      "id": "what-can-be-removed",
+      "title": "把 LSTM 的零件拿掉，研究者怎麼比較？",
+      "html": "<p>Greff 等人逐一改掉 vanilla LSTM 的結構，包含移除 input、forget、output gate，移除候選或 cell 輸出的非線性，取消 peephole，耦合 input 與 forget，以及增加 recurrent connections。每次只改指定的結構，才容易追到差異從哪裡來。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-002040.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-002040.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"LSTM 各種變體的錯誤率與訓練時間散點圖\"></a><figcaption>每一點是一組訓練設定。橫向看錯誤率、縱向看時間，可以同時看到準確度和成本的分散程度。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=2040s\">原片 34:00</a></figcaption></figure><p>刊出版總共比較九種結構、三種任務，每組做 200 次隨機超參數搜尋，合計 5,400 次訓練。任務包括 TIMIT 音素標註、IAM 手寫辨識與 JSB Chorales 音樂建模；這比只拿同一個 learning rate 各跑一次，更能看到結構是否容易調好。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-002490.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-002490.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"原片展示 TIMIT、IAM、JSB 三個任務的 LSTM 變體箱形圖\"></a><figcaption>圖取依 validation 表現選出的前 10% 設定。NOAF 是移除 cell 輸出的 tanh，也就是 h=o⊙c；NOG 才是拿掉 output gate。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=2490s\">原片 41:30</a></figcaption></figure><p>這份研究最一致的訊息是：forget gate 與 cell 輸出 tanh 的移除，在三項任務上都付出明顯代價。不同資料會改變其他零件的相對影響。後面的實驗把這兩種改動放進同一份選擇性記憶題，直接看它們在哪個長度開始失誤。</p><p class=\"source-note\">來源：<a href=\"https://arxiv.org/pdf/1503.04069v2\">LSTM: A Search Space Odyssey，實驗與變體定義</a>。</p>"
+    },
+    {
+      "id": "search-results-and-bias",
+      "title": "看排行榜前，先看表格在量什麼",
+      "html": "<p>Jozefowicz 等人搜尋 recurrent cell 結構，也重新比較 LSTM 與 GRU。原片這張表的數字是下一 token 的最佳準確率，越大越好；例如 PTB 的 0.09 是約 9%，讀成 perplexity 就會把方向與尺度都弄反。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-002625.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-002625.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Recurrent architecture 搜尋表，包含 LSTM、forget bias 1、GRU、MUT1 到 MUT3\"></a><figcaption>Arithmetic、XML、PTB 的輸出空間與難度不同。比較時先固定欄位，再看同一任務各架構的成績。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=2625s\">原片 43:45</a></figcaption></figure><p>表裡的 LSTM-b 把 forget bias 設成 1，顯示一個小小的初始化選擇就會影響比較結果。這和前面的 fᵏ 圖連得起來：起跑時多留一點舊資訊，可能讓模型更容易學到長距離關係。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-002805.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-002805.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"MUT1、MUT2、MUT3 的候選與更新公式\"></a><figcaption>這張表的 z 乘在新候選前面；前文 GRU 的 z 乘在舊狀態前面。讀每條公式時，連同係數位置一起看。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=2805s\">原片 46:45</a></figcaption></figure><p>挑一個 cell 時，可以先把資料、超參數搜尋範圍、模型大小與初始化攤開。若只記住「某名稱勝出」，最容易漏掉的就是這些實際改動。</p><p class=\"source-note\">來源：<a href=\"https://proceedings.mlr.press/v37/jozefowicz15.pdf\">An Empirical Exploration of Recurrent Network Architectures，Table 1</a>。</p>"
+    },
+    {
+      "id": "nas-cell",
+      "title": "Cell 的計算圖，也可以讓另一個模型來選",
+      "html": "<p>原片接著介紹 Neural Architecture Search。Controller 依序選擇計算圖裡的操作與連線，訓練選出的 child model，再用 validation 表現回饋 controller。這把「哪種 recurrent cell 值得試」變成可搜尋的決策序列。</p><figure><a href=\"assets/frames/T8mGfIy9dWM/frame-002985.webp\"><img src=\"assets/frames/T8mGfIy9dWM/frame-002985.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"左側標準 LSTM 與右側搜尋出的 recurrent cell 並列\"></a><figcaption>右圖的每個算子與連線都是搜尋結果的一部分；讀懂它，仍然要回到逐步計算的圖。 <a href=\"https://www.youtube.com/watch?v=T8mGfIy9dWM&amp;t=2985s\">原片 49:45</a></figcaption></figure><p>NAS 論文的語言模型實驗在 PTB 上搜尋，候選 child model 先訓練 35 個 epoch，再以 validation perplexity 形成 reward。主搜尋空間包含加法、逐元素乘法與 identity、tanh、sigmoid、ReLU 等操作；補充控制實驗還加入 max 與 sin。研究者也試了這些選項，最後選出的最佳結構未採用 sin。</p><p>這段的收穫是：手工設計和自動搜尋都在配置「資訊怎麼流、在哪裡混合、在哪裡非線性變換」。看得懂 LSTM 的箭頭，也就具備拆解搜尋結果的工具。</p><p class=\"source-note\">來源：<a href=\"https://arxiv.org/pdf/1611.01578v2\">Zoph 與 Le，Neural Architecture Search with Reinforcement Learning</a>。</p>"
+    },
+    {
+      "id": "six-memory-models",
+      "title": "六種模型，用同一批題目和相同更新次數學",
+      "html": "<p>本篇準備 2,944 筆訓練序列，長度 8 到 30，每個長度 128 筆。第一步一定有 WRITE，中間可以再出現零到兩次 WRITE，最後 READ 的答案是最近一次寫入的類別。另留 1,024 筆 development 與 1,024 筆 test。八個答案類別平衡。</p><p>六種 cell 都使用 hidden width 16、Adam learning rate 0.01、batch size 32、梯度範數上限 1，訓練 1,200 次更新。每一步抽到哪些訓練筆、序列長度、相同名稱的初始矩陣與讀出層都已固定保存。</p><figure><a href=\"assets/experiments/gated-rnn-sequence-generation-2017/09-parameter-counts.webp\"><img src=\"assets/experiments/gated-rnn-sequence-generation-2017/09-parameter-counts.webp\" width=\"1336\" height=\"613\" loading=\"lazy\" decoding=\"async\" alt=\"六個 hidden width 同為 16 的 cell，參數數量介於 600 與 1992\"></a><figcaption>數字包含讀出層。拿掉 forget gate 會少一組 affine transformation；取消 cell 輸出的 tanh 則沒有減少參數。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"記憶模型的具體差異\"><table><thead><tr><th scope=\"col\">路線</th><th scope=\"col\">改動</th><th scope=\"col\">參數</th></tr></thead><tbody><tr><th scope=\"row\">tanh RNN</th><td>單一 tanh 狀態</td><td>600</td></tr><tr><th scope=\"row\">LSTM f-bias 0</th><td>四個 affine，forget bias=0</td><td>1,992</td></tr><tr><th scope=\"row\">LSTM f-bias 1</th><td>只把 forget bias 改為 1</td><td>1,992</td></tr><tr><th scope=\"row\">LSTM f=1</th><td>舊 c 完整相加，移除可學 forget gate</td><td>1,528</td></tr><tr><th scope=\"row\">LSTM h=o⊙c</th><td>移除 cell 輸出的 tanh，forget bias=1</td><td>1,992</td></tr><tr><th scope=\"row\">GRU</th><td>reset 在矩陣前，z 保留舊 h</td><td>1,528</td></tr></tbody></table></div><p>這組設計固定隱藏寬度，讓狀態通道一樣寬。不同 cell 的參數量列在旁邊，讀結果時可以一起考慮。最後直接評估第 1,200 次更新的模型；development 曲線用來觀察學習過程。</p><p class=\"source-note\">來源：<a href=\"experiments/output/gated-rnn-sequence-generation-2017/config.json\">固定實驗設定</a>；<a href=\"experiments/gated_rnn2017.py\">完整訓練程式</a>；<a href=\"experiments/output/gated-rnn-sequence-generation-2017/batch-plans.npz\">逐步抽樣計畫</a>。</p>"
+    },
+    {
+      "id": "memory-learning",
+      "title": "短序列大致都學會，差在學習速度與剩下的錯誤",
+      "html": "<p>Development loss 的曲線顯示，GRU 很早就往下走，兩個標準 LSTM 也快速改善。普通 tanh RNN 和 f=1 的 LSTM 較慢，但跑滿相同 1,200 次更新後，短序列都已經接近全對。</p><figure><a href=\"assets/experiments/gated-rnn-sequence-generation-2017/02-memory-learning.webp\"><img src=\"assets/experiments/gated-rnn-sequence-generation-2017/02-memory-learning.webp\" width=\"1274\" height=\"686\" loading=\"lazy\" decoding=\"async\" alt=\"六個 cell 在相同 1200 次更新中的 development cross-entropy\"></a><figcaption>縱軸採對數刻度，越低越好。tanh RNN 在第 1,000 次附近反彈，最後又下降；圖保留原始紀錄。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"短序列 test 結果\"><table><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">答對／1,024</th><th scope=\"col\">準確率</th><th scope=\"col\">CE</th></tr></thead><tbody><tr><th scope=\"row\">tanh RNN</th><td>1,020</td><td>99.61%</td><td>0.024773</td></tr><tr><th scope=\"row\">LSTM f-bias 0</th><td>1,024</td><td>100%</td><td>0.000690</td></tr><tr><th scope=\"row\">LSTM f-bias 1</th><td>1,024</td><td>100%</td><td>0.000650</td></tr><tr><th scope=\"row\">LSTM f=1</th><td>1,023</td><td>99.90%</td><td>0.007762</td></tr><tr><th scope=\"row\">LSTM h=o⊙c</th><td>1,024</td><td>100%</td><td>0.000402</td></tr><tr><th scope=\"row\">GRU</th><td>1,024</td><td>100%</td><td>0.000382</td></tr></tbody></table></div><p>這個結果先回答一個具體問題：在 8 到 30 步、八種寫入值、三種固定雜訊的任務裡，六種 cell 都能學到有效規則。要看記憶保留的差異，可以把讀取時間拉遠，接著看同一批保存模型會怎麼回答。</p><p class=\"source-note\">來源：<a href=\"experiments/output/gated-rnn-sequence-generation-2017/memory-results.json\">完整短序列成績與學習曲線</a>。</p>"
+    },
+    {
+      "id": "longer-holds",
+      "title": "拉到 192 步，兩種刪減開始露出差距",
+      "html": "<p>延長測試另造四批題目，每批 256 筆，長度為 30、48、96、192。每筆只在第一步 WRITE，之後都是雜訊，到最後才 READ。這樣測到的是「同一份資訊要守多久」，避免多次覆寫把間隔縮短。</p><figure><a href=\"assets/experiments/gated-rnn-sequence-generation-2017/03-memory-holds.webp\"><img src=\"assets/experiments/gated-rnn-sequence-generation-2017/03-memory-holds.webp\" width=\"1298\" height=\"686\" loading=\"lazy\" decoding=\"async\" alt=\"同一批保存模型在 30、48、96、192 步單次寫入任務上的準確率\"></a><figcaption>四條路線在圖頂重疊為 100%。f=1 在 96 步掉到 25.78%，192 步為 21.48%；h=o⊙c 在兩個長度都是 87.5%。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"長間隔的原始答對筆數\"><table><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">30 步</th><th scope=\"col\">48 步</th><th scope=\"col\">96 步</th><th scope=\"col\">192 步</th></tr></thead><tbody><tr><th scope=\"row\">tanh RNN</th><td>256</td><td>256</td><td>256</td><td>256</td></tr><tr><th scope=\"row\">LSTM f-bias 0</th><td>256</td><td>256</td><td>256</td><td>256</td></tr><tr><th scope=\"row\">LSTM f-bias 1</th><td>256</td><td>256</td><td>256</td><td>256</td></tr><tr><th scope=\"row\">LSTM f=1</th><td>256</td><td>256</td><td>66</td><td>55</td></tr><tr><th scope=\"row\">LSTM h=o⊙c</th><td>256</td><td>256</td><td>224</td><td>224</td></tr><tr><th scope=\"row\">GRU</th><td>256</td><td>256</td><td>256</td><td>256</td></tr></tbody></table></div><p>普通 RNN 這次也守住全部長序列。題目只有八種要保存的狀態，而且干擾來自固定三個 token；它學出的動態足以把這些類別分開。真正有資訊的比較是：相同訓練條件下，f=1 與 h=o⊙c 的失誤隨間隔增加浮現，接下來可以沿它們的狀態找原因。</p><p class=\"source-note\">來源：<a href=\"experiments/output/gated-rnn-sequence-generation-2017/memory-results.json\">四批長間隔測試</a>；<a href=\"experiments/output/gated-rnn-sequence-generation-2017/memory-data.npz\">保存的輸入與答案</a>。</p>"
+    },
+    {
+      "id": "gates-across-time",
+      "title": "把 16 個單元攤開，看看寫入時哪裡改了",
+      "html": "<p>回到開頭 W2→W5→W1 的 16 步例子。下圖使用標準 LSTM、forget bias 1 的實際權重，從上往下排列 f、i、o、c、h。每個小格是一個單元在一個時間點的值；垂直線標出三次 WRITE。</p><figure><a href=\"assets/experiments/gated-rnn-sequence-generation-2017/04-lstm-trace.webp\"><img src=\"assets/experiments/gated-rnn-sequence-generation-2017/04-lstm-trace.webp\" width=\"1596\" height=\"1328\" loading=\"lazy\" decoding=\"async\" alt=\"16 個 LSTM 單元跨 16 步的 forget、input、output、cell、hidden 五組熱圖\"></a><figcaption>W5 與 W1 到來時，多個 f 座標明顯變暗，c 的符號與大小也改變。雜訊期間各門仍可活動，記憶以分散狀態保存。</figcaption></figure><p>先沿著 c 的某一列往右看，再對照同一列的 f 和 i，就能追一個座標如何被保留與改寫。多個單元共同編碼答案，未必能替其中一個單元命名為「專門記 5」。最直接的讀法，是在每次 WRITE 前後比較整個狀態向量，再檢查最終讀出是否回答 1。</p><p class=\"source-note\">來源：<a href=\"experiments/output/gated-rnn-sequence-generation-2017/lstm-f1-forward.npz\">所有單元與時間步的前向值</a>。</p>"
+    },
+    {
+      "id": "state-scale-on-long-holds",
+      "title": "c 越來越大、h 越來越小，可能同時發生",
+      "html": "<p>再從 192 步資料中，每個 WRITE 類別固定取第一筆，共八筆，把所有 16 個單元的 RMS 畫出來。這組樣本選擇只依類別與檔案順序，讓三條路線看到相同輸入。</p><figure><a href=\"assets/experiments/gated-rnn-sequence-generation-2017/05-long-hold-state-scale.webp\"><img src=\"assets/experiments/gated-rnn-sequence-generation-2017/05-long-hold-state-scale.webp\" width=\"1598\" height=\"663\" loading=\"lazy\" decoding=\"async\" alt=\"三種 LSTM 在八筆固定 192 步樣本上的 c 與 h RMS\"></a><figcaption>f=1 的 c 先持續累積、後段再下降，h 卻長時間偏小。沒有輸出 tanh 的路線在 READ 時露出較大的 h。</figcaption></figure><p>標準 LSTM 的 c 在雜訊段大致穩住；f=1 的 c 沿途明顯漂移，最後八筆只答對兩筆。它沒有可學的遺忘比例，更新只能靠寫入項與其他門重新配合。h=o⊙c 的最後 h RMS 約 1.315，標準 LSTM 約 0.744；省掉輸出壓縮後，讀出層接觸到的尺度跟著 c 改變。</p><p>這張圖把幾條機制線索放到實際值上：保留比例、持續寫入、output gate、輸出非線性，都會影響最終可讀的表示。要追某一筆為何答錯，可以在 Notebook 選那筆輸入，逐步列出 logits 與 gate traces。</p><p class=\"source-note\">來源：<a href=\"experiments/output/gated-rnn-sequence-generation-2017/analysis.json\">固定樣本與 RMS</a>；<a href=\"experiments/output/gated-rnn-sequence-generation-2017/lstm-no-forget-hold192-trace.npz\">f=1 的長序列前向值</a>。</p>"
+    }
+  ],
+  "frame_captions": {
+    "330": {
+      "second": 330,
+      "alt": "三個連續時間步共用函數 f，狀態沿時間向右傳遞",
+      "caption": "每個 f 的權重相同。向右傳的是這一段輸入累積出的狀態，讓下一步能接著處理。"
+    },
+    "555": {
+      "second": 555,
+      "alt": "正向函數 f1 與反向函數 f2 各讀序列，f3 合併同一位置的兩個狀態",
+      "caption": "讀完整段文字後替每個字標籤，前後文都能派上用場；即時產生下一字時，右邊尚未生成的字還不存在。"
+    },
+    "645": {
+      "second": 645,
+      "alt": "原片的 naive RNN 由輸入和上一刻狀態計算新狀態，再接輸出層",
+      "caption": "圖中的狀態非線性用 σ 泛稱。本篇實驗明確使用 tanh；讀出類別機率時使用 softmax。"
+    },
+    "735": {
+      "second": 735,
+      "alt": "LSTM 同時傳遞 cell state c 與 hidden state h，naive RNN 只有 h",
+      "caption": "上方 c 的通道負責累積與保留，h 則是經輸出門調整後的可見狀態。"
+    },
+    "825": {
+      "second": 825,
+      "alt": "原片把 c 描述為較慢、h 描述為較快的狀態",
+      "caption": "速度來自門的數值：f 接近 1、i 接近 0 時 c 變得慢；遇到需要改寫的輸入，c 也可以立即大幅改變。"
+    },
+    "960": {
+      "second": 960,
+      "alt": "輸入與前一刻 h 經 tanh 形成候選 z；講義改記為 g",
+      "caption": "原片用 z 表示 LSTM 候選。後文 GRU 也用 z 表示 update gate，因此這裡統一把候選叫 g，閱讀時更容易追箭頭。"
+    },
+    "1050": {
+      "second": 1050,
+      "alt": "四條平行分支包含一個 tanh 候選和三個 sigmoid 門",
+      "caption": "sigmoid 門的每個座標都落在 0 到 1；同一時刻可以保留部分資訊、改寫另一部分。"
+    },
+    "1185": {
+      "second": 1185,
+      "alt": "原片將先前 c 一起接到候選與門的示意圖",
+      "caption": "這是課堂對可加入 cell 訊號的示意。本篇六模型實驗採用前面列出的無 peephole 公式。"
+    },
+    "1275": {
+      "second": 1275,
+      "alt": "LSTM 的候選經 input gate 進入新 cell state",
+      "caption": "這一幀亮出的是 i⊙g 的寫入路徑；下方完整公式同時列有舊記憶項。"
+    },
+    "1320": {
+      "second": 1320,
+      "alt": "舊 cell state 經 forget gate，與新候選寫入量相加",
+      "caption": "若 f 接近 1、i 接近 0，這條通道近似原樣搬運舊記憶；若 f 很小、i 很大，就偏向改寫。"
+    },
+    "1410": {
+      "second": 1410,
+      "alt": "新的 c 經 tanh 和 output gate 形成 h",
+      "caption": "輸出門改變的是 h 的可見程度；這一操作本身沒有把 c 擦掉。"
+    },
+    "1455": {
+      "second": 1455,
+      "alt": "LSTM 的 h 經讀出層及 softmax 形成輸出分布 y",
+      "caption": "產生八類答案時，讀出層把 16 維 h 映成八個 logits，再正規化為機率。"
+    },
+    "1545": {
+      "second": 1545,
+      "alt": "連續兩個時間步的 LSTM，c 與 h 分別往右傳遞",
+      "caption": "右側單元對外輸出的 h 在原投影片仍標為 hᵗ；依時間位置應讀成 hᵗ⁺¹，老師在口述中也修正了這個標記。"
+    },
+    "1635": {
+      "second": 1635,
+      "alt": "GRU 從 x 和上一刻 h 計算 reset gate r 與 update gate z",
+      "caption": "兩個 sigmoid 分支仍各有自己的參數。先算好門，再建立候選。"
+    },
+    "1680": {
+      "second": 1680,
+      "alt": "Reset gate 先乘舊 h，再把結果交給候選計算",
+      "caption": "r 只調節「算候選」這一支路；旁邊保留舊 h 的路徑仍完整存在。"
+    },
+    "1725": {
+      "second": 1725,
+      "alt": "GRU 的舊 h 經 z、新候選經 1−z，兩條路在加號合併",
+      "caption": "跟著係數讀：圖中的 z 控制舊狀態，1−z 控制新候選。"
+    },
+    "1995": {
+      "second": 1995,
+      "alt": "完整 GRU 包含兩個門、候選、插值與輸出讀出層",
+      "caption": "沒有獨立的 c 與 output gate；讀出層直接使用更新後的 h。"
+    },
+    "2040": {
+      "second": 2040,
+      "alt": "LSTM 各種變體的錯誤率與訓練時間散點圖",
+      "caption": "每一點是一組訓練設定。橫向看錯誤率、縱向看時間，可以同時看到準確度和成本的分散程度。"
+    },
+    "2490": {
+      "second": 2490,
+      "alt": "原片展示 TIMIT、IAM、JSB 三個任務的 LSTM 變體箱形圖",
+      "caption": "圖取依 validation 表現選出的前 10% 設定。NOAF 是移除 cell 輸出的 tanh，也就是 h=o⊙c；NOG 才是拿掉 output gate。"
+    },
+    "2625": {
+      "second": 2625,
+      "alt": "Recurrent architecture 搜尋表，包含 LSTM、forget bias 1、GRU、MUT1 到 MUT3",
+      "caption": "Arithmetic、XML、PTB 的輸出空間與難度不同。比較時先固定欄位，再看同一任務各架構的成績。"
+    },
+    "2805": {
+      "second": 2805,
+      "alt": "MUT1、MUT2、MUT3 的候選與更新公式",
+      "caption": "這張表的 z 乘在新候選前面；前文 GRU 的 z 乘在舊狀態前面。讀每條公式時，連同係數位置一起看。"
+    },
+    "2985": {
+      "second": 2985,
+      "alt": "左側標準 LSTM 與右側搜尋出的 recurrent cell 並列",
+      "caption": "右圖的每個算子與連線都是搜尋結果的一部分；讀懂它，仍然要回到逐步計算的圖。"
+    }
+  },
+  "figure_captions": {
+    "01-memory-task": {
+      "path": "assets/experiments/gated-rnn-sequence-generation-2017/01-memory-task.webp",
+      "alt": "16 步記憶序列，三次寫入依序為 2、5、1，最後在 READ 回答 1",
+      "caption": "這是本篇保存的實際前向樣本。寫入發生在第 1、4、9 步，後面的七步仍要守住最後的 1。"
+    },
+    "07-scalar-gates": {
+      "path": "assets/experiments/gated-rnn-sequence-generation-2017/07-scalar-gates.webp",
+      "alt": "同樣舊記憶 0.8，在保留、改寫、隱藏輸出三種門設定下的 c 與 h",
+      "caption": "第三組保留第一組的 c=0.794，只把 o 從 0.7 降到 0.05，h 就縮成 0.033033。"
+    },
+    "06-forget-retention": {
+      "path": "assets/experiments/gated-rnn-sequence-generation-2017/06-forget-retention.webp",
+      "alt": "固定 forget gate 為 sigmoid(0)、sigmoid(1)、sigmoid(2) 時，直接記憶路徑隨步數衰減",
+      "caption": "縱軸是對數尺度。圖把其他門與 recurrent 回饋固定，單獨看 fᵏ 這條通道。"
+    },
+    "08-full-vs-direct-gradient": {
+      "path": "assets/experiments/gated-rnn-sequence-generation-2017/08-full-vs-direct-gradient.webp",
+      "alt": "兩步純量 LSTM 的直接路徑為 0.522348，完整導數為 0.593986",
+      "caption": "這個例子把 h₀ 固定為 0.2、c₀ 設為可微分的 0.8；第二步門會讀到第一步 h，因此多出回傳貢獻。"
+    },
+    "19-gru-reset-order": {
+      "path": "assets/experiments/gated-rnn-sequence-generation-2017/19-gru-reset-order.webp",
+      "alt": "同一組 U、h、r，先 reset 再投影得到 −0.64、−0.26，反過來得到 0、−0.9",
+      "caption": "候選的輸入項與 bias 在這個算例設為零，讓差異直接出現在 recurrent 項。"
+    },
+    "09-parameter-counts": {
+      "path": "assets/experiments/gated-rnn-sequence-generation-2017/09-parameter-counts.webp",
+      "alt": "六個 hidden width 同為 16 的 cell，參數數量介於 600 與 1992",
+      "caption": "數字包含讀出層。拿掉 forget gate 會少一組 affine transformation；取消 cell 輸出的 tanh 則沒有減少參數。"
+    },
+    "02-memory-learning": {
+      "path": "assets/experiments/gated-rnn-sequence-generation-2017/02-memory-learning.webp",
+      "alt": "六個 cell 在相同 1200 次更新中的 development cross-entropy",
+      "caption": "縱軸採對數刻度，越低越好。tanh RNN 在第 1,000 次附近反彈，最後又下降；圖保留原始紀錄。"
+    },
+    "03-memory-holds": {
+      "path": "assets/experiments/gated-rnn-sequence-generation-2017/03-memory-holds.webp",
+      "alt": "同一批保存模型在 30、48、96、192 步單次寫入任務上的準確率",
+      "caption": "四條路線在圖頂重疊為 100%。f=1 在 96 步掉到 25.78%，192 步為 21.48%；h=o⊙c 在兩個長度都是 87.5%。"
+    },
+    "04-lstm-trace": {
+      "path": "assets/experiments/gated-rnn-sequence-generation-2017/04-lstm-trace.webp",
+      "alt": "16 個 LSTM 單元跨 16 步的 forget、input、output、cell、hidden 五組熱圖",
+      "caption": "W5 與 W1 到來時，多個 f 座標明顯變暗，c 的符號與大小也改變。雜訊期間各門仍可活動，記憶以分散狀態保存。"
+    },
+    "05-long-hold-state-scale": {
+      "path": "assets/experiments/gated-rnn-sequence-generation-2017/05-long-hold-state-scale.webp",
+      "alt": "三種 LSTM 在八筆固定 192 步樣本上的 c 與 h RMS",
+      "caption": "f=1 的 c 先持續累積、後段再下降，h 卻長時間偏小。沒有輸出 tanh 的路線在 READ 時露出較大的 h。"
+    }
+  }
+}

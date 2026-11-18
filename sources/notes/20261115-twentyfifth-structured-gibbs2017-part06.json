@@ -1,0 +1,47 @@
+[
+  {
+    "id": "stationary-distribution",
+    "title": "為什麼反覆重抽，會保留想要的分布？",
+    "html": "\n<p>把全部狀態排成一列，令 K(a,b) 表示從狀態 a 走到 b 的機率。若目前分布是 \\(\\mu\\)，走一步後便是 \\(\\mu K\\)。想抽的分布 \\(\\pi\\) 滿足：</p>\n\\[\n\\pi K=\\pi.\n\\]\n<p>這叫做平穩分布。對單一座標 Gibbs，證明可以很短：假設更新前整張狀態已服從 \\(\\pi\\)，先保留 \\(y_{-i}\\)，再依真正的條件機率重抽 \\(y_i\\)，新狀態的機率就是：</p>\n\\[\n\\pi(y_{-i})\\,\\pi(y_i\\mid y_{-i})=\\pi(y).\n\\]\n<p>所以每個座標更新都保留 \\(\\pi\\)，依序接起來的一整輪也會保留 \\(\\pi\\)。對有限狀態且每個完整狀態機率皆正的模型，完整 sweep 能以正機率抵達任何指定狀態，也能停留原地；反覆運行便會由任意起點趨近唯一平穩分布。</p>\n<p>這段推導延伸自官方 MRF 補充 <a href=\"sources/pdf/mlds2015-mrf-v2.pdf#page=42\">第42–51頁的理論段落</a>，以及 Geman 與 Geman（1984）<a href=\"sources/papers/structured-gibbs2017-geman1984.pdf#page=11\">第11頁 Theorem A</a>。Gibbs 影片在這份理論標題附近結束，這裡把所需的證明接完整。</p>"
+  },
+  {
+    "id": "random-and-sequential-scan",
+    "title": "隨機挑一格、依序走一輪，都能到同一分布",
+    "html": "\n<p>有兩種常見的走訪方式。Random scan 每一步隨機挑一格；systematic scan 按固定順序走完全部座標。前者的一步只更新一格，後者的一步若定義成一個 sweep，就更新了四格。比較速度時先把這個計算單位對齊。</p>\n<p>我們把 16×16 的轉移矩陣完整建出來，再直接相乘檢查 \\(\\pi K\\)。四像素範例中，random scan、sequential sweep、棋盤分組更新和對稱提案的 Metropolis 都保留原來的 \\(\\pi\\)，數值殘差落在浮點計算精度附近。</p>\n<figure><a href=\"assets/diagrams/structured-gibbs-2017/14-scan-stationarity.png\"><img alt=\"不同掃描轉移矩陣的平穩性比較，以及全舊值並行更新造成的不同分布\" decoding=\"async\" height=\"742\" loading=\"lazy\" src=\"assets/diagrams/structured-gibbs-2017/14-scan-stationarity.png\" width=\"2056\"/></a><figcaption>使用全部 16 種狀態建矩陣，讓掃描方式的差異能直接驗算。 <a href=\"experiments/structured_gibbs2017_figures.py\">繪圖程式</a>。</figcaption></figure>"
+  },
+  {
+    "id": "detailed-balance",
+    "title": "來回流量相等，是一條好用的充分條件",
+    "html": "\n<p>若每對狀態 a、b 都滿足：</p>\n\\[\n\\pi(a)K(a,b)=\\pi(b)K(b,a),\n\\]\n<p>把 a 加總，就能推出 \\(\\pi K=\\pi\\)。這叫 detailed balance，可以理解成每對狀態之間的機率流量互相抵銷。</p>\n<p>單一座標 Gibbs 及 random scan 有這種對稱性。固定順序的完整 sweep 仍保留 \\(\\pi\\)，但整輪的往返順序不同，矩陣通常不滿足 detailed balance。在這個例子裡，sequential sweep 的最大成對流量差約為 0.021224，而 \\(\\pi K-\\pi\\) 仍接近零。</p>\n<p>檢查自己寫的 sampler 時，可以先查平穩式；若方法的推導使用 detailed balance，再進一步查每對狀態的流量。</p>\n<figure><a href=\"assets/diagrams/structured-gibbs-2017/15-detailed-balance.png\"><img alt=\"三張熱圖依序顯示 random scan、sequential sweep 與全部像素同時依舊值更新時的成對機率流量差\" decoding=\"async\" height=\"606\" loading=\"lazy\" src=\"assets/diagrams/structured-gibbs-2017/15-detailed-balance.png\" width=\"1859\"/></a><figcaption>依序更新的整輪有方向性，但各小步仍保留同一個目標分布。 <a href=\"experiments/structured_gibbs2017_figures.py\">繪圖程式</a>。</figcaption></figure>"
+  },
+  {
+    "id": "parallel-update-choice",
+    "title": "想平行更新，先找出條件獨立的那一組",
+    "html": "\n<p>方形網格可以塗成黑白棋盤色。只含相鄰配對 factor 時，固定白格後，所有黑格彼此沒有直接 factor；因此可以同時抽全部黑格，再使用新黑格抽全部白格。</p>\n<p>若把整張圖的每格都依「上一輪的鄰居」同時重抽，得到的則是另一個轉移矩陣。我們把這個矩陣的平穩分布完整解出，與目標分布的總變差距離約為 0.351367。差異會持續存在，增加取樣輪數後，頻率會更接近這個不同的分布。</p>\n<p>所以實作平行版時，操作順序是：依 factor graph 找可同時更新的組別，固定其他組，抽完這一組，再把新值交給下一組。若加入跨棋盤色以外的高階 factor，也要重新檢查分組。</p>\n"
+  },
+  {
+    "id": "different-starts",
+    "title": "用不同起點，看鏈是否已忘記起跑位置",
+    "html": "\n<p>原片分別從全黑與全白開始。短期的頻率受起點影響，輪數增加後，兩者逐漸靠近相同機率。這個比較非常實用：先選兩個差很多的初始狀態，觀察它們對同一個統計量的估計何時接近。</p>\n<p>本講的重算也保留起點 0、8、15 三條鏈。以全黑起點為例，10、100、1,000、10,000、100,000 輪的經驗分布，和真實分布的總變差距離約為 0.5124、0.1598、0.03329、0.00684、0.00557。最後仍會有有限樣本波動。</p>\n\\[\n\\mathrm{TV}(\\mu,\\pi)=\\frac12\\sum_y|\\mu(y)-\\pi(y)|.\n\\]\n<p>TV 的 0 表示兩個完整分布相同，1 表示機率質量完全分離。因為這裡只有 16 格，能把每格都納入比較。</p><p>這三條長鏈先把一整輪的轉移矩陣 K 精確列出，再用累積機率與一個均勻亂數抽下一個完整狀態；三個起點共用同一串亂數。這樣得到的是 sequential Gibbs 每輪結束的狀態分布。Notebook 的 6,000 輪另採逐座標條件抽樣，保存每個座標的亂數與中間狀態，可直接追蹤一輪內發生的更新。</p>\n<figure><a href=\"assets/frames/legacy-ml2017-spring-t01-r024-2/frame-003100.webp\"><img alt=\"課堂列出 10 至 100000 個樣本中，三種完整圖樣分別出現幾次\" decoding=\"async\" height=\"360\" loading=\"lazy\" src=\"assets/frames/legacy-ml2017-spring-t01-r024-2/frame-003100.webp\" width=\"480\"/></a><figcaption>全黑與全白的長期頻率逐漸靠近約 0.33 與 0.22。 <a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses/ML_2017/Lecture/Gibbs.mp4#t=3100\">原片 51:40</a>。</figcaption></figure><figure><a href=\"assets/frames/legacy-ml2017-spring-t01-r024-2/frame-003250.webp\"><img alt=\"從全黑與全白開始的兩張取樣次數表，短期頻率不同，長期逐漸靠近\" decoding=\"async\" height=\"360\" loading=\"lazy\" src=\"assets/frames/legacy-ml2017-spring-t01-r024-2/frame-003250.webp\" width=\"480\"/></a><figcaption>兩個相距很遠的起點，比單看一條鏈更容易看出尚未混合的情況。 <a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses/ML_2017/Lecture/Gibbs.mp4#t=3250\">原片 54:10</a>。</figcaption></figure>"
+  },
+  {
+    "id": "burn-in-and-reading",
+    "title": "Burn-in 要觀察什麼？",
+    "html": "\n<p>課堂建議丟掉最初一段樣本，讓起點的影響先減弱。這段稱為 burn-in。實作時可以畫分數、白色像素比例、目前所在的圖樣類型，並比較多個起點的走勢。</p>\n<p>對四像素模型，我們還能直接算 \\(\\mu_0K^t\\)，知道經過 t 輪後整個分布離目標有多遠。可以依整體分布的距離，決定保留哪一段樣本。大型模型則可用多起點的統計走勢，決定是否延長取樣或更換更新方式。</p>\n<p>樣本高度相關時，連續保存的圖常會很相似。報告結果時，應把實際座標更新數、保存間隔與起點一起列出，讀者才知道這些樣本如何取得。</p>\n<figure><a href=\"assets/frames/legacy-ml2017-spring-t01-r024-2/frame-003325.webp\"><img alt=\"Practical Suggestion 建議捨棄受初始化影響的 burn-in 樣本，下一點是修改取樣分布\" decoding=\"async\" height=\"360\" loading=\"lazy\" src=\"assets/frames/legacy-ml2017-spring-t01-r024-2/frame-003325.webp\" width=\"480\"/></a><figcaption>先看起點的影響何時減弱，再決定保存哪一段樣本。 <a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses/ML_2017/Lecture/Gibbs.mp4#t=3325\">原片 55:25</a>。</figcaption></figure>"
+  },
+  {
+    "id": "sharper-distribution",
+    "title": "把分布變尖，最高分圖更常見嗎？",
+    "html": "\n<p>令所有分數乘上一個正數 c：</p>\n\\[\nP_c(y\\mid x)=\\frac{e^{cF(x,y)}}{\\sum_{y'}e^{cF(x,y')}}.\n\\]\n<p>當 c 變大，機率會集中到最高分狀態。四像素模型的全黑機率，在 c=0.25、1、4、16 時依序約為 0.104848、0.327074、0.830300、0.998341。</p>\n<p>若已經能直接從 \\(P_c\\) 抽樣，大 c 很容易抽中最高分圖。但 Gibbs 透過一格一格移動，要從全白走向全黑，途中會經過鄰居不一致的低分圖。分布越尖，這段跨越就可能越慢。</p>\n<figure><a href=\"assets/frames/legacy-ml2017-spring-t01-r024-2/frame-003400.webp\"><img alt=\"課堂將分布集中到高機率候選，配合取樣來找最高分輸出\" decoding=\"async\" height=\"360\" loading=\"lazy\" src=\"assets/frames/legacy-ml2017-spring-t01-r024-2/frame-003400.webp\" width=\"480\"/></a><figcaption>銳化分布會改變各圖樣的機率，也會改變局部鏈跨越不同圖樣的難度。 <a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses/ML_2017/Lecture/Gibbs.mp4#t=3400\">原片 56:40</a>。</figcaption></figure><figure><a href=\"assets/diagrams/structured-gibbs-2017/16-sharpening-mixing.png\"><img alt=\"不同分數倍率與黑白起點的精確分布距離，顯示高倍率時兩個起點混合速度差很多\" decoding=\"async\" height=\"1254\" loading=\"lazy\" src=\"assets/diagrams/structured-gibbs-2017/16-sharpening-mixing.png\" width=\"1895\"/></a><figcaption>曲線由轉移矩陣直接計算，沒有抽樣雜訊；接近浮點精度的尾端應依數值精度閱讀。 <a href=\"experiments/structured_gibbs2017_figures.py\">繪圖程式</a>。</figcaption></figure>"
+  },
+  {
+    "id": "escape-from-white",
+    "title": "99.8% 的答案，為什麼白色起點還是走不到？",
+    "html": "\n<p>c=16 時，全黑圖已占目標分布約 99.834%。但全白圖周圍每翻一格都會破壞一致的鄰邊，一個 sweep 離開全白的機率只有約 \\(9.32\\times10^{-13}\\)。</p>\n<p>因此從全白出發走十萬輪，分布與目標的 TV 仍約為 0.998341；從全黑出發則約為 0.001659。兩條鏈都看起來很穩定，穩定的位置卻完全不同。</p>\n<p>這時可考慮較大的 block 更新、較低的 c，或逐步改變 c 的溫度程序。要評估改法，追蹤的是跨模式的移動與多起點一致性，而不是只看單條鏈的分數是否停止變化。</p>\n<figure><a href=\"assets/diagrams/structured-gibbs-2017/17-sharpening-exit.png\"><img alt=\"分數倍率提高時，全黑的目標機率上升，同時每輪離開全白的機率急遽下降\" decoding=\"async\" height=\"694\" loading=\"lazy\" src=\"assets/diagrams/structured-gibbs-2017/17-sharpening-exit.png\" width=\"1733\"/></a><figcaption>高機率答案與局部鏈的移動速度，會受到分數尺度的不同影響。 <a href=\"experiments/structured_gibbs2017_figures.py\">繪圖程式</a>。</figcaption></figure>"
+  },
+  {
+    "id": "hard-constraint-blocks",
+    "title": "如果某些中間狀態的機率就是零呢？",
+    "html": "\n<p>考慮兩個位元，只允許 \\((-1,-1)\\) 與 \\((+1,+1)\\)，各占一半。從全負開始，單獨改第一格或第二格都會走進機率為零的狀態，所以單格 Gibbs 的轉移矩陣就是單位矩陣，永遠留在原處。</p>\n<p>若把兩格放進同一個 block，直接在兩個合法狀態之間抽樣，每一步都能以一半機率選任一個答案。這個小例子說明：有硬限制時，更新區塊應能連接合法狀態空間。</p>\n<figure><a href=\"assets/diagrams/structured-gibbs-2017/23-hard-constraints.png\"><img alt=\"只容許兩個同色狀態時，單格更新停在原地；兩格 block 更新則可在兩狀態間移動\" decoding=\"async\" height=\"572\" loading=\"lazy\" src=\"assets/diagrams/structured-gibbs-2017/23-hard-constraints.png\" width=\"1721\"/></a><figcaption>先列出合法狀態之間能走的路徑，再選擇更新區塊。 <a href=\"experiments/structured_gibbs2017_figures.py\">繪圖程式</a>。</figcaption></figure>"
+  }
+]

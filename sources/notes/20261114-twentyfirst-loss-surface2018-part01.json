@@ -1,0 +1,166 @@
+{
+  "sections": [
+    {
+      "id": "same-function-two-points",
+      "title": "先看一件怪事：模型一模一樣，中間卻有山",
+      "html": "<p>我們訓練了一個小網路，然後只交換隱藏神經元的順序，連帶把相鄰權重一起換好。兩個版本對 2,048 筆測試資料做出完全相同的分類，logits 最大差只有浮點計算的約 1.07×10⁻¹⁴。接著把兩組權重拉成一條直線，逐點算 loss：兩端約 0.0122，中間最高卻到 1.0216。</p><figure><a href=\"assets/diagrams/loss-surface-geometry-2018/13-permutation-control.png\"><img src=\"assets/diagrams/loss-surface-geometry-2018/13-permutation-control.png\" loading=\"lazy\" decoding=\"async\" alt=\"重排神經元前後的線性插值，兩端低而中間高的 BCE 曲線\"></a><figcaption>兩端是相同的函數；中間的權重混合破壞了神經元之間原有的搭配，於是出現高 loss。這是本講義實際執行的 105 參數網路。</figcaption></figure><p>這一講就從這個疑問往下走：曲面上相隔很遠的兩點，預測可能一樣；兩點之間的一條直線很難走，也可能有其他路徑。前半從 Hessian、鞍點與理論猜想出發，後半把論文的每一種畫法拆開，最後自己重做剖面、投影、優化器切換與縮放實驗。</p>"
+    },
+    {
+      "id": "landscape-coordinates",
+      "title": "圖上的一點，就是一整組權重",
+      "html": "<p>山谷圖的橫軸通常叫 w₁、w₂，容易讓人以為網路真的只有兩個自由度。實際上，一個模型的全部權重和 bias 可以接成長向量 θ；本講義的小網路就有 105 個座標。給定 θ，把所有訓練樣本跑過模型、平均 loss，才得到這一點的高度。</p><figure><a href=\"assets/frames/XysGHdNOTbg/frame-000020.webp\"><img src=\"assets/frames/XysGHdNOTbg/frame-000020.webp\" loading=\"lazy\" decoding=\"async\" alt=\"以 w1 和 w2 為水平軸的損失曲面示意圖\"></a><figcaption>課堂用兩個參數的山谷圖介紹 loss surface。之後要畫較大的網路，我們會先指定從二維座標回到完整 θ 的規則。 <a href=\"https://www.youtube.com/watch?v=XysGHdNOTbg&amp;t=20s\">原片 0:20</a></figcaption></figure><p>例如 θ(u,v)=θ₀+u d₁+v d₂：固定 θ₀、d₁、d₂ 之後，每個 (u,v) 都能轉回一個完整網路，再量出 loss。後面遇到一張曲面圖，先找這條轉換規則，就知道圖到底切了參數空間的哪一部分。</p>"
+    },
+    {
+      "id": "gradient-and-curvature",
+      "title": "梯度指方向，Hessian 看轉彎",
+      "html": "<p>在目前參數 θ 附近走一小步 Δ，loss 的變化可寫成一階加二階。g 是梯度，H 是 Hessian；前者告訴我們局部往哪裡降得最快，後者描述斜率如何隨方向改變。</p><div class=\"math-block\">\\[\\begin{aligned}L(\\theta+\\Delta)\\approx{}&L(\\theta)+g^\\top\\Delta\\\\&+\\tfrac12\\Delta^\\top H\\Delta.\\end{aligned}\\]</div><p>在駐點 g=0 時，一階項消失，二階項成為判讀局部形狀的線索。沿某個方向移動若讓二階項為負，就找到局部下降方向。實際實驗會一起列出梯度範數和特徵值；這樣看到負曲率時，知道那一點目前停得有多接近駐點。</p>"
+    },
+    {
+      "id": "eigenvalue-directions",
+      "title": "把每個方向的曲率分開看",
+      "html": "<p>Hessian 在二階連續可微的區域是對稱矩陣，可以用互相垂直的特徵向量拆開。若 Hvᵢ=λᵢvᵢ，沿單位向量 vᵢ 走 t，二階變化就是 ½λᵢt²。正 λ 像碗底，負 λ 像山頂；同一點同時有正、負方向，就是鞍點的典型形狀。</p><div class=\"math-block\">\\[\\begin{aligned}\\Delta&amp;=\\sum_i a_i v_i,\\\\\\tfrac12\\Delta^\\top H\\Delta&amp;=\\tfrac12\\sum_i\\lambda_i a_i^2.\\end{aligned}\\]</div><p>若有特徵值等於零，二階近似在那些方向上沒有給出升降答案，接著看更高階項或直接測量。數值計算則會設近零門檻，避免把浮點誤差算成有效的正、負曲率。</p>"
+    },
+    {
+      "id": "one-sign",
+      "title": "一個參數：先用一枚硬幣想像",
+      "html": "<p>影片先做一個很簡單的機率模型：每個特徵值的符號像一枚公平硬幣，正負各半。只有一個非零特徵值時，全正是局部極小的二階形狀，全負是局部極大的二階形狀，各占 1/2。</p><figure><a href=\"assets/frames/_VuWvQUMQVk/frame-000240.webp\"><img src=\"assets/frames/_VuWvQUMQVk/frame-000240.webp\" loading=\"lazy\" decoding=\"async\" alt=\"單一特徵值正負各半的課堂投影片\"></a><figcaption>N=1 時只有一個符號；在這個硬幣模型裡，沒有正負混合的組合。 <a href=\"https://www.youtube.com/watch?v=_VuWvQUMQVk&amp;t=240s\">原片 4:00</a></figcaption></figure><p>這裡的抽樣對象是符號組合。等一下把符號換成某種隨機矩陣的特徵值，就能直接檢查這個直觀在不同機率模型下會怎麼變。</p>"
+    },
+    {
+      "id": "two-signs",
+      "title": "兩個參數：四種組合，兩種是鞍形",
+      "html": "<p>假設兩枚符號硬幣獨立，會得到 ++、+−、−+、−− 四種等可能結果。全正與全負各占 1/4，正負混合占 1/2。多加一個維度，極小形狀要求的條件就多了一個：新的方向也要向上。</p><figure><a href=\"assets/frames/_VuWvQUMQVk/frame-000260.webp\"><img src=\"assets/frames/_VuWvQUMQVk/frame-000260.webp\" loading=\"lazy\" decoding=\"async\" alt=\"兩個 Hessian 特徵值符號的四種組合\"></a><figcaption>投影片把四種組合列出來：++ 是全正，−− 是全負，另外兩種有下降也有上升方向。 <a href=\"https://www.youtube.com/watch?v=_VuWvQUMQVk&amp;t=260s\">原片 4:20</a></figcaption></figure><p>這個模型最有用的地方，是讓我們看到「所有方向都同號」會隨維度增加而變得嚴格。後面算真的矩陣時，我們會直接統計它的聯合符號分布。</p>"
+    },
+    {
+      "id": "many-signs",
+      "title": "十個方向全向上，要十次都成功",
+      "html": "<p>沿用獨立公平符號模型，N 個特徵值全正的機率為 2⁻ᴺ；全負也一樣，混合符號則占 1−2·2⁻ᴺ。N=10 時，全正只有 1/1,024，混合符號為 1,022/1,024。</p><figure><a href=\"assets/frames/_VuWvQUMQVk/frame-000340.webp\"><img src=\"assets/frames/_VuWvQUMQVk/frame-000340.webp\" loading=\"lazy\" decoding=\"async\" alt=\"N為1、2、10時全正全負與混合符號機率的投影片\"></a><figcaption>課堂用 N=10 說明高維度下全正組合迅速減少的直觀；推算使用的是獨立、正負各半的符號模型。 <a href=\"https://www.youtube.com/watch?v=_VuWvQUMQVk&amp;t=340s\">原片 5:40</a></figcaption></figure><p>下一步把這個假設拆開檢查：特徵值彼此有沒有關係？它們的分布會不會隨 loss 改變？兩個問題都會改變極小點和鞍點的數量分布。</p>"
+    },
+    {
+      "id": "goe-model",
+      "title": "真的抽矩陣：2×2 已經會改變答案",
+      "html": "<p>我們另外抽 10,000 個高斯隨機對稱矩陣。做法是先抽 M 的獨立標準常態元素，再令 H=(M+Mᵀ)/√(2N)，這是這裡使用的 GOE 尺度。每個矩陣求出全部特徵值，再數正負號。</p><figure><a href=\"assets/diagrams/loss-surface-geometry-2018/02-independent-signs-and-goe.png\"><img src=\"assets/diagrams/loss-surface-geometry-2018/02-independent-signs-and-goe.png\" loading=\"lazy\" decoding=\"async\" alt=\"獨立正負號機率曲線與二乘二GOE符號統計比較\"></a><figcaption>右圖 N=2 的 GOE 抽樣得到全正 14.65%、混合 70.88%、全負 14.47%；左圖保留獨立符號模型的理論機率。</figcaption></figure><p>兩個模型的全正比例從 25% 變成約 14.65%。差別來自抽樣規則：矩陣的特徵值由同一個 H 共同決定。我們現在有了一個可以重跑、可以比較的具體例子。</p>"
+    },
+    {
+      "id": "negative-index",
+      "title": "用負特徵值比例描述一個點",
+      "html": "<p>把負特徵值的個數除以參數數量，得到 index α。α=0 表示沒有偵測到負曲率；α 越大，負方向占比越高。數值分析時，寫成 λᵢ<−τ，並把 |λᵢ|≤τ 的方向另外列出，就能保留近零方向的資訊。</p><div class=\"math-block\">\\[\\alpha_\\tau=\\frac{\\#\\{i:\\lambda_i<-\\tau\\}}{P}.\\]</div><figure><a href=\"assets/diagrams/loss-surface-geometry-2018/03-goe-negative-index.png\"><img src=\"assets/diagrams/loss-surface-geometry-2018/03-goe-negative-index.png\" loading=\"lazy\" decoding=\"async\" alt=\"二維和十維GOE矩陣的負特徵值個數分布\"></a><figcaption>橫軸直接數負特徵值。N=10 的本次 10,000 個 GOE 樣本全部包含正負兩種符號，分布集中在中間。</figcaption></figure><p>接下來看訓練中的 Hessian，會同時記錄 P、τ、loss 與梯度範數。這四個量足以讓別人重做相同的分類。</p>"
+    },
+    {
+      "id": "loss-changes-spectrum",
+      "title": "loss 降低時，特徵譜也會改變",
+      "html": "<p>影片接著把「負號機率固定為一半」改成與誤差相關的分布。圖中藍色 ε=0 的質量位在非負側；ε 增加後，分布擴散到負側，負曲率比例跟著上升。這張圖引用 Pennington 與 Bahri 的隨機矩陣分析。</p><figure><a href=\"assets/frames/_VuWvQUMQVk/frame-000380.webp\"><img src=\"assets/frames/_VuWvQUMQVk/frame-000380.webp\" loading=\"lazy\" decoding=\"async\" alt=\"不同誤差epsilon下Hessian特徵值密度的課堂圖\"></a><figcaption>先找 λ=0，再看曲線有多少面積落在左側。曲線的高度是密度，左側面積才對應負特徵值比例。 <a href=\"https://www.youtube.com/watch?v=_VuWvQUMQVk&amp;t=380s\">原片 6:20</a></figcaption></figure><p>這個方向很自然：平方誤差的 Hessian 能分成一個半正定項，加上一個含殘差的項；殘差改變時，第二項也跟著改變。下一節把這個分解從微分寫出來。來源：<a href=\"sources/papers/loss-surface2018-pennington2017.pdf#page=2\">Pennington 與 Bahri，第 2 頁</a>。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "section_id": "same-function-two-points",
+      "question": "把兩個隱藏層的神經元重排後，要維持同一個函數，應怎麼處理？",
+      "options": [
+        "只交換該層 bias",
+        "同步重排該層的輸出及下一層對應的輸入權重",
+        "把兩層所有參數取平均"
+      ],
+      "answer": 1,
+      "explanation": "神經元輸出換了位置，下一層讀取它們的權重也要跟著換。這樣每一條原有計算路徑仍接到相同的值。"
+    },
+    {
+      "section_id": "landscape-coordinates",
+      "question": "在固定二維切面上畫 loss，計算一個格點時要做什麼？",
+      "options": [
+        "把二維座標轉回完整參數，再在固定資料上計算 loss",
+        "只取原網路的兩個輸出值",
+        "把訓練歷程中的 loss 依時間平均"
+      ],
+      "answer": 0,
+      "explanation": "固定切面先定義 θ(u,v)。曲面的高度來自這組完整參數的實際評估，兩個平面座標只是指定參數的方法。"
+    },
+    {
+      "section_id": "gradient-and-curvature",
+      "question": "在梯度為零的位置，若某個方向 d 滿足 dᵀHd<0，二階近似給出什麼訊息？",
+      "options": [
+        "沿夠小的 ±d 位移，loss 有下降的二階趨勢",
+        "所有方向都會下降",
+        "沿 d 的梯度必定很大"
+      ],
+      "answer": 0,
+      "explanation": "一階項在駐點消失，二階變化為 ½t²dᵀHd。負號使這個方向的夠小位移降低局部近似的 loss。"
+    },
+    {
+      "section_id": "eigenvalue-directions",
+      "question": "H 的特徵值包含 −0.3、0、2。要沿哪個特徵向量檢查二階下降？",
+      "options": [
+        "λ=2 的方向",
+        "λ=0 的方向",
+        "λ=−0.3 的方向"
+      ],
+      "answer": 2,
+      "explanation": "負特徵值提供負的二次項。零方向要再分析較高階或直接測 loss；正方向的二次項向上。"
+    },
+    {
+      "section_id": "one-sign",
+      "question": "公平正負號模型中，N=1 的正負混合機率是多少？",
+      "options": [
+        "0",
+        "1/2",
+        "1/4"
+      ],
+      "answer": 0,
+      "explanation": "單一符號只能是正或負，無法同時包含兩種符號。"
+    },
+    {
+      "section_id": "two-signs",
+      "question": "兩個獨立公平符號中，恰好一個負號的機率是多少？",
+      "options": [
+        "1/4",
+        "1/2",
+        "3/4"
+      ],
+      "answer": 1,
+      "explanation": "+− 和 −+ 各有 1/4，合計 1/2。"
+    },
+    {
+      "section_id": "many-signs",
+      "question": "N 個獨立公平符號中，混合符號機率的正確式子是？",
+      "options": [
+        "1−2⁻ᴺ",
+        "2⁻ᴺ",
+        "1−2·2⁻ᴺ"
+      ],
+      "answer": 2,
+      "explanation": "總機率減去全正與全負兩種事件，各減去 2⁻ᴺ。"
+    },
+    {
+      "section_id": "goe-model",
+      "question": "本實驗的 2×2 GOE 全正比例約為多少？",
+      "options": [
+        "25%",
+        "14.65%",
+        "70.88%"
+      ],
+      "answer": 1,
+      "explanation": "10,000 次中有 1,465 個全正矩陣，因此是 14.65%；70.88% 是正負混合。"
+    },
+    {
+      "section_id": "negative-index",
+      "question": "105 個特徵值中，有 7 個小於 −10⁻⁷，另有 30 個落在 ±10⁻⁷，ατ 是多少？",
+      "options": [
+        "7/105",
+        "37/105",
+        "7/75"
+      ],
+      "answer": 0,
+      "explanation": "分母保留全部 105 個參數方向；只有跨過負門檻的 7 個列入分子，近零方向另外記錄。"
+    },
+    {
+      "section_id": "loss-changes-spectrum",
+      "question": "特徵值密度圖中，負特徵值比例應讀哪個量？",
+      "options": [
+        "曲線在 λ=0 的高度",
+        "曲線最高點的橫座標",
+        "λ<0 區域的曲線下面積"
+      ],
+      "answer": 2,
+      "explanation": "密度積分才是比例。單一位置的高度和最高點都無法直接給出全部負方向占比。"
+    }
+  ]
+}

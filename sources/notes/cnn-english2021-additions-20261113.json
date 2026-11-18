@@ -1,0 +1,271 @@
+{
+  "date": "2026-11-13",
+  "author": "ml2023_lectures",
+  "status": "draft",
+  "video_ids": [
+    "I4eLIsPM9Yc"
+  ],
+  "reading_record": "sources/notes/cnn-english2021-reading-20261113.json",
+  "purpose": "將 2022 課表引用的 2021 英文 CNN 全片接回完整中文手冊；新增邊界補值與輸入尺寸的可重算例子。",
+  "changes": [
+    {
+      "lesson_id": "cnn",
+      "insert_after_section_id": "shape",
+      "sections": [
+        {
+          "id": "padding-values-en2021",
+          "title": "圖片外面補什麼，邊緣的回應就跟著變",
+          "html": "<p>Filter 走到圖片邊緣時，視窗可能有一部分落在圖外。補一圈值，就能讓它繼續算下去。英文版在 <a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=1051s\" target=\"_blank\" rel=\"noopener\">17:31–18:13</a> 提到三種做法：補 0、補圖片平均值，以及複製邊緣。這個選擇會直接改變靠近邊界的回應。</p><figure><a href=\"assets/frames/I4eLIsPM9Yc/frame-001078.webp\"><img src=\"assets/frames/I4eLIsPM9Yc/frame-001078.webp\" alt=\"3×3 receptive field 以 stride 2 向右移動，最後一個視窗伸出圖片右邊，圖中標為 padding。\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>原片把超出圖片的部分畫成空框。補入什麼值，會進入同一組加權計算；下面用一張小圖把三種選擇算完。 <a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=1078s\" target=\"_blank\" rel=\"noopener\">17:58</a></figcaption></figure><h3>先固定圖片與 filter</h3><p>這是本講義自製的單通道算例：步幅 1、四邊各補一格、bias 為 0，沿用前面講的 cross-correlation 記號。</p><div class=\"math-block\">\\[\\begin{aligned}X&amp;=\\begin{bmatrix}1&amp;2&amp;3\\\\4&amp;5&amp;6\\\\7&amp;8&amp;9\\end{bmatrix},\\\\K&amp;=\\begin{bmatrix}0&amp;0&amp;0\\\\-1&amp;0&amp;1\\\\0&amp;0&amp;0\\end{bmatrix}.\\end{aligned}\\]</div><p>這個 filter 每次只做一件事：<strong>右邊的值減左邊的值</strong>。例如中央視窗讀到左邊 4、右邊 6，所以回應是 \\(6-4=2\\)。中央視窗都在原圖內，三種補邊方式得到同一個 2。</p><p>再看輸出左側中間那格。它的右邊是原圖的 5，左邊落在圖外：補 0 時算 \\(5-0=5\\)；補全圖平均 \\(5\\) 時算 \\(5-5=0\\)；複製最近的邊緣值 \\(4\\) 時算 \\(5-4=1\\)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一張圖，改變邊界填入的值\"><table><caption>同一張圖，改變邊界填入的值</caption><thead><tr><th scope=\"col\">補邊方式</th><th scope=\"col\">左側中間</th><th scope=\"col\">中央</th><th scope=\"col\">圖外的值怎麼決定</th></tr></thead><tbody><tr><th scope=\"row\">補 0</th><td>5</td><td>2</td><td>全部填 0</td></tr><tr><th scope=\"row\">補全圖平均</th><td>0</td><td>2</td><td>這張單通道圖的平均為 5</td></tr><tr><th scope=\"row\">複製邊緣（replicate）</th><td>1</td><td>2</td><td>沿用距離最近的邊緣像素</td></tr></tbody></table></div><figure><a href=\"assets/figures/cnn-english2021/01-padding-values.png\"><img src=\"assets/figures/cnn-english2021/01-padding-values.png\" alt=\"左側列出補 0、平均值 5、複製邊緣後的 5×5 矩陣；右側是三組完整 3×3 回應，橘框的值依序為 5、0、1。\" width=\"1760\" height=\"2160\" loading=\"lazy\"></a><figcaption>藍框圈住原來的 3×3 圖片，橘框追同一個輸出位置。這些數字由 NumPy 逐視窗相乘加總，再用 PyTorch 的 F.pad 與 F.conv2d 重算，三組輸出逐項一致。</figcaption></figure><h3>平坦的圖片也能看出差別</h3><p>把原圖九個值都換成 5。補 0 後，每一列的回應是 \\([5,0,-5]\\)：左側從 0 走進 5，右側從 5 走回 0。補平均值 5 或複製邊緣時，輸入周圍也都是 5，整張輸出便是 0。這個例子把「邊界回應從哪裡來」直接攤開了。</p><p>如果資料的背景基準設在 0，補 0 就延續這個基準；如果希望圖外沿用最外側的值，選 replicate。補平均值則把圖外設成該張圖片的平均亮度。真正要比較的是這些假設與你的資料是否相合。</p><h3>自己改數字跑一次</h3><p><a href=\"https://docs.pytorch.org/docs/2.15/generated/torch.nn.functional.pad.html\" target=\"_blank\" rel=\"noopener\">PyTorch 的 F.pad</a> 把四個數依序解讀為左、右、上、下的補值格數；這裡用 \\((1,1,1,1)\\)。下面會印出補邊後的 5×5 矩陣與完整回應。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"三種 padding 的 PyTorch 算例\"><code>import torch\nimport torch.nn.functional as F\n\nx = torch.arange(1., 10., dtype=torch.float64).reshape(1, 1, 3, 3)\nk = torch.tensor([[0., 0., 0.], [-1., 0., 1.], [0., 0., 0.]], dtype=torch.float64).reshape(1, 1, 3, 3)\npadded = {\n    'zero': F.pad(x, (1, 1, 1, 1), mode='constant', value=0.),\n    'mean': F.pad(x, (1, 1, 1, 1), mode='constant', value=x.mean().item()),\n    'replicate': F.pad(x, (1, 1, 1, 1), mode='replicate'),\n}\ny = {}\nfor name, xp in padded.items():\n    y[name] = F.conv2d(xp, k)[0, 0]\n    print(name, '\\npadded =\\n', xp[0, 0], '\\noutput =\\n', y[name], '\\n')</code></pre><p>完整跟做本另有「逐視窗相乘」與全 5 圖片兩格，可以先猜結果再執行：<a href=\"experiments/cnn_english2021_follow_along.ipynb\">CNN 邊界與尺寸跟做本</a>。</p>"
+        }
+      ],
+      "additional_insertions": [
+        {
+          "after": "flatten-or-average",
+          "sections": [
+            {
+              "id": "input-size-en2021",
+              "title": "圖片尺寸的限制，沿著網路逐層找",
+              "html": "<p>英文版開頭把所有圖片統一成 \\(100\\times100\\)，後半才把卷積、pooling、Flatten 和全連接層串起來。要換圖片大小，就沿這條路追一次：哪一層只移動同一組 filter，哪一層要求輸入恰好有某個長度。</p><figure><a href=\"assets/frames/I4eLIsPM9Yc/frame-000085.webp\"><img src=\"assets/frames/I4eLIsPM9Yc/frame-000085.webp\" alt=\"貓圖片標成 100×100，送入分類模型；投影片註明這個例子把圖片整理成相同大小。\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>原片先固定圖片大小，方便把分類問題與全連接層寫清楚。這是此處範例的輸入設定。 <a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=85s\" target=\"_blank\" rel=\"noopener\">1:25</a></figcaption></figure><figure><a href=\"assets/frames/I4eLIsPM9Yc/frame-002705.webp\"><img src=\"assets/frames/I4eLIsPM9Yc/frame-002705.webp\" alt=\"兩組卷積與 pooling 之後接 Flatten，再接全連接層與 softmax。\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>沿著箭頭檢查尺寸。Flatten 把特徵攤成一列；接下來的全連接層會用固定長度的權重向量讀它。 <a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=2705s\" target=\"_blank\" rel=\"noopener\">45:05</a></figcaption></figure><h3>沿用前面的網路，這次只換高與寬</h3><p>保留 <a href=\"#/lesson/cnn?section=design\">本篇設計小網路</a> 的兩層卷積：\\(3\\to16\\to32\\) 個通道，kernel 都是 \\(3\\times3\\)、padding 1。每層後面接 ReLU 與 \\(2\\times2\\)、stride 2 的 max pooling。以下每次送一張 RGB 圖，\\(H,W\\ge4\\)，網路使用固定的隨機初始權重，觀察形狀、參數量與計算量。</p><p>卷積保留高寬，每次 pooling 向下取整。兩次之後的形狀為：</p><div class=\"math-block\">\\[\\begin{aligned}X&amp;\\in\\mathbb R^{1\\times3\\times H\\times W},\\\\Z&amp;\\in\\mathbb R^{1\\times32\\times\\lfloor H/4\\rfloor\\times\\lfloor W/4\\rfloor}.\\end{aligned}\\]</div><p>原來的分類頭是 <code>Linear(2048, 10)</code>。所以攤平後要滿足：</p><div class=\"math-block\">\\[32\\left\\lfloor\\frac H4\\right\\rfloor\\left\\lfloor\\frac W4\\right\\rfloor=2048.\\]</div><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一組權重處理五種圖片尺寸\"><table><caption>同一組權重處理五種圖片尺寸</caption><thead><tr><th scope=\"col\">輸入高×寬</th><th scope=\"col\">Pooling 後 C×H×W</th><th scope=\"col\">Flatten 長度</th><th scope=\"col\">原 Linear(2048,10)</th><th scope=\"col\">GAP 後長度</th></tr></thead><tbody><tr><th scope=\"row\">32×32</th><td>32×8×8</td><td>2,048</td><td>輸出 10 個值</td><td>32</td></tr><tr><th scope=\"row\">33×35</th><td>32×8×8</td><td>2,048</td><td>輸出 10 個值</td><td>32</td></tr><tr><th scope=\"row\">16×64</th><td>32×4×16</td><td>2,048</td><td>輸出 10 個值</td><td>32</td></tr><tr><th scope=\"row\">32×40</th><td>32×8×10</td><td>2,560</td><td>矩陣尺寸不符</td><td>32</td></tr><tr><th scope=\"row\">64×64</th><td>32×16×16</td><td>8,192</td><td>矩陣尺寸不符</td><td>32</td></tr></tbody></table></div><p>\\(33\\times35\\) 經兩次 pooling 成為 \\(8\\times8\\)，所以剛好仍有 2,048 個值。\\(16\\times64\\) 則成為 \\(4\\times16\\)，數字個數也一樣：<a href=\"https://docs.pytorch.org/docs/2.15/generated/torch.nn.Linear.html\" target=\"_blank\" rel=\"noopener\">Linear 檢查的是最後一維的長度</a>，因此這兩種尺寸都能完成矩陣乘法。</p><p>空間對應也值得順手算一下。在第一個通道內，從 1 開始數，第 17 個值在 \\(8\\times8\\) 網格是第 3 列第 1 欄，在 \\(4\\times16\\) 網格則是第 2 列第 1 欄。若分類需要保留物體的位置，前處理與分類頭就要配合這個空間對應。</p><p>\\(32\\times40\\) 的案例實際出現：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"32×40 圖片接原 Linear 的尺寸訊息\"><code>addmm: mat1 and mat2 shapes cannot be multiplied (1x2560 and 2048x10)</code></pre><p>這行已指出卡住的位置：特徵有 2,560 個值，而分類頭的權重仍按 2,048 個輸入建立。可以把圖片整理回選定尺寸、重設符合特徵長度的分類頭，或像下一段一樣先用 GAP 彙整空間位置。</p><h3>GAP 把每個通道整理成一個平均值</h3><p><a href=\"https://docs.pytorch.org/docs/2.15/generated/torch.nn.AdaptiveAvgPool2d.html\" target=\"_blank\" rel=\"noopener\">AdaptiveAvgPool2d((1, 1))</a> 將每個通道的所有位置平均成一個值。五種圖片都會整理成 32 維向量，再交給 <code>Linear(32, 10)</code>。這個分類頭有 \\(32\\times10+10=330\\) 個參數；連同前面 5,088 個卷積參數，全網路共 5,418 個。保留原 Flatten 分類頭時，則是 \\(5,088+20,490=25,578\\) 個。</p><p>GAP 適合用通道整體回應做分類的設計。棋盤下一步要落在哪一格、影像裡每個像素屬於哪一類等任務，輸出需要空間位置，就沿用空間特徵網格設計後續層。</p><figure><a href=\"assets/figures/cnn-english2021/02-input-sizes.png\"><img src=\"assets/figures/cnn-english2021/02-input-sizes.png\" alt=\"左圖比較五種輸入尺寸的 Flatten 長度，32×32、33×35、16×64 都是 2048；右圖比較卷積乘加數，64×64 是 32×32 的四倍。\" width=\"2080\" height=\"992\" loading=\"lazy\"></a><figcaption>這裡沿用同一組卷積權重。藍色長條的向量長度符合原有 Linear，橘色則顯示改變圖片尺寸後要重新處理的介面；GAP 在五組都輸出 32 個值。</figcaption></figure><h3>參數共享省的是權重，計算量仍要按位置數算</h3><p>兩層卷積一直是 \\(448+4,640=5,088\\) 個參數。這個設定中，圖片從 \\(32\\times32\\) 改成 \\(64\\times64\\)，兩層卷積的乘加數從 1,622,016 變成 6,488,064，剛好四倍。圖中 MAC 只計卷積的相乘加總，bias、ReLU、pooling 與分類頭另計。</p><p>下面的程式保留同一組權重，逐一印出特徵、Flatten、GAP 與分類輸出的形狀。完整跟做本還有 \\(31\\times31\\) 與 \\(35\\times35\\) 兩組，方便你先算再跑。</p><details><summary>執行五種尺寸的比較</summary><pre tabindex=\"0\" role=\"region\" aria-label=\"固定 CNN 權重，逐一比較圖片尺寸\"><code>import torch\nfrom torch import nn\nimport torch.nn.functional as F\n\ntorch.manual_seed(2021)\nbackbone = nn.Sequential(\n    nn.Conv2d(3, 16, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),\n    nn.Conv2d(16, 32, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),\n).double()\nflat_head = nn.Linear(2048, 10).double()\ngap_head = nn.Linear(32, 10).double()\nprint(backbone)\nprint('Flatten head weight:', tuple(flat_head.weight.shape))\nprint('GAP head weight:', tuple(gap_head.weight.shape))\n\nrows = []\nwith torch.no_grad():\n    for h, w in [(32, 32), (33, 35), (16, 64), (32, 40), (64, 64)]:\n        image = torch.linspace(0., 1., 3*h*w, dtype=torch.float64).reshape(1, 3, h, w)\n        features = backbone(image)\n        flattened = features.flatten(1)\n        pooled = F.adaptive_avg_pool2d(features, (1, 1)).flatten(1)\n        print(f'{h}x{w}: features={tuple(features.shape)}, flatten={tuple(flattened.shape)}')\n        try:\n            flat_output = flat_head(flattened)\n            print('  flat output:', tuple(flat_output.shape))\n        except RuntimeError as error:\n            print('  flat error:', str(error))\n        print('  GAP:', tuple(pooled.shape), '; output:', tuple(gap_head(pooled).shape))\n        rows.append((h, w, features.shape[2], features.shape[3], flattened.shape[1]))</code></pre></details><p><a href=\"experiments/cnn_english2021_follow_along.ipynb\">開啟 19 格跟做本</a>，或執行 <a href=\"experiments/cnn_english2021.py\">完整 Python 程式</a>；<a href=\"experiments/output/cnn-english2021/results.json\">已執行的矩陣、形狀與計數</a>可逐項對照。</p>"
+            }
+          ]
+        },
+        {
+          "after": "run",
+          "sections": [
+            {
+              "id": "cnn-en2021-map",
+              "title": "英文版的閱讀位置：從局部模式走到完整 CNN",
+              "html": "<p>2022 年「Image as Input」這一列引用的英文課，是 2021 年的 Lecture 9。英文原片把 CNN 分別講成「限制神經元連線」與「讓 filter 逐格移動」兩種版本；本篇的數字算例可以一路接住這兩種說法。需要核對英文術語或原來的動畫時，用下表直接定位。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"英文 CNN 全片與講義段落\"><table><caption>英文 CNN 全片與講義段落</caption><thead><tr><th scope=\"col\">原片範圍</th><th scope=\"col\">這一段在處理什麼</th><th scope=\"col\">閱讀位置</th></tr></thead><tbody><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=0s\" target=\"_blank\" rel=\"noopener\">0:00–2:49</a></th><td>把圖像分類寫成模型輸入與機率輸出</td><td><a href=\"#/lesson/cnn?section=image\">圖片數字</a>、<a href=\"#/lesson/cnn?section=input-size-en2021\">圖片尺寸</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=169s\" target=\"_blank\" rel=\"noopener\">2:49–6:39</a></th><td>RGB、攤平與 3,000 萬條連線</td><td><a href=\"#/lesson/cnn?section=parameters\">全連接、局部連線與參數共享</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=399s\" target=\"_blank\" rel=\"noopener\">6:39–8:58</a></th><td>由鳥喙、眼睛等局部線索辨認圖像</td><td><a href=\"#/lesson/cnn?section=local\">局部模式</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=538s\" target=\"_blank\" rel=\"noopener\">8:58–14:08</a></th><td>Receptive field、重疊、通道與形狀的選擇</td><td><a href=\"#/lesson/cnn?section=local\">局部視窗</a>、<a href=\"#/lesson/cnn?section=channels\">跨通道計算</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=848s\" target=\"_blank\" rel=\"noopener\">14:08–18:54</a></th><td>同一位置放多個 filters；stride 與 padding</td><td><a href=\"#/lesson/cnn?section=shape\">輸出尺寸</a>、<a href=\"#/lesson/cnn?section=padding-values-en2021\">邊界補值</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=1134s\" target=\"_blank\" rel=\"noopener\">18:54–25:10</a></th><td>模式會出現在不同位置，於是共享參數</td><td><a href=\"#/lesson/cnn?section=sharing\">共享權重</a>、<a href=\"#/lesson/cnn?section=translation\">平移後的回應</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=1510s\" target=\"_blank\" rel=\"noopener\">25:10–28:19</a></th><td>從全連接到局部連線，再到共享參數</td><td><a href=\"#/lesson/cnn?section=parameters\">三種架構的參數量</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=1699s\" target=\"_blank\" rel=\"noopener\">28:19–33:49</a></th><td>第一個 filter 算出完整 4×4 回應，再換第二個</td><td><a href=\"#/lesson/cnn?section=compute\">逐格卷積</a>、<a href=\"#/lesson/cnn?section=two-filters\">第二張 feature map</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=2029s\" target=\"_blank\" rel=\"noopener\">33:49–36:19</a></th><td>64 張 feature map 成為下一層的 64 個輸入通道</td><td><a href=\"#/lesson/cnn?section=channels\">通道如何相加</a>、<a href=\"#/lesson/cnn?section=matrix-view\">展開成矩陣乘法</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=2179s\" target=\"_blank\" rel=\"noopener\">36:19–37:41</a></th><td>兩層 3×3 如何看到原圖的 5×5</td><td><a href=\"#/lesson/cnn?section=receptive-field\">感受野的範圍與路徑</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=2261s\" target=\"_blank\" rel=\"noopener\">37:41–40:06</a></th><td>用神經元或移動的 filter 描述同一個運算</td><td><a href=\"#/lesson/cnn?section=cross-correlation\">Filter 的方向</a>、<a href=\"#/lesson/cnn?section=shared-gradient\">共享權重的梯度</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=2406s\" target=\"_blank\" rel=\"noopener\">40:06–42:12</a></th><td>Max pooling 的四區取最大值</td><td><a href=\"#/lesson/cnn?section=pool\">完整 pooling 算例</a>、<a href=\"#/lesson/cnn?section=pool-gradients\">梯度回到哪一格</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=2532s\" target=\"_blank\" rel=\"noopener\">42:12–44:08</a></th><td>Pooling 縮小高寬、保留通道；依任務選層</td><td><a href=\"#/lesson/cnn?section=stride-phase\">步幅與位置</a>、<a href=\"#/lesson/cnn?section=design\">完整網路設計</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=2648s\" target=\"_blank\" rel=\"noopener\">44:08–45:14</a></th><td>卷積、pooling、Flatten、全連接與 softmax</td><td><a href=\"#/lesson/cnn?section=flatten-or-average\">Flatten 與 GAP</a>、<a href=\"#/lesson/cnn?section=input-size-en2021\">五種輸入尺寸</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=2714s\" target=\"_blank\" rel=\"noopener\">45:14–48:50</a></th><td>將圍棋下一步寫成位置分類</td><td><a href=\"#/lesson/cnn?section=go\">19×19 棋盤輸出</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=2930s\" target=\"_blank\" rel=\"noopener\">48:50–50:23</a></th><td>圍棋也有局部且會重複出現的模式</td><td><a href=\"#/lesson/cnn?section=go\">共享局部棋形</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=3023s\" target=\"_blank\" rel=\"noopener\">50:23–53:55</a></th><td>保留棋盤位置；讀 AlphaGo policy network 架構</td><td><a href=\"#/lesson/cnn?section=go\">卷積、padding 與 1×1 輸出</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=3235s\" target=\"_blank\" rel=\"noopener\">53:55–54:50</a></th><td>將局部視窗與共享權重用到語音、文字</td><td><a href=\"#/lesson/cnn?section=other-axes\">不同資料的軸與局部性</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=3290s\" target=\"_blank\" rel=\"noopener\">54:50–片尾</a></th><td>縮放、旋轉、資料增強與 STN 延伸</td><td><a href=\"#/lesson/cnn?section=rotation-scale\">旋轉與縮放算例</a></td></tr></tbody></table></div><h3>Receptive field 的形狀是模型選擇</h3><p>原片接連問：每個神經元能不能看不同大小？能不能只看部分通道？能不能用長方形？回答都沿同一個想法：先決定資料裡哪些位置與通道應該一起讀，再把連線寫進模型。本篇使用的標準 <code>Conv2d</code> 設定為 <code>groups=1</code>，每個 filter 都跨全部輸入通道，空間 kernel 固定為 3×3。</p><figure><a href=\"assets/frames/I4eLIsPM9Yc/frame-000835.webp\"><img src=\"assets/frames/I4eLIsPM9Yc/frame-000835.webp\" alt=\"投影片列出不同 receptive field 大小、只看部分通道與非正方形 receptive field 三個設計問題。\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>多個神經元可以讀同一個局部視窗，也可以有重疊的視窗。圖上的三個問題讓「局部」成為可調整的建模選擇。 <a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=835s\" target=\"_blank\" rel=\"noopener\">13:55</a></figcaption></figure><h3>共享的是那組加權規則</h3><p>兩個位置使用同一組 \\(w\\) 與 bias，分別讀 \\(x\\) 和 \\(x'\\)。它們的輸出由各自視窗決定：同樣的局部數字會得到同樣的加權結果；不同的數字則可能得到相同或不同的結果。你可以回到 <a href=\"#/lesson/cnn?section=translation\">平移算例</a>，沿著視窗檢查這個對應。</p><figure><a href=\"assets/frames/I4eLIsPM9Yc/frame-001383.webp\"><img src=\"assets/frames/I4eLIsPM9Yc/frame-001383.webp\" alt=\"兩個不同位置的視窗連到相同顏色的 w1、w2 等權重，各自讀取 x 與 x'，bias 也共享。\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>紅、黃等同色連線共用同一個參數。上方讀 x，下方讀 x′；計算時要換輸入視窗，權重保持原樣。 <a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=1383s\" target=\"_blank\" rel=\"noopener\">23:03</a></figcaption></figure><h3>整張 feature map 可以逐格核對</h3><p>原片前面介紹 stride 2，到了數字示範改用 <strong>stride 1</strong>。這裡 6×6 輸入配 3×3 filter、padding 0，得到 4×4 回應。左上角是 3、右下角是 −1，全部 16 格都列在 <a href=\"#/lesson/cnn?section=compute\">本篇逐格計算</a>；接著的第二個 filter 對應 <a href=\"#/lesson/cnn?section=two-filters\">第二張 feature map</a>。</p><figure><a href=\"assets/frames/I4eLIsPM9Yc/frame-001930.webp\"><img src=\"assets/frames/I4eLIsPM9Yc/frame-001930.webp\" alt=\"斜對角為 1、其餘為 -1 的 3×3 filter 走完 6×6 輸入，右側完整列出 4×4 回應，左上 3、右下 -1。\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>這張的 stride=1 已標在左上。右側數字是 filter 加權和；接到 ReLU 時，再按 ReLU 的規則處理負值。 <a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=1930s\" target=\"_blank\" rel=\"noopener\">32:10</a></figcaption></figure><h3>AlphaGo 這個例子保留了棋盤位置</h3><p>原片在 <a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=3110s\" target=\"_blank\" rel=\"noopener\">51:50</a> 打開論文架構段落：policy network 讀入 \\(19\\times19\\times48\\) 的特徵平面，第一層先補成 23×23，再做 5×5、stride 1 的卷積；後續 3×3 卷積同樣維持 19×19。最後用 1×1 filter 輸出位置分數，接 softmax。下一步要落在哪裡，需要保留棋盤格子的對應。</p><figure><a href=\"assets/frames/I4eLIsPM9Yc/frame-003202.webp\"><img src=\"assets/frames/I4eLIsPM9Yc/frame-003202.webp\" alt=\"原片引用 AlphaGo 論文的 policy network 架構，劃線標出輸入 19×19×48、padding、5×5 與 3×3 filters、stride 1 和 softmax。\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>這段可對到原論文 PDF 第 8 頁 Neural network architecture。192 個 filters 是當時比賽版本的設定；最後一層另外為每個位置使用不同 bias。 <a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=3202s\" target=\"_blank\" rel=\"noopener\">53:22</a></figcaption></figure><p><a href=\"sources/papers/cnn-english2021-alphago2016.pdf#page=8\">原論文架構段落</a>明列比賽版本使用 \\(k=192\\)；<a href=\"sources/papers/cnn-english2021-alphago2016.pdf#page=12\">Extended Data Table 3</a>則把不同寬度的測試準確率、對弈結果與 forward time 分列。讀這張圖時，把模型設定與各項評估指標一起看，便能理解作者在運算預算下做的選擇。</p><h3>換資料時，先找它的局部關係</h3><p>課末的語音與文字例子，把同一個問題換到其他座標軸：語音有時間與頻率，文字有詞序與每個詞的向量。<a href=\"#/lesson/cnn?section=other-axes\">本篇的文字卷積算例</a>已把五個 token、四維向量與寬度 3 的 filter 寫成可計算的形狀。圖片旋轉或縮放時，則沿 <a href=\"#/lesson/cnn?section=rotation-scale\">旋轉與縮放算例</a>觀察 filter 回應怎麼變，再接資料增強與 Spatial Transformer Layer 的延伸。</p><figure><a href=\"assets/frames/I4eLIsPM9Yc/frame-003386.webp\"><img src=\"assets/frames/I4eLIsPM9Yc/frame-003386.webp\" alt=\"同一隻狗的遠景與放大圖，旁邊列出 data augmentation 與 Spatial Transformer Layer 的後續來源。\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>英文課最後把縮放、旋轉與資料增強連到 Spatial Transformer Layer。讀完本篇算例後，可從這個入口接續 2017 年的 STN 補充。 <a href=\"https://www.youtube.com/watch?v=I4eLIsPM9Yc&amp;t=3386s\" target=\"_blank\" rel=\"noopener\">56:26</a></figcaption></figure><p>本次來源為<a href=\"sources/transcripts/I4eLIsPM9Yc.en-US.json\">作者提供的 1,399 段英文字幕</a>與<a href=\"sources/pdf/ml2021-cnn-v4.pdf\">35 頁官方投影片</a>。原片主要數學、完整卷積與 pooling 流程都對到上表；新增的邊界數字與五種尺寸比較，可直接在本篇及跟做本讀完。</p>"
+            }
+          ]
+        }
+      ],
+      "exercises_to_add": [
+        {
+          "question": "自製 padding 算例的 filter 中列為 [-1,0,1]。輸出左側中間那格，在補 0、補平均 5、複製邊緣三種設定下，依序是多少？",
+          "options": [
+            "2、2、2",
+            "5、5、5",
+            "5、0、1"
+          ],
+          "answer": 2,
+          "explanation": "右側都讀到原圖的 5；左側分別讀到 0、5、4，所以是 5−0、5−5、5−4。"
+        },
+        {
+          "question": "同一個 3×3 算例，為什麼三種 padding 的中央回應都是 2？",
+          "options": [
+            "中央視窗完全在原圖內，右邊 6 減左邊 4",
+            "所有 filter 的中央輸出都固定是 2",
+            "因為 mean padding 會先把所有像素改成 5"
+          ],
+          "answer": 0,
+          "explanation": "中央視窗讀取的九個值保持相同，且 filter 只有中列左右兩個非零權重。"
+        },
+        {
+          "question": "3×3 原圖全部為 5，使用中列 [-1,0,1] 的 filter、四邊補 0。每列的回應是什麼？",
+          "options": [
+            "[0,0,0]",
+            "[5,0,-5]",
+            "[5,5,5]"
+          ],
+          "answer": 1,
+          "explanation": "左邊是 5−0，中央是 5−5，右邊是 0−5；圖外的 0 形成邊界的數值變化。"
+        },
+        {
+          "question": "希望圖片外側延續最外緣的像素值，這次示範應選哪個 padding mode？",
+          "options": [
+            "把每張圖片都填成平均值",
+            "replicate",
+            "每個邊界隨機填值"
+          ],
+          "answer": 1,
+          "explanation": "replicate 使用距離最近的邊緣值；例如中間那列在左邊延續 4、右邊延續 6。"
+        },
+        {
+          "question": "本篇兩次 MaxPool2d(2) 之間的卷積都保留高寬。33×35 圖片最後的特徵形狀是多少（略 batch）？",
+          "options": [
+            "32×9×9",
+            "32×8×9",
+            "32×8×8"
+          ],
+          "answer": 2,
+          "explanation": "33×35 先經 pooling 成 16×17，再成 8×8；輸出通道數是 32。"
+        },
+        {
+          "question": "16×64 圖片通過相同 backbone 得到 32×4×16。原 Linear(2048,10) 為什麼可以接上？",
+          "options": [
+            "32×4×16=2048，最後一維長度對上",
+            "Linear 會自動把所有輸入改成正方形",
+            "Linear 的權重會依圖片尺寸自動增減"
+          ],
+          "answer": 0,
+          "explanation": "攤平後的數字個數符合 in_features。4×16 與 8×8 的位置排列也可以逐格對照，讓前處理配合任務。"
+        },
+        {
+          "question": "32×40 圖片得到 32×8×10 特徵。若保留 Flatten 與十類輸出，新分類頭的 in_features 應設多少？",
+          "options": [
+            "32",
+            "2048",
+            "2560"
+          ],
+          "answer": 2,
+          "explanation": "Flatten 長度是 32×8×10=2560，對應 Linear(2560,10)。"
+        },
+        {
+          "question": "32 個通道經 GAP 變成 32 維，接 Linear(32,10)，含 bias 的分類頭有多少參數？",
+          "options": [
+            "320",
+            "330",
+            "20490"
+          ],
+          "answer": 1,
+          "explanation": "32×10 個權重加上 10 個 bias，共 330。"
+        },
+        {
+          "question": "本篇圖片從 32×32 改成 64×64，兩層卷積的權重保持相同，卷積 MAC 數變成幾倍？",
+          "options": [
+            "4 倍",
+            "2 倍",
+            "1 倍"
+          ],
+          "answer": 0,
+          "explanation": "高與寬都加倍，兩層的輸出位置數都變成四倍；1,622,016 變成 6,488,064。"
+        },
+        {
+          "question": "31×31 圖片通過本篇 backbone 後，Flatten 長度是多少？",
+          "options": [
+            "2048",
+            "1922",
+            "1568"
+          ],
+          "answer": 2,
+          "explanation": "兩次 pooling 是 31→15→7，所以長度為 32×7×7=1568。"
+        },
+        {
+          "question": "同一組 filter 權重與 bias 分別作用在兩個位置。哪個敘述符合參數共享？",
+          "options": [
+            "兩個輸出一定相同",
+            "各位置使用相同加權規則，輸出由各自的視窗值決定",
+            "每換一個位置就新增一組獨立權重"
+          ],
+          "answer": 1,
+          "explanation": "位置改變時，視窗中的數字可能改變；參數本身仍共用同一組。"
+        },
+        {
+          "question": "原片引用 AlphaGo 論文時出現 k=192。原論文把這個設定放在哪個脈絡？",
+          "options": [
+            "當時比賽版本使用的 filters 數量",
+            "所有 CNN 都必須使用的輸出通道數",
+            "棋盤一共有 192 個合法落子點"
+          ],
+          "answer": 0,
+          "explanation": "Methods 的 Neural network architecture 明列 match version 使用 k=192，並另列其他網路寬度的實驗。"
+        }
+      ],
+      "sources_to_add": [
+        {
+          "id": "I4eLIsPM9Yc",
+          "title": "[ML 2021 (English version)] Lecture 9: Convolutional Neural Networks",
+          "year": 2021,
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=I4eLIsPM9Yc",
+          "videoId": "I4eLIsPM9Yc",
+          "transcript": "sources/transcripts/I4eLIsPM9Yc.en-US.json",
+          "read": "作者英文字幕 1,399 段全文，0.00–3402.02 秒；原片實長 3401.769796 秒，字幕末端超出約 0.25 秒。28 張候選原幀全部原尺寸逐張閱讀，採用 8 張。全片與既有講義逐段對照，新增 padding 與尺寸實算。"
+        },
+        {
+          "id": "cnn-english2021-alphago2016",
+          "title": "Silver et al. (2016), Mastering the game of Go with deep neural networks and tree search",
+          "year": 2016,
+          "kind": "paper",
+          "url": "https://storage.googleapis.com/deepmind-media/alphago/AlphaGoNaturePaper.pdf",
+          "pdf": "sources/papers/cnn-english2021-alphago2016.pdf",
+          "read": "20 頁文字全文；第 8、12、13 頁原尺寸覆核。架構引用對到第 8 頁 Methods，k=192 版本脈絡與評估欄位對到第 12 頁 Extended Data Table 3。"
+        },
+        {
+          "id": "pytorch-functional-pad",
+          "title": "PyTorch 2.15: torch.nn.functional.pad",
+          "kind": "reference",
+          "url": "https://docs.pytorch.org/docs/2.15/generated/torch.nn.functional.pad.html",
+          "read": "padding tuple 的維度順序、constant／replicate 模式、value 與輸入形狀。"
+        },
+        {
+          "id": "pytorch-adaptiveavgpool2d",
+          "title": "PyTorch 2.15: AdaptiveAvgPool2d",
+          "kind": "reference",
+          "url": "https://docs.pytorch.org/docs/2.15/generated/torch.nn.AdaptiveAvgPool2d.html",
+          "read": "output_size、保留通道數及輸入／輸出形狀。"
+        },
+        {
+          "id": "pytorch-linear",
+          "title": "PyTorch 2.15: Linear",
+          "kind": "reference",
+          "url": "https://docs.pytorch.org/docs/2.15/generated/torch.nn.Linear.html",
+          "read": "輸入最後一維、in_features／out_features 與 weight、bias 的形狀。"
+        }
+      ]
+    }
+  ],
+  "new_sections": 3,
+  "new_exercises": 12,
+  "new_original_frames": [
+    "assets/frames/I4eLIsPM9Yc/frame-000085.webp",
+    "assets/frames/I4eLIsPM9Yc/frame-000835.webp",
+    "assets/frames/I4eLIsPM9Yc/frame-001078.webp",
+    "assets/frames/I4eLIsPM9Yc/frame-001383.webp",
+    "assets/frames/I4eLIsPM9Yc/frame-001930.webp",
+    "assets/frames/I4eLIsPM9Yc/frame-002705.webp",
+    "assets/frames/I4eLIsPM9Yc/frame-003202.webp",
+    "assets/frames/I4eLIsPM9Yc/frame-003386.webp"
+  ],
+  "new_computed_figures": [
+    "assets/figures/cnn-english2021/01-padding-values.png",
+    "assets/figures/cnn-english2021/02-input-sizes.png"
+  ],
+  "experiment": {
+    "script": "experiments/cnn_english2021.py",
+    "results": "experiments/output/cnn-english2021/results.json",
+    "notebook": "experiments/cnn_english2021_follow_along.ipynb",
+    "notebook_cells": 19,
+    "notebook_code_cells": 9,
+    "run_exit_code": 0,
+    "runtime": "PyTorch 2.15.0+cpu, float64",
+    "purpose": "自製數字矩陣與固定初始權重的尺寸／參數／MAC 計算。"
+  },
+  "canonical_modified": false,
+  "peer_review": {
+    "status": "pending"
+  },
+  "author_check": {
+    "status": "passed",
+    "sections": 3,
+    "exercises": 12,
+    "tables": 3,
+    "pre_blocks": 3,
+    "runnable_python_blocks": 2,
+    "images": 10,
+    "local_resources": 16,
+    "internal_section_targets": 23,
+    "image_dimensions_match": true,
+    "full_draft_read": true,
+    "errors": []
+  },
+  "frame_native_size_revision": {
+    "date": "2026-11-13",
+    "adopted_count": 8,
+    "size": [
+      960,
+      720
+    ],
+    "method": "同原秒數重新擷取原片，不加scale；正文與圖說未改。",
+    "spotcheck": {
+      "path": "assets/frames/I4eLIsPM9Yc/frame-001078.webp",
+      "size": [
+        960,
+        720
+      ],
+      "native_viewed": true,
+      "finding": "同一padding原秒數畫面，stride=2與右側越界框清楚，圖說吻合。"
+    }
+  }
+}

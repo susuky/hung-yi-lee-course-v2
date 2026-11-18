@@ -1,0 +1,166 @@
+{
+  "sections": [
+    {
+      "id": "mlp-training",
+      "title": "每次 backward 算梯度，Adam 再移動權重",
+      "html": "<p>三組主實驗各做 1,000 更新，合計 3,000 次。每次從 240 筆訓練資料有放回抽 60 筆，使用平均 CE；Adam 的學習率 .02、β₁=.9、β₂=.999、ε=10⁻⁸。每 50 次更新，用完整資料集記錄一次曲線。</p><figure><a href=\"assets/diagrams/computational-graph-2017/11-mlp-learning.webp\"><img src=\"assets/diagrams/computational-graph-2017/11-mlp-learning.webp\" width=\"1619\" height=\"707\" loading=\"lazy\" decoding=\"async\" alt=\"51 個參數，三次從零開始的訓練；每組固定 1,000 更新，batch=60 有放回抽樣，Adam lr=.02。\"></a><figcaption>每組固定 1,000 更新，batch=60 有放回抽樣，Adam lr=.02。</figcaption></figure><p>所有導數都由本篇 NumPy 計算圖產生。Adam 讀取這些導數後，累積一階與二階動量，再改變 51 個參數。這個分工讓同一個求導引擎能接 SGD、Adam 或別的更新公式。</p><p>圖中三組測試 CE 都逐步下降。最後模型固定取第 1,000 次更新，驗證與測試曲線則用來觀察過程；實驗檔也保留每一次批次索引、梯度、更新前後權重。</p>"
+    },
+    {
+      "id": "boundaries",
+      "title": "看分類邊界，會比只看 loss 更直觀",
+      "html": "<p>下面固定選 seed 7，顯示初始化、第 200 次更新與第 1,000 次更新的分類區域。點的顏色是原本的圓環類別，淡色背景是模型在那個座標的預測。</p><figure><a href=\"assets/diagrams/computational-graph-2017/12-mlp-boundaries.webp\"><img src=\"assets/diagrams/computational-graph-2017/12-mlp-boundaries.webp\" width=\"1677\" height=\"616\" loading=\"lazy\" decoding=\"async\" alt=\"反向算出梯度後，分類邊界逐步包住圓環；seed 7 固定三個 checkpoint；點為全部 600 筆測試資料，底色為模型預測。\"></a><figcaption>seed 7 固定三個 checkpoint；點為全部 600 筆測試資料，底色為模型預測。</figcaption></figure><p>初始化時，決策區域和同心圓結構差得很遠。第 200 次更新開始分出內外區域，到第 1,000 次更新，600 個測試點都分對了。中間層只有 8 個 tanh 單元，卻能把它們組合成彎曲的分類邊界。</p><p>把這張圖接回前面的數值圖，每一次邊界移動，都來自 51 個梯度座標經 optimizer 形成的一次更新。</p>"
+    },
+    {
+      "id": "mlp-results",
+      "title": "同樣幾乎全對，CE 還能看出信心差距",
+      "html": "<p>三個種子的最後結果如下。這些數字也在 Notebook 中讀回保存權重、重新 forward 計算了一次。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"三圈分類器三個種子的最後結果\"><table><thead><tr><th scope=\"col\">seed</th><th scope=\"col\">訓練 CE</th><th scope=\"col\">驗證 CE</th><th scope=\"col\">測試 CE</th><th scope=\"col\">測試答對</th></tr></thead><tbody><tr><td>7</td><td>0.037170</td><td>0.047230</td><td>0.048831</td><td>600/600</td></tr><tr><td>19</td><td>0.046585</td><td>0.061755</td><td>0.058913</td><td>599/600</td></tr><tr><td>43</td><td>0.047193</td><td>0.047443</td><td>0.059078</td><td>600/600</td></tr></tbody></table></div><p>seed 7 與 43 都答對 600 題，測試 CE 分別約 .04883 與 .05908。CE 是正解機率的負對數平均，對應正解機率的幾何平均 \\(e^{-C}\\)。因此題目都答對時，CE 仍會反映模型給正解多少機率。</p><p>seed 19 答對 599 題。保留這個單一錯誤與每個種子的 CE，讀者就能看到這次訓練的實際差異。</p>"
+    },
+    {
+      "id": "loss-shapes-gradient",
+      "title": "同一個 sigmoid，接不同 loss 會傳回什麼？",
+      "html": "<p>用二元分類看得最清楚。令 \\(p=\\sigma(z)\\)，正解是 1。若用半平方誤差 \\(C=\\tfrac12(p-1)^2\\)，對 logit 的導數是 \\((p-1)p(1-p)\\)；若用二元交叉熵 \\(C=-\\log p\\)，則化簡成 \\(p-1\\)。</p><figure><a href=\"assets/diagrams/computational-graph-2017/13-saturation.webp\"><img src=\"assets/diagrams/computational-graph-2017/13-saturation.webp\" width=\"1173\" height=\"757\" loading=\"lazy\" decoding=\"async\" alt=\"答錯得很有把握時，兩種 loss 傳回不同訊號；sigmoid 的 p 接到平方誤差時多乘 p(1-p)；二元 CE 化簡成 p-1。\"></a><figcaption>sigmoid 的 p 接到平方誤差時多乘 p(1-p)；二元 CE 化簡成 p-1。</figcaption></figure><p>當 \\(z\\) 很負，模型幾乎確信答案是 0，卻剛好答錯。平方誤差多乘一個接近 0 的 \\(p(1-p)\\)，傳回的 logit 訊號很小；CE 此時約傳回 \\(-1\\)。這個差異直接來自計算圖最後幾條邊如何相乘。</p><p>這裡固定比較同一個 logit 與 target，讀的是局部梯度。把資料、參數與 optimizer 接上去後，就能進一步觀察整段訓練曲線。</p>"
+    },
+    {
+      "id": "rnn-step",
+      "title": "RNN 把前一刻的 h，帶進這一刻",
+      "html": "<p>回到原片最後一段。RNN 每一步讀當前輸入 \\(x^t\\) 和前一步狀態 \\(h^{t-1}\\)，再產生新狀態與輸出。原片為了集中看連線，先省略 bias：</p><div class=\"math-block\" tabindex=\"0\" role=\"region\" aria-label=\"RNN 每一步的前向\">\\[\\begin{aligned}h^t&=\\sigma(W^ix^t+W^hh^{t-1}),\\\\y^t&=\\operatorname{softmax}(W^oh^t).\\end{aligned}\\]</div><figure><a href=\"assets/frames/-yhm3WdGFok/frame-003200.webp\"><img src=\"assets/frames/-yhm3WdGFok/frame-003200.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"三個時間點的 RNN 以相同函數 f 展開，h 在各步之間傳遞\"></a><figcaption>每個藍色 f 都用同一組 Wⁱ、Wʰ、Wᵒ；h⁰ 是序列起點的狀態。 <a href=\"https://www.youtube.com/watch?v=-yhm3WdGFok&amp;t=3200s\">原片 53:20</a></figcaption></figure><p>重要的依賴是 \\(h^{t-1}\\to h^t\\)。它讓過去輸入可以影響後面的輸出，也讓後面 loss 的導數能沿時間往前傳。</p>"
+    },
+    {
+      "id": "rnn-expanded-cell",
+      "title": "把一個時間步打開，裡面還是乘法、加法與活化",
+      "html": "<p>把一個 RNN 方塊拆開：先算 \\(m^t=W^hh^{t-1}\\)、\\(n^t=W^ix^t\\)，兩者相加得到 \\(z^t\\)，再做活化得到 \\(h^t\\)。這些都是前面已經會求導的局部運算。</p><figure><a href=\"assets/frames/-yhm3WdGFok/frame-003260.webp\"><img src=\"assets/frames/-yhm3WdGFok/frame-003260.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"RNN 第一步拆出 Wʰ 與初始狀態的乘法、Wⁱ 與 x¹ 的乘法，以及加法和活化\"></a><figcaption>這張原片把初始狀態暫標成 a⁰、上方也用 aᵗ；沿圖的角色，本篇統一記為 h⁰ 與 hᵗ。 <a href=\"https://www.youtube.com/watch?v=-yhm3WdGFok&amp;t=3260s\">原片 54:20</a></figcaption></figure><figure><a href=\"assets/frames/-yhm3WdGFok/frame-003320.webp\"><img src=\"assets/frames/-yhm3WdGFok/frame-003320.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"原片將單一步驟重新濃縮成 h⁰、x¹、Wʰ、Wⁱ 指向 h¹\"></a><figcaption>濃縮成一個節點後，局部反向規則仍由剛才拆開的運算決定。 <a href=\"https://www.youtube.com/watch?v=-yhm3WdGFok&amp;t=3320s\">原片 55:20</a></figcaption></figure><p>選 tanh 時，局部活化導數是 \\(1-(h^t)^2\\)。選別的狀態更新函數，就替換該部分的局部規則。</p>"
+    },
+    {
+      "id": "rnn-shared-weights",
+      "title": "圖上畫了三個 Wʰ，程式裡更新的是同一組",
+      "html": "<p>為了把時間展開，原片在三個位置各畫一個 \\(W^h\\)。它們代表同一組數字在不同時刻被使用。前向可以把它想成「每一步讀同一個矩陣」。</p><figure><a href=\"assets/frames/-yhm3WdGFok/frame-003380.webp\"><img src=\"assets/frames/-yhm3WdGFok/frame-003380.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"三個時間點各畫出 Wⁱ、Wʰ、Wᵒ，狀態 h¹、h²、h³ 串在一起\"></a><figcaption>重複畫出參數，是為了呈現使用位置；三個 Wʰ 共用同一組可訓練值。 <a href=\"https://www.youtube.com/watch?v=-yhm3WdGFok&amp;t=3380s\">原片 56:20</a></figcaption></figure><p>求導時，先替每個位置算出自己的貢獻，再加到共享權重上。這與 \\(x\\exp(x^2)\\) 的三個 \\(x\\) 完全遵循同一個規則，只是每份數值從純量擴成矩陣。</p>"
+    },
+    {
+      "id": "rnn-total-loss",
+      "title": "三個時間點各有一份 loss",
+      "html": "<p>若每一步都有正解，原片將總目標寫成 \\(C=C^1+C^2+C^3\\)。從最右上方的總 loss 反向時，三個子 loss 都收到種子 1。</p><figure><a href=\"assets/frames/-yhm3WdGFok/frame-003440.webp\"><img src=\"assets/frames/-yhm3WdGFok/frame-003440.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"三個時間點的 C¹、C²、C³ 相加成 C，紅色箭頭開始從總 loss 往下傳\"></a><figcaption>加總節點把上游 1 分別傳給每個時間點。 <a href=\"https://www.youtube.com/watch?v=-yhm3WdGFok&amp;t=3440s\">原片 57:20</a></figcaption></figure><p>後面的手算 RNN 也使用三步相加，方便對照原圖。主訓練實驗則對 \\(B\\) 筆、\\(T\\) 步一起平均，寫成 \\(C=(BT)^{-1}\\sum_{r,t}C_r^t\\)。程式中的每份 logit 梯度因此有 \\(1/(BT)\\)。</p>"
+    },
+    {
+      "id": "rnn-carry",
+      "title": "每個 h，同時收到當下與未來的訊號",
+      "html": "<p>看中間的 \\(h^2\\)：一條路走向自己的輸出 \\(y^2\\) 和 loss \\(C^2\\)，另一條路進入 \\(h^3\\)，最後到 \\(C^3\\)。反向時，這兩份訊號會在 \\(h^2\\) 相加。</p><figure><a href=\"assets/frames/-yhm3WdGFok/frame-003500.webp\"><img src=\"assets/frames/-yhm3WdGFok/frame-003500.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"第三步 loss 的導數沿 h³→h² 回傳，並與第二步輸出的訊號合流\"></a><figcaption>同一個 hidden 節點收到自己這一步與後續時間的貢獻。 <a href=\"https://www.youtube.com/watch?v=-yhm3WdGFok&amp;t=3500s\">原片 58:20</a></figcaption></figure><div class=\"math-block\" tabindex=\"0\" role=\"region\" aria-label=\"tanh RNN 的時間反向遞迴\">\\[\\begin{aligned}\\delta^t={}&\\bigl((W^o)^\\mathsf T(p^t-\\hat y^t)\\\\&\\quad+(W^h)^\\mathsf T\\delta^{t+1}\\bigr)\\\\&\\odot\\bigl(1-(h^t)^2\\bigr).\\end{aligned}\\]</div><p>這裡以每步 CE 相加、欄向量與 tanh 為例，\\(\\delta^t=\\nabla_{z^t}C\\)，最後設 \\(\\delta^{T+1}=0\\)。括號第一項來自當下輸出，第二項是從未來帶回來的 carry。</p>"
+    },
+    {
+      "id": "rnn-first-occurrence",
+      "title": "第一個 Wʰ 使用位置，可以影響三個 loss",
+      "html": "<p>暫時把三個使用位置叫作 \\(W^h_{(1)},W^h_{(2)},W^h_{(3)}\\)，並讓它們的數值相同。第一個位置先改變 \\(h^1\\)，所以能沿著狀態連線影響 \\(C^1,C^2,C^3\\)。</p><figure><a href=\"assets/frames/-yhm3WdGFok/frame-003560.webp\"><img src=\"assets/frames/-yhm3WdGFok/frame-003560.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"原片將第一個 Wʰ 位置的梯度展開成三項，分別經 C¹、C²、C³ 回來\"></a><figcaption>最上方括號中的三項，是同一個使用位置收到的三個時間點 loss。 <a href=\"https://www.youtube.com/watch?v=-yhm3WdGFok&amp;t=3560s\">原片 59:20</a></figcaption></figure><div class=\"math-block\" tabindex=\"0\" role=\"region\" aria-label=\"第一個權重使用位置的三份貢獻\">\\[G_1=\\nabla_{W^h_{(1)}}C^1+\\nabla_{W^h_{(1)}}C^2+\\nabla_{W^h_{(1)}}C^3\\]</div><p>第二個位置只能影響 \\(C^2,C^3\\)，第三個位置只影響 \\(C^3\\)。照 loss 時刻和權重使用時刻排列，就會出現 3、2、1 的三角形結構。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "本篇三圈主實驗，三個種子各做 1,000 次更新，合計多少次？",
+      "options": [
+        "1,000",
+        "51,000",
+        "3,000"
+      ],
+      "answer": 2,
+      "explanation": "3 組×1,000 次=3,000 次。每次更新都先用計算圖求一個 batch 的梯度。",
+      "section_id": "mlp-training"
+    },
+    {
+      "question": "分類邊界圖的淡色背景代表什麼？",
+      "options": [
+        "該位置的參數梯度",
+        "模型在各個輸入座標的預測類別",
+        "每個位置一定存在的訓練資料"
+      ],
+      "answer": 1,
+      "explanation": "程式先在密集網格上 forward，取最大 logit 的類別，再把預測區域畫成背景色。",
+      "section_id": "boundaries"
+    },
+    {
+      "question": "兩個模型都答對 600/600 題，CE 分別為 .04883 與 .05908。較低 CE 對應什麼？",
+      "options": [
+        "較高的正解機率幾何平均",
+        "一定有更多答對題數",
+        "較少的參數數量"
+      ],
+      "answer": 0,
+      "explanation": "平均 CE=−平均 log pᵧ，所以 exp(−CE) 是正解機率的幾何平均。兩者 accuracy 都是 100%，參數數量也相同。",
+      "section_id": "mlp-results"
+    },
+    {
+      "question": "正解為 1、p=sigmoid(z) 接二元 CE，當 p 接近 0，∂C/∂z 接近多少？",
+      "options": [
+        "0",
+        "+1",
+        "−1"
+      ],
+      "answer": 2,
+      "explanation": "二元 CE 的 logit 梯度為 p−1，p 接近 0 時接近 −1，梯度下降會提高 z。",
+      "section_id": "loss-shapes-gradient"
+    },
+    {
+      "question": "RNN 的第 t 步狀態 hᵗ，直接使用哪兩種資訊？",
+      "options": [
+        "只使用最終 loss",
+        "當前輸入 xᵗ 與前一狀態 hᵗ⁻¹",
+        "只使用下一步輸入"
+      ],
+      "answer": 1,
+      "explanation": "原片公式 hᵗ=σ(Wⁱxᵗ+Wʰhᵗ⁻¹) 同時使用當前輸入與前一狀態。",
+      "section_id": "rnn-step"
+    },
+    {
+      "question": "RNN hidden 使用 tanh，已保存 hᵗ，活化的局部導數可寫成什麼？",
+      "options": [
+        "1−(hᵗ)²",
+        "hᵗ",
+        "Wʰ"
+      ],
+      "answer": 0,
+      "explanation": "tanh′(z)=1−tanh²(z)，而 hᵗ 就是 tanh 的輸出。",
+      "section_id": "rnn-expanded-cell"
+    },
+    {
+      "question": "三步 RNN 圖上有三個 Wʰ，採共享權重時實際有幾組可訓練 Wʰ？",
+      "options": [
+        "3 組",
+        "每一條梯度路徑各一組",
+        "1 組"
+      ],
+      "answer": 2,
+      "explanation": "同一個 Wʰ 在不同時刻重複使用。反向將所有使用位置的貢獻加到同一組參數。",
+      "section_id": "rnn-shared-weights"
+    },
+    {
+      "question": "總 loss C=(1/T)ΣₜCᵗ 時，每個子 loss Cᵗ 從平均節點收到多少導數？",
+      "options": [
+        "T",
+        "1/T",
+        "1"
+      ],
+      "answer": 1,
+      "explanation": "∂C/∂Cᵗ=1/T。若使用未平均的總和，這個局部導數才是 1。",
+      "section_id": "rnn-total-loss"
+    },
+    {
+      "question": "在每步都有 loss 的 RNN，中間 hᵗ 的反向訊號由哪裡組成？",
+      "options": [
+        "當下輸出路徑，加上經下一狀態回來的路徑",
+        "只有當下輸出",
+        "只有最早的輸入"
+      ],
+      "answer": 0,
+      "explanation": "hidden 同時被輸出層與下一時間步使用，依分支加總規則收下兩份貢獻。",
+      "section_id": "rnn-carry"
+    },
+    {
+      "question": "三步前向 RNN 中，第二個 Wʰ 使用位置可以影響哪些 loss？",
+      "options": [
+        "C¹、C²、C³",
+        "只有 C¹",
+        "C² 與 C³"
+      ],
+      "answer": 2,
+      "explanation": "第二個使用位置從 h² 開始影響後續計算，因此路徑可到 C²、C³；C¹ 已在更早時間算出。",
+      "section_id": "rnn-first-occurrence"
+    }
+  ]
+}

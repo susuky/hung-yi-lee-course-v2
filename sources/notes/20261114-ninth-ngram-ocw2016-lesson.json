@@ -1,0 +1,854 @@
+{
+  "id": "ngram-smoothing-ocw2016",
+  "title": "N-gram語言模型：一句話的機率，怎麼走到平滑、詞類與中文斷詞？",
+  "topic": "語音與語言",
+  "summary": "跟著李琳山完整139分鐘指定自修課，以25張原片關鍵幀與8張計算圖算完PP、Good–Turing、Katz與Brown，再親手斷詞、聽聲源與聲道。",
+  "level": "進階",
+  "minutes": 170,
+  "prerequisites": [
+    "asr-overview-2020",
+    "asr-language-modeling-2020"
+  ],
+  "routes": [
+    "speech",
+    "train-small-model"
+  ],
+  "status": "draft",
+  "updated": "2026-11-14",
+  "keywords": [
+    "N-gram",
+    "perplexity",
+    "entropy",
+    "cross entropy",
+    "Good–Turing",
+    "Katz backoff",
+    "Brown clustering",
+    "詞類",
+    "中文斷詞",
+    "OOV",
+    "source-filter",
+    "pitch"
+  ],
+  "related": [
+    "asr-overview-2020",
+    "asr-language-modeling-2020",
+    "end-to-end-asr-workshop-2020",
+    "asr-hmm-2020"
+  ],
+  "sources": [
+    {
+      "id": "ITr78pONXLw",
+      "title": "06. 第六講 Language Modelling／李琳山",
+      "kind": "video",
+      "year": 2016,
+      "url": "https://www.youtube.com/watch?v=ITr78pONXLw",
+      "read": "讀完全片279段medium ASR，含最後約10分鐘聲源／聲道段落；94候選幀中核讀33張原尺寸，採用25張。"
+    },
+    {
+      "id": "ntu-ocw-104s204-unit6",
+      "title": "臺大OCW數位語音處理概論，第六講（2016年2月授課）",
+      "kind": "course",
+      "year": 2016,
+      "url": "https://ocw.aca.ntu.edu.tw/courses/104S204/6",
+      "read": "核對官方課程與影片連結，解析DLHLP舊OCW自修網址至本單元。"
+    },
+    {
+      "id": "dlhlp2020-official-course",
+      "title": "DLHLP 2020官方課程、自修與助教目錄",
+      "kind": "course",
+      "year": 2020,
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/dlhlp/2020-spring.php",
+      "read": "核對Speech Recognition第二週指定N-gram LM自修列。"
+    },
+    {
+      "id": "ngram-katz1987",
+      "title": "Estimation of Probabilities from Sparse Data for the Language Model Component of a Speech Recognizer",
+      "kind": "paper",
+      "year": 1987,
+      "url": "https://www.cis.upenn.edu/~danroth/Teaching/CS598-05/Papers/Katz87.pdf",
+      "pdf": "sources/papers/ngram-katz1987.pdf",
+      "read": "全文2頁，另以原尺寸核讀第2頁公式（23）的截斷折扣。"
+    },
+    {
+      "id": "ngram-brown1992",
+      "title": "Class-Based n-gram Models of Natural Language",
+      "kind": "paper",
+      "year": 1992,
+      "url": "https://aclanthology.org/J92-4003/",
+      "pdf": "sources/papers/ngram-brown1992.pdf",
+      "read": "全文14 PDF頁（末頁空白），核對類別因式分解、mutual information及最小資訊損失合併。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "why-a-language-model",
+      "title": "聲音聽起來都像，語言模型怎麼選？",
+      "html": "<p>你聽見「今天安排……」，後面接「練習」還是「比賽」，要同時看聲音與前文。語言模型替一整串文字給機率：熟悉的組合拿到較高分，罕見但合理的組合也要留得下來。這一講從這個需求出發，走到 N-gram、平滑、詞類與中文斷詞。</p><p>這是李宏毅 DLHLP 2020 課表指定的自修影片，由李琳山講授，出自 2016 年「數位語音處理概論」。全片約 139 分鐘，後段還接著談聲音的週期與聲源／聲道。本頁保留 25 張原片關鍵幀，另外用一組小型中文語料、八張計算圖和兩段合成聲音，把中間省略的運算接起來。</p><p>你會親手算出一句話的 perplexity、看見零機率怎樣毀掉整句分數、把 Katz 留出的機率分完，再讓 Brown 分群與中文斷詞各跑一次。<a href=\"notebooks/20261114-ngram-smoothing-ocw2016.ipynb\" download>Notebook</a>、<a href=\"experiments/ngram_smoothing_ocw2016.py\" download>實驗程式</a>與<a href=\"experiments/output/ngram-smoothing-ocw2016/results.json\" target=\"_blank\" rel=\"noopener\">完整結果</a>都在頁面旁邊能接著做。</p><p><a href=\"https://speech.ee.ntu.edu.tw/~hylee/dlhlp/2020-spring.php\" target=\"_blank\" rel=\"noopener\">DLHLP 2020 課表</a> · <a href=\"https://ocw.aca.ntu.edu.tw/courses/104S204/6\" target=\"_blank\" rel=\"noopener\">臺大 OCW 原課程</a></p>"
+    },
+    {
+      "id": "surprise-in-bits",
+      "title": "機率越小，猜中時越意外",
+      "html": "<p>如果下一個詞出現的機率是 \\(p\\)，把它換成 \\(-\\log_2 p\\) bits，就得到這次預測的意外程度。機率 \\(1/2\\) 花 1 bit，\\(1/8\\) 花 3 bits，\\(1/1024\\) 花 10 bits。多猜錯幾次常見詞，平均代價就會升得很快。</p><figure><a href=\"assets/frames/ITr78pONXLw/frame-000090.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-000090.webp\" width=\"1280\" height=\"720\" loading=\"eager\" fetchpriority=\"high\" decoding=\"async\" alt=\"六萬詞字表與 entropy、perplexity 的換算\"></a><figcaption>字表可以有六萬個詞；知道前文後，每一步真正需要分辨的可能性會少很多。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=90s\" target=\"_blank\" rel=\"noopener\">原片 1:30</a></figcaption></figure><p>原課用 10、9、8 bits 對應 1024、512、256 的例子，讓你把平均資訊量換成比較直覺的尺度。這些數字是說明用的情境；拿到自己的模型時，要從它對測試文字實際給出的機率重算。</p>"
+    },
+    {
+      "id": "entropy-average",
+      "title": "Entropy：把每種意外照出現頻率平均",
+      "html": "<p>用四個事件練一次：\\(P=[1/2,1/4,1/8,1/8]\\)。它們的意外程度是 1、2、3、3 bits。第一種佔了一半，平均時也該佔一半，於是</p>\\[\\begin{aligned}H(P)&=-\\sum_w P(w)\\log_2P(w)\\\\&=\\tfrac12(1)+\\tfrac14(2)\\\\&\\quad+\\tfrac18(3)+\\tfrac18(3)\\\\&=1.75\\ \\text{bits}.\\end{aligned}\\]<figure><a href=\"assets/frames/ITr78pONXLw/frame-000540.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-000540.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"熵公式與二的熵次方定義 perplexity\"></a><figcaption>平均的權重來自事件真正出現的機率；高頻事件猜得好不好，對結果影響最大。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=540s\" target=\"_blank\" rel=\"noopener\">原片 9:00</a></figcaption></figure><p>四種事件若一樣常見，熵是 2 bits。現在第一種特別常見，猜測比較有把握，平均代價就降到 1.75。這也解釋為什麼字表大小固定，模型難度仍會隨語料改變。</p>"
+    },
+    {
+      "id": "perplexity-effective-choices",
+      "title": "Perplexity 可以是 3.364",
+      "html": "<p>把平均 bits 指數化，\\(PP=2^H\\)。上面的四事件分布得到 \\(2^{1.75}=3.3636\\)：預測的平均難度，大致相當於每次在 3.36 個等機率選項之間挑。這個數字可以有小數，因為它描述的是平均難度。</p><figure><a href=\"assets/diagrams/ngram-smoothing-ocw2016/01-entropy-and-perplexity.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/ngram-smoothing-ocw2016/01-entropy-and-perplexity.png\" width=\"1630\" height=\"579\" loading=\"lazy\" decoding=\"async\" alt=\"固定真實分布，三個模型的機率分配與 cross entropy\"></a><figcaption>真實分布固定為 [0.5, 0.25, 0.125, 0.125]。模型依序得到 PP 3.364、4.000、6.169；把常見事件 A 的機率壓低，代價最明顯。</figcaption></figure><p>右圖評的是模型 Q 對真實分布 P 的平均代價。Q 完全配合 P 時最低；Q 把機率偏向較罕見的 D，明明仍只有四種事件，PP 卻升到 6.169。遇到這種結果，該看模型把機率分給了誰。</p>"
+    },
+    {
+      "id": "sentence-chain",
+      "title": "整句機率，是每一步條件機率相乘",
+      "html": "<p>一句話 \\(w_1,\\ldots,w_T\\) 的機率可以逐步展開：先猜第一個詞，看到它之後猜第二個，再帶著前文往下走。</p>\\[\\begin{gathered}P(w_{1:T})=\\prod_{i=1}^{T}P(w_i\\mid w_{1:i-1}),\\\\-\\log_2P(w_{1:T})\\\\=\\sum_{i=1}^{T}-\\log_2P(w_i\\mid w_{1:i-1}).\\end{gathered}\\]<p>N-gram 把要看的前文縮短。Bigram 看前一詞，trigram 看前兩詞：\\(P(w_i\\mid w_{1:i-1})\\approx P(w_i\\mid w_{i-2},w_{i-1})\\)。前文越長，條件越細，也越容易遇到訓練時沒出現的組合。</p><p>本頁的計算把每句獨立處理：句首補 BOS 當作條件，句尾 EOS 也算一個預測目標。看到「四個詞的句子」時，實驗實際計分五步，最後一步是在猜這句話該結束了。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=900s\" target=\"_blank\" rel=\"noopener\">原片 15:00</a></p>"
+    },
+    {
+      "id": "five-visible-factors",
+      "title": "把投影片的五個因子算完",
+      "html": "<figure><a href=\"assets/frames/ITr78pONXLw/frame-000900.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-000900.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"句子機率分解為多個倒數與 perplexity 的投影片\"></a><figcaption>可見的前五個因子是 1/1024、1/512、1/256、1/128、1/256；只取這五項時，平均為 8.4 bits。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=900s\" target=\"_blank\" rel=\"noopener\">原片 15:00</a></figcaption></figure><p>這五個機率各付出 10、9、8、7、8 bits，總共 42 bits。五步的平均是 \\(42/5=8.4\\)，因此</p>\\[\\begin{aligned}P(w_{1:5})&=2^{-42},\\\\PP&=(2^{-42})^{-1/5}\\\\&=2^{8.4}=337.794.\\end{aligned}\\]<p>原投影片後面有省略號，也列了一個 312 的示意結果。這裡把計算範圍固定在眼前的五項，答案就是 337.794。實作時改用 log 機率相加，長句也能穩定計算。</p>"
+    },
+    {
+      "id": "corpus-weighting",
+      "title": "整份測試集要按 token 數加權",
+      "html": "<p>假設第一句有 10 個計分 token，平均每個 1 bit；第二句只有 1 個 token，卻花了 4 bits。整份資料共花 14 bits、含 11 個 token，平均是 14/11，PP 約 2.416。</p>\\[\\begin{aligned}H_{\\mathrm{test}}&=\\frac{\\sum_s n_s H_s}{\\sum_s n_s},\\\\PP_{\\mathrm{test}}&=2^{H_{\\mathrm{test}}}.\\end{aligned}\\]<figure><a href=\"assets/frames/ITr78pONXLw/frame-001530.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-001530.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"以訓練語料建立模型，再用測試語料計算 perplexity\"></a><figcaption>訓練集提供機率，測試集決定平均時哪些詞真的出現、各佔多少權重。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=1530s\" target=\"_blank\" rel=\"noopener\">原片 25:30</a></figcaption></figure><p>若先算兩句的 PP=2、16，再平均成 9，長短句的權重與指數運算都被弄亂了。把兩句的 bits 等權平均會得到 2.5 bits、PP 5.657，也改成了「平均每句」的口徑。一般 corpus PP 就把所有目標 token 的負 log 機率加起來，再除以總 token 數。</p>"
+    },
+    {
+      "id": "domain-matters",
+      "title": "加更多文章，PP 也可能變差",
+      "html": "<p>如果明天要辨識體育新聞，把政府公文、財經報導一股腦混進來，可能會稀釋「球員今天練習」這類上下文。原課比較八種新聞領域，各領域專用模型與全部新聞混合的模型呈現不同表現。</p><figure><a href=\"assets/frames/ITr78pONXLw/frame-001620.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-001620.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"八個新聞領域的語料量與專用模型、混合模型比較\"></a><figcaption>看同一個測試領域下的兩根柱子，才是在比較模型；各領域的原始難度不同。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=1620s\" target=\"_blank\" rel=\"noopener\">原片 27:00</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"historical-domains-caption\"><table><caption id=\"historical-domains-caption\">原投影片列出的訓練詞數（百萬詞）</caption><thead><tr><th scope=\"col\">領域</th><th scope=\"col\">詞數</th></tr></thead><tbody><tr><th scope=\"row\">政治</th><td>19.6</td></tr><tr><th scope=\"row\">國會</th><td>2.7</td></tr><tr><th scope=\"row\">財經</th><td>8.9</td></tr><tr><th scope=\"row\">文化</th><td>4.3</td></tr><tr><th scope=\"row\">體育</th><td>2.1</td></tr><tr><th scope=\"row\">交通</th><td>1.6</td></tr><tr><th scope=\"row\">社會</th><td>10.8</td></tr><tr><th scope=\"row\">地方</th><td>8.1</td></tr><tr><th scope=\"row\">合計</th><td>58.1</td></tr></tbody></table></div><p>這張圖中最小的是交通 1.6M，體育為 2.1M。講義後面的實驗會保留同一組測試句，只改訓練語料與混合權重，讓你看到資料量與領域吻合度怎麼互相拉扯。</p>"
+    },
+    {
+      "id": "empirical-average",
+      "title": "有限語料的平均，已經可以直接算",
+      "html": "<figure><a href=\"assets/frames/ITr78pONXLw/frame-002160.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-002160.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"事件次數除以總次數趨近真實機率的推導\"></a><figcaption>有限資料用實際次數加權；資料量變大時，經驗比例才逐漸逼近來源分布。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=2160s\" target=\"_blank\" rel=\"noopener\">原片 36:00</a></figcaption></figure><p>你不必先知道語言真正的機率分布，就能算測試 PP。把每個 history–word 組合的出現次數記成 \\(n(h,w)\\)，測試集共有 \\(N\\) 個目標 token，則</p>\\[\\begin{aligned}\\widehat H(Q)&=-\\frac1N\\sum_{h,w}n(h,w)\\log_2Q(w\\mid h),\\\\PP&=2^{\\widehat H(Q)}.\\end{aligned}\\]<p>這跟逐 token 累加負 log 機率完全同值，只是把相同項目集中計算。當測試文字越多、也越貼近實際使用情境，這個平均才更能反映你之後會遇到的輸入。</p>"
+    },
+    {
+      "id": "cross-entropy-gap",
+      "title": "模型猜錯方向，要多付多少 bits？",
+      "html": "<p>真實分布叫 P，模型分布叫 Q，平均代價是 cross entropy：\\(H(P,Q)=-\\sum_wP(w)\\log_2Q(w)\\)。它可以拆成資料本來的難度，加上模型分錯機率造成的代價。</p>\\[H(P,Q)=H(P)+D_{\\mathrm{KL}}(P\\Vert Q).\\]<figure><a href=\"assets/frames/ITr78pONXLw/frame-002340.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-002340.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"cross entropy、entropy 與機率分布差異的關係\"></a><figcaption>Cross entropy 對應 log₂PP；再取二的次方，才回到 PP 的尺度。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=2340s\" target=\"_blank\" rel=\"noopener\">原片 39:00</a></figcaption></figure><p>回到四事件例子：P 的 entropy 是 1.75 bits；均勻模型付 2 bits，差 0.25；把機率錯放到較罕見事件的模型付 2.625 bits，差 0.875。用同一個 P 評模型時，降低 cross entropy 就是在縮小這筆額外代價。</p><p>條件語言模型的平均還要包含前文的頻率：每個 \\(h\\) 出現多常，就佔多少比重。程式用測試集的 \\(n(h,w)/N\\)，自然把這件事算進去。</p>"
+    },
+    {
+      "id": "count-a-row",
+      "title": "N-gram 的分母，就是這個前文出現幾次",
+      "html": "<p>Bigram 的最大概似估計只需要數次數。若前文 \\(h\\) 出現 \\(c(h)\\) 次，其中 \\(w\\) 接在後面 \\(c(h,w)\\) 次，就給</p>\\[P_{\\mathrm{MLE}}(w\\mid h)=\\frac{c(h,w)}{c(h)}.\\]<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"count-history-caption\"><table><caption id=\"count-history-caption\">教學語料中的三個前文</caption><thead><tr><th scope=\"col\">前文</th><th scope=\"col\">總次數</th><th scope=\"col\">目標下一詞</th><th scope=\"col\">聯合次數</th><th scope=\"col\">MLE</th></tr></thead><tbody><tr><th scope=\"row\">BOS</th><td>28</td><td>教練</td><td>4</td><td>4/28</td></tr><tr><th scope=\"row\">今天</th><td>22</td><td>安排</td><td>4</td><td>4/22</td></tr><tr><th scope=\"row\">安排</th><td>4</td><td>比賽</td><td>0</td><td>0/4</td></tr></tbody></table></div><p>每一個前文都有自己的一整列下一詞機率，該列加總為 1。算「安排→比賽」時，分母是「安排」有幾次接續機會；換成「比賽」的總次數，就失去這一列條件機率的意思。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=4770s\" target=\"_blank\" rel=\"noopener\">原片 1:19:30</a></p>"
+    },
+    {
+      "id": "small-corpus",
+      "title": "用 28 句體育文字，把模型拆得看得見",
+      "html": "<p>這裡的語料由講義編寫，刻意維持很小，讓每個計數都能追。六種體育句型依下表重複，共 28 句；每句四詞加 EOS，共 140 個計分 token。背景語料另外有 160 句，談天氣、經濟、政策與會議。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"sports-corpus-caption\"><table><caption id=\"sports-corpus-caption\">體育訓練集的全部句型</caption><thead><tr><th scope=\"col\">句型</th><th scope=\"col\">次數</th></tr></thead><tbody><tr><th scope=\"row\">球員 今天 練習 投籃</th><td>8</td></tr><tr><th scope=\"row\">球員 今天 練習 傳球</th><td>4</td></tr><tr><th scope=\"row\">教練 今天 安排 練習</th><td>4</td></tr><tr><th scope=\"row\">球隊 今天 贏得 比賽</th><td>6</td></tr><tr><th scope=\"row\">球隊 明天 參加 比賽</th><td>3</td></tr><tr><th scope=\"row\">球員 明天 練習 投籃</th><td>3</td></tr></tbody></table></div><p>所有模型共用 24 個目標符號：兩份訓練語料的詞，加上 EOS 與 UNK；BOS 只放在前文。開發集 8 句、40 tokens，用來選混合權重；測試集 6 句、30 tokens，統一報告各模型分數，權重選取只讀開發集。</p><p><a href=\"experiments/output/ngram-smoothing-ocw2016/corpus.json\" target=\"_blank\" rel=\"noopener\">完整句子與切分</a>、<a href=\"experiments/output/ngram-smoothing-ocw2016/fitted-counts.json\" target=\"_blank\" rel=\"noopener\">各階 N-gram 次數</a>都可打開查。實驗的詞彙範圍由訓練集決定；新詞「擊球」會映到 UNK。</p>"
+    },
+    {
+      "id": "one-zero",
+      "title": "一句話，只要一個零就全歸零",
+      "html": "<p>測試句「教練 今天 安排 比賽」裡，每個詞在訓練集都見過，但「安排→比賽」一次也沒出現。Bigram MLE 對這一步給 0，整句連乘就變成 0，負 log 機率與 PP 都變成無限大。</p><figure><a href=\"assets/frames/ITr78pONXLw/frame-002700.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-002700.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"未出現事件與 add-one 平滑的式子\"></a><figcaption>碰到熟詞的新組合，也會遇到零機率；補未見過的接續，是平滑的直接用途。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=2700s\" target=\"_blank\" rel=\"noopener\">原片 45:00</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"zero-trace-caption\"><table><caption id=\"zero-trace-caption\">測試句逐步計分，EOS 也列入</caption><thead><tr><th scope=\"col\">前文</th><th scope=\"col\">下一詞</th><th scope=\"col\">次數比</th><th scope=\"col\">MLE</th></tr></thead><tbody><tr><th scope=\"row\">BOS</th><td>教練</td><td>4/28</td><td>0.142857</td></tr><tr><th scope=\"row\">教練</th><td>今天</td><td>4/4</td><td>1</td></tr><tr><th scope=\"row\">今天</th><td>安排</td><td>4/22</td><td>0.181818</td></tr><tr><th scope=\"row\">安排</th><td>比賽</td><td>0/4</td><td>0</td></tr><tr><th scope=\"row\">比賽</th><td>EOS</td><td>9/9</td><td>1</td></tr></tbody></table></div><p>這個失敗跟 UNK 分開看很容易：句子中的字都在字表裡，缺的是上下文配對。提高 N-gram 階數後，這類空格通常還會變多。</p>"
+    },
+    {
+      "id": "add-one",
+      "title": "加一看起來很小，乘上字表就很大",
+      "html": "<p>Add-one 在每個候選下一詞的次數都加 1。固定字表大小為 \\(V\\)，分母也要一起加 V，整列才仍然加總為 1。</p>\\[P_{+1}(w\\mid h)=\\frac{c(h,w)+1}{c(h)+V}.\\]<figure><a href=\"assets/frames/ITr78pONXLw/frame-002880.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-002880.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"unigram、bigram、trigram 的機率分布與接近零的事件\"></a><figcaption>前文變長，機率集中在少數接續；同一份資料必須分到更多上下文，許多事件的估計接近零。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=2880s\" target=\"_blank\" rel=\"noopener\">原片 48:00</a></figcaption></figure><p>「教練」只接過「今天」4 次。MLE 把全部機率給「今天」；V=24 時，加一後只剩 5/28=0.1786，其他 23 個候選各拿 1/28。原本只有 4 次觀察，卻額外加了 24 次，平滑力量已經超過資料。</p>"
+    },
+    {
+      "id": "add-alpha-results",
+      "title": "把假想次數調小，這份資料比較受用",
+      "html": "<p>把加一改成加 \\(\\alpha\\)，得到 \\((c(h,w)+\\alpha)/(c(h)+\\alpha V)\\)。本例的 \\(\\alpha=0.1\\) 只替整列補 2.4 次，比加一溫和。</p><figure><a href=\"assets/diagrams/ngram-smoothing-ocw2016/02-domain-and-smoothing.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/ngram-smoothing-ocw2016/02-domain-and-smoothing.png\" width=\"1480\" height=\"625\" loading=\"lazy\" decoding=\"async\" alt=\"各種 N-gram 與平滑設定在同一測試集的 PP\"></a><figcaption>同一批30個測試tokens：trigram加1的PP為7.657，改加0.1降到4.027；混入背景語料為6.120，trigram與bigram按0.7／0.3混合為3.361。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"pp-results-caption\"><table><caption id=\"pp-results-caption\">固定字表、測試集與 EOS 計分方式</caption><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">測試 PP</th></tr></thead><tbody><tr><th scope=\"row\">體育 unigram MLE</th><td>12.969</td></tr><tr><th scope=\"row\">體育 unigram +1</th><td>13.584</td></tr><tr><th scope=\"row\">體育 unigram +0.1</th><td>13.033</td></tr><tr><th scope=\"row\">體育 bigram MLE</th><td>∞</td></tr><tr><th scope=\"row\">體育 bigram +1</th><td>6.321</td></tr><tr><th scope=\"row\">體育 bigram +0.1</th><td>3.216</td></tr><tr><th scope=\"row\">體育 trigram MLE</th><td>∞</td></tr><tr><th scope=\"row\">體育 trigram +1</th><td>7.657</td></tr><tr><th scope=\"row\">體育 trigram +0.1</th><td>4.027</td></tr><tr><th scope=\"row\">全部語料 trigram +0.1</th><td>6.120</td></tr><tr><th scope=\"row\">背景 trigram +0.1</th><td>60.065</td></tr></tbody></table></div><p>在這份小語料上，bigram +0.1 最低。把 160 句背景加到體育訓練集，資料從 28 句增至 188 句，trigram PP 卻由 4.027 升到 6.120。你可以直接在 Notebook 改一種背景句子的重複次數，看看哪些前文先被稀釋。</p>"
+    },
+    {
+      "id": "backoff-or-interpolation",
+      "title": "沒看過才退回，或每次都混合",
+      "html": "<figure><a href=\"assets/frames/ITr78pONXLw/frame-003240.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-003240.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"backoff、interpolation 與領域背景模型的示意\"></a><figcaption>Backoff 為稀少或未見的事件找較短前文；interpolation 在每次預測時，都讓不同來源一起出分數。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=3240s\" target=\"_blank\" rel=\"noopener\">原片 54:00</a></figcaption></figure><p>常見的 backoff 版本在高階 N-gram 有資料時用高階估計，未見時才退回較低階。Interpolation 則直接把分布混合，例如</p>\\[\\begin{aligned}P(w\\mid h)&=0.7P_3(w\\mid h)\\\\&\\quad+0.3P_2(w\\mid \\operatorname{last}(h)).\\end{aligned}\\]<p>只要兩個分布各自加總為 1、權重非負且加總為 1，混合後也有完整的機率總和。把本例加 0.1 的 trigram 與 bigram 按 0.7／0.3 混合，測試 PP 是 3.361，落在兩個單獨結果之間。下一節把「不同階數」換成「不同領域」，再用資料挑權重。</p>"
+    },
+    {
+      "id": "choose-domain-weight",
+      "title": "讓開發集決定背景語料要摻多少",
+      "html": "<p>把體育模型與背景模型分開訓練，再混合預測：\\(P_\\lambda=\\lambda P_{\\mathrm{sports}}+(1-\\lambda)P_{\\mathrm{background}}\\)。兩邊都用 trigram +0.1，字表也相同。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lambda-dev-caption\"><table><caption id=\"lambda-dev-caption\">只用開發集挑 λ，選完後評測試集</caption><thead><tr><th scope=\"col\">體育權重 λ</th><th scope=\"col\">開發集 PP</th></tr></thead><tbody><tr><th scope=\"row\">0.0</th><td>58.957</td></tr><tr><th scope=\"row\">0.2</th><td>10.529</td></tr><tr><th scope=\"row\">0.4</th><td>6.659</td></tr><tr><th scope=\"row\">0.5</th><td>5.711</td></tr><tr><th scope=\"row\">0.6</th><td>5.036</td></tr><tr><th scope=\"row\">0.8</th><td>4.140</td></tr><tr><th scope=\"row\">1.0</th><td>3.587</td></tr></tbody></table></div><p>程式實際掃過 0、0.05、0.10，一直到 1。最低點落在 λ=1，選出的模型完全採用體育分布，測試 PP 為 4.027。這次開發集給的答案很明確：這份背景文字對目前任務幫不上忙。</p><p>如果你把開發句改成「記者今天報導比賽」這種跨領域語句，最好的混合比例可能就會移動。要研究這個現象，改開發集後重新選權重，再用另一份固定測試集看結果。</p>"
+    },
+    {
+      "id": "eighteen-fish",
+      "title": "抓到 18 條魚，下一條有多可能是新種類？",
+      "html": "<p>原課用魚池說明「還沒看過」的事件。你抓到六種魚，各有 10、3、2、1、1、1 條，共 18 條。只出現一次的種類有三種；Good–Turing 用這群 singleton，估計下一次遇到全新種類的總機率。</p><figure><a href=\"assets/frames/ITr78pONXLw/frame-004320.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-004320.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"18 條魚的各類次數與尚未觀察到的魚種\"></a><figcaption>只出現一次的三種魚透露了稀有種類有多多，推得未見種類的總機率為 3/18。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=4320s\" target=\"_blank\" rel=\"noopener\">原片 1:12:00</a></figcaption></figure>\\[P(\\text{unseen})\\approx\\frac{N_1}{N}=\\frac3{18}=\\frac16.\\]<p>若假設可能有 1000 種魚，目前見過 6 種，還有 994 種沒見過。把未見機率均分，每種拿到 (1/6)/994=1/5964。這裡先估的是「所有沒見過的種類加起來有多少」，再按已知支持範圍分到單一事件。</p>"
+    },
+    {
+      "id": "frequency-of-frequencies",
+      "title": "數的對象，從魚換成「出現幾次的魚種」",
+      "html": "<p>\\(N_r\\) 表示「剛好出現 r 次的事件有幾種」。魚池裡 \\(N_1=3,N_2=1,N_3=1,N_{10}=1\\)。Good–Turing 把某個見過 r 次的事件，調成有效次數</p>\\[r^*=(r+1)\\frac{N_{r+1}}{N_r}.\\]<figure><a href=\"assets/frames/ITr78pONXLw/frame-003960.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-003960.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Good–Turing 有效次數公式與 frequency-of-frequencies\"></a><figcaption>同一個 r 桶內的事件共用 r*；公式會借用相鄰 r+1 桶的資訊。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=3960s\" target=\"_blank\" rel=\"noopener\">原片 1:06:00</a></figcaption></figure><p>對只出現一次的三種魚，r*=2×1/3=2/3，每種少拿一點，挪出空間給新種類。對出現兩次的那一種，r*=3×1/1=3，反而比原始次數更大。Good–Turing 的調整由整份次數分布決定。</p>"
+    },
+    {
+      "id": "raw-good-turing-gap",
+      "title": "空掉的次數桶，會把公式算壞",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"raw-gt-caption\"><table><caption id=\"raw-gt-caption\">18 條魚直接代入未平滑的 Good–Turing</caption><thead><tr><th scope=\"col\">原次數 r</th><th scope=\"col\">種類數 Nᵣ</th><th scope=\"col\">有效次數 r*</th><th scope=\"col\">整桶機率</th></tr></thead><tbody><tr><th scope=\"row\">0</th><td>994</td><td>3/994</td><td>3/18</td></tr><tr><th scope=\"row\">1</th><td>3</td><td>2/3</td><td>2/18</td></tr><tr><th scope=\"row\">2</th><td>1</td><td>3</td><td>3/18</td></tr><tr><th scope=\"row\">3</th><td>1</td><td>0</td><td>0</td></tr><tr><th scope=\"row\">10</th><td>1</td><td>0</td><td>0</td></tr></tbody></table></div><figure><a href=\"assets/diagrams/ngram-smoothing-ocw2016/03-good-turing-fish.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/ngram-smoothing-ocw2016/03-good-turing-fish.png\" width=\"1630\" height=\"625\" loading=\"lazy\" decoding=\"async\" alt=\"原始魚種次數、Good–Turing 調整與總機率缺口\"></a><figcaption>N₄ 與 N₁₁ 都為零，直接套式讓常見魚種也拿到零；包含未見種類後，機率總和只有 8/18。</figcaption></figure><p>問題出在太小的樣本把頻率表切得坑坑洞洞：沒出現「四次」的魚種，N₄=0，就把 r=3 那一桶壓成零。實際估計要處理這些缺桶，例如先平滑 frequency-of-frequencies，再用一致的方式分配總機率。接著的 Katz 算例改用完整列出的頻率表，讓折扣與剩餘機率可以逐項驗算。</p>"
+    },
+    {
+      "id": "katz-budget",
+      "title": "Katz：從低次數事件挪出一筆機率",
+      "html": "<p>Katz backoff 把高階模型見過的事件打折，留出機率給未見事件。出現很多次的組合已有充足資料，可以保留原始次數；少量出現的組合才套折扣。退回低階模型後，還要把留出的機率剛好分完。</p><figure><a href=\"assets/frames/ITr78pONXLw/frame-004500.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-004500.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Katz 折扣低次數事件並保留未見事件總量的推導\"></a><figcaption>低次數桶的折扣合計挪出 N₁ 次的份量；高次數事件在門檻以上維持原次數。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=4500s\" target=\"_blank\" rel=\"noopener\">原片 1:15:00</a></figcaption></figure><p>為了把每一步算清楚，這裡另編一份頻率表，總次數 N=334，門檻 k=5。它的 N₁=100；依下一節的 Katz 折扣，全部低次數桶正好挪出 100 次。這筆全域次數預算幫你理解折扣式，真正的條件機率還會在各個前文內各自正規化。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"katz-frequency-table-caption\"><table><caption id=\"katz-frequency-table-caption\">完整教學頻率表，其餘 Nᵣ 為零</caption><thead><tr><th scope=\"col\">r</th><th scope=\"col\">1</th><th scope=\"col\">2</th><th scope=\"col\">3</th><th scope=\"col\">4</th><th scope=\"col\">5</th><th scope=\"col\">6</th><th scope=\"col\">7</th><th scope=\"col\">10</th></tr></thead><tbody><tr><th scope=\"row\">Nᵣ</th><td>100</td><td>40</td><td>20</td><td>10</td><td>5</td><td>2</td><td>1</td><td>1</td></tr></tbody></table></div><p><a href=\"sources/papers/ngram-katz1987.pdf#page=2\" target=\"_blank\" rel=\"noopener\">Katz 1987，第 2 頁</a>給出截斷後的折扣寫法。</p>"
+    },
+    {
+      "id": "katz-discounts",
+      "title": "把折扣式代入，不省略那個修正項",
+      "html": "<p>先算 \\(a=(k+1)N_{k+1}/N_1=6\\times2/100=0.12\\)。對 \\(1\\le r\\le k\\)，Katz 的折扣比率是</p>\\[\\begin{aligned}d_r&=\\frac{(r+1)N_{r+1}/(rN_r)-a}{1-a},\\\\r^*&=r\\,d_r.\\end{aligned}\\]<p>例如 \\(r=1\\)：分子為 \\(2\\times40/100-0.12=0.68\\)，分母為 0.88，得到 \\(d_1=17/22\\)。超過門檻的 r=6、7、10，這個算例取 \\(d_r=1\\)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"katz-discounts-table-caption\"><table><caption id=\"katz-discounts-table-caption\">由完整頻率表算出的折扣</caption><thead><tr><th scope=\"col\">r</th><th scope=\"col\">dᵣ</th><th scope=\"col\">小數</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>17/22</td><td>0.772727</td></tr><tr><th scope=\"row\">2</th><td>63/88</td><td>0.715909</td></tr><tr><th scope=\"row\">3</th><td>41/66</td><td>0.621212</td></tr><tr><th scope=\"row\">4</th><td>101/176</td><td>0.573864</td></tr><tr><th scope=\"row\">5</th><td>9/22</td><td>0.409091</td></tr><tr><th scope=\"row\">6、7、10</th><td>1</td><td>1.000000</td></tr></tbody></table></div><p>程式用 Fraction 再算一次折扣與總量，因此你可以同時看分數與小數。這個修正項的用意，是讓「低次數打折、高次數保留」拼起來時，仍有一致的機率預算。<a href=\"sources/papers/ngram-katz1987.pdf#page=2\" target=\"_blank\" rel=\"noopener\">原論文公式（23）</a>。</p>"
+    },
+    {
+      "id": "katz-normalized-row",
+      "title": "一個前文的 16 次觀察，怎麼分滿 1？",
+      "html": "<p>固定一個前文 h，它後面接 A、B、C、D 的次數依序為 10、3、2、1，E、F 沒出現。將見過的四項打折後除以 16，剩餘機率是 0.120738636。</p><figure><a href=\"assets/diagrams/ngram-smoothing-ocw2016/04-katz-normalized-row.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/ngram-smoothing-ocw2016/04-katz-normalized-row.png\" width=\"1480\" height=\"640\" loading=\"lazy\" decoding=\"async\" alt=\"同一前文下 MLE、Katz 折扣與分給未見詞的機率\"></a><figcaption>A 次數高於門檻而保留 0.625；B、C、D 挪出的 0.120739，按低階模型 E:F=2:1 分給 E 與 F。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"katz-one-row-caption\"><table><caption id=\"katz-one-row-caption\">已見項先折扣，未見項再分配</caption><thead><tr><th scope=\"col\">下一詞</th><th scope=\"col\">原次數</th><th scope=\"col\">低階 Q</th><th scope=\"col\">最後 P（詞｜h）</th></tr></thead><tbody><tr><th scope=\"row\">A</th><td>10</td><td>0.40</td><td>0.625000000</td></tr><tr><th scope=\"row\">B</th><td>3</td><td>0.20</td><td>0.116477273</td></tr><tr><th scope=\"row\">C</th><td>2</td><td>0.15</td><td>0.089488636</td></tr><tr><th scope=\"row\">D</th><td>1</td><td>0.10</td><td>0.048295455</td></tr><tr><th scope=\"row\">E</th><td>0</td><td>0.10</td><td>0.080492424</td></tr><tr><th scope=\"row\">F</th><td>0</td><td>0.05</td><td>0.040246212</td></tr><tr><th scope=\"row\">合計</th><td>16</td><td>1.00</td><td>1.000000000</td></tr></tbody></table></div><p>未見集合的低階機率只有 \\(0.10+0.05=0.15\\)。所以用 \\(\\alpha(h)=0.120738636/0.15=0.804924242\\)，再乘回 E、F 的低階機率。E 最後拿 \\(85/1056\\)，F 拿 \\(85/2112\\)，全部加總恰好為 1。</p>"
+    },
+    {
+      "id": "katz-conditional-normalizer",
+      "title": "α 跟著前文走，所有未見詞共用它",
+      "html": "<p>對固定前文 h，把見過的下一詞集合叫 \\(S_h\\)。把已見項的折扣機率記成 P_d，低階模型在較短前文下的分布記成 Q_h，完整規則可以寫成</p>\\[P_d(w\\mid h)=d_{c(h,w)}\\frac{c(h,w)}{c(h)}.\\]\\[P(w\\mid h)=\\begin{cases}P_d(w\\mid h),&w\\in S_h,\\\\\\alpha(h)Q_h(w),&w\\notin S_h.\\end{cases}\\]\\[\\alpha(h)=\\frac{1-\\sum_{w\\in S_h}P(w\\mid h)}{1-\\sum_{w\\in S_h}Q_h(w)}.\\]<figure><a href=\"assets/frames/ITr78pONXLw/frame-004770.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-004770.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Katz backoff 條件機率與低階模型的分配公式\"></a><figcaption>條件機率的分母使用前文次數 c(h)，未見接續共用 α(h)，才能維持同一列加總為 1。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=4770s\" target=\"_blank\" rel=\"noopener\">原片 1:19:30</a></figcaption></figure><p>原投影片的分母標成 N(wᵢ)；依條件 P(wᵢ｜wᵢ₋₁)，這裡應讀成前文的次數 c(wᵢ₋₁)。用上一節的 16 次前文觀察代入，整列就能對上。α 的分母也只計入未見集合的低階機率，因為已見項已經由高階分布分配完了。</p><p>如果整個前文 h 都沒出現過，c(h)=0，就直接退回較短前文的 Q_h(w)；繼續縮短到有資料的層級。這個分支也讓模型處理全新的前文。</p>"
+    },
+    {
+      "id": "word-classes",
+      "title": "把「小王」「小林」先當成同一類",
+      "html": "<p>如果「小王搭火車」很常見，「小林」卻只出現幾次，字詞 N-gram 很難直接借到這個規律。類別語言模型先把詞分群，學「人名→搭乘動作→交通工具」，再在類別內選實際詞。</p><figure><a href=\"assets/frames/ITr78pONXLw/frame-004950.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-004950.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"將人名、地名等詞放進類別後建立語言模型\"></a><figcaption>詞類把部分上下文統計共享出去；類別內的 emission 再決定實際出現哪個詞。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=4950s\" target=\"_blank\" rel=\"noopener\">原片 1:22:30</a></figcaption></figure>\\[\\begin{aligned}P(w_i\\mid h)&=P(w_i\\mid c_i)\\\\&\\quad\\cdot P(c_i\\mid c_{i-1},c_{i-2}),\\\\c_i&=c(w_i).\\end{aligned}\\]<p>這裡每個詞固定屬於一類。前半項描述「已知是人名，叫小王的比例多高」，後半項描述「這個前文接人名的可能性」。原課也用航空訂位裡的航空公司、城市、日期說明：固定類別結構能共用一大塊句型。</p>"
+    },
+    {
+      "id": "class-normalization",
+      "title": "類別內、類別間各自分滿",
+      "html": "<p>固定一個前文，下一類是人名、動作、物件的機率為 0.2、0.3、0.5。每一類再有自己的詞分布，乘起來就是完整詞表上的機率。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"class-probabilities-caption\"><table><caption id=\"class-probabilities-caption\">一個固定前文下的類別模型</caption><thead><tr><th scope=\"col\">詞</th><th scope=\"col\">類別機率</th><th scope=\"col\">類別內機率</th><th scope=\"col\">詞機率</th></tr></thead><tbody><tr><th scope=\"row\">小王</th><td>0.2</td><td>0.6</td><td>0.12</td></tr><tr><th scope=\"row\">小林</th><td>0.2</td><td>0.4</td><td>0.08</td></tr><tr><th scope=\"row\">搭</th><td>0.3</td><td>0.7</td><td>0.21</td></tr><tr><th scope=\"row\">開</th><td>0.3</td><td>0.3</td><td>0.09</td></tr><tr><th scope=\"row\">公車</th><td>0.5</td><td>0.25</td><td>0.125</td></tr><tr><th scope=\"row\">火車</th><td>0.5</td><td>0.75</td><td>0.375</td></tr><tr><th scope=\"row\">合計</th><td>—</td><td>—</td><td>1</td></tr></tbody></table></div><p>人名兩項加起來正好是 0.2，動作兩項為 0.3，物件兩項為 0.5。把所有詞加起來仍是 1。這個分解讓你能分別問：模型是先猜錯類別，還是在正確類別裡選錯名字？</p>"
+    },
+    {
+      "id": "new-name",
+      "title": "加入「小陳」，先安排類別內的位置",
+      "html": "<p>沿用上一節的人名類別，現在要加入小陳。若讓小陳佔人名內的 10%，其餘 90% 按原本 6:4 分給小王、小林，就得到 0.54、0.36、0.10。外層的人名機率仍是 0.2，因此小陳在這個前文下拿到 0.02。</p>\\[\\begin{aligned}P(\\text{小陳}\\mid h)&=P(\\text{人名}\\mid h)\\\\&\\quad\\cdot P(\\text{小陳}\\mid\\text{人名})\\\\&=0.2\\times0.1=0.02.\\end{aligned}\\]<p>類別模型讓新名字接上既有句型：名字在類別內出現的比例要重新分配，但「接下來可能是人名」這條規律可以繼續用。若新詞的用法跟原類別差很多，則要調整歸類或改用更細的上下文。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=4950s\" target=\"_blank\" rel=\"noopener\">原片 1:22:30</a></p>"
+    },
+    {
+      "id": "brown-objective",
+      "title": "Brown 分群，每次挑資訊損失最小的一對",
+      "html": "<p>類別可以人工編，也可以從文字的接續關係自己長出來。Brown 的做法從細類別出發，反覆合併兩群。每次比較所有候選合併，挑保留最多相鄰類別資訊的一組。</p><figure><a href=\"assets/frames/ITr78pONXLw/frame-005580.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-005580.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"自動詞類分群與依歷史提問的決策樹方法\"></a><figcaption>Brown 依相鄰類別的 mutual information 選合併；後面的決策樹則可以對更遠的歷史提問。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=5580s\" target=\"_blank\" rel=\"noopener\">原片 1:33:00</a></figcaption></figure>\\[I(C_L;C_R)=\\sum_{a,b}p(a,b)\\log_2\\frac{p(a,b)}{p_L(a)p_R(b)}.\\]<p>合併會把細節揉在一起，所以比較的是「這次少掉多少資訊」。對這裡每次重新估計的最大概似類別 bigram，訓練 PP 會持平或上升；合併選得好，就是在縮小模型時付出較小代價。原課口述提到 PP 下降，操作時依這個目標函數與原論文的合併準則計算。</p><p><a href=\"sources/papers/ngram-brown1992.pdf\" target=\"_blank\" rel=\"noopener\">Brown 等人 1992 原論文</a> · <a href=\"experiments/output/ngram-smoothing-ocw2016/brown-training.json\" target=\"_blank\" rel=\"noopener\">每一步全部候選合併</a></p>"
+    },
+    {
+      "id": "brown-corpus",
+      "title": "九個詞，從實際接續自己分成五群",
+      "html": "<p>這份 Brown 教學語料共有九個詞。人名是小王、小林；交通動作是搭、開；交通工具是公車、火車；另有讀、書、報紙。句型是「人名 搭／開 交通工具」以及「人名 讀 書／報紙」。</p><p>兩個人名都套上所有合法組合，共 12 種句子，每句重複三次，總共 36 句。每句三詞加 EOS，因此有 144 次接續；BOS 與 EOS 各自固定成一類，參與機率計算，但不加入詞彙群的合併。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"brown-first-merges-caption\"><table><caption id=\"brown-first-merges-caption\">程式逐步挑出的前四次合併</caption><thead><tr><th scope=\"col\">詞彙類別數</th><th scope=\"col\">本次合併</th><th scope=\"col\">MI 損失</th></tr></thead><tbody><tr><th scope=\"row\">9→8</th><td>公車＋火車</td><td>0</td></tr><tr><th scope=\"row\">8→7</th><td>報紙＋書</td><td>0</td></tr><tr><th scope=\"row\">7→6</th><td>小林＋小王</td><td>0</td></tr><tr><th scope=\"row\">6→5</th><td>搭＋開</td><td>0</td></tr></tbody></table></div><p>同群裡的詞在這份對稱語料有相同的接續角色，前四次合併沒有損失資訊。到了五群，剩下人名、交通動作、交通工具、閱讀物件與讀；繼續合併就開始抹掉原本有用的區別。</p>"
+    },
+    {
+      "id": "brown-merge-trace",
+      "title": "收得太粗，PP 開始付代價",
+      "html": "<figure><a href=\"assets/diagrams/ngram-smoothing-ocw2016/05-brown-class-merges.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/ngram-smoothing-ocw2016/05-brown-class-merges.png\" width=\"1630\" height=\"610\" loading=\"lazy\" decoding=\"async\" alt=\"Brown 合併過程的 mutual information 與訓練 perplexity\"></a><figcaption>九群到五群的 PP 都是1.861；合到四群後升至2.182，最後只剩一群時升至8.018。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"brown-trace-caption\"><table><caption id=\"brown-trace-caption\">完整合併軌跡，BOS／EOS 固定</caption><thead><tr><th scope=\"col\">詞彙群數</th><th scope=\"col\">MI（bits）</th><th scope=\"col\">訓練 PP</th></tr></thead><tbody><tr><th scope=\"row\">9</th><td>2.229574</td><td>1.861210</td></tr><tr><th scope=\"row\">8</th><td>2.229574</td><td>1.861210</td></tr><tr><th scope=\"row\">7</th><td>2.229574</td><td>1.861210</td></tr><tr><th scope=\"row\">6</th><td>2.229574</td><td>1.861210</td></tr><tr><th scope=\"row\">5</th><td>2.229574</td><td>1.861210</td></tr><tr><th scope=\"row\">4</th><td>2.000000</td><td>2.182247</td></tr><tr><th scope=\"row\">3</th><td>2.000000</td><td>2.182247</td></tr><tr><th scope=\"row\">2</th><td>1.000000</td><td>4.364495</td></tr><tr><th scope=\"row\">1</th><td>0.122556</td><td>8.018088</td></tr></tbody></table></div><p>五群合成四群時，交通工具與閱讀物件被合併，損失 0.229574 bits。接著把「搭／開」與「讀」合在一起，卻又是零損失：前一步已把它們的受詞差異揉掉，這一步已經沒有那份差異可丟。合併順序會改變後續每一對的代價。</p>"
+    },
+    {
+      "id": "brown-mi-likelihood",
+      "title": "MI 和訓練 PP，為什麼會一起動？",
+      "html": "<p>在這個類別 bigram 裡，平均 log 機率分成 emission 與類別轉移兩部分。用同一份接續次數做最大概似估計，可以整理成</p>\\[\\begin{aligned}\\frac1N\\log_2P(w_{1:N})&=I(C_L;C_R)-H(W),\\\\\\log_2PP&=H(W)-I(C_L;C_R).\\end{aligned}\\]<p>這份資料的下一詞 entropy H(W)=3.125814584 bits。九群時 MI=2.229573959，相減得到0.896240625 bits，指數化後 PP=1.861210。四群時 MI=2，平均代價變1.125814584 bits，PP=2.182247。</p><p>程式從 144 個接續直接算左、右邊界分布：BOS 只出現在左邊，EOS 只出現在右邊，因此公式分母保留 pL、pR 各自的 marginal。Notebook 也逐句算模型 log 機率，與 MI−H(W) 對上。</p>"
+    },
+    {
+      "id": "history-question",
+      "title": "兩個詞以前的線索，交給決策樹問",
+      "html": "<p>固定看前兩詞的 trigram，遇到「廚師 今天 準備 開……」與「司機 今天 準備 開……」，最後看到的前文都是「準備 開」。把兩種情境混在一起，後面接「火」或「車」各一半。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"history-split-caption\"><table><caption id=\"history-split-caption\">同樣的最近兩詞，較遠的主詞改變下一詞</caption><thead><tr><th scope=\"col\">較遠的詞</th><th scope=\"col\">接「火」</th><th scope=\"col\">接「車」</th></tr></thead><tbody><tr><th scope=\"row\">廚師</th><td>9</td><td>1</td></tr><tr><th scope=\"row\">司機</th><td>1</td><td>9</td></tr></tbody></table></div><p>決策樹可以問「前面的人是廚師嗎？」回答後，每個分支變成9:1。分支前entropy是1 bit，分支後都是0.468996 bits，這一問帶來0.531004 bits的資訊增益。</p>\\[\\mathrm{gain}=1-H(0.9,0.1)=0.531004.\\]<p>原課把這類 history question 與詞類方法放在一起：詞類讓相似詞共享統計，決策樹則讓模型依資料挑有用的上下文條件。問題可以問詞、位置或詞性；選哪一問，要看分支後的預測分布改善多少。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=5580s\" target=\"_blank\" rel=\"noopener\">原片 1:33:00</a></p>"
+    },
+    {
+      "id": "pos-and-data",
+      "title": "先用詞性分，再讓語料把分群改細",
+      "html": "<figure><a href=\"assets/frames/ITr78pONXLw/frame-005850.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-005850.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"中文詞類由詞性、資料分割與資料合併三階段形成\"></a><figcaption>原課的流程以詞性資訊起步，之後依實際接續關係拆分與合併，讓類別配合語料。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=5850s\" target=\"_blank\" rel=\"noopener\">原片 1:37:30</a></figcaption></figure><p>人工詞性表可以替少見詞提供起點；常見詞有更多接續資料，就能讓統計接手調整。原課介紹的中文系統先利用198種詞性資訊建立初始分群，再做資料驅動的分割，接著做合併。</p><p>同樣叫名詞，接續習慣可能差很多；反過來，不同詞性標記的詞，也可能在某個任務裡具有相似上下文。這個流程把人工知識放在資料稀少處，把細部差異交給實際用法。198是原課所述系統的設定，這份九詞實驗則直接從每詞一群開始。</p>"
+    },
+    {
+      "id": "cooccurrence-vectors",
+      "title": "看一個詞身邊常出現誰",
+      "html": "<p>「組織」可以是名詞，也可以是動詞。只給它一個固定詞性，很容易漏掉另一種用法；把它前後常出現的詞列出來，就能看見不同環境。</p><figure><a href=\"assets/frames/ITr78pONXLw/frame-006030.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-006030.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"以詞與詞的共現矩陣描述用法，並討論組織的多重詞性\"></a><figcaption>一列或一欄的共現次數，把詞的上下文變成可比較的向量。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=6030s\" target=\"_blank\" rel=\"noopener\">原片 1:40:30</a></figcaption></figure><p>例如「成立／這個／民間」常出現在名詞用法附近，「活動／團隊／大家」則可能跟動詞用法有關。這些是理解方法的例子；真正的向量要從語料數出來，再選要比較左鄰、右鄰或更大的視窗。</p><p>用詞彙 N-gram 時，這些共現關係直接影響下一詞機率；拿來分群時，則變成「哪些詞的角色相近」的依據。資料太少的列會很稀疏，這也是原課把人工詞性與資料統計搭配使用的原因。</p>"
+    },
+    {
+      "id": "what-is-a-word",
+      "title": "「書店」很好拆，「和尚」就沒那麼直覺",
+      "html": "<figure><a href=\"assets/frames/ITr78pONXLw/frame-006570.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-006570.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"書店、大學、和尚、風流等中文詞例的板書\"></a><figcaption>中文單位有時能從字面組合理解，有時整個詞才承載穩定意思；切詞需要用法與上下文。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=6570s\" target=\"_blank\" rel=\"noopener\">原片 1:49:30</a></figcaption></figure><p>「書店」可以從「書」與「店」理解，「和尚」卻很難靠拆成兩個字得到同樣意思。「大學」也有穩定的制度與語義；「風流」更會隨語境變化。原課用這些例子提醒你，中文的詞邊界同時牽涉形式、語意與實際使用。</p><p>做語言模型時，真正要選的是預測單位：一個中文字、一個詞，或一段常一起出現的字串。單位長一點，一次預測涵蓋的內容更多；可用的重複樣本也會變少。這個取捨會一路影響字表、OOV、上下文長度與評分方式。</p>"
+    },
+    {
+      "id": "no-space-boundaries",
+      "title": "空白沒替你切好，模型就得選一條路",
+      "html": "<figure><a href=\"assets/frames/ITr78pONXLw/frame-006660.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-006660.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"中文沒有明示詞界，科技等詞串可以有多種切法\"></a><figcaption>同一串字可能對應多條詞序列；詞表與上下文分數共同決定採用哪一條。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=6660s\" target=\"_blank\" rel=\"noopener\">原片 1:51:00</a></figcaption></figure><p>英文文字通常已有空格，中文「電腦科技」可以依詞表切成「電腦／科技」，也可能把整串當成一個單位。碰到人名、新詞或專業詞，詞表更新還會改變候選路徑。</p><p>把斷詞看成搜尋會更清楚：每個字的位置是一個邊界，詞表中的詞是一條從起點跨到終點的邊。從句首走到句尾，一條完整路徑就是一種切法；語言模型替路徑給分，搜尋選出分數最高者。下一節用六個字把這件事算完。</p>"
+    },
+    {
+      "id": "segmentation-dp",
+      "title": "「研究生命起源」：最長詞優先輸了36倍",
+      "html": "<p>考慮兩種切法：「研究／生命／起源」與「研究生／命／起源」。本例給研究0.24、生命0.30、起源0.15、研究生0.10、命0.02，其他詞共0.19；詞表上的unigram機率合計為1。兩條候選都含三個詞，直接比較三步乘積。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"segmentation-scores-caption\"><table><caption id=\"segmentation-scores-caption\">相同字串、相同三詞長度的兩條路徑</caption><thead><tr><th scope=\"col\">切法</th><th scope=\"col\">機率乘積</th><th scope=\"col\">機率</th><th scope=\"col\">−log₂機率</th></tr></thead><tbody><tr><th scope=\"row\">研究／生命／起源</th><td>0.24×0.30×0.15</td><td>0.0108</td><td>6.532825</td></tr><tr><th scope=\"row\">研究生／命／起源</th><td>0.10×0.02×0.15</td><td>0.0003</td><td>11.702750</td></tr></tbody></table></div><figure><a href=\"assets/diagrams/ngram-smoothing-ocw2016/06-segmentation-and-units.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/ngram-smoothing-ocw2016/06-segmentation-and-units.png\" width=\"1630\" height=\"610\" loading=\"lazy\" decoding=\"async\" alt=\"兩條中文斷詞路徑分數與不同 token 單位下的 PP\"></a><figcaption>整句比較得到36倍差距；圖的另一半用相同字串機率展示，切成詞或字會改變每token的PP。</figcaption></figure><p>最長詞優先一看到「研究生」就先拿走，後面被迫接低機率的「命」。動態規劃則在每個字邊界保留到此為止最好的分數，最後回溯整條路徑：</p>\\[D(j)=\\max_{i:\\,x_{i:j}\\in V}\\{D(i)+\\log P(x_{i:j})\\}.\\]<p>程式使用自然log。位置0、2、3、4、6的最佳值依序為0、−1.427116、−2.302585、−2.631089、−4.528209；位置1、5沒有可行詞邊。最終回溯得到「研究／生命／起源」。</p>"
+    },
+    {
+      "id": "characters-words-classes",
+      "title": "同樣看兩個 token，涵蓋的字數不同",
+      "html": "<figure><a href=\"assets/frames/ITr78pONXLw/frame-006930.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-006930.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"中文字、詞與詞類模型的整合示意\"></a><figcaption>詞級前文一次帶入多個字，字級模型則能沿單字接續；類別層提供另一種統計共享方式。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=6930s\" target=\"_blank\" rel=\"noopener\">原片 1:55:30</a></figcaption></figure><p>字trigram看前兩個中文字；詞trigram看前兩個詞，可能一次涵蓋四個、六個甚至更多字。比較它們時，先想你想讓模型記住多遠的上下文，再看資料能不能撐起那些組合。</p><p>原課把字、詞、詞類的模型放在一起討論。字模型保留小單位接續，詞模型學常見整詞與較長字串，詞類模型借用同角色詞的統計。實作若要插值，必須先讓各分數對應到同一個預測事件，或透過一致的搜尋路徑計算字串分數。</p>"
+    },
+    {
+      "id": "oov-name",
+      "title": "新名字進來，單字路徑還接得下去",
+      "html": "<figure><a href=\"assets/frames/ITr78pONXLw/frame-007200.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-007200.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"以宋楚瑜與單字詞示範詞表之外的名字\"></a><figcaption>詞表外的人名可以拆成已有的單字；若相鄰字的組合常見，字模型仍能給出有用的分數。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=7200s\" target=\"_blank\" rel=\"noopener\">原片 2:00:00</a></figcaption></figure><p>原課用當年的名字例子說明詞表更新：大型詞表加上單字詞，能讓未登錄的整詞沿著字路徑出現。課中提到的配置約為六萬詞加八千單字，利用常見字串接續辨識新詞。</p><p>本頁的小型N-gram程式採固定24符號字表，超出範圍的「擊球」會映到UNK。若要保留「擊球」這兩個字的細節，可以擴充字級候選路徑，再依字模型計分。選UNK是把未知項集中估計；走單字路徑則保留了字形序列。</p>"
+    },
+    {
+      "id": "learned-patterns",
+      "title": "模型常用的單位，可能跨過字典詞界",
+      "html": "<figure><a href=\"assets/frames/ITr78pONXLw/frame-007380.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-007380.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"從語料學得的兩字、三字、四字 patterns 例子\"></a><figcaption>「通盤檢討」「進行了解」「在現階段」等常連用字串，可成為預測時有用的單位。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=7380s\" target=\"_blank\" rel=\"noopener\">原片 2:03:00</a></figcaption></figure><p>如果兩段字常常黏在一起出現，把它們收成一個pattern，模型就能一次處理這個熟悉片段。原課列出兩字、三字、四字的例子，像「通盤檢討」「進行了解」「在現階段」。</p><p>這類單位依語料裡的共現與預測用途形成，可能跨過傳統字典的詞界。對語音辨識而言，常用片段有機會讓搜尋與語言模型共用較穩定的統計；同時也要保留較小單位，讓新組合有路可走。</p>"
+    },
+    {
+      "id": "segmentation-lexicon",
+      "title": "換一套單位，整句的切法也跟著換",
+      "html": "<figure><a href=\"assets/frames/ITr78pONXLw/frame-007560.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-007560.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"學得的 pattern lexicon 與字串分組的板書\"></a><figcaption>候選單位一變，搜尋能走的詞邊就跟著變；整句分數仍決定最後採用的路徑。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=7560s\" target=\"_blank\" rel=\"noopener\">原片 2:06:00</a></figcaption></figure><p>字表若收進「在現階段」，原本三段甚至更多段的接續就能合成一個候選。這會減少某些路徑的步數，也讓較長單位的次數表開始發揮作用。另一面是長單位較少見，分數估計更需要平滑或較小單位支援。</p><p>斷詞程式的兩個部位可以分開改：候選詞表決定有哪些邊，語言模型決定每條路徑的分數。你可以先在Notebook的lexicon加入「研究生命」，看看候選變化，再為不同長度的完整序列指定一致的機率模型。前面的36倍例子固定三詞，方便把機率差異看得清楚。</p>"
+    },
+    {
+      "id": "news-example",
+      "title": "一句新聞，能有兩套合理的統計切法",
+      "html": "<figure><a href=\"assets/frames/ITr78pONXLw/frame-007650.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/ITr78pONXLw/frame-007650.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"民眾開車時使用大哥大的新聞例句，比較學得單位與標準詞表\"></a><figcaption>比較整句被切成哪些片段，以及常一起出現的字是否被收在同一個單位。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=7650s\" target=\"_blank\" rel=\"noopener\">原片 2:07:30</a></figcaption></figure><p>原課以「民眾開車時使用大哥大」等新聞文字，比較資料學得的切法與標準詞表。句子的原字串相同，模型使用的統計單位卻可能不同；要解釋結果，就得連同詞表與切法一起看。</p><p>課中所述實驗有約28%的學得patterns不在既有詞表中。這個比例描述那份歷史語料與詞表的比較，反映資料能找出字典以外的常用片段。若要知道你的資料會出現哪些片段，直接檢視高頻patterns及其前後句，通常比只看單一比例更有用。</p>"
+    },
+    {
+      "id": "bits-per-character",
+      "title": "切成字或詞，PP 的分母會變",
+      "html": "<p>同一段六字文字，假設兩個模型都給它完全相同的聯合機率2⁻⁶。字模型計分六個token，平均1 bit，PP=2；詞模型切成三詞，平均2 bits，PP=4。字串的總機率一樣，PP卻差一倍。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"token-units-caption\"><table><caption id=\"token-units-caption\">固定相同字串、相同聯合機率，示範單位效應</caption><thead><tr><th scope=\"col\">計分單位</th><th scope=\"col\">token數</th><th scope=\"col\">總bits</th><th scope=\"col\">bits/token</th><th scope=\"col\">PP</th><th scope=\"col\">bits/字</th></tr></thead><tbody><tr><th scope=\"row\">每中文字</th><td>6</td><td>6</td><td>1</td><td>2</td><td>1</td></tr><tr><th scope=\"row\">三個詞</th><td>3</td><td>6</td><td>2</td><td>4</td><td>1</td></tr></tbody></table></div><p>要比較不同切詞的模型，就把序列機率對到相同原始字串，使用相同邊界與未知字處理，再除以共同的字元數，得到bits/character。這樣才看得出差異來自模型本身，還是每個token裝了多少字。</p><p>前面的斷詞圖右半已把這個算例畫出來。Notebook第18個程式格用固定2⁻⁶重算兩種口徑，改token數就會看到PP跟著變。</p>"
+    },
+    {
+      "id": "pitch-period",
+      "title": "最後十分鐘：聲音多久重複一次？",
+      "html": "<p>課程尾段轉入聲音波形。穩定有聲段常帶著近似週期：一個形狀隔一段時間又出現。把重複週期叫T₀，基頻F₀就是1/T₀。先從時間軸找重複，再換算成頻率。</p>\\[F_0=\\frac1{T_0}.\\]<figure><a href=\"assets/diagrams/ngram-smoothing-ocw2016/07-source-filter-waveforms.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/ngram-smoothing-ocw2016/07-source-filter-waveforms.png\" width=\"1629\" height=\"1030\" loading=\"lazy\" decoding=\"async\" alt=\"125 Hz週期脈衝、經同一濾波器的有聲與噪聲輸出\"></a><figcaption>16 kHz取樣下，每128點重複一次，週期8 ms、基頻125 Hz。相同濾波器改變波形形狀，週期仍可追。</figcaption></figure><p>圖上取一段40 ms。週期輸入每128點一個脈衝，經濾波後形成反覆的波形；下方把輸入換成噪聲，輸出仍有類似的頻率偏好，但短時間形狀不再固定重複。實驗在穩定段做自相關，最強候選延遲為128點，回推F₀=125 Hz。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=7770s\" target=\"_blank\" rel=\"noopener\">原片聲音段落 2:09:30</a></p>"
+    },
+    {
+      "id": "source-filter",
+      "title": "聲源決定激發，聲道改變頻譜形狀",
+      "html": "<p>你可以把聲音生成拆成輸入激發與後面的濾波：規律脈衝提供週期性，較像噪聲的激發提供不規則變化；聲道的共振改變哪些頻率被放大。課中用這個source–filter觀點連接發聲與頻譜。</p>\\[y[n]=\\sum_k h[k]e[n-k].\\]<figure><a href=\"assets/diagrams/ngram-smoothing-ocw2016/08-source-filter-spectra.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/ngram-smoothing-ocw2016/08-source-filter-spectra.png\" width=\"1630\" height=\"625\" loading=\"lazy\" decoding=\"async\" alt=\"週期與噪聲輸出的頻譜，以及共同FIR濾波器的頻率響應\"></a><figcaption>週期輸出的諧波間距是125 Hz；濾波器在約500與1500 Hz附近較強，因此最大頻譜峰出現在500 Hz。</figcaption></figure><p>教學程式用960點FIR：把500 Hz與1500 Hz的衰減正弦相加，兩者衰減時間分別為8 ms與4 ms，第二項權重0.4。相同濾波器分別處理脈衝與噪聲，讓你單獨觀察激發的影響。</p><p>這次週期輸出的最高頻譜峰是500 Hz，基頻仍是125 Hz；找音高時看週期或諧波間距。濾波器的強弱分布則讓某些諧波特別突出。噪聲輸出的最高峰約505 Hz，也符合濾波器偏好的頻率區域。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=7950s\" target=\"_blank\" rel=\"noopener\">原片 2:12:30</a></p>"
+    },
+    {
+      "id": "hear-two-sources",
+      "title": "同一個濾波器，聽兩種激發",
+      "html": "<p>兩段聲音各一秒、16 kHz。第一段是125 Hz週期脈衝經FIR濾波，第二段是固定亂數種子的噪聲經同一濾波器。兩段各自把峰值調到0.95，方便聽形狀差異。</p><figure><audio controls preload=\"metadata\" aria-label=\"125 Hz週期激發經固定FIR濾波器\"><source src=\"assets/audio/ngram-smoothing-ocw2016/voiced.wav\" type=\"audio/wav\"></audio><figcaption>規律激發形成可追的音高；對照上方波形，每8 ms重複一次。</figcaption></figure><figure><audio controls preload=\"metadata\" aria-label=\"噪聲激發經相同固定FIR濾波器\"><source src=\"assets/audio/ngram-smoothing-ocw2016/unvoiced.wav\" type=\"audio/wav\"></audio><figcaption>噪聲激發保留濾波器的頻率偏好，聽起來較像持續氣流。</figcaption></figure><p>原課也談到有聲與無聲子音：像/v/帶有聲帶振動，/ʃ/以摩擦氣流為主。拿到真實錄音時，可以同時看週期性、噪聲成分與頻譜包絡，辨認激發如何隨發音變化。這裡兩段音訊把濾波器固定，方便直接比較激發。 <a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=8160s\" target=\"_blank\" rel=\"noopener\">原片 2:16:00</a></p>"
+    },
+    {
+      "id": "moving-pitch",
+      "title": "音高往上，週期間距就縮短",
+      "html": "<p>聲音的週期會隨時間改變。假設F₀由100 Hz升到200 Hz，週期就由10 ms縮到5 ms；降調則朝相反方向走。原課用升降調示範，讓你從波形重複間距理解聲音聽起來為何變高或變低。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"pitch-period-table-caption\"><table><caption id=\"pitch-period-table-caption\">同樣16 kHz取樣，週期如何隨音高變化</caption><thead><tr><th scope=\"col\">F₀</th><th scope=\"col\">週期</th><th scope=\"col\">每週期取樣點</th></tr></thead><tbody><tr><th scope=\"row\">100 Hz</th><td>10 ms</td><td>160</td></tr><tr><th scope=\"row\">125 Hz</th><td>8 ms</td><td>128</td></tr><tr><th scope=\"row\">200 Hz</th><td>5 ms</td><td>80</td></tr></tbody></table></div><p>真實發音從一個音移向下一個音時，週期、共振與噪聲比例常一起變動。用短時間片段觀察，能看見有聲段逐漸接向摩擦音或閉塞段；切得太長，幾種狀態會平均在一起。</p><p>若想聽講者示範升降調與子音，這段最適合回到原聲：<a href=\"https://www.youtube.com/watch?v=ITr78pONXLw&amp;t=8070s\" target=\"_blank\" rel=\"noopener\">聲音示範 2:14:30</a>。表格與前兩張圖已提供對應的週期、諧波與激發判讀方法。</p>"
+    },
+    {
+      "id": "run-and-change",
+      "title": "重跑一次，再改一個真正會影響答案的條件",
+      "html": "<p><a href=\"notebooks/20261114-ngram-smoothing-ocw2016.ipynb\" download>下載完整Notebook</a>。41格中有20格程式，已由頭執行到尾；包含N-gram計數、開發集選權重、Good–Turing失敗表、Katz分數運算、Brown全候選合併、斷詞動態規劃及聲音生成。</p><pre tabindex=\"0\"><code>python experiments/ngram_smoothing_ocw2016.py</code></pre><p>在本專案已配置的Windows環境，也可直接執行：</p><pre tabindex=\"0\"><code>.qa\\torch-env\\Scripts\\python.exe experiments\\ngram_smoothing_ocw2016.py</code></pre><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"follow-up-experiments-caption\"><table><caption id=\"follow-up-experiments-caption\">接著可以動手改的四件事</caption><thead><tr><th scope=\"col\">改動</th><th scope=\"col\">盯住哪個結果</th></tr></thead><tbody><tr><th scope=\"row\">讓背景語料也大量出現體育句型</th><td>開發集選出的λ是否離開1，測試PP是否下降</td></tr><tr><th scope=\"row\">把加0.1改成0.01或0.5</th><td>未見接續拿到多少機率，以及整份測試PP</td></tr><tr><th scope=\"row\">讓小王只搭公車，小林只搭火車</th><td>Brown前四次零損失合併是否還成立</td></tr><tr><th scope=\"row\">把脈衝週期128點改成80點</th><td>F₀是否變成200 Hz，濾波器共振位置是否保留</td></tr></tbody></table></div><p>想查單一數字，打開<a href=\"experiments/output/ngram-smoothing-ocw2016/results.json\" target=\"_blank\" rel=\"noopener\">results.json</a>；想查每個字詞的次數，打開<a href=\"experiments/output/ngram-smoothing-ocw2016/fitted-counts.json\" target=\"_blank\" rel=\"noopener\">fitted-counts.json</a>。如果要接回辨識系統，讀完<a href=\"#/lesson/asr-language-modeling-2020\">ASR語言模型整合</a>，再到<a href=\"#/lesson/end-to-end-asr-workshop-2020\">HW1端到端語音辨識實作</a>看LM分數怎麼進入解碼。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "語言模型在語音辨識中，替哪一項提供分數？",
+      "options": [
+        "一整串文字及其前後文組合",
+        "麥克風的取樣率",
+        "每位說話者的音量上限",
+        "錄音檔的位元組數"
+      ],
+      "answer": 0,
+      "explanation": "語言模型估計文字序列的機率；聲學部分則評估聲音與文字或發音的相容程度。"
+    },
+    {
+      "question": "模型替正確下一詞給的機率從 1/8 降到 1/32，這一步多付多少 bits？",
+      "options": [
+        "4 bits",
+        "24 bits",
+        "2 bits",
+        "1 bit"
+      ],
+      "answer": 2,
+      "explanation": "−log₂(1/8)=3，−log₂(1/32)=5，所以多付 2 bits。"
+    },
+    {
+      "question": "四種事件的機率是 1/2、1/4、1/8、1/8，entropy 為何是 1.75 bits？",
+      "options": [
+        "把四個機率相乘",
+        "用各事件機率加權其 −log₂ 機率",
+        "取最大意外值 3",
+        "四個意外值直接除以四"
+      ],
+      "answer": 1,
+      "explanation": "權重是 1/2、1/4、1/8、1/8，計算為 0.5×1+0.25×2+0.125×3+0.125×3=1.75。"
+    },
+    {
+      "question": "只有四種可能事件，測得 PP=6.169，最合理的解讀是什麼？",
+      "options": [
+        "PP 必須四捨五入成 4",
+        "模型對實際常見事件給得太低，平均代價超過四選一",
+        "模型偷偷新增了兩種事件",
+        "程式一定把字表大小算錯"
+      ],
+      "answer": 1,
+      "explanation": "PP 來自實際事件在模型下的平均負 log 機率；模型分布偏離資料分布時，可以大於事件種類數。"
+    },
+    {
+      "question": "本頁一個含四個詞的句子，若 EOS 也計分，PP 的 token 分母是多少？",
+      "options": [
+        "3",
+        "5",
+        "BOS 與 EOS 加進去後一定是 6",
+        "4"
+      ],
+      "answer": 1,
+      "explanation": "四個詞加上一個 EOS，共五個預測目標；BOS 只提供句首條件。"
+    },
+    {
+      "question": "五步的負 log₂ 機率是 10、9、8、7、8，PP 是多少？",
+      "options": [
+        "337.794",
+        "8.4",
+        "42",
+        "312"
+      ],
+      "answer": 0,
+      "explanation": "平均為 8.4 bits，PP=2^8.4=337.794；8.4 是 log₂PP。"
+    },
+    {
+      "question": "10 個 token 各平均 1 bit，另 1 個 token 花 4 bits，整份資料 PP 約多少？",
+      "options": [
+        "9",
+        "2.416",
+        "14",
+        "5.657"
+      ],
+      "answer": 1,
+      "explanation": "總負 log₂ 機率為 10×1+1×4=14，總 token 為11，因此 PP=2^(14/11)=2.416。"
+    },
+    {
+      "question": "要檢查加入背景語料是否幫上忙，最直接的比較方式是什麼？",
+      "options": [
+        "只比較訓練詞數",
+        "固定同一測試集與切詞方式，重算各模型 PP",
+        "各模型挑自己最擅長的測試集",
+        "只看字表大小"
+      ],
+      "answer": 1,
+      "explanation": "把評分資料與 token 單位固定，才能把 PP 的變化歸因於模型與訓練資料的改動。"
+    },
+    {
+      "question": "逐 token 加總負 log 機率，和按 n(h,w) 集中加總，有什麼關係？",
+      "options": [
+        "只有資料無限多時才相等",
+        "對同一份資料是完全相同的計算",
+        "後者不需要模型機率",
+        "前者永遠比較小"
+      ],
+      "answer": 1,
+      "explanation": "相同 history–word 的 log 機率相同，把重複項合併後乘上次數，就得到同一個有限和。"
+    },
+    {
+      "question": "資料 entropy 為 1.75 bits，模型 cross entropy 為 2.625 bits，額外代價是多少？",
+      "options": [
+        "0.875 bits",
+        "1.5 bits",
+        "3.364 bits",
+        "6.169 bits"
+      ],
+      "answer": 0,
+      "explanation": "KL 代價為 2.625−1.75=0.875 bits；6.169 是該模型的 PP。"
+    },
+    {
+      "question": "估計 P（比賽｜安排）時，MLE 的分母應該是什麼？",
+      "options": [
+        "前文「安排」的接續次數",
+        "比賽的總次數",
+        "整份語料的總詞數",
+        "字表中的詞種數"
+      ],
+      "answer": 0,
+      "explanation": "條件固定為「安排」，分母要把從這個前文出發的所有接續次數加總。"
+    },
+    {
+      "question": "這個實驗用開發集做哪一件事？",
+      "options": [
+        "把測試集較難的句子刪掉",
+        "決定測試集的正確答案",
+        "補進所有沒出現的訓練句",
+        "選體育模型與背景模型的混合權重"
+      ],
+      "answer": 3,
+      "explanation": "混合權重只看開發集 PP；固定後再算測試 PP。"
+    },
+    {
+      "question": "這個測試句的 MLE PP 為無限大，原因是哪一項？",
+      "options": [
+        "「比賽」不在字表",
+        "四個詞長度太短",
+        "「安排→比賽」的聯合次數為零",
+        "EOS 沒有算進分母"
+      ],
+      "answer": 2,
+      "explanation": "單一步驟的機率為零，就讓整句聯合機率為零；這裡所有目標詞都在固定字表內。"
+    },
+    {
+      "question": "前文出現 4 次、字表 V=24，add-one 的分母是多少？",
+      "options": [
+        "24",
+        "4",
+        "28",
+        "5"
+      ],
+      "answer": 2,
+      "explanation": "每個候選都加一次，共加24；分母由4變成4+24=28。"
+    },
+    {
+      "question": "本例 trigram +0.1 的 PP 比 bigram +0.1 高，哪個解釋符合實驗？",
+      "options": [
+        "評分一定漏了 EOS",
+        "trigram 永遠比 bigram 差",
+        "PP 越高代表越準",
+        "更細的前文在小語料中較稀疏，這次收益抵不過代價"
+      ],
+      "answer": 3,
+      "explanation": "在固定資料與平滑設定下，trigram 的許多前文較少見；這次測得4.027，高於bigram的3.216。"
+    },
+    {
+      "question": "固定 0.7 trigram +0.3 bigram 的 interpolation，什麼時候會使用 bigram？",
+      "options": [
+        "每一次預測都參與",
+        "每十句使用一次",
+        "只有 trigram 機率為零時",
+        "只有遇到 UNK 時"
+      ],
+      "answer": 0,
+      "explanation": "Interpolation 的公式每一步都包含兩個分布；是否見過高階事件，不會把bigram項自動關掉。"
+    },
+    {
+      "question": "本例最佳 λ=1，實際部署的混合模型會怎麼計分？",
+      "options": [
+        "只使用背景模型",
+        "每個詞挑兩者較大的機率",
+        "體育與背景各一半",
+        "直接使用體育模型的分布"
+      ],
+      "answer": 3,
+      "explanation": "Pλ=λP體育+(1−λ)P背景；λ=1時，背景項的係數為0。"
+    },
+    {
+      "question": "魚池例子 N=18、N₁=3，下一條屬於未見種類的估計總機率是多少？",
+      "options": [
+        "1/994",
+        "1/6",
+        "3/1000",
+        "1/18"
+      ],
+      "answer": 1,
+      "explanation": "Good–Turing 的未見總機率估計為 N₁/N=3/18=1/6。"
+    },
+    {
+      "question": "N₁=3、N₂=1 時，出現一次事件的 Good–Turing 有效次數是多少？",
+      "options": [
+        "3/2",
+        "2",
+        "2/3",
+        "1/3"
+      ],
+      "answer": 2,
+      "explanation": "代入 r*= (1+1)×N₂/N₁ =2×1/3=2/3。"
+    },
+    {
+      "question": "18 條魚的原始 GT 表為何只加總到 8/18？",
+      "options": [
+        "因為六種魚必須平均分配",
+        "相鄰次數桶為零，使 r=3 與 r=10 的有效次數變成零",
+        "因為未見種類沒有加入",
+        "因為 18 算錯了"
+      ],
+      "answer": 1,
+      "explanation": "未見種類已分到3/18；缺少N₄、N₁₁，讓兩個已見桶被算成零，總和剩8/18。"
+    },
+    {
+      "question": "這個 Katz 算例的低次數折扣，總共挪出多少「次數」？",
+      "options": [
+        "334，等於全部觀察",
+        "100，等於 N₁",
+        "5，等於門檻 k",
+        "994，等於魚池的未見種類"
+      ],
+      "answer": 1,
+      "explanation": "這份頻率表用k=5，按Katz修正後低次數桶共挪出N₁=100次；魚池例子是另一組資料。"
+    },
+    {
+      "question": "k=5、N₆=2、N₁=100 時，Katz 修正項 a 是多少？",
+      "options": [
+        "1.2",
+        "0.12",
+        "0.02",
+        "0.5"
+      ],
+      "answer": 1,
+      "explanation": "a=(k+1)Nₖ₊₁/N₁=6×2/100=0.12。"
+    },
+    {
+      "question": "剩餘機率 0.120738636，未見詞 E、F 的低階機率為 0.10、0.05，該怎麼分？",
+      "options": [
+        "兩者各保留原低階機率，不再調整",
+        "按 2:1 分配，E 得0.080492424、F得0.040246212",
+        "把剩餘機率全給 E",
+        "E、F 各拿一半"
+      ],
+      "answer": 1,
+      "explanation": "未見集合內的相對比例是2:1；用共同α(h)縮放，正好分完留出的機率。"
+    },
+    {
+      "question": "同一個前文 h 底下，E、F 都是未見詞，α 應如何設定？",
+      "options": [
+        "E、F 各找一個讓自己機率為1的α",
+        "每次隨機換α",
+        "共用α(h)，讓未見集合分完同一筆剩餘機率",
+        "α只由字表大小決定"
+      ],
+      "answer": 2,
+      "explanation": "共用縮放係數能保留低階分布在未見集合內的比例，同時滿足該前文的正規化。"
+    },
+    {
+      "question": "固定詞類模型裡，P（小王｜人名）主要負責什麼？",
+      "options": [
+        "決定前文要保留幾個聲音幀",
+        "把所有人名的總機率設為1個詞",
+        "在已知類別後，分配到實際詞的機率",
+        "估計錄音裡有幾個說話者"
+      ],
+      "answer": 2,
+      "explanation": "類別轉移先分配到「人名」類別，emission再把這份機率分到小王、小林等詞。"
+    },
+    {
+      "question": "已知下一類是物件的機率0.5，物件內火車佔0.75，火車的詞機率是多少？",
+      "options": [
+        "0.25",
+        "0.75",
+        "0.375",
+        "1.25"
+      ],
+      "answer": 2,
+      "explanation": "詞機率是類別機率乘類別內機率，0.5×0.75=0.375。"
+    },
+    {
+      "question": "加入小陳後，人名內分布為0.54、0.36、0.10，人名類別機率仍為0.2，小陳的詞機率是多少？",
+      "options": [
+        "0.90",
+        "0.02",
+        "0.20",
+        "0.10"
+      ],
+      "answer": 1,
+      "explanation": "0.2×0.1=0.02，另外兩個名字的機率也按新的類別內分布更新。"
+    },
+    {
+      "question": "Brown 由細類別往粗類別合併時，每一步選哪一對？",
+      "options": [
+        "隨機抽兩群",
+        "詞頻總和最大的一對",
+        "合併後 mutual information 最高、損失最小的一對",
+        "字形最像的一對"
+      ],
+      "answer": 2,
+      "explanation": "候選合併都在同一份資料上比較，選保留最多相鄰類別資訊的合併。"
+    },
+    {
+      "question": "本例前四次合併 MI 損失都是零，主要原因是什麼？",
+      "options": [
+        "BOS 和 EOS 被合成同一類",
+        "所有詞的詞頻都必須為1",
+        "成對詞在這份對稱語料中具有相同接續角色",
+        "程式把所有小數都刪掉了"
+      ],
+      "answer": 2,
+      "explanation": "例如公車、火車在同樣的人名與動作後出現，接EOS的方式也相同；對此語料的類別轉移而言可無損合併。"
+    },
+    {
+      "question": "五群合四群已把交通工具與閱讀物件合在一起，為何接著合併交通動作與「讀」可能是零 MI 損失？",
+      "options": [
+        "因為前一步已消除了它們原本不同的受詞類別",
+        "因為四群是所有語料的最優群數",
+        "因為互資訊只能取整數",
+        "因為動詞完全不重要"
+      ],
+      "answer": 0,
+      "explanation": "候選合併的代價取決於目前群組；原本能區分搭／開與讀的受詞差異已被上一步抹去。"
+    },
+    {
+      "question": "H(W) 固定時，合併使 MI 降低 0.229574 bits，log₂PP 會怎樣？",
+      "options": [
+        "直接變成0",
+        "增加0.229574",
+        "完全不變",
+        "降低0.229574"
+      ],
+      "answer": 1,
+      "explanation": "log₂PP=H(W)−MI；MI少了多少，平均負log機率就增加多少。"
+    },
+    {
+      "question": "這個決策樹為何要問較遠的「廚師／司機」？",
+      "options": [
+        "為了讓兩個分支永遠一樣",
+        "因為最近兩詞在兩種情境完全不同",
+        "為了增加句子長度",
+        "最近兩詞相同，較遠的主詞卻能把下一詞分布從5:5分成9:1"
+      ],
+      "answer": 3,
+      "explanation": "問題選到額外的預測資訊，將條件entropy由1降至0.468996 bits。"
+    },
+    {
+      "question": "原課「詞性起步→依資料分割→依資料合併」的用意是什麼？",
+      "options": [
+        "刪除所有低頻詞",
+        "保證所有詞永遠保留原詞性群",
+        "把每個中文詞改成198個字",
+        "以人工資訊提供起點，再依實際接續關係調整類別"
+      ],
+      "answer": 3,
+      "explanation": "詞性可以支援資料稀少的詞；後續統計分割與合併讓群組更貼近語料中的預測角色。"
+    },
+    {
+      "question": "用共現向量描述一個詞時，向量裡的數值通常來自什麼？",
+      "options": [
+        "詞在字典中的頁碼",
+        "錄音的每秒振幅",
+        "中文字的筆畫座標",
+        "某個上下文範圍內，各詞與它共同出現的次數或權重"
+      ],
+      "answer": 3,
+      "explanation": "共現向量把詞附近出現哪些詞、出現多常轉成數值，供相似度或分群方法使用。"
+    },
+    {
+      "question": "把中文預測單位從單字改成較長的詞，最直接的取捨是什麼？",
+      "options": [
+        "一個 token 涵蓋更多內容，但長組合的重複樣本較少",
+        "所有語義都會自動消失",
+        "每句字數一定減少",
+        "語音取樣率必須提高"
+      ],
+      "answer": 0,
+      "explanation": "較長單位能在較少token中帶入更多字，但詞表與組合更細，統計可能變得稀疏。"
+    },
+    {
+      "question": "把斷詞表示成路徑時，一條「詞邊」連接什麼？",
+      "options": [
+        "某個詞在字串中的起點與終點",
+        "兩份不同語料",
+        "兩種詞性標籤",
+        "兩個隨機聲音幀"
+      ],
+      "answer": 0,
+      "explanation": "詞表允許的字串形成跨越若干字的邊，完整路徑把整句覆蓋成一串詞。"
+    },
+    {
+      "question": "最長詞優先選「研究生」後，為何整句分數較差？",
+      "options": [
+        "它被迫接機率很低的「命」，整句乘積只有0.0003",
+        "動態規劃會優先選短詞，與機率無關",
+        "因為兩條路徑的字串不同",
+        "「研究生」有三個字所以一定不合法"
+      ],
+      "answer": 0,
+      "explanation": "完整路徑0.10×0.02×0.15=0.0003，另一條為0.0108，比例是36。"
+    },
+    {
+      "question": "字trigram與詞trigram都看前兩個token，為何上下文範圍仍不同？",
+      "options": [
+        "一個詞token可包含多個中文字",
+        "詞trigram一定看到整篇文章",
+        "兩者的取樣頻率不同",
+        "字trigram沒有前文"
+      ],
+      "answer": 0,
+      "explanation": "相同token階數下，詞的平均字數通常較多，因此詞級前文可能涵蓋更長的字串。"
+    },
+    {
+      "question": "詞表沒有某個人名，但每個字都在字級字表內，哪條路徑能保留名字的字序列？",
+      "options": [
+        "直接把整個名字刪掉",
+        "用字級接續逐字計分",
+        "把詞表機率全部設零",
+        "把名字換成任意常見詞"
+      ],
+      "answer": 1,
+      "explanation": "字級路徑讓未登錄的整詞仍可由已有單字組成，並利用相鄰字的統計。"
+    },
+    {
+      "question": "從語料學得的 pattern，為何可能跨過字典詞界？",
+      "options": [
+        "所有pattern必須是人名",
+        "字典頁碼決定了模型切法",
+        "它依常見連用與預測用途形成，單位目的不同",
+        "模型只能用四字詞"
+      ],
+      "answer": 2,
+      "explanation": "常一起出現的字串可以作為統計單位，未必剛好等於既有字典的一個詞。"
+    },
+    {
+      "question": "在斷詞搜尋中，新增一個較長pattern最先改變哪個部分？",
+      "options": [
+        "可用的候選詞邊與完整路徑",
+        "原字串的字元順序",
+        "所有既有詞的機率都自動變成零",
+        "聲音檔長度"
+      ],
+      "answer": 0,
+      "explanation": "候選詞表決定哪些跨度可當一個token；分數模型再評估新增路徑。"
+    },
+    {
+      "question": "原課的「28% patterns不在詞表」應如何理解？",
+      "options": [
+        "那份實驗學得的單位，有約28%未列於對照詞表",
+        "語音辨識錯誤率等於28%",
+        "所有中文語料都必定有28%錯字",
+        "模型只認得28%的中文字"
+      ],
+      "answer": 0,
+      "explanation": "這是特定實驗下學得pattern與既有詞表的覆蓋比較，描述統計單位的差異。"
+    },
+    {
+      "question": "兩個模型對同一六字字串都給2⁻⁶，一個切六token、一個切三token，哪個量在此算例保持相同？",
+      "options": [
+        "PP",
+        "bits/字",
+        "bits/token",
+        "token數"
+      ],
+      "answer": 1,
+      "explanation": "總負log₂機率都是6 bits，除以共同六個字都得1 bit/字。"
+    },
+    {
+      "question": "取樣率16 kHz、波形每128點重複一次，基頻是多少？",
+      "options": [
+        "2000 Hz",
+        "128 Hz",
+        "8 Hz",
+        "125 Hz"
+      ],
+      "answer": 3,
+      "explanation": "T₀=128/16000=0.008秒，F₀=1/0.008=125 Hz。"
+    },
+    {
+      "question": "這次聲音的最大頻譜峰在500 Hz，但基頻為125 Hz，應如何讀圖？",
+      "options": [
+        "基頻一定是最大峰，所以程式錯了",
+        "取樣率應該除以四",
+        "諧波每125 Hz一條，濾波器讓500 Hz附近特別強",
+        "波形週期必須改成2 ms"
+      ],
+      "answer": 2,
+      "explanation": "基頻由重複週期或諧波間距決定；聲道濾波形狀會改變各諧波振幅。"
+    },
+    {
+      "question": "兩段教學音訊固定同一濾波器、改用脈衝或噪聲，主要在比較什麼？",
+      "options": [
+        "不同詞表大小",
+        "激發的週期性如何改變波形與聲音",
+        "不同取樣率的影響",
+        "不同文字切詞方式"
+      ],
+      "answer": 1,
+      "explanation": "濾波器相同，主要改動是規律脈衝與噪聲兩種輸入激發。"
+    },
+    {
+      "question": "F₀從100 Hz升到200 Hz，在16 kHz取樣下每週期點數如何變化？",
+      "options": [
+        "維持160",
+        "80變160",
+        "160變80",
+        "100變200"
+      ],
+      "answer": 2,
+      "explanation": "每週期點數=取樣率/F₀；16000/100=160，16000/200=80。"
+    },
+    {
+      "question": "要檢查Brown前四次零損失合併依賴什麼，哪個改動最直接？",
+      "options": [
+        "把所有句子完全等比例複製十遍",
+        "把輸出JSON重新命名",
+        "讓小王、小林的交通工具用法不再對稱",
+        "只改圖表顏色"
+      ],
+      "answer": 2,
+      "explanation": "改變接續角色才會改變合併的資訊代價；等比例複製所有句子會保留同一個經驗分布。"
+    }
+  ]
+}

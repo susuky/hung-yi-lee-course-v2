@@ -1,0 +1,42 @@
+[
+  {
+    "id": "train-fit-map",
+    "title": "同一套映射，怎麼套到 validation",
+    "html": "<p>原 Colab 對 train 與 validation 分別 fit KPCA、t-SNE 與 KMeans。本篇另做一條能直接處理新圖片的線性路線：先在 8,500 張 train latent 上 fit PCA50 與 KMeans，保存平均、方向與中心；validation 只做 transform 與最近中心指派。</p><p>\\[\\begin{aligned}z'&=(z-\\bar z_{\\mathrm{train}})V^\\top,\\\\c(z)&=\\arg\\min_k\\|z'-\\mu_k\\|^2.\\end{aligned}\\]</p><figure><a href=\"assets/experiments/unsupervised-hw9-2020/17-train-fit-map.png\"><img src=\"assets/experiments/unsupervised-hw9-2020/17-train-fit-map.png\" width=\"1372\" height=\"533\" alt=\"左圖用群名為 train 的 PCA 前兩座標上色，右圖把 validation 套入同一映射並以 valY 上色。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這兩側使用同一份 train 平均、PCA 方向與 KMeans 中心。分群實際使用 50 個 PCA 座標，圖中只展示前兩個。</figcaption></figure><p>寬版 lr＝10⁻⁴ 的 validation 分數是 66.6%。這一條路每次新輸入都沿用同一個座標系；原流程則會依這次整批圖片重新安排二維配置。兩種流程各自保存，命令列也可選擇。</p>"
+  },
+  {
+    "id": "pca-fit-and-transform",
+    "title": "randomized PCA 的兩種座標，實際差多少",
+    "html": "<p>randomized PCA 在 fit_transform 時可直接回傳分解得到的 UΣ；保存後重做 transform 則計算 (X−mean)Vᵀ。因為分解是近似的，兩種座標會有數值差。</p><p>寬版 lr＝10⁻⁴ 的 8,500 張 train latent，兩種座標的最大絕對差為 0.0738344，前八張的最大差為 0.0360107。把它們分別送到同一組保存中心後，8,500 個群名完全相同，群數都是 3,377／5,123。其他三路也沒有群名改變。</p><div class=\"table-wrap table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一批 train 的兩種 PCA 座標\"><table><caption>同一批 train 的兩種 PCA 座標</caption><thead><tr><th scope=\"col\">路線</th><th scope=\"col\">直接投影相較保存 UΣ 的群名改變數</th><th scope=\"col\">兩群大小</th></tr></thead><tbody><tr><td>寬 10⁻⁵</td><td>0／8500</td><td>4201／4299</td></tr><tr><td>寬 10⁻⁴</td><td>0／8500</td><td>3377／5123</td></tr><tr><td>小乾淨</td><td>0／8500</td><td>2801／5699</td></tr><tr><td>小 denoise</td><td>0／8500</td><td>3785／4715</td></tr></tbody></table></div><p>這個比較把「中間陣列有差」與「最後指派有沒有變」接到一起。validation 從一開始就使用 transform，命令列也沿用這個公式。結果保存在 <a href=\"experiments/output/unsupervised-hw9-2020/readout-followup/results.json\">後段結果</a>。</p>"
+  },
+  {
+    "id": "rescale-latent",
+    "title": "同一張重建圖，可以有不同的 latent 距離",
+    "html": "<p>假設把某個 latent 通道乘以正數 s，同時把 decoder 第一層接收該通道的權重除以 s，兩個倍率在第一層就抵消。對所有通道一起做，便得到一個可逆的重參數化。</p><p>\\[\\begin{aligned}z'&=Sz,\\qquad W'=WS^{-1},\\\\W'z'+b&=WS^{-1}Sz+b=Wz+b.\\end{aligned}\\]</p><p>在這個模型裡，最後一層 encoder 後面是 ReLU 和 MaxPool。正數縮放可以穿過這兩個操作，所以只要同時縮放該卷積的輸出通道權重與 bias，就能讓它產生 z′。decoder 第一層做相反縮放後，後續計算收到相同的輸入。</p><p>本篇事先設定 256 個正倍率，從 0.25 到 4 等比排列，每個倍率套用同通道的 4×4 個位置。這個操作保留重建函數，讓我們直接觀察 latent 的歐式幾何如何改變。</p>"
+  },
+  {
+    "id": "rescale-code",
+    "title": "三行權重變換，注意 ConvTranspose 的第一個軸",
+    "html": "<p>PyTorch Conv2d 的第一軸是輸出通道；ConvTranspose2d 的第一軸則是輸入通道。本例最後 encoder 卷積是 encoder[6]，第一個 decoder 轉置卷積是 decoder[0]。操作前先複製選定模型，保留原權重作比較。</p><pre tabindex=\"0\"><code>scaled = copy.deepcopy(model)\ns = torch.tensor(np.geomspace(0.25, 4.0, 256), dtype=torch.float32)\nwith torch.no_grad():\n    scaled.encoder[6].weight.mul_(s[:, None, None, None])\n    scaled.encoder[6].bias.mul_(s)\n    scaled.decoder[0].weight.div_(s[:, None, None, None])</code></pre><p>with torch.no_grad() 讓這段直接修改 Parameter 的操作不建立訓練計算圖。decoder bias 保持原值；相消發生在輸入與對應的卷積權重之間。</p><p>全部通道倍率與修改後權重的結果，存於 <a href=\"experiments/output/unsupervised-hw9-2020/mechanisms/rescaling.npz\">重參數化陣列</a>。先看重建是否保持，再看距離與分群。</p>"
+  },
+  {
+    "id": "rescale-reconstruction",
+    "title": "重建幾乎相同，實際差到哪個小數位",
+    "html": "<figure><a href=\"assets/experiments/unsupervised-hw9-2020/18-rescaling-reconstruction.png\"><img src=\"assets/experiments/unsupervised-hw9-2020/18-rescaling-reconstruction.png\" width=\"1373\" height=\"685\" alt=\"三排顯示原圖、原選定模型重建與通道縮放後重建，使用相同六張 validation 圖片。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>兩組重建的最大像素差約 1.11×10⁻⁶。整批 validation MSE 由 0.0450527121932 變為 0.0450527121061，符合 float32 計算中相消的精度。</figcaption></figure><p>精確代數中兩組重建相同。實際程式經過乘、除與卷積累加，會留下浮點捨入差。這裡保留原輸出與縮放後輸出逐像素比較，確認接下來的分群變化發生在表示的幾何。</p><p>改過的 encoder latent 會依通道倍率伸長或縮短；decoder 懂得把倍率消掉。Kernel PCA 收到 latent 時則直接用它的數值距離。</p>"
+  },
+  {
+    "id": "rescale-distances",
+    "title": "距離變成每個通道有不同權重",
+    "html": "<p>把各通道倍率展開後，兩張圖的新平方距離是</p><p>\\[\\begin{gathered}\\|Sz_i-Sz_j\\|^2\\\\=\\sum_c s_c^2\\sum_{h,w}(z_{i,c,h,w}-z_{j,c,h,w})^2.\\end{gathered}\\]</p><p>倍率 4 的通道，在平方距離中被放大 16 倍；倍率 0.25 的通道則縮為 1／16。這次倍率從小到大依通道固定配置，沒有依 validation 標籤挑選。</p><figure><a href=\"assets/experiments/unsupervised-hw9-2020/19-rescaling-distances.png\"><img src=\"assets/experiments/unsupervised-hw9-2020/19-rescaling-distances.png\" width=\"1494\" height=\"463\" alt=\"左圖是 256 個通道的正倍率；中、右圖是同二十張圖片縮放前後的平方距離矩陣，兩張共用色階。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>通道倍率從 0.25 到 4。中、右兩張矩陣共用同一色階，所以右側較深的格子表示這些圖片對在新 latent 中的距離確實增加。</figcaption></figure><p>RBF 的 γ 仍固定為 1／4096。因此新距離會直接改變 kernel 值，進一步改變 Kernel PCA 與 t-SNE 的配置。</p>"
+  },
+  {
+    "id": "rescale-clusters",
+    "title": "391 張變 382 張，改動的是分群幾何",
+    "html": "<figure><a href=\"assets/experiments/unsupervised-hw9-2020/20-rescaling-clusters.png\"><img src=\"assets/experiments/unsupervised-hw9-2020/20-rescaling-clusters.png\" width=\"1373\" height=\"533\" alt=\"左右分別是原 latent 與正通道縮放後的二維表示，顏色都依相同 valY。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一個重建函數下，原分群分對 391／500，縮放後為 382／500。兩邊都重新執行相同設定的 Kernel PCA、t-SNE 與 KMeans。</figcaption></figure><p>整體群名交換對齊後，準確率從 78.2% 變為 76.4%。若直接比較所有圖片對的「是否同群」，兩次關係的一致比例為 0.816808；這個量不受 0／1 名稱交換影響。</p><p>autoencoder 的重建目標允許這種通道重參數化；後段歐式距離則會替不同通道分配不同影響力。因此想改善分群，可以直接把表示的尺度、距離與後段方法列入實驗，而不只延長重建訓練。</p>"
+  },
+  {
+    "id": "full-training-clusters",
+    "title": "把 8,500 張跑完整條原流程",
+    "html": "<p>使用寬版 lr＝10⁻⁴ 的 epoch 11 權重，先取出全部 8,500 張 train latent，再對這整批資料 fit Kernel PCA200、t-SNE2 與 MiniBatchKMeans2。這次得到 4,058／4,442 兩群，寫出 8,500 列 id、label。</p><figure><a href=\"assets/experiments/unsupervised-hw9-2020/23-full-training-clusters.png\"><img src=\"assets/experiments/unsupervised-hw9-2020/23-full-training-clusters.png\" width=\"1092\" height=\"673\" alt=\"8,500 張 train 經原流程得到二維散點，左上圖例列出藍色群 4,058 張、橘色群 4,442 張。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>兩群分別有 4,058 與 4,442 張。顏色是 KMeans 群名；train 檔沒有原標籤，所以這張圖呈現分群配置與數量。</figcaption></figure><p>已取得 latent 後，這次後段 fit 花了 212.23 秒；t-SNE 最後的 KL 為 2.539518。這個時間範圍包含後段降維與分群，圖片讀取、encoder 前向與神經網路訓練另計。</p><p>輸出檔 <a href=\"experiments/output/unsupervised-hw9-2020/full-transductive/prediction-original.csv\">prediction-original.csv</a> 共有 8,501 行含表頭，id 為 0–8499，每列對應一張圖片的群名。另一份 <a href=\"experiments/output/unsupervised-hw9-2020/full-transductive/prediction-train-fit-pca.csv\">train-fit PCA 預測檔</a> 使用前面保存的線性映射，群數為 3,377／5,123。</p>"
+  }
+]

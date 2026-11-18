@@ -1,0 +1,294 @@
+{
+  "sections": [
+    {
+      "id": "waveform-choices",
+      "title": "參數準備好了，波形要從哪裡來？",
+      "html": "<p>前半段一直在改 F0 和頻譜係數。真正要播放時，還要決定每個取樣值。原 tutorial 先把傳統做法分成兩類：參數式合成根據模型產生波形；拼接式合成則從錄好的片段中挑選、調整並接起來。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-040.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-040.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"上方的參數式方法把文字或聲學參數送入波形模型，下方的拼接式方法從語音資料庫挑選片段。\"></a><figcaption>參數式方法控制模型的數字，拼接式方法選擇資料庫中的波形片段。（原投影片第 40 頁）</figcaption></figure><p>接下來會先看一個能寫成機率模型的線性預測器，再看如何直接修改現有錄音。最後，WaveNet 會把「下一個取樣值應該長什麼樣子」交給神經網路。</p>"
+    },
+    {
+      "id": "linear-prediction",
+      "title": "用過去的取樣預測現在",
+      "html": "<p>一小段語音常有很強的局部規律。線性預測用最近幾個取樣的加權和，預測現在的值；剩下的差就是 residual。</p><div class=\"math-display\">\\[\\begin{aligned}\\widehat x_n&amp;=\\sum_{d=1}^{D}a_d x_{n-d},\\\\e_n&amp;=x_n-\\widehat x_n,\\\\A(z)&amp;=1-\\sum_{d=1}^{D}a_dz^{-d}.\\end{aligned}\\]</div><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-042.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-042.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"線性預測器由過去樣本計算目前值，圖中把預測殘差、FIR inverse filter 與合成濾波器相連。\"></a><figcaption>分析時以 A(z) 去除可預測部分；合成時由 1/A(z) 把 residual 變回波形。（原投影片第 42 頁）</figcaption></figure><p>若聲道共鳴能由這個濾波器近似，residual 就承接剩下的激勵細節。直接波形轉換會利用這個分工：保留 residual，換掉包絡濾波器。</p>"
+    },
+    {
+      "id": "ar-as-a-density",
+      "title": "把 residual 當成高斯，整段波形也有密度",
+      "html": "<p>假設每個 residual 獨立服從零均值高斯，就能把線性預測寫成條件密度。條件均值是過去樣本的加權和，變異數由 residual 的尺度決定。</p><div class=\"math-display\">\\[\\begin{aligned}p(x_n\\mid x_{&lt;n})&amp;=\\mathcal N(x_n;\\widehat x_n,\\sigma^2),\\\\p(x_{1:N})&amp;=\\prod_{n=1}^{N}p(x_n\\mid x_{&lt;n}).\\end{aligned}\\]</div><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-043.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-043.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"上半列出條件高斯的乘積，下半把整段波形寫成多變量高斯，並用共變異數描述樣本間關係。\"></a><figcaption>逐步條件分布與整段聯合分布，是同一個線性高斯模型的兩種讀法。（原投影片第 43 頁）</figcaption></figure><p>Notebook 用 a=0.8、σ²=0.09、初始 x₀=0，算三個觀測 [0.2, 0.5, −0.1]。residual 是 [0.2, 0.34, −0.5]；條件乘積與三維高斯得到相同負 log likelihood：1.39823。初始值固定為零，所以第一個樣本的變異數就是 0.09，後面才逐步累積過去的影響。</p>"
+    },
+    {
+      "id": "mel-generalized-cepstrum",
+      "title": "MGC 把頻率軸與振幅表示都做成可調參數",
+      "html": "<p>Mel-generalized cepstrum 有兩個重要參數。α 改變頻率軸的彎曲方式，γ 改變頻譜包絡的表示。先用一個 all-pass 變換定義彎曲後的延遲，再把係數寫成包絡：</p><div class=\"math-display\">\\[\\begin{aligned}\\widetilde z^{-1}&amp;=\\frac{z^{-1}-\\alpha}{1-\\alpha z^{-1}},\\\\C_\\alpha(z)&amp;=\\sum_{m=0}^{M}c_m\\widetilde z^{-m},\\\\H_\\gamma(z)&amp;=(1+\\gamma C_\\alpha(z))^{1/\\gamma}.\\end{aligned}\\]</div><p>當 γ 趨近 0，這個式子趨近 exp(Cα(z))，就是這次 mel-cepstrum／MLSA 使用的指數形式。取 α=0 時，頻率軸回到一般線性延遲。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-044.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-044.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"原投影片用 α 與 γ 統整 LPC、cepstrum、mel-cepstrum 與 MGC，並列出 γ 趨近零的指數極限。\"></a><figcaption>讀圖時把中間括號校正為 1＋γC：這樣 γ→0 才會得到圖上列出的 exp(C)。（原投影片第 44 頁）</figcaption></figure><p>原投影片括號印成減號；Tokuda 等人的 1994 原論文式 (5) 使用加號。本篇公式依原論文寫，後續濾波器的正負號也沿這個定義。</p><p>來源：<a href=\"sources/papers/statvc2019-mgc1994.pdf#page=2\" target=\"_blank\" rel=\"noopener\">Tokuda et al. 1994 式 (3)、(5)：頻率彎曲與廣義包絡</a>。</p>"
+    },
+    {
+      "id": "reading-envelope-grid",
+      "title": "九張頻譜圖，先讀橫列和直欄",
+      "html": "<p>原圖的三欄依序改 α，三列依序改 γ。黑線是細節很多的頻譜，紅線是參數化後的包絡。比較同一列，可以觀察頻率彎曲的影響；比較同一欄，則是在看不同廣義表示。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-045.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-045.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"三乘三頻譜圖的欄是 α=0、0.35、0.47，列是 γ=0、−0.5、−1，紅線覆在黑色頻譜上。\"></a><figcaption>一次固定一個參數，才容易看出另一個參數怎麼改變包絡近似。（原投影片第 45 頁）</figcaption></figure><p>這篇資料是 22,050 Hz，實跑設定 α=0.455、γ=0、35 個係數。原圖提供的是表示方式的比較；程式裡每一項固定設定則列在 feature config，重跑時可以逐項調整。</p>"
+    },
+    {
+      "id": "mlsa-synthesis",
+      "title": "MLSA 把倒頻譜變成可執行的濾波器",
+      "html": "<p>γ=0 的包絡是指數形式。直接把一整條指數傳遞函數套到每個時刻不方便，因此 MLSA 用有理式近似和遞迴實作，逐樣本產生輸出。原 tutorial 特別點出 Padé approximation。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-046.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-046.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"上方以 F0 與激勵產生器驅動包絡濾波器，下方列出 LP、cepstral 與 mel-cepstral 濾波器，右側提到 Padé 近似。\"></a><figcaption>激勵進入濾波器後，包絡參數控制每個頻率的響應；MLSA 將指數形式轉成可逐樣本運算的遞迴。（原投影片第 46 頁）</figcaption></figure><p>本篇移植 SPTK 的係數轉換與 MLSA 遞迴，Padé 階數為 4。每個 110 樣本區段由前一框係數線性移向目前係數。零差分濾波器會留下輸入；只把 c₀ 設成 log 2，則把完整區段的振幅乘 2。這兩個小例會在 Notebook 直接執行。</p><p>原程式按完整 hop 運算，最後不足一個 hop 的尾端保留零。讀波形長度與尾端時，把這個邊界規則一起看。</p>"
+    },
+    {
+      "id": "what-the-parameters-leave",
+      "title": "參數化最容易漏掉哪些細節？",
+      "html": "<p>頻譜包絡很適合控制共鳴，細小的激勵變化和相位結構則需要另一套表示。原 tutorial 把問題放在三個層次：短框內的平穩近似、特定機率模型的分布假設，以及波形在時間上的細節。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-047.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-047.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"投影片列出平穩過程、高斯過程、相位與隨機起伏等參數化議題，下方另列拼接的彈性與片段選擇問題。\"></a><figcaption>這些問題引出後面的兩條路：直接沿用原波形的細節，以及以神經網路學下一個樣本的分布。（原投影片第 47 頁）</figcaption></figure><p>在剛才的線性高斯例子裡，Gaussian 是我們明確選的 residual 模型；換成其他激勵分布，就會得到另一種波形密度。拼接式方法則把許多細節留在錄音裡，主要挑戰轉到片段選擇與接點。</p>"
+    },
+    {
+      "id": "direct-waveform-filter",
+      "title": "直接轉波形：先除掉來源包絡，再乘目標包絡",
+      "html": "<p>如果手上已經有一段自然錄音，可以把它當作聲音細節的載體。來源波形近似 X=HxE；用目標包絡 Hy 取代 Hx，就得到：</p><div class=\"math-display\">\\[\\begin{aligned}X(z)&amp;=H_x(z)E(z),\\\\Y(z)&amp;=\\frac{H_y(z)}{H_x(z)}X(z).\\end{aligned}\\]</div><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-050.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-050.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"來源波形直接通過 Hy/Hx 差分濾波器，投影片以來源與目標倒頻譜的差表示這個比值。\"></a><figcaption>保留原錄音提供的激勵，再把包絡由來源換成目標。（原投影片第 50 頁）</figcaption></figure><p>在 mel-cepstrum 的指數形式中，相除變成係數相減：目標係數減來源係數，就是差分濾波器的參數。這一步只改包絡時，週期激勵仍沿著原音高走；想改 F0，後面再加入時間伸縮與重取樣。</p>"
+    },
+    {
+      "id": "differential-gmm",
+      "title": "GMM 也可以直接改寫成差分的分布",
+      "html": "<p>已經有來源 x 與目標 y 的聯合 GMM，就能把變數換成 x 與 d=y−x。這是一個線性變換，因此高斯的均值與共變異數都能直接轉換。</p><div class=\"math-display\">\\[\\begin{aligned}d&amp;=y-x,\\\\\\mu_d&amp;=\\mu_y-\\mu_x,\\\\\\operatorname{cov}(x,d)&amp;=c-v_x,\\\\v_d&amp;=v_y+v_x-2c.\\end{aligned}\\]</div><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-051.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-051.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"左側來源與目標的聯合高斯經線性轉換，右側改成來源與差分特徵的聯合高斯。\"></a><figcaption>學好的聯合模型可以轉到差分座標，接上直接波形修改。（原投影片第 51 頁）</figcaption></figure><p>用前面的兩分量小例，第一個來源／差分共變異數矩陣是 [[1, −0.4], [−0.4, 0.6]]，第二個是 [[0.5, −0.9], [−0.9, 2.5]]。給定 x=0.25，差分條件均值為 −1.5、2.35，恰好是原條件均值 −1.25、2.6 各自減掉 0.25。</p>"
+    },
+    {
+      "id": "direct-filter-example",
+      "title": "把共振從 800 Hz 移到 1,200 Hz",
+      "html": "<p>先用固定濾波器做一個容易檢查的小例：激勵是 100 Hz 的脈衝列，來源共振放在 800 Hz，目標共振放在 1,200 Hz。對來源做 inverse Hx，再通過 Hy，會得到和「同一激勵直接通過 Hy」一致的結果。</p><figure><a href=\"assets/diagrams/statistical-voice-conversion-2019/07-direct-filter-pitch.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/statistical-voice-conversion-2019/07-direct-filter-pitch.png\" width=\"1662\" height=\"1001\" loading=\"lazy\" decoding=\"async\" alt=\"左上比較來源與目標共振，右上比較差分輸出與直接目標濾波，左下是相位改變，右下是實際句子的三條 F0 曲線。\"></a><figcaption>上排用固定濾波器驗證包絡替換；左下保留相位變化，右下接續下一節的實際音高轉換。</figcaption></figure><p>Notebook 的最大逐樣本差約 2.33×10⁻¹⁵。圖中左下也提醒了一個實際訊號性質：差分濾波器會改變相位。這個例子沿用同一個 100 Hz 激勵，改的是共振濾波器；右下那組 F0 則來自接下來的 WSOLA 流程。</p>"
+    },
+    {
+      "id": "wsola-pitch",
+      "title": "先拉長，再重取樣，讓音高升上去",
+      "html": "<p>WSOLA 透過相近波形片段的重疊相加來改時長，盡量保留局部週期。若先把長度拉成 r 倍，再重取樣回原來長度，週期就會縮短，音高大致乘上 r。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-052.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-052.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"上半將波形拉長兩倍，再以二分之一長度重取樣；下半畫出音高上移並伴隨包絡頻率拉伸。\"></a><figcaption>圖中的 r=2 很容易看；實際句子使用的固定倍率是 2.11。（原投影片第 52 頁）</figcaption></figure><p>30001 從 169,948 個樣本拉到 358,590，再回到 169,948。重新估 F0 後，在兩邊都有基頻的 1,101 個對應音框，F0 比值中位數是 2.10666。</p><figure><audio controls preload=\"metadata\" src=\"assets/audio/statistical-voice-conversion-2019/30001-wsola-resample-preview.wav\" aria-label=\"WSOLA 加重取樣：音高倍率 2.11\"></audio><figcaption>WSOLA 加重取樣：音高倍率 2.11。由來源錄音產生，長 7.70739 秒；這個階段同時把包絡頻率軸拉伸。</figcaption></figure>"
+    },
+    {
+      "id": "ratio-specific-model",
+      "title": "為什麼舊 DIFFVC 會依音高倍率重訓？",
+      "html": "<p>上一個操作會把來源的共振峰也拉伸。若仍把這份已變形的來源特徵送進原本的轉換模型，模型面對的輸入分布已經改變。原 Sprocket 路線會先對訓練來源做指定倍率的 pitch shift，再重新抽特徵、對齊與訓練。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-053.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-053.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"投影片將 F0 transformation 放在特徵抽取之前，再以變換後來源訓練對應目標的轉換模型。\"></a><figcaption>音高倍率改變時，來源包絡也跟著變；這條路線把變形後的來源納入訓練。（原投影片第 53 頁）</figcaption></figure><p>這樣的代價是模型和倍率綁在一起。若想臨時換 r，就要考慮新的來源包絡分布。廣義 DIFFVC 接著調整處理順序，把音高改變放到較接近 residual 的位置。</p><p>來源：<a href=\"sources/papers/statvc2019-sprocket2018.pdf#page=3\" target=\"_blank\" rel=\"noopener\">Sprocket §2.3：F0 transformation 與差分轉換</a>。</p>"
+    },
+    {
+      "id": "generalized-order",
+      "title": "廣義 DIFFVC 改的是處理順序",
+      "html": "<p>Huang 等人的 2019 方法先把整段波形用 WSOLA 拉長，再分析這段拉長波形並做 inverse filtering。接著才把 residual 重取樣回原長度；來源包絡特徵則沿相應時間位置插值，送進轉換模型。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-054.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-054.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"流程先做 WSOLA，接著分析並去除來源包絡，residual 重取樣後再與轉換包絡合成，特徵路徑另有時間對應。\"></a><figcaption>先去除拉長波形的包絡，再縮短 residual，讓音高操作與包絡映射有清楚的接點。（原投影片第 54 頁）</figcaption></figure><p>本篇實作這條核心次序：169,948→358,590→169,948 個樣本，最後得到 1,545 個插值音框。轉換模型使用前面固定的 GMM，論文實驗則使用 FCN-CDVAE。residual 另乘 1/√r，合成後再以整句來源 RMS 調整尺度。</p><p>來源：<a href=\"sources/papers/statvc2019-generalized-diffvc.pdf#page=3\" target=\"_blank\" rel=\"noopener\">Huang et al. 2019 Figure 2：廣義 DIFFVC 流程</a>。</p>"
+    },
+    {
+      "id": "collapsed-waveform",
+      "title": "有些片段會崩掉，原論文怎麼處理？",
+      "html": "<p>廣義 DIFFVC 論文還加入 collapsed waveform suppression。它比較 DIFF 產生的波形與 WORLD 參考合成，找出振幅異常的區段，把這些音框經 GV 處理的 mel-cepstrum 換成未做 GV 的轉換特徵，再送入最後合成濾波器。原方法使用 Hilbert envelope、分段最大值與低通處理來判定。</p><p>本篇保存的 generalized core 包含 WSOLA、inverse filtering、residual 重取樣、時間插值與 GMM 包絡合成；CWS 的特徵替換步驟留在原論文方法說明中。α=0、0.5、1 三個實跑版本，最後峰值約為 21,666、18,496、17,108 PCM 單位，整句 RMS 都校正到來源的 2,480.01。</p><p>原論文 Table 1 比較同一 FCN-CDVAE 轉換模型的兩種波形生成方式：整體說話者相似度偏好為廣義法 63.8%、WORLD 36.2%；自然度偏好則為廣義法 46.9%、WORLD 53.1%，對應 p=0.114。閱讀這組結果時，兩個問題的評分與統計結果要各自保留。</p><p>來源：<a href=\"sources/papers/statvc2019-generalized-diffvc.pdf#page=4\" target=\"_blank\" rel=\"noopener\">Huang et al. 2019 §3.3、Table 1：CWS 與成對評估</a>。</p>"
+    },
+    {
+      "id": "actual-direct-waveforms",
+      "title": "把兩條直接波形路線放在同一句上",
+      "html": "<p>下面六張頻譜共用色階。第一排是原始來源與目標；第二排是 WORLD 的 MLPG 與完整 GV；第三排是只改包絡的 DIFF，以及加入音高操作的 generalized core。</p><figure><a href=\"assets/diagrams/statistical-voice-conversion-2019/08-waveform-comparison.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/statistical-voice-conversion-2019/08-waveform-comparison.png\" width=\"1699\" height=\"1149\" loading=\"lazy\" decoding=\"async\" alt=\"六張 STFT 頻譜以相同時間、頻率與 dBFS 色階比較來源、目標、兩種 WORLD 和兩種直接波形輸出。\"></a><figcaption>目標錄音本來較短；各轉換沿來源長度產生輸出。看第三排時，可先觀察諧波間距，再看包絡能量位置。</figcaption></figure><figure><audio controls preload=\"metadata\" src=\"assets/audio/statistical-voice-conversion-2019/30001-diff_spectral_only.wav\" aria-label=\"DIFF：只改頻譜包絡\"></audio><figcaption>DIFF：只改頻譜包絡。沿用來源的音高，長 7.70739 秒。</figcaption></figure><figure><audio controls preload=\"metadata\" src=\"assets/audio/statistical-voice-conversion-2019/30001-generalized-diff-gv-half.wav\" aria-label=\"廣義 DIFFVC 核心：GV 0.5\"></audio><figcaption>廣義 DIFFVC 核心：GV 0.5。固定 GMM，WSOLA 倍率 2.11，長 7.70739 秒。</figcaption></figure><p>半強度 generalized core 在兩邊都檢出 F0 的 1,130 個框，音高比中位數為 2.10513；整個流程的固定模型運算約 8.43 秒。音訊、F0 與中間 residual 都保留在輸出資料夾。</p>"
+    },
+    {
+      "id": "background-sounds",
+      "title": "直接修改原波形，也會帶著背景訊號走",
+      "html": "<p>若輸入含背景音，直接修改波形會一起處理這些樣本。原 tutorial 第 55 頁比較環境噪音與伴奏兩種條件，橫軸為 SNR 5、15、25 dB；低 SNR 時，圖中的 noisy DIFFVC 比 noisy VC 得到較高 MOS。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-055.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-055.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"兩組柱狀圖分別比較環境噪音與伴奏，在三種 SNR 下列出 clean DIFFVC 加噪、noisy DIFFVC 與 noisy VC 的 MOS。\"></a><figcaption>這張圖是原 tutorial 引用的背景聲研究；每組柱子的輸入與處理順序由圖例區分。（原投影片第 55 頁）</figcaption></figure><p>這個結果帶出一個可實驗的問題：背景聲是被保留、被包絡濾波，還是在分析／合成中產生額外失真？若要延伸本篇，可以固定同一句、同一份噪音與 SNR，再比較原聲、DIFF 和 WORLD，並把背景失真和語音內容分開評分。</p>"
+    },
+    {
+      "id": "next-sample-density",
+      "title": "WaveNet 直接學下一個樣本的分布",
+      "html": "<p>線性預測給每一步一個線性均值與高斯 residual。WaveNet 換成神經網路，讓下一個樣本的條件分布隨過去波形與聲學條件變化。整段機率仍然由鏈式法則組起來。</p><div class=\"math-display\">\\[\\begin{aligned}p(x_{1:N}\\mid h)&amp;=\\prod_{n=1}^{N}p(x_n\\mid x_{&lt;n},h),\\\\p(x_n\\mid x_{&lt;n},h)&amp;\\approx p(x_n\\mid x_{n-L:n-1},h).\\end{aligned}\\]</div><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-057.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-057.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"投影片以鏈式法則分解整段波形機率，再用有限個過去樣本作為目前樣本的條件。\"></a><figcaption>每一步學一個分布；把過去的輸出接回來，就能逐樣本生成。（原投影片第 57 頁）</figcaption></figure><p>h 是聲學條件，例如頻譜包絡、F0 與非週期資訊。它告訴模型這一段要發出什麼聲音；過去波形則提供短時間的週期、相位與細節。</p>"
+    },
+    {
+      "id": "mu-law-categories",
+      "title": "用 256 個類別表示振幅",
+      "html": "<p>原 WaveNet hands-on 先對振幅做 μ-law 壓縮，再量化成 8-bit 的 256 個符號。靠近零的振幅會分到較密的刻度，較大振幅則使用較粗的間距。</p><div class=\"math-display\">\\[f(x)=\\operatorname{sgn}(x)\\frac{\\log(1+255|x|)}{\\log256}\\]</div><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-058.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-058.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"16-bit 波形經 μ-law 量化為 8-bit，再轉成 256 類離散符號，每個時間點做分類。\"></a><figcaption>類別是振幅刻度；時間軸仍保留原本的取樣頻率。（原投影片第 58 頁）</figcaption></figure><p>本篇手算將 [−1, −0.1, −0.01, 0, 0.01, 0.1, 1] 編成 [0, 52, 98, 128, 157, 203, 255]。後面讀作者程式時，還會看到解碼端把半個 bin 的偏移放在哪裡，這會影響代表振幅。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "拼接式波形合成主要從哪裡取得輸出的細節？",
+      "options": [
+        "從資料庫中選出的錄音片段。",
+        "只從每句話的平均 F0。",
+        "從 GMM 的 mixture 編號直接轉成音量。",
+        "把所有頻譜相位設為同一個常數。"
+      ],
+      "answer": 0,
+      "explanation": "拼接式方法保留錄音片段的細節，並處理片段選擇、長度與接點。"
+    },
+    {
+      "question": "已知 xₙ=0.5、上一個樣本 xₙ₋₁=0.2、a₁=0.8，預測 residual 是多少？",
+      "options": [
+        "0.34。",
+        "0.66。",
+        "0.16。",
+        "0.4。"
+      ],
+      "answer": 0,
+      "explanation": "預測值是 0.8×0.2=0.16，因此 residual=0.5−0.16=0.34。"
+    },
+    {
+      "question": "本篇 AR(1) 小例固定 x₀=0、σ²=0.09，第一個樣本 x₁ 的變異數是多少？",
+      "options": [
+        "0.09。",
+        "0.25。",
+        "0.1476。",
+        "0.184464。"
+      ],
+      "answer": 0,
+      "explanation": "x₁=0.8×0+e₁，因此其變異數是 residual 的 0.09；後面幾步才疊加前一步的不確定性。"
+    },
+    {
+      "question": "要讓 (1+γC)^(1/γ) 在 γ→0 時接到 mel-cepstrum，極限應是多少？",
+      "options": [
+        "exp(C)。",
+        "exp(−C)。",
+        "1/C。",
+        "C²。"
+      ],
+      "answer": 0,
+      "explanation": "取對數後，log(1+γC)/γ→C，因此原式趨近 exp(C)。"
+    },
+    {
+      "question": "若想在九宮格中觀察 α 的影響，應如何比較？",
+      "options": [
+        "固定同一列的 γ，比較三個欄位。",
+        "固定同一欄的 α，比較三個列位。",
+        "只比較左上與右下，兩個參數一起改。",
+        "把黑線與紅線的顏色交換。"
+      ],
+      "answer": 0,
+      "explanation": "欄位改 α，列位改 γ；固定一列就能單獨看頻率彎曲參數。"
+    },
+    {
+      "question": "在本篇的零差分 MLSA 檢查中，完整 hop 區段的輸出應如何？",
+      "options": [
+        "與輸入相同。",
+        "全部變為零。",
+        "振幅固定乘 2。",
+        "每個樣本往前平移一個 hop。"
+      ],
+      "answer": 0,
+      "explanation": "差分係數全零時傳遞函數為 1；尾端不足完整 hop 的處理另外依原程式規則。"
+    },
+    {
+      "question": "本篇線性高斯波形模型的 Gaussian 假設，具體放在哪裡？",
+      "options": [
+        "每步 residual 的機率分布。",
+        "每個說話者的身分編號。",
+        "DTW 路徑的檔名。",
+        "每個音框必須有相同 F0。"
+      ],
+      "answer": 0,
+      "explanation": "條件高斯來自 residual 的高斯分布；線性預測均值則由過去樣本決定。"
+    },
+    {
+      "question": "若 Hx=Hy，直接波形差分濾波器 Hy/Hx 會是什麼？",
+      "options": [
+        "1，保留輸入波形。",
+        "0，清除輸入波形。",
+        "Hx²，將包絡平方。",
+        "1/Hx²，連續反濾波兩次。"
+      ],
+      "answer": 0,
+      "explanation": "來源與目標包絡相同時，比值為 1，差分倒頻譜也為零。"
+    },
+    {
+      "question": "已知 vx=1、vy=0.8、c=0.6，差分 d=y−x 的變異數是多少？",
+      "options": [
+        "0.6。",
+        "1.8。",
+        "−0.4。",
+        "0.2。"
+      ],
+      "answer": 0,
+      "explanation": "vd=vy+vx−2c=0.8+1−1.2=0.6；−0.4 是 cov(x,d)。"
+    },
+    {
+      "question": "固定濾波器例子中，來源和目標共振從 800 Hz 改到 1,200 Hz，100 Hz 脈衝激勵有何變化？",
+      "options": [
+        "脈衝週期維持 100 Hz，包絡共振改變。",
+        "基頻一定變為 1,200 Hz。",
+        "基頻一定乘上 1.5。",
+        "每個脈衝都被刪除。"
+      ],
+      "answer": 0,
+      "explanation": "此例只替換濾波器；激勵週期保留，所以基頻和共振峰各有自己的角色。"
+    },
+    {
+      "question": "先用 WSOLA 把聲音拉長為 2 倍，再重取樣回原長度，理想週期訊號的 F0 大致如何變化？",
+      "options": [
+        "乘上 2。",
+        "除以 2。",
+        "維持不變。",
+        "變成每秒 2 個週期。"
+      ],
+      "answer": 0,
+      "explanation": "WSOLA 拉長時維持局部週期；重取樣回原長度時，週期縮短一半，F0 因而約加倍。"
+    },
+    {
+      "question": "原 ratio-specific DIFFVC 為何要用 pitch-shift 後的來源重新訓練？",
+      "options": [
+        "重取樣也改變來源包絡，模型需要學這個輸入分布到目標的映射。",
+        "WSOLA 必定改掉句子的文字內容。",
+        "所有 GMM 都只能接受同一個 F0 值。",
+        "目標說話者的錄音長度必須減半。"
+      ],
+      "answer": 0,
+      "explanation": "pitch shift 的頻率軸變形改變了模型輸入；重訓將這個變化納入配對資料。"
+    },
+    {
+      "question": "廣義 DIFFVC 核心流程中，對拉長波形做 inverse filtering 的時機在哪裡？",
+      "options": [
+        "WSOLA 之後、residual 重取樣之前。",
+        "原波形進入 WSOLA 之前。",
+        "最後音訊存檔之後。",
+        "每個 GMM 分量選定之前，直接對 mixture 權重操作。"
+      ],
+      "answer": 0,
+      "explanation": "這個次序先去除拉長波形的包絡，再對 residual 改取樣，之後接上目標包絡。"
+    },
+    {
+      "question": "本篇 generalized core 的 α=0、0.5、1 三個輸出，最後如何控制整句尺度？",
+      "options": [
+        "都校正到來源錄音的 RMS。",
+        "都把最大值設成 32,767。",
+        "都以目標評估錄音的 RMS 作為訓練標籤。",
+        "都把每個音框振幅設為相同。"
+      ],
+      "answer": 0,
+      "explanation": "保存流程使用全句來源 RMS 進行最後增益調整；各版本峰值仍可不同。"
+    },
+    {
+      "question": "若要在本篇音檔中觀察「包絡改變、原音高沿用」，應選哪個版本？",
+      "options": [
+        "DIFF spectral only。",
+        "原始目標錄音。",
+        "generalized core、r=2.11。",
+        "WSOLA 加重取樣預覽。"
+      ],
+      "answer": 0,
+      "explanation": "spectral-only 路線直接套差分包絡；另外兩個帶重取樣的版本會改變音高。"
+    },
+    {
+      "question": "原第 55 頁背景聲比較中的橫軸是什麼？",
+      "options": [
+        "輸入的訊噪比 SNR。",
+        "GMM 的分量數。",
+        "WaveNet 的感受野長度。",
+        "每句錄音的音素數。"
+      ],
+      "answer": 0,
+      "explanation": "圖中使用 5、15、25 dB 的 SNR，分別觀察環境噪音與伴奏條件。"
+    },
+    {
+      "question": "WaveNet 的有限感受野近似，將哪一項條件縮短了？",
+      "options": [
+        "目前樣本所依賴的過去波形範圍。",
+        "整段語音的目標文字長度。",
+        "所有聲學特徵的維度必須變成 1。",
+        "每秒錄音樣本數必須變成 256。"
+      ],
+      "answer": 0,
+      "explanation": "有限感受野以最近 L 個樣本近似全部過去；256 類則是振幅量化的另一個設定。"
+    },
+    {
+      "question": "μ-law 的 256 個類別表示什麼？",
+      "options": [
+        "量化後的波形振幅。",
+        "256 個不同說話者。",
+        "每秒只保留 256 個時間點。",
+        "固定 256 個音素。"
+      ],
+      "answer": 0,
+      "explanation": "每個原取樣時間仍有一個輸出；256 類用來編碼該時間點的振幅。"
+    }
+  ]
+}

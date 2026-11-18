@@ -1,0 +1,110 @@
+# PageRank HW4 2021 圖面互審
+
+狀態：passed；106 張逐張原尺寸閱讀。
+
+- assets/diagrams/pagerank-homework-2021/01-incoming.png：箭頭、自連結與矩陣位置吻合，文字清楚。
+- assets/diagrams/pagerank-homework-2021/02-column-contributions.png：各來源堆疊貢獻與灰色跳轉位置清楚。
+- assets/diagrams/pagerank-homework-2021/03-first-update.png：三表精確分數完整，行列對齊。
+- assets/diagrams/pagerank-homework-2021/04-four-page-scores.png：分數、矩陣與圖示吻合；標籤清楚無遮擋。
+- assets/diagrams/pagerank-homework-2021/05-stationary-rref.png：分數、矩陣與圖示吻合；標籤清楚無遮擋。
+- assets/diagrams/pagerank-homework-2021/06-google-matrix.png：分數、矩陣與圖示吻合；標籤清楚無遮擋。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-15-01.png：只有1次造訪時，長條與單點誤差皆完整可見。
+- assets/diagrams/pagerank-homework-2021/07-direction.png：矩陣、軌跡與圖說一致，成對柱標籤及曲線可讀。
+- assets/diagrams/pagerank-homework-2021/08-dangling.png：矩陣、軌跡與圖說一致，成對柱標籤及曲線可讀。
+- assets/diagrams/pagerank-homework-2021/09-closed-classes.png：矩陣、軌跡與圖說一致，成對柱標籤及曲線可讀。
+- assets/diagrams/pagerank-homework-2021/10-cycle.png：矩陣、軌跡與圖說一致，成對柱標籤及曲線可讀。
+- assets/diagrams/pagerank-homework-2021/11-contraction.png：對數刻度可讀，保留所有數據；柱狀數值與圖說吻合。
+- assets/diagrams/pagerank-homework-2021/12-damping-sweep.png：對數刻度可讀，保留所有數據；柱狀數值與圖說吻合。
+- assets/diagrams/pagerank-homework-2021/13-personalized.png：對數刻度可讀，保留所有數據；柱狀數值與圖說吻合。
+- assets/diagrams/pagerank-homework-2021/14-duplicates.png：對數刻度可讀，保留所有數據；柱狀數值與圖說吻合。
+- assets/diagrams/pagerank-homework-2021/15-link-change.png：主圖來源欄變動、候選比較、稀疏差值與抽樣結果皆完整可讀。
+- assets/diagrams/pagerank-homework-2021/16-target-search.png：主圖來源欄變動、候選比較、稀疏差值與抽樣結果皆完整可讀。
+- assets/diagrams/pagerank-homework-2021/17-sparse-update.png：主圖來源欄變動、候選比較、稀疏差值與抽樣結果皆完整可讀。
+- assets/diagrams/pagerank-homework-2021/18-random-surfer.png：主圖來源欄變動、候選比較、稀疏差值與抽樣結果皆完整可讀。
+- assets/diagrams/pagerank-homework-2021/19-permutation.png：置換對照與敏感度解析／差分圖皆完整清楚，文字、刻度、數值吻合。
+- assets/diagrams/pagerank-homework-2021/20-sensitivity.png：置換對照與敏感度解析／差分圖皆完整清楚，文字、刻度、數值吻合。
+- assets/diagrams/pagerank-homework-2021/21-defective.png：矩陣與兩步收斂、300頁排名／稀疏與誤差圖完整可讀；官方一組圖左右語意清楚。
+- assets/diagrams/pagerank-homework-2021/22-official-one.png：矩陣與兩步收斂、300頁排名／稀疏與誤差圖完整可讀；官方一組圖左右語意清楚。
+- assets/diagrams/pagerank-homework-2021/23-official-two.png：矩陣與兩步收斂、300頁排名／稀疏與誤差圖完整可讀；官方一組圖左右語意清楚。
+- assets/diagrams/pagerank-homework-2021/24-ranking-certificate.png：排名判準、入連結對比分數、跳轉等待分布與尾機率皆完整清楚。
+- assets/diagrams/pagerank-homework-2021/25-indegree.png：排名判準、入連結對比分數、跳轉等待分布與尾機率皆完整清楚。
+- assets/diagrams/pagerank-homework-2021/26-waiting.png：排名判準、入連結對比分數、跳轉等待分布與尾機率皆完整清楚。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-08-01.png：修後原參數 fresh 執行通過；單點空心圓與叉可見、單頁直接顯示唯一第一名，相鄰 bonus 名次改成表格後無重疊。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-20-01.png：修後原參數 fresh 執行通過；單點空心圓與叉可見、單頁直接顯示唯一第一名，相鄰 bonus 名次改成表格後無重疊。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-22-01.png：修後原參數 fresh 執行通過；單點空心圓與叉可見、單頁直接顯示唯一第一名，相鄰 bonus 名次改成表格後無重疊。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-005-01.png：Notebook 的方向圖、一次更新分解與 RREF 精確分數完整可讀。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-005-02.png：Notebook 的方向圖、一次更新分解與 RREF 精確分數完整可讀。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-007-01.png：Notebook 的方向圖、一次更新分解與 RREF 精確分數完整可讀。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-009-02.png：NB 矩陣分數與分組長條標註清楚，懸空欄的總質量流失與修補對照完整。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-011-01.png：NB 矩陣分數與分組長條標註清楚，懸空欄的總質量流失與修補對照完整。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-013-01.png：NB 矩陣分數與分組長條標註清楚，懸空欄的總質量流失與修補對照完整。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-015-01.png：封閉群與雙頁迴圈的迭代軌跡、收縮界對數圖均清楚，標示和數值一致。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-017-01.png：封閉群與雙頁迴圈的迭代軌跡、收縮界對數圖均清楚，標示和數值一致。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-019-01.png：封閉群與雙頁迴圈的迭代軌跡、收縮界對數圖均清楚，標示和數值一致。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-021-01.png：阻尼比較、個人化跳轉分布與重複邊模型的標籤和長條完整可讀。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-023-01.png：阻尼比較、個人化跳轉分布與重複邊模型的標籤和長條完整可讀。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-025-01.png：阻尼比較、個人化跳轉分布與重複邊模型的標籤和長條完整可讀。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-027-01.png：連結切換、完整候選集合比較、稀疏更新與密集矩陣差值的圖面清楚。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-029-01.png：連結切換、完整候選集合比較、稀疏更新與密集矩陣差值的圖面清楚。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-031-01.png：連結切換、完整候選集合比較、稀疏更新與密集矩陣差值的圖面清楚。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-033-01.png：隨機造訪比例、置換標籤與敏感度曲線／導數比較都無遮擋，軸與圖例清楚。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-035-01.png：隨機造訪比例、置換標籤與敏感度曲線／導數比較都無遮擋，軸與圖例清楚。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-037-01.png：隨機造訪比例、置換標籤與敏感度曲線／導數比較都無遮擋，軸與圖例清楚。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-039-01.png：兩步收斂矩陣與跳轉分布完整；最新 NB43 的 bonus 曲線與獨立表格清楚。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-041-01.png：兩步收斂矩陣與跳轉分布完整；最新 NB43 的 bonus 曲線與獨立表格清楚。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-043-02.png：兩步收斂矩陣與跳轉分布完整；最新 NB43 的 bonus 曲線與獨立表格清楚。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-045-01.png：官方 300 頁結果與稀疏圖、殘差排名判準皆在 Notebook 完整顯示，對數刻度可讀。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-045-02.png：官方 300 頁結果與稀疏圖、殘差排名判準皆在 Notebook 完整顯示，對數刻度可讀。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-047-01.png：官方 300 頁結果與稀疏圖、殘差排名判準皆在 Notebook 完整顯示，對數刻度可讀。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-049-01.png：入連結數與 PageRank 差異清楚；新隨機網路的箭頭、懸空欄補值與固定分數完整。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-051-01.png：入連結數與 PageRank 差異清楚；新隨機網路的箭頭、懸空欄補值與固定分數完整。
+- sources/notes/20261117-sixtyfourth-pagerank2021-notebook-images/cell-051-02.png：入連結數與 PageRank 差異清楚；新隨機網路的箭頭、懸空欄補值與固定分數完整。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-01-01.png：實改 incoming／起點參數後，三頁箭頭、逐項更新與固定點精確表格皆吻合且可讀。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-01-02.png：實改 incoming／起點參數後，三頁箭頭、逐項更新與固定點精確表格皆吻合且可讀。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-02-01.png：實改 incoming／起點參數後，三頁箭頭、逐項更新與固定點精確表格皆吻合且可讀。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-03-01.png：d=0、倒轉方向、全部懸空頁的新參數圖數值與圖例吻合，零值標籤可見。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-04-01.png：d=0、倒轉方向、全部懸空頁的新參數圖數值與圖例吻合，零值標籤可見。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-05-01.png：d=0、倒轉方向、全部懸空頁的新參數圖數值與圖例吻合，零值標籤可見。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-06-01.png：零次更新的封閉群點位可見；d=1 迴圈交替與含零個人化分布的阻尼比較正確。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-07-01.png：零次更新的封閉群點位可見；d=1 迴圈交替與含零個人化分布的阻尼比較正確。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-09-01.png：零次更新的封閉群點位可見；d=1 迴圈交替與含零個人化分布的阻尼比較正確。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-10-01.png：p/q 各自改動的個人化結果、二元與計數連結模型、來源欄重分配圖面皆清楚。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-11-01.png：p/q 各自改動的個人化結果、二元與計數連結模型、來源欄重分配圖面皆清楚。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-12-01.png：p/q 各自改動的個人化結果、二元與計數連結模型、來源欄重分配圖面皆清楚。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-13-01.png：八組候選比較、單頁零步數稀疏更新與三頁置換的圖面完整，單點與零值皆保留。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-14-01.png：八組候選比較、單頁零步數稀疏更新與三頁置換的圖面完整，單點與零值皆保留。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-16-01.png：八組候選比較、單頁零步數稀疏更新與三頁置換的圖面完整，單點與零值皆保留。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-17-01.png：新三頁敏感度比較、strength=0／STEPS=0 矩陣與單點、d=0 等待分布皆完整可讀。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-18-01.png：新三頁敏感度比較、strength=0／STEPS=0 矩陣與單點、d=0 等待分布皆完整可讀。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-19-01.png：新三頁敏感度比較、strength=0／STEPS=0 矩陣與單點、d=0 等待分布皆完整可讀。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-21-01.png：第二組完整官方資料換 d／更新次數後的排名與誤差清楚；新圖的入連結長條與分數對照吻合。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-21-02.png：第二組完整官方資料換 d／更新次數後的排名與誤差清楚；新圖的入連結長條與分數對照吻合。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-23-01.png：第二組完整官方資料換 d／更新次數後的排名與誤差清楚；新圖的入連結長條與分數對照吻合。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-24-01.png：N=1、沒有連結、d=0 的網路與修補後 1×1 矩陣、固定分數皆清楚。
+- sources/notes/20261117-sixtyfourth-pagerank2021-peer-control-images/control-24-02.png：N=1、沒有連結、d=0 的網路與修補後 1×1 矩陣、固定分數皆清楚。
+- assets/frames/pagerank-homework-2021/t872000.png：原片的重要程度示意、四頁裸圖與第一條方程式狀態逐一吻合圖說。
+- assets/frames/pagerank-homework-2021/t1000000.png：原片的重要程度示意、四頁裸圖與第一條方程式狀態逐一吻合圖說。
+- assets/frames/pagerank-homework-2021/t1088000.png：原片的重要程度示意、四頁裸圖與第一條方程式狀態逐一吻合圖說。
+- assets/frames/pagerank-homework-2021/t1168000.png：前三條／四條平衡式與從第 2 頁各以 1/2 移動的原幀狀態吻合圖說。
+- assets/frames/pagerank-homework-2021/t1208000.png：前三條／四條平衡式與從第 2 頁各以 1/2 移動的原幀狀態吻合圖說。
+- assets/frames/pagerank-homework-2021/t1280000.png：前三條／四條平衡式與從第 2 頁各以 1/2 移動的原幀狀態吻合圖說。
+- assets/frames/pagerank-homework-2021/t1456000.png：Ax=x 出現、λ=1 註記加入、12:4:9:6 答案三個不同動畫狀態逐張吻合。
+- assets/frames/pagerank-homework-2021/t1512000.png：Ax=x 出現、λ=1 註記加入、12:4:9:6 答案三個不同動畫狀態逐張吻合。
+- assets/frames/pagerank-homework-2021/t1680000.png：Ax=x 出現、λ=1 註記加入、12:4:9:6 答案三個不同動畫狀態逐張吻合。
+- assets/frames/pagerank-homework-2021/t1832000.png：欄隨機矩陣、懸空頁提問與特徵空間一維／正規化原幀的已出現元素吻合文字。
+- assets/frames/pagerank-homework-2021/t1984000.png：欄隨機矩陣、懸空頁提問與特徵空間一維／正規化原幀的已出現元素吻合文字。
+- assets/frames/pagerank-homework-2021/t2144000.png：欄隨機矩陣、懸空頁提問與特徵空間一維／正規化原幀的已出現元素吻合文字。
+- assets/frames/pagerank-homework-2021/t2208000.png：五頁兩個固定方向、線性組合造成非唯一排名、正矩陣條件加入的三個原幀皆吻合。
+- assets/frames/pagerank-homework-2021/t2296000.png：五頁兩個固定方向、線性組合造成非唯一排名、正矩陣條件加入的三個原幀皆吻合。
+- assets/frames/pagerank-homework-2021/t2344000.png：五頁兩個固定方向、線性組合造成非唯一排名、正矩陣條件加入的三個原幀皆吻合。
+- assets/frames/pagerank-homework-2021/t2472000.png：混合公式、m=0.15 的雙模式漫遊、均勻起點三張原片狀態吻合且可讀。
+- assets/frames/pagerank-homework-2021/t2640000.png：混合公式、m=0.15 的雙模式漫遊、均勻起點三張原片狀態吻合且可讀。
+- assets/frames/pagerank-homework-2021/t2832000.png：混合公式、m=0.15 的雙模式漫遊、均勻起點三張原片狀態吻合且可讀。
+- assets/frames/pagerank-homework-2021/t2896000.png：完整冪次迭代原幀與官方頁、非均勻跳轉提問原幀均吻合圖說；備註另有標明來源。
+- assets/slides/la2021-hw4-pagerank/page-007.webp：完整冪次迭代原幀與官方頁、非均勻跳轉提問原幀均吻合圖說；備註另有標明來源。
+- assets/frames/pagerank-homework-2021/t2704000.png：完整冪次迭代原幀與官方頁、非均勻跳轉提問原幀均吻合圖說；備註另有標明來源。
+- assets/slides/la2021-hw4-pagerank/page-004.webp：官方四頁示意、d=0.85／50次更新規格、incoming lists 定向與檔案示例可讀，圖說吻合。
+- assets/slides/la2021-hw4-pagerank/page-009.webp：官方四頁示意、d=0.85／50次更新規格、incoming lists 定向與檔案示例可讀，圖說吻合。
+- assets/slides/la2021-hw4-pagerank/page-010.webp：官方四頁示意、d=0.85／50次更新規格、incoming lists 定向與檔案示例可讀，圖說吻合。
+- assets/slides/la2021-hw4-pagerank/page-011.webp：官方排序 ID 格式與歷史 bonus 次數／下載說明吻合圖說，原資料與例題實算差異已有清楚交代。
+- assets/slides/la2021-hw4-pagerank/page-018.webp：官方排序 ID 格式與歷史 bonus 次數／下載說明吻合圖說，原資料與例題實算差異已有清楚交代。

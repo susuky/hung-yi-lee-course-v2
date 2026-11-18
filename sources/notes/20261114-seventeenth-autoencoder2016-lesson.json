@@ -1,0 +1,1255 @@
+{
+  "id": "autoencoder-2016",
+  "title": "Autoencoder：從壓縮與重建，走到去噪、檢索與生成",
+  "topic": "基礎與訓練",
+  "summary": "把 encoder 和 decoder 的每一步拆開看：從 PCA、逐層預訓練到去噪、Jacobian、轉置卷積與 code 取樣。用實際訓練的 MNIST 模型比較重建、檢索和不同干擾條件，並在 Notebook 重算。",
+  "level": "進階",
+  "minutes": 170,
+  "prerequisites": [
+    "pca",
+    "backpropagation"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model",
+    "generation"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "Tk5B4seA-AU",
+      "title": "李宏毅 ML Lecture 16：Unsupervised Learning — Auto-encoder",
+      "url": "https://www.youtube.com/watch?v=Tk5B4seA-AU",
+      "year": 2016,
+      "kind": "video",
+      "pdf": "sources/pdf/ml2016-auto-v7.pdf",
+      "read": "創作者繁體中文字幕 596 段全部通讀，00:02.08–42:02.42；94 個候選影格中採用並逐張檢視 40 張原幀。原始影片長度 42:03.774。"
+    },
+    {
+      "id": "ml2016-auto-v7",
+      "title": "2016 Auto-encoder 官方投影片（24 頁）",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/ML_2016/Lecture/auto%20(v7).pdf",
+      "year": 2016,
+      "kind": "slides",
+      "pdf": "sources/pdf/ml2016-auto-v7.pdf",
+      "read": "24 頁全文與全部原尺寸頁圖。"
+    },
+    {
+      "id": "ml2020-auto",
+      "title": "2017 Auto-encoder 官方投影片（後續課程沿用）",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/ML_2017/Lecture/auto.pdf",
+      "year": 2017,
+      "kind": "slides",
+      "pdf": "sources/pdf/ml2020-auto.pdf",
+      "read": "29 頁全文；新增或改動頁 2、9、15、28、29 原尺寸圖。另讀同版 PPTX 29 張 slide 與 21 份 speaker notes。"
+    },
+    {
+      "id": "auto2017-pptx",
+      "title": "2017 Auto-encoder 官方 PowerPoint 與講者備註",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/ML_2017/Lecture/auto.pptx",
+      "year": 2017,
+      "kind": "slides",
+      "read": "29 張投影片文字與 21 份 speaker notes 全部。CNN decoder 圖依實際運算例子解說。"
+    },
+    {
+      "id": "hinton2006-dimensionality",
+      "title": "Hinton & Salakhutdinov：Reducing the Dimensionality of Data with Neural Networks",
+      "url": "https://www.cs.toronto.edu/~hinton/absps/science.pdf",
+      "year": 2006,
+      "kind": "paper",
+      "pdf": "sources/pdf/20261114-seventeenth-autoencoder2016-hinton2006.pdf",
+      "read": "4 頁全文；Figure 2–4 原圖與量化比較。文件檢索 10D，花瓣展示為另訓練的 2D 模型。"
+    },
+    {
+      "id": "vincent2008-denoising",
+      "title": "Vincent et al.：Extracting and Composing Robust Features with Denoising Autoencoders",
+      "url": "https://www.cs.toronto.edu/~larocheh/publications/icml-2008-denoising-autoencoders.pdf",
+      "year": 2008,
+      "kind": "paper",
+      "pdf": "sources/pdf/20261114-seventeenth-autoencoder2016-vincent2008.pdf",
+      "read": "8 頁全文；破壞流程、乾淨 target、逐層訓練與原始 masking 定義。"
+    },
+    {
+      "id": "rifai2011-contractive",
+      "title": "Rifai et al.：Contractive Auto-Encoders — Explicit Invariance During Feature Extraction",
+      "url": "https://icml.cc/Conferences/2011/papers/455_icmlpaper.pdf",
+      "year": 2011,
+      "kind": "paper",
+      "pdf": "sources/pdf/20261114-seventeenth-autoencoder2016-rifai2011.pdf",
+      "read": "8 頁全文；Jacobian 懲罰、sigmoid 展開式、tied weights 與尺度補償。"
+    },
+    {
+      "id": "krizhevsky2011-image-search",
+      "title": "Krizhevsky & Hinton：Using Very Deep Autoencoders for Content-Based Image Retrieval",
+      "url": "https://www.cs.toronto.edu/~hinton/absps/esann-deep-final.pdf",
+      "year": 2011,
+      "kind": "paper",
+      "pdf": "sources/pdf/20261114-seventeenth-autoencoder2016-krizhevsky2011.pdf",
+      "read": "7 頁全文；256-bit code、重建與圖像檢索例子。"
+    },
+    {
+      "id": "pytorch-convtranspose1d-2-15",
+      "title": "PyTorch 2.15：ConvTranspose1d",
+      "url": "https://docs.pytorch.org/docs/2.15/generated/torch.nn.ConvTranspose1d.html",
+      "year": 2026,
+      "kind": "code",
+      "read": "運算定義、參數與輸出長度公式；與本機 PyTorch 2.15.0+cpu 數值例子核對。"
+    },
+    {
+      "id": "pytorch-maxunpool2d-2-15",
+      "title": "PyTorch 2.15：MaxUnpool2d",
+      "url": "https://docs.pytorch.org/docs/2.15/generated/torch.nn.MaxUnpool2d.html",
+      "year": 2026,
+      "kind": "code",
+      "read": "保存 indices 的 unpooling 規則與 output_size；本篇 4×4 數值例子實際執行。"
+    },
+    {
+      "id": "keras-upsampling2d",
+      "title": "Keras：UpSampling2D",
+      "url": "https://keras.io/api/layers/reshaping_layers/up_sampling2d/",
+      "year": 2026,
+      "kind": "code",
+      "read": "nearest 插值重複列與行的定義、size 與 interpolation 參數。"
+    },
+    {
+      "id": "ml2016-fall-autoencoder-row",
+      "title": "2016 秋季課程目錄",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/2016-fall.php",
+      "year": 2016,
+      "kind": "slides",
+      "read": "2016/11/18 Auto-encoder 課表列及原片、投影片連結。"
+    },
+    {
+      "id": "ml2017-fall-autoencoder-row",
+      "title": "2017 秋季課程目錄",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/2017-fall.php",
+      "year": 2017,
+      "kind": "slides",
+      "read": "2017/12/15 Auto-encoder 課表列，沿用相同原片。"
+    },
+    {
+      "id": "ml2019-spring-autoencoder-row",
+      "title": "2019 春季課程目錄與 HW7 入口",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/2019-spring.php",
+      "year": 2019,
+      "kind": "slides",
+      "read": "5/09 課表列的 Auto-encoder、More Autoencoder 與 HW7 連結。"
+    },
+    {
+      "id": "ml2020-spring-autoencoder-row",
+      "title": "2020 春季課程目錄與助教補充入口",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/2020-spring.php",
+      "year": 2020,
+      "kind": "slides",
+      "read": "5/21 課表列的 Auto-encoder 及 TA Unsupervised Learning 影片、投影片、Colab 入口；本篇製作原片 Tk5B4seA-AU。"
+    },
+    {
+      "id": "ml2019-hw7-entry",
+      "title": "2019 HW7：Unsupervised Learning 官方作業入口",
+      "url": "https://ntumlta2019.github.io/ml-web-hw7/",
+      "year": 2019,
+      "kind": "code",
+      "read": "作業首頁、釋出日期、投影片／Kaggle／sample code 連結與 FAQ。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "why-a-code",
+      "title": "先把一張圖交給一小串數字",
+      "html": "<p>一張手寫數字圖有 28 × 28 個像素。現在把傳話規則改一下：第一個網路看原圖，只能交出 30 個數字；第二個網路看這 30 個數字，要把原圖畫回來。兩邊反覆練習後，中間那串數字會留下哪些資訊？這就是這堂課的起點。</p><figure><a href=\"assets/frames/Tk5B4seA-AU/frame-000060.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-000060.webp\" width=\"960\" height=\"720\" alt=\"784 個像素經 encoder 變成較短的 code\" loading=\"eager\"></a><figcaption>橘色 code 是整張圖的表示。圖上的「通常小於 784」描述這個壓縮例子的設計。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=60s\">原片 1:00</a>）</figcaption></figure><p>這篇會沿著同一條路，走到文件搜尋、相似圖片、逐層預訓練、去噪，以及 CNN 如何把小特徵圖放大。最後直接餵座標給 decoder，看看它會畫出什麼。你會同時看到原課程的圖與這次實際跑出的 MNIST 結果。</p>"
+    },
+    {
+      "id": "learn-together",
+      "title": "答案來自原圖，兩個網路一起學",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-000120.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-000120.webp\" width=\"960\" height=\"720\" alt=\"Encoder 與 decoder 共同訓練\" loading=\"lazy\"></a><figcaption>紅色雙向箭頭表示兩邊都會更新。評分時，比的是 decoder 畫出的圖和最初輸入的圖。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=120s\">原片 2:00</a>）</figcaption></figure><p>把原圖寫成向量 \\(x\\)，encoder 寫成 \\(E_\\theta\\)，decoder 寫成 \\(D_\\phi\\)。中間的 code 記成 \\(z\\)，重建結果記成 \\(\\hat x\\)：</p>\\[\\begin{aligned}z&=E_\\theta(x),\\\\\\hat x&=D_\\phi(z),\\\\&\\min_{\\theta,\\phi}L(x,\\hat x).\\end{aligned}\\]<p>訓練時不必先告訴它「這是 9」。原圖本身就提供了重建答案。想畫回筆畫，code 就得保留一些形狀與位置資訊；想知道它是否把同一類數字放在一起，則在訓練後拿標籤來觀察或評分。</p>"
+    },
+    {
+      "id": "mse-meaning",
+      "title": "先看懂模型每天被扣什麼分",
+      "html": "<p>本篇實驗把像素除以 255，範圍變成 \\([0,1]\\)。每張圖的重建分數採用平均平方誤差：</p>\\[\\operatorname{MSE}(x,\\hat x)=\\frac1{784}\\sum_{j=1}^{784}(x_j-\\hat x_j)^2.\\]<p>例如四個像素原本是 [0, 1, 1, 0]，模型畫成 [0.1, 0.8, 0.9, 0.2]。四個平方誤差是 0.01、0.04、0.01、0.04；加總 0.10，再除以 4，得到 0.025。把數字從 8 改畫成 3，模型到底會被扣多少分，取決於那些像素差了多少。</p><p>後面的測試分數，是先對每張圖算 MSE，再平均 2,000 張圖。PCA 的分數使用原始線性重建值，包含落在 [0,1] 外的數值；圖上則固定以黑色表示 0、白色表示 1，超出顯示範圍的值會顯示成端點顏色。</p>"
+    },
+    {
+      "id": "one-update",
+      "title": "把一次共同更新算完",
+      "html": "<p>先縮成兩個輸入、一個 code，拿掉 activation 和 bias。令 \\(x=(1,2)\\)、encoder 權重 \\(e=(0.5,0.25)\\)、decoder 權重 \\(d=(1,0.5)\\)。這一輪：</p>\\[\\begin{aligned}z&=e^\\top x=1,\\\\\\hat x&=dz=(1,0.5),\\\\L&=\\tfrac12\\|\\hat x-x\\|^2=1.125.\\end{aligned}\\]<p>殘差 \\(r=\\hat x-x=(0,-1.5)\\)。沿著 decoder 回傳，\\(\\partial L/\\partial z=d^\\top r=-0.75\\)；再乘回輸入，就得到 encoder 的梯度：</p>\\[\\begin{aligned}\\nabla_dL&=rz=(0,-1.5),\\\\\\nabla_eL&=(d^\\top r)x\\\\&=(-0.75,-1.5).\\end{aligned}\\]<p>Learning rate 用 0.1，兩組權重同時以這一輪的梯度更新，得到 e′=(0.575, 0.4)、d′=(1, 0.65)。重新往前算，code=1.375，輸出=(1.375, 0.89375)，loss 降到 0.682207。Encoder 收到的訊息，是「怎麼改 code，能讓 decoder 畫得更接近」。</p><p><a href=\"experiments/autoencoder-2016/mechanisms.json\">手算與 autograd 的完整數值</a>已保存；想練鏈鎖律，可以把 decoder 的第二個權重改成 1，再自己走一輪。</p>"
+    },
+    {
+      "id": "pca-encoder",
+      "title": "PCA 已經有 encoder 的樣子",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-000180.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-000180.webp\" width=\"960\" height=\"720\" alt=\"PCA 用矩陣 W 把圖片向量變成 code\" loading=\"lazy\"></a><figcaption>先看輸入和輸出的長度：784 維的圖，經 W 變成較短的座標。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=180s\">原片 3:00</a>）</figcaption></figure><p>假設只保留 \\(d\\) 個主成分，先用訓練資料算平均圖 \\(\\mu\\)，再把每張圖中心化。令 \\(W\\in\\mathbb R^{d\\times784}\\) 的每一列是一個單位主方向：</p>\\[z=W(x-\\mu),\\qquad WW^\\top=I_d.\\]<p>每個 code 值都在回答：這張圖沿著某個主方向走了多遠。投影片把平均值省略了；實作時，訓練、驗證和測試資料都扣同一張訓練平均圖。若想從 covariance 的特徵向量開始補起，可接著讀 <a href=\"lesson.html?id=pca\">PCA 講義</a>。</p>"
+    },
+    {
+      "id": "pca-decoder",
+      "title": "轉回去，才知道丟了哪些資訊",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-000240.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-000240.webp\" width=\"960\" height=\"720\" alt=\"PCA 從 code 重建原圖並比較誤差\" loading=\"lazy\"></a><figcaption>左邊降維，右邊把保留的主方向組合回原空間。上面的線指定重建目標。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=240s\">原片 4:00</a>）</figcaption></figure>\\[\\hat x=\\mu+W^\\top z=\\mu+W^\\top W(x-\\mu).\\]<p>\\(W^\\top W\\) 把資料投影到保留的子空間。例子中四筆資料是 \\((2,0),(-2,0),(0,1),(0,-1)\\)，covariance 為 \\(\\operatorname{diag}(2,0.5)\\)。保留水平軸，前兩筆完全重建，後兩筆變成原點。</p><p>總平方誤差是 2；平均四筆、每筆兩個座標，MSE=2÷8=0.25。保留變異比例是 2÷(2+0.5)=80%。這兩個數字分別描述剩下多少變化，以及重建時平均差了多少。</p>"
+    },
+    {
+      "id": "bottleneck",
+      "title": "中間只有兩格，網路得決定留下什麼",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-000300.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-000300.webp\" width=\"960\" height=\"720\" alt=\"線性瓶頸層的輸出就是 code\" loading=\"lazy\"></a><figcaption>圖中間的窄層負責承載資訊，整個網路的訓練目標仍是兩端接近。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=300s\">原片 5:00</a>）</figcaption></figure><p>把 PCA 看成一個線性網路，瓶頸層就很具體了。保留 30 維，模型有 30 個連續數字可以描述筆畫；保留 2 維，很多形狀細節就得共用同一小塊座標空間。</p><p>在中心化資料、平方誤差、線性 encoder/decoder、固定低維瓶頸且找到全域最小值時，最佳重建可落在 PCA 的主子空間。Code 的座標寫法還能改：若 \\(A\\) 可逆，把 \\(z\\) 換成 \\(Az\\)，decoder 接上 \\(A^{-1}\\)，重建結果相同。看 code 時，先看資料之間的相對安排與實際用途。</p>"
+    },
+    {
+      "id": "deep-nonlinear",
+      "title": "多幾層，能沿著彎曲的資料找座標",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-000360.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-000360.webp\" width=\"960\" height=\"720\" alt=\"Deep autoencoder 在瓶頸兩側加上多層網路\" loading=\"lazy\"></a><figcaption>最窄的一層留下 code，其餘層學習如何把原圖轉進去、再轉回來。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=360s\">原片 6:00</a>）</figcaption></figure><p>多層網路搭配非線性 activation，可以把彎曲的資料形狀攤成較簡單的座標。關鍵在非線性：一串純矩陣相乘，仍可合成一個矩陣。</p><figure><a href=\"assets/diagrams/autoencoder-2016/01-curved-data.webp\"><img src=\"assets/diagrams/autoencoder-2016/01-curved-data.webp\" width=\"1485\" height=\"634\" alt=\"拋物線上的五點以 PCA 與手選非線性函數重建\" loading=\"lazy\"></a><figcaption>左圖的橘色叉是單一 PCA 座標的重建；右圖先保留 x₁，再算出 x₁²，五個點都能回到原處。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><p>五個點取自 \\(x=(t,t^2)\\)，其中 \\(t=-2,-1,0,1,2\\)。PCA 選擇變異較大的垂直方向，左右兩邊會疊在一起，MSE=1。若直接設計 \\(E(x)=x_1\\)、\\(D(z)=(z,z^2)\\)，MSE=0。這是手選函數的例子，用來看清楚非線性帶來的空間；後面的 MNIST 網路則真的從資料學權重。</p>"
+    },
+    {
+      "id": "tied-weights",
+      "title": "共用權重，等於把兩端綁在一起調整",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-000450.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-000450.webp\" width=\"960\" height=\"720\" alt=\"Decoder 使用 encoder 權重的轉置\" loading=\"lazy\"></a><figcaption>W₁ 與 W₁ᵀ、W₂ 與 W₂ᵀ 對應到 tied weights；圖上也標出原論文的 RBM 逐層初始化。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=450s\">原片 7:30</a>）</figcaption></figure><p>若 encoder 用 \\(z=Wx\\)，decoder 固定用 \\(W^\\top z\\)，兩邊共用同一組參數。一次更新 \\(W\\)，會同時影響編碼和解碼。這種設定叫 tied weights。Bias 通常另外保存。</p><p>例如 784→30→784 的單層網路，兩個方向都各自保存權重時，有 2×784×30=47,040 個權重；綁在一起，只需 23,520 個。這也給了模型一個限制：兩端的線性映射必須互相轉置。</p><p>2006 年論文先用 RBM 逐層學初始權重，再展開成 AE 並微調；本篇 MNIST 實驗則以隨機初始化和 Adam 直接訓練。兩種訓練流程在本文各有明確的使用位置。</p>"
+    },
+    {
+      "id": "untied-architecture",
+      "title": "兩端可以各自長成適合自己的形狀",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-000480.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-000480.webp\" width=\"960\" height=\"720\" alt=\"課堂補上 encoder 與 decoder 可不對稱\" loading=\"lazy\"></a><figcaption>右上角的補充把架構選擇打開：可以綁權重，也可以各自學參數。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=480s\">原片 8:00</a>）</figcaption></figure><p>若讓 decoder 自己學另一組矩陣 V，網路可以調整編碼與還原的分工。本篇的小型 AE 採用 784→128→64→d→64→128→784，隱藏層是 ReLU，code 是線性的，最後以 sigmoid 輸出 [0,1] 像素；左右的權重分開學。</p><p>Code 有 2 維時，總參數是 218,514；30 維時是 222,126。模型參數比單張圖片的 784 個像素還多，這很正常：同一個 encoder 和 decoder 會共用在整批圖片上。每張圖要攜帶的 code 長度，和整個模型要保存的參數量，可以分開計算。</p>"
+    },
+    {
+      "id": "overcomplete",
+      "title": "瓶頸放寬以後，要換一種練習規則",
+      "html": "<p>想像三維輸入 [0.2, 0.7, 0.9]，encoder 寫成五維 [0.2, 0.7, 0.9, 0, 0]，decoder 再取前三個值。重建誤差直接等於零，網路只做了複製。</p>\\[E=\\begin{bmatrix}I_3\\\\0_{2\\times3}\\end{bmatrix},\\quad D=E^\\top,\\quad DEx=x.\\]<p>這樣的 overcomplete code 可以搭配別的訓練要求：限制每次只有少數單元活躍，或先破壞輸入、要求補回乾淨資料。後面去噪 AE 就走第二條路。設計練習時，先問：模型為了拿到好分數，必須利用哪些跨像素的規律？</p>"
+    },
+    {
+      "id": "original-thirty-dimensions",
+      "title": "原課程的 30 維比較，差異在哪裡",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-000540.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-000540.webp\" width=\"960\" height=\"720\" alt=\"原圖、30 維 PCA 與深層 AE 的數字重建\" loading=\"lazy\"></a><figcaption>上半部固定看同一排數字；下半部顯示深層 AE 如何一路收進 30 維，再展開回 784 維。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=540s\">原片 9:00</a>）</figcaption></figure><p>圖中的 PCA 重建有較明顯的灰影，深層 AE 的筆畫更接近原圖。來源是 Hinton 與 Salakhutdinov 的 2006 年研究；原論文以完整的 60,000 張 MNIST 訓練圖和 10,000 張測試圖，評估 30 維表示。</p><p><a href=\"sources/pdf/20261114-seventeenth-autoencoder2016-hinton2006.pdf#page=2\">原論文 Figure 2B</a>列出的每張圖平方誤差，AE 為 3.00、logistic PCA 為 8.01、standard PCA 為 13.87。接下來我們用較小網路、固定 12,000 張訓練圖重做比較，並把訓練預算一起放進來看。</p>"
+    },
+    {
+      "id": "experiment-design",
+      "title": "這次比較固定了哪些條件",
+      "html": "<p>所有模型讀同一份 MNIST 切分。訓練集 12,000 張與驗證集 2,000 張，從官方訓練資料中不重複抽出；測試集 2,000 張來自官方測試資料。固定亂數種子為 20261114。PCA 只用訓練圖估計平均與主成分；四個 AE 的重建訓練也只讀訓練圖。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"實驗設定\" tabindex=\"0\"><table><caption>實驗設定</caption><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">設定</th></tr></thead><tbody><tr><th scope=\"row\">PCA</th><td>保留 2 或 30 個主成分；以訓練 covariance 的特徵分解直接求解</td></tr><tr><th scope=\"row\">AE 架構</th><td>784→128 ReLU→64 ReLU→d→64 ReLU→128 ReLU→784 sigmoid</td></tr><tr><th scope=\"row\">四個 AE</th><td>2D、30D、30D 去噪、2D 加 code L2</td></tr><tr><th scope=\"row\">更新方式</th><td>Adam；learning rate 0.001；batch size 256</td></tr><tr><th scope=\"row\">訓練預算</th><td>先 30 回合，再以同樣初始值和順序重跑到 120 回合</td></tr><tr><th scope=\"row\">保存模型</th><td>取驗證重建 MSE 最低的一回；去噪模型用固定受遮蔽的驗證輸入</td></tr><tr><th scope=\"row\">標籤用途</th><td>訓練後畫散點圖、計算同類數字檢索比例</td></tr></tbody></table></div><p>兩個 2D 模型共用初始權重；30D AE 與去噪 AE 也共用初始權重。每個模型的 mini-batch 順序相同，去噪使用另一個固定亂數來源。完整設定在 <a href=\"experiments/autoencoder-2016/config.json\">config.json</a>。</p>"
+    },
+    {
+      "id": "training-budget",
+      "title": "只看第 30 回合，會得到另一個排名",
+      "html": "<figure><a href=\"assets/diagrams/autoencoder-2016/02-training-curves.webp\"><img src=\"assets/diagrams/autoencoder-2016/02-training-curves.webp\" width=\"1600\" height=\"1071\" alt=\"四個 AE 的訓練與驗證誤差隨回合下降\" loading=\"lazy\"></a><figcaption>虛線是訓練誤差，實線是驗證誤差；直立點線標出第一輪的 30 回合。圖上聚焦 0 到 0.08 的誤差區間。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><p>四條驗證曲線在 30 回合附近還在下降，因此保留第一輪結果，另外固定跑到 120 回合。兩輪前 30 回合的數值相同。這讓我們能直接比較多給訓練時間之後，模型做了什麼。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"相同測試圖的乾淨重建 MSE\" tabindex=\"0\"><table><caption>相同測試圖的乾淨重建 MSE</caption><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">30 回合預算</th><th scope=\"col\">120 回合預算</th></tr></thead><tbody><tr><th scope=\"row\">PCA 2D</th><td>0.055806</td><td>0.055806</td></tr><tr><th scope=\"row\">AE 2D</th><td>0.045516</td><td>0.041955</td></tr><tr><th scope=\"row\">PCA 30D</th><td>0.017847</td><td>0.017847</td></tr><tr><th scope=\"row\">AE 30D</th><td>0.021756</td><td>0.012427</td></tr><tr><th scope=\"row\">去噪 AE 30D</th><td>0.028054</td><td>0.018628</td></tr><tr><th scope=\"row\">AE 2D + code L2</th><td>0.044599</td><td>0.041749</td></tr></tbody></table></div><p>PCA 的解由特徵分解直接取得，所以兩欄相同。AE30 在第一輪落後 PCA30，延長預算後超過它。120 是允許訓練的回合數；驗證集實際選中 AE2 的第 117 回、AE30 第 120 回、DAE30 第 119 回、AE2-L2 第 120 回。</p><p><a href=\"experiments/autoencoder-2016/results.json\">30 回合結果</a>與 <a href=\"experiments/autoencoder-2016/budget120/results.json\">120 回合結果</a>都可下載。</p>"
+    },
+    {
+      "id": "look-at-reconstruction",
+      "title": "看筆畫，也看被磨掉的地方",
+      "html": "<figure><a href=\"assets/diagrams/autoencoder-2016/03-clean-reconstruction.webp\"><img src=\"assets/diagrams/autoencoder-2016/03-clean-reconstruction.webp\" width=\"1511\" height=\"945\" alt=\"同一組 0 到 9 的五種重建結果\" loading=\"lazy\"></a><figcaption>每欄取保存的測試順序中，該數字第一次出現的圖片；標題的 test 編號可回到原始 MNIST 測試資料。所有模型看的是同一排輸入。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><p>先盯住第七欄的 6：二維表示把它和其他彎曲筆畫混在一起，30 維能保留更多輪廓。再看 7，PCA2 與 AE2 都容易畫出帶圈的形狀；AE30 留下了斜線和上橫。</p><p>此處 2D AE 的乾淨重建 MSE 是 0.041955，30D AE 是 0.012427。Code 多了 28 個座標，能帶過去更多每張圖特有的細節。後面的檢索實驗還會問另一個問題：這些細節，是否剛好有利於找同一個數字？</p>"
+    },
+    {
+      "id": "original-two-dimensional-map",
+      "title": "把 code 縮成兩維，就能直接畫在平面上",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-000600.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-000600.webp\" width=\"960\" height=\"720\" alt=\"PCA 與深層 AE 的二維數字散點圖\" loading=\"lazy\"></a><figcaption>上方是 PCA 的兩維座標，下方是深層 AE 的兩維 code；顏色與符號在訓練後標示數字類別。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=600s\">原片 10:00</a>）</figcaption></figure><p>這張課堂圖用 2 維 code，把每張圖放成平面上的一個點。某些數字在 AE 平面上形成比較明顯的分支，因為它學到的是一個能支援重建的非線性座標系。</p><p>數字標籤用來替結果上色，訓練目標仍是原圖與重建圖的差距。讀圖時可以問得很具體：同一種數字是否常成為鄰居？不同筆跡會把同一種數字拉多遠？<a href=\"sources/pdf/20261114-seventeenth-autoencoder2016-hinton2006.pdf#page=3\">原論文 Figure 3</a>提供了這張比較的來源。</p>"
+    },
+    {
+      "id": "measured-two-dimensional-map",
+      "title": "我們的小網路也畫出分支，但中間還擠著很多數字",
+      "html": "<figure><a href=\"assets/diagrams/autoencoder-2016/04-code-scatter.webp\"><img src=\"assets/diagrams/autoencoder-2016/04-code-scatter.webp\" width=\"1600\" height=\"636\" alt=\"PCA2、AE2 與加 code L2 的 AE2 測試散點圖\" loading=\"lazy\"></a><figcaption>2,000 張測試圖共用同一組數字顏色；三個模型各用自己的座標範圍。右圖的 code 尺度明顯較小。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><p>三張圖中，數字 1 都比較容易形成一條支線；多數其他數字仍在中央交錯。AE2 的 code 範圍伸到二、三十的尺度，加上 code L2 後則集中在幾個單位內。</p><p>座標縮小這件事，稍後會用一個保持重建不變的縮放實驗拆開。若現在想比較表示的用途，先用一致的鄰居檢索規則量化：同一份 500 張 query，AE2 的乾淨 top-1 同類比例是 60.4%，PCA2 是 37.2%，AE2-L2 是 64.0%。</p>"
+    },
+    {
+      "id": "pokemon",
+      "title": "寶可夢的散點圖，要搭配你想找的規律來讀",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-000630.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-000630.webp\" width=\"960\" height=\"720\" alt=\"課堂的寶可夢 PCA 與 AE 二維圖\" loading=\"lazy\"></a><figcaption>左邊是 PCA、右邊是 AE 的展示入口與散點分布。原片在這裡邀請大家探索資料裡有什麼規律。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=630s\">原片 10:30</a>）</figcaption></figure><p>原課程拿寶可夢資料做了兩種二維展示，老師也直接說，自己還沒有從 AE 圖裡看出特別有趣的結果。這段很適合提醒我們如何讀一張散點圖：先決定要看的是能力值、屬性，還是進化關係，再回頭檢查鄰居。</p><p>若目標是找能力配置相近的寶可夢，可以從兩點的原始能力值差異開始核對；若目標是辨認屬性，就把屬性當成訓練後的顏色。不同問題需要的資訊，會決定你怎麼評價這張圖。</p>"
+    },
+    {
+      "id": "retrieval-vectors",
+      "title": "搜尋文件，先把 query 和文件放進同一個空間",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-000720.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-000720.webp\" width=\"960\" height=\"720\" alt=\"Query 與文件以向量方向比較\" loading=\"lazy\"></a><figcaption>紅箭頭是 query，藍箭頭是文件。方向接近的文件，會先被排到前面。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=720s\">原片 12:00</a>）</figcaption></figure><p>把 query 和每篇文件都寫成向量，就能用距離或角度排序。這裡先看 cosine similarity：長度不同、方向相同的兩個向量，會得到相同方向的高分。</p>\\[\\operatorname{cos}(q,d)=\\frac{q^\\top d}{\\|q\\|\\,\\|d\\|}.\\]<p>若 \\(q=(1,1,0)\\)、\\(d_A=(2,2,0)\\)、\\(d_B=(1,0,1)\\)，則 cosine 分別是 1 與 0.5。文件 A 的量多了一倍，但比例完全相同。要用這個公式，兩邊都要有非零長度；空 query 可以先請搜尋介面取得有效詞，再計算分數。</p>"
+    },
+    {
+      "id": "bag-of-words",
+      "title": "先把一句話變成可運算的資料",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-000780.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-000780.webp\" width=\"960\" height=\"720\" alt=\"This is an apple 的詞袋向量\" loading=\"lazy\"></a><figcaption>字典中的每個詞佔一個座標；句子裡有出現，就在對應位置留下計數。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=780s\">原片 13:00</a>）</figcaption></figure><p>固定字典順序 [this, is, a, an, apple, pen]，把大小寫統一後，This is an apple 的計數向量是 [1,1,0,1,1,0]。每篇文件都用同一份字典，apple 永遠在同一個位置。</p><p>詞袋留下詞的數量，句中位置則被合在一起。例如 apple pen 和 pen apple 得到相同計數。詞頻很高的常見詞也可能佔去很多分量；實務上可替不同詞加權，再把向量送進 encoder。這個前處理決定了 AE 要盡力保留什麼資訊。</p>"
+    },
+    {
+      "id": "document-encoder",
+      "title": "把兩千個詞的比例，收進一個短 code",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-000870.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-000870.webp\" width=\"960\" height=\"720\" alt=\"文件詞袋經多層網路降到二維\" loading=\"lazy\"></a><figcaption>最底層的 2,000 格代表詞彙，往上經過 500、250、125 個單元，最後留下兩個座標。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=870s\">原片 14:30</a>）</figcaption></figure><p>文件 AE 的流程與圖片相同，只是輸入改成詞的分布。Encoder 把 2,000 維的詞向量變成 code，decoder 再預測這篇文件中各詞的比例。常一起出現的詞，會提供模型可利用的規律。</p><p>原研究先把字詞計數正規化為機率，decoder 的輸出也做成機率分布，用 cross entropy 比較；在文件中佔比較高的詞，對 cross entropy 的貢獻也較大。這個設計與本篇圖片實驗的逐像素 MSE，各自配合不同的資料型態。<a href=\"sources/pdf/20261114-seventeenth-autoencoder2016-hinton2006.pdf#page=4\">原論文文件實驗</a>有完整架構與目標設定。</p><p>原片在 <a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=906s\">15:06</a> 提到，這個文件表示方法可接到當年的 HW4 練習：先把文件變成向量，再利用向量比較內容。</p>"
+    },
+    {
+      "id": "document-flower",
+      "title": "花瓣狀分布，表示某些主題走向不同方向",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-000930.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-000930.webp\" width=\"960\" height=\"720\" alt=\"Reuters 文件的二維 AE 主題分布\" loading=\"lazy\"></a><figcaption>能源、法律、政府借款等主題在圖上形成不同方向的分支。Query 可用同一個 encoder 投影進來。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=930s\">原片 15:30</a>）</figcaption></figure><p>每個點是一篇文件，圖上的主題名稱幫助我們讀出各個分支在談什麼。模型以詞分布重建為練習，訓練後再以文章主題標示結果。</p><p>想查能源相關文件，就先把 query 做成相同字典的向量，經 encoder 得到座標，再找 code 接近的文件。真正決定搜尋品質的，會是你選的距離、候選資料與「算相關」的規則。後面的小型 MNIST 檢索會把這三項全部寫出來。</p>"
+    },
+    {
+      "id": "document-two-versus-ten",
+      "title": "畫圖用兩維，原論文的檢索曲線用十維",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-000960.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-000960.webp\" width=\"960\" height=\"720\" alt=\"AE 與 LSA 的文件二維分布比較\" loading=\"lazy\"></a><figcaption>上方的 AE 圖保留較分明的主題分支，下方是兩維 LSA 的展示。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=960s\">原片 16:00</a>）</figcaption></figure><p>課堂把兩張二維圖放在一起，方便肉眼比較。回到原論文 Figure 4，檢索精度曲線使用的是 10 維 AE code，並與 10 維、50 維 LSA 比較；花瓣圖使用另外訓練的 2 維 AE。</p><p>想展示整體分布，就把 code 設成兩維；想做檢索，可以讓 code 有更多座標，再用保留資料的相關率挑設定。<a href=\"sources/pdf/20261114-seventeenth-autoencoder2016-hinton2006.pdf#page=3\">Figure 4 的曲線標示與圖說</a>列出了這些維度。</p>"
+    },
+    {
+      "id": "pixel-neighbors",
+      "title": "為什麼人像會找到馬蹄鐵",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001050.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001050.webp\" width=\"960\" height=\"720\" alt=\"像素距離的人臉 query 找到馬蹄鐵等圖片\" loading=\"lazy\"></a><figcaption>這排結果直接比較像素亮度。黑色外圈、淺色中央等配置，也可能把不同物體拉近。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1050s\">原片 17:30</a>）</figcaption></figure><p>圖片攤平成向量後，逐像素算歐氏距離，便能做最直接的搜尋。它對位置和亮度很敏感：人臉旁邊的黑髮，和馬蹄鐵外側的黑圈，在部分位置上可能很像。</p><p>若每個像素只移動一格，物體看起來仍相同，但 \\(\\sum_j(x_j-y_j)^2\\) 可能改變很多。要找的是物體、場景或人臉時，可以讓搜尋使用較短的 learned code，再量測它對目標類別的排序是否改善。</p>"
+    },
+    {
+      "id": "binary-image-code",
+      "title": "這個圖像搜尋例子存的是 256 個 bits",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001110.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001110.webp\" width=\"960\" height=\"720\" alt=\"32 乘 32 圖片經深層 encoder 變成 256 位元表示\" loading=\"lazy\"></a><figcaption>課堂圖列出 encoder 的層寬。原論文的輸入是 RGB，因此實際像素向量有 32×32×3=3,072 個值。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1110s\">原片 18:30</a>）</figcaption></figure><p>Krizhevsky 與 Hinton 的 2011 年研究，用約 160 萬張 32×32 彩色圖片訓練深層 AE。Code 經過二值化，最後每張圖留下 256 個 bits；比較兩個 code 時，可以數有幾個 bit 不同，也就是 Hamming distance。</p><p>256 bits=32 bytes。原始 32×32 RGB 圖若每個色彩值用一個 byte，是 3,072 bytes。這裡比較的是每張圖的表示大小；共用的網路權重另行保存。<a href=\"sources/pdf/20261114-seventeenth-autoencoder2016-krizhevsky2011.pdf#page=3\">原論文的二值化與訓練方式</a>說明了 code 如何接到重建網路。</p>"
+    },
+    {
+      "id": "image-reconstruction-details",
+      "title": "短 code 會先保留可重建的共同輪廓",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001134.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001134.webp\" width=\"960\" height=\"720\" alt=\"原圖與 256-bit code 的重建圖片\" loading=\"lazy\"></a><figcaption>右上三組配對把原圖放左邊、重建放右邊：臉部與景物輪廓留下來，細部則變得模糊。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1134s\">原片 18:54</a>）</figcaption></figure><p>這個完整比較在影片中只出現一小段。看右上角的人像，重建仍保有人臉的大致位置與配色，但眼鏡、髮絲和衣服紋理被抹平。短 code 要把許多細節交給共享的 decoder 去補。</p><p>讀這類圖時可以選定一個觀察對象，例如臉部位置、背景顏色、細筆畫，再逐列比較。重建 loss 採用的計算單位，會決定模型最積極改善哪些差異。</p>"
+    },
+    {
+      "id": "learned-image-neighbors",
+      "title": "換成 code，搜尋結果轉向更多人臉",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001170.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001170.webp\" width=\"960\" height=\"720\" alt=\"同一個 query 的像素搜尋與二值 code 搜尋\" loading=\"lazy\"></a><figcaption>上半部是像素距離，下半部是 256-bit code 的距離；下半部的候選多了許多人臉。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1170s\">原片 19:30</a>）</figcaption></figure><p>同一張 query，換個表示方式，鄰居就變了。下半部結果包括不同性別、髮型與角度的人像，表示這個 code 在這個例子中，把一些人臉的共通特徵放得較近。</p><p>圖裡的 query 本身也列在第一格，距離為 0。接下來的小型實驗把 query 與候選分別取自官方測試集、訓練集，然後統計全部 500 次查詢；這樣你可以同時看單一例子和整批結果。</p>"
+    },
+    {
+      "id": "retrieval-protocol",
+      "title": "先訂好誰來問、去哪裡找、怎麼算答對",
+      "html": "<p>候選庫固定為 2,000 張訓練圖，query 固定為 500 張測試圖。候選庫全部保持乾淨；query 分成乾淨與遮掉約 30% 像素兩種。每個方法都找距離最近的五張候選。</p>\\[\\begin{aligned}d(q,r)&=\\|z_q-z_r\\|_2^2,\\\\P@5&=\\frac{\\text{同類鄰居數}}5.\\end{aligned}\\]<p>像素基準直接以 784 個像素當 z；PCA 與 AE 使用各自的 code。距離相同時維持候選原順序。Top-1 同類率是 500 次查詢中第一名答對的比例，P@5 是 2,500 個鄰居中同類的比例。</p><p>例如 query 是 3，前五名的標籤是 [3,3,5,3,3]，top-1 這次答對，P@5=4/5=0.8。這個評分關心數字類別；若要研究筆跡相似度，就需要另訂對應的相關性標準。</p>"
+    },
+    {
+      "id": "retrieval-results",
+      "title": "重建誤差最低的 AE，檢索排名排在 PCA 後面",
+      "html": "<figure><a href=\"assets/diagrams/autoencoder-2016/07-retrieval-scores.webp\"><img src=\"assets/diagrams/autoencoder-2016/07-retrieval-scores.webp\" width=\"1600\" height=\"673\" alt=\"七種表示的乾淨與受遮蔽 query 檢索比例\" loading=\"lazy\"></a><figcaption>藍色是 top-1 同類率，斜線柱是 P@5；兩邊都用同一份 500 張 query 和 2,000 張候選。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"120 回合預算：500 次檢索\" tabindex=\"0\"><table><caption>120 回合預算：500 次檢索</caption><thead><tr><th scope=\"col\">表示</th><th scope=\"col\">乾淨 top-1</th><th scope=\"col\">乾淨 P@5</th><th scope=\"col\">遮蔽 top-1</th><th scope=\"col\">遮蔽 P@5</th></tr></thead><tbody><tr><th scope=\"row\">原始像素</th><td>90.2%</td><td>85.00%</td><td>80.4%</td><td>73.52%</td></tr><tr><th scope=\"row\">PCA 2D</th><td>37.2%</td><td>39.04%</td><td>30.2%</td><td>31.64%</td></tr><tr><th scope=\"row\">AE 2D</th><td>60.4%</td><td>58.16%</td><td>47.2%</td><td>46.48%</td></tr><tr><th scope=\"row\">AE 2D + L2</th><td>64.0%</td><td>63.20%</td><td>52.6%</td><td>52.12%</td></tr><tr><th scope=\"row\">PCA 30D</th><td>92.6%</td><td>87.72%</td><td>87.0%</td><td>78.56%</td></tr><tr><th scope=\"row\">AE 30D</th><td>89.8%</td><td>85.40%</td><td>79.0%</td><td>71.88%</td></tr><tr><th scope=\"row\">去噪 AE 30D</th><td>88.4%</td><td>85.68%</td><td>82.0%</td><td>74.00%</td></tr></tbody></table></div><p>乾淨重建的第一名 AE30，對應到 top-1 449/500；PCA30 則是 463/500。AE 的訓練分數把筆畫位置、粗細等差異都算進去，而這裡的檢索分數只看數字是否相同。若目前任務是這個同類搜尋，這組設定下就先選 PCA30；若任務是恢復受遮蔽的原圖，再看下一段去噪的結果。</p>"
+    },
+    {
+      "id": "retrieval-examples",
+      "title": "沿著兩個 query，找出距離排序的差別",
+      "html": "<figure><a href=\"assets/diagrams/autoencoder-2016/08-retrieval-examples.webp\"><img src=\"assets/diagrams/autoencoder-2016/08-retrieval-examples.webp\" width=\"1254\" height=\"1672\" alt=\"數字 4 與受遮蔽數字 3 的五個最近鄰\" loading=\"lazy\"></a><figcaption>上四列是測試順序的第一張 query；下四列是第一個「像素 top-1 答錯、去噪 AE 答對」的 query。每格上方直接寫出標籤。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><p>第一組 query 是 4。像素與 PCA30 的前五名全是 4，AE30 夾進一張 9，去噪 AE30 也在第五名放了一張 9。第二組 query 是 3，原始像素把 2 排第一；PCA30、AE30 和去噪 AE30 都把 3 排第一。</p><p>第二組是按上述條件選出的示例，完整的總成績仍以前表的 500 次統計為準。這樣看圖會很有幫助：先確認哪些筆畫被遮掉，再看各種表示把它靠近了哪一種寫法。</p>"
+    },
+    {
+      "id": "pretraining-first-layer",
+      "title": "逐層預訓練：先練第一層把圖還原",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001260.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001260.webp\" width=\"960\" height=\"720\" alt=\"第一層 784→1000→784 的預訓練\" loading=\"lazy\"></a><figcaption>右半邊先做一個小 AE；左半邊是最後想組成的分類網路。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1260s\">原片 21:00</a>）</figcaption></figure><p>課堂想訓練 784→1000→1000→500→10 的分類器，可以先借用沒有標籤的圖，替下方幾層找初始值。第一步做 784→1000→784 的小 AE，重建原圖。</p><p>這一步會得到第一層 encoder \\(W^1\\) 和一個暫時的 decoder。之後留下 \\(W^1\\)，讓每張原圖都能變成第一層特徵 \\(a^1\\)。預訓練每層時，先只處理眼前這一層的重建問題，所以叫 greedy layer-wise pre-training。</p>"
+    },
+    {
+      "id": "pretraining-freeze",
+      "title": "留下第一層，把它固定住",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001350.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001350.webp\" width=\"960\" height=\"720\" alt=\"學好的 W¹ 固定，輸出第一層表示\" loading=\"lazy\"></a><figcaption>圖上的 fix 指第一層權重暫停更新。上方的下一層還沒有接上。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1350s\">原片 22:30</a>）</figcaption></figure><p>把每張訓練圖轉成 \\(a^1=f(W^1x+b^1)\\)，就得到下一個小 AE 要處理的資料。此時固定 \\(W^1\\)，後面的更新不再改動它。</p><p>在程式裡，可以把第一層參數的 requires_grad 設成 False，再用它產生 features。Features 保留這一層學到的表示；下一階段要練的是如何濃縮和還原這些 features。</p>"
+    },
+    {
+      "id": "pretraining-second-layer",
+      "title": "第二層重建的是第一層特徵",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001380.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001380.webp\" width=\"960\" height=\"720\" alt=\"固定 W¹，學習 W² 與特徵重建\" loading=\"lazy\"></a><figcaption>右側的比較線從 a¹ 連到重建的 a¹；目標位置已經離開原始像素。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1380s\">原片 23:00</a>）</figcaption></figure>\\[\\begin{aligned}a^2&=f(W^2a^1+b^2),\\\\\\hat a^1&=g(V^2a^2+c^2),\\\\&\\min L(a^1,\\hat a^1).\\end{aligned}\\]<p>這裡最容易看漏的是答案換了位置。第一層的答案有 784 個像素，第二層的答案是第一層產生的 1,000 維特徵。第二層的小 decoder 用來還原這些特徵，完成後留下 W²，繼續往上。</p>"
+    },
+    {
+      "id": "pretraining-third-layer",
+      "title": "再往上一層，做法原封不動地搬上去",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001390.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001390.webp\" width=\"960\" height=\"720\" alt=\"固定 W¹、W²，再以 500 維表示重建 a²\" loading=\"lazy\"></a><figcaption>下方兩組權重固定，上方 1000→500→1000 學習重建 a²。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1390s\">原片 23:10</a>）</figcaption></figure><p>第二層訓練完成，就以固定的 W¹、W² 算出 a²。第三層接收 a²，壓成 500 維，再重建回 1,000 維。每往上一層，資料來源都變成前面已學好網路的輸出。</p><p>這個階段的資料可以沒有數字標籤。它練的是各層表示如何保留前一層資訊；接上分類器以後，才用「這張圖是哪個數字」調整最終任務。</p>"
+    },
+    {
+      "id": "pretraining-finetune",
+      "title": "接上分類器後，整條路一起調整",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001440.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001440.webp\" width=\"960\" height=\"720\" alt=\"預訓練完成後接分類層並全網路微調\" loading=\"lazy\"></a><figcaption>頂端分類層隨機初始化，紅箭頭一路往下，表示分類誤差可更新前面各層。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1440s\">原片 24:00</a>）</figcaption></figure><p>把各層的小 decoder 移開，留下 encoder 串成的特徵網路，再接一層輸出十個數字的分類器。最上面的新層先隨機初始化，接著以有標籤資料訓練整個網路。</p><p>分類 loss 的梯度會走過 W⁴、W³、W²、W¹。先前的預訓練提供一組初始參數，fine-tuning 則把它們往當前分類任務需要的方向推。</p>"
+    },
+    {
+      "id": "pretraining-measured",
+      "title": "真的固定一次，再真的讓它動起來",
+      "html": "<figure><a href=\"assets/diagrams/autoencoder-2016/13-pretraining-flow.webp\"><img src=\"assets/diagrams/autoencoder-2016/13-pretraining-flow.webp\" width=\"1485\" height=\"620\" alt=\"逐層訓練時第一層不動，分類微調時三層都變動\" loading=\"lazy\"></a><figcaption>左邊量第一層在第二階段的最大參數變動；右邊量 50 次分類更新後，各層權重相對於微調前改了多少。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><p>我們用 1,024 張訓練圖跑小一點的流程：784→64→784 練 80 次，接著固定第一層，讓 64→16→64 再練 80 次。第二層的目標，是固定第一層產生的 64 維 ReLU 特徵。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"逐層練習的實測數字\" tabindex=\"0\"><table><caption>逐層練習的實測數字</caption><thead><tr><th scope=\"col\">階段</th><th scope=\"col\">開始</th><th scope=\"col\">結束</th></tr></thead><tbody><tr><th scope=\"row\">第一層像素 MSE</th><td>0.233655</td><td>0.064049</td></tr><tr><th scope=\"row\">第二層特徵 MSE</th><td>8.165766</td><td>0.506280</td></tr><tr><th scope=\"row\">第二階段的第一層最大參數變動</th><td>—</td><td>0</td></tr><tr><th scope=\"row\">128 張有標籤圖的訓練 cross entropy</th><td>4.571102</td><td>0.531065</td></tr></tbody></table></div><p>最後把 784→64→16→10 全部解凍，以前 128 張訓練圖做 50 次分類更新。三層權重都改變了，最大變動約 0.17423、0.16610、0.16143。第二層特徵沒有縮到 [0,1]，所以它的 MSE 數值尺度與像素 MSE 不同；分類欄則追蹤這 128 張圖的訓練 loss。</p><p>各階段前後的權重、四個重建 loss 與分類輸出都可用 <a href=\"experiments/autoencoder-2016/mechanisms.py\">mechanisms.py</a>重算。</p>"
+    },
+    {
+      "id": "denoising-target",
+      "title": "先把圖弄壞，答案仍然保留乾淨版本",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001530.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001530.webp\" width=\"960\" height=\"720\" alt=\"受干擾輸入經 AE 重建乾淨原圖\" loading=\"lazy\"></a><figcaption>上方比較線接到最左邊的乾淨 x。中間的 x′ 是模型真正收到的輸入。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1530s\">原片 25:30</a>）</figcaption></figure><p>一般 AE 練 x→x；去噪 AE 先把 x 變成受干擾的 x̃，再練 x̃→x。它看不到被抹掉的像素，只能從剩下的輪廓與訓練資料的規律來補。</p>\\[\\begin{aligned}\\tilde x&\\sim q(\\tilde x\\mid x),\\\\z&=E_\\theta(\\tilde x),\\\\&\\min_{\\theta,\\phi}\\mathbb E\\,L\\!\\left(x,D_\\phi(z)\\right).\\end{aligned}\\]<p>如果把 target 也改成 x̃，模型會受到獎勵去保留受干擾的樣子。實作時最值得先確認的，就是 loss 裡第二個張量究竟指向乾淨圖，還是被破壞過的輸入。<a href=\"sources/pdf/20261114-seventeenth-autoencoder2016-vincent2008.pdf#page=3\">Vincent 等人的原始方法</a>把這條路徑畫得很清楚。</p>"
+    },
+    {
+      "id": "masking-process",
+      "title": "本篇每個像素有 30% 機率被設成零",
+      "html": "<p>每次拿到一個訓練 batch，重新對每個像素抽一次 Bernoulli mask：70% 留下，30% 乘成零。這會同時抽中黑色背景與白色筆畫，所以「約 30% 的位置被選中」和「肉眼看到三成筆畫消失」會有差距。</p>\\[m_j\\sim\\operatorname{Bernoulli}(0.7),\\qquad \\tilde x_j=m_jx_j.\\]<p>訓練時重新抽 mask，驗證和測試則固定 mask，方便比較不同回合和模型。Vincent 2008 的實驗每張圖會隨機選出固定數目的座標設為零；本篇使用逐像素獨立抽樣，因此各張圖被選中的數目略有起伏。</p><p>驗證去噪 AE 時，輸入固定受遮蔽圖、target 固定乾淨圖。普通 AE 的驗證則用乾淨輸入。保存各自驗證 MSE 最低的權重後，再送進同一份測試條件比較。</p>"
+    },
+    {
+      "id": "denoising-look",
+      "title": "把缺口補回來，先看哪一筆真的改善",
+      "html": "<figure><a href=\"assets/diagrams/autoencoder-2016/06-denoising-reconstructions.webp\"><img src=\"assets/diagrams/autoencoder-2016/06-denoising-reconstructions.webp\" width=\"1483\" height=\"795\" alt=\"相同遮蔽圖經 PCA、AE 與去噪 AE 的重建\" loading=\"lazy\"></a><figcaption>第二列顯示模型收到的輸入；最上列是共同答案。最後三列都由同一份受遮蔽資料算出。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><p>數字 3 的右邊弧線、數字 4 的交叉和數字 9 的圈，都是可以逐欄追蹤的地方。普通 AE 在這些輸入上也能做一些平滑，但去噪 AE 在訓練中反覆看過缺像素的情況，這次整批誤差下降得更多。</p><p>對 2,000 張固定遮蔽圖，直接保留輸入的 MSE=0.034253，PCA30=0.028844，AE30=0.025719，去噪 AE30=0.015197。評分的答案一直是同一張乾淨原圖。</p>"
+    },
+    {
+      "id": "noise-conditions",
+      "title": "換一種破壞方式，排名就變了",
+      "html": "<figure><a href=\"assets/diagrams/autoencoder-2016/05-condition-errors.webp\"><img src=\"assets/diagrams/autoencoder-2016/05-condition-errors.webp\" width=\"1600\" height=\"1071\" alt=\"六個表示在四種輸入條件的重建誤差\" loading=\"lazy\"></a><figcaption>每個 panel 都對同一份乾淨答案評分。Mask60 與 Mask30 以同一批亂數值設門檻，前者包含後者遮掉的位置。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"三個 30 維模型的測試 MSE\" tabindex=\"0\"><table><caption>三個 30 維模型的測試 MSE</caption><thead><tr><th scope=\"col\">輸入</th><th scope=\"col\">PCA30</th><th scope=\"col\">AE30</th><th scope=\"col\">去噪 AE30</th><th scope=\"col\">直接保留輸入</th></tr></thead><tbody><tr><th scope=\"row\">乾淨</th><td>0.017847</td><td>0.012427</td><td>0.018628</td><td>0</td></tr><tr><th scope=\"row\">約 30% 像素歸零</th><td>0.028844</td><td>0.025719</td><td>0.015197</td><td>0.034253</td></tr><tr><th scope=\"row\">約 60% 像素歸零</th><td>0.055131</td><td>0.064061</td><td>0.035724</td><td>0.068526</td></tr><tr><th scope=\"row\">高斯雜訊 σ=0.30，截到 [0,1]</th><td>0.023814</td><td>0.044787</td><td>0.074641</td><td>0.046576</td></tr></tbody></table></div><p>去噪 AE30 在兩種遮蔽條件下最好；乾淨輸入由 AE30 領先；高斯雜訊則是 PCA30 最好。輸入變成「把像素加亮或減暗」後，用黑色缺口練出的補圖方式，會在不同的資料樣子上工作。</p>"
+    },
+    {
+      "id": "noise-mismatch",
+      "title": "高斯雜訊下，練更久的去噪 AE 反而更差",
+      "html": "<p>高斯條件先為每個像素加入標準差 0.30 的獨立雜訊，再把數值截到 [0,1]。訓練去噪 AE 時，它看的是隨機歸零；測試這一欄時，許多原本的黑色背景會變灰，筆畫亮度也會上下改變。</p><p>同一個去噪 AE30，30 回合預算時高斯測試 MSE 約 0.058368，延長到 120 回合預算後升到 0.074641；對訓練熟悉的 30% 遮蔽，則從 0.024379 降到 0.015197。這是一個很直接的取捨：它更擅長練過的修復方式。</p><p>如果要處理的照片主要有感光雜訊，就把接近該條件的干擾放進訓練和驗證資料，重新比較同一份乾淨 target 的誤差。若實際輸入是黑色缺口，則優先看遮蔽欄位。</p>"
+    },
+    {
+      "id": "conditional-average",
+      "title": "灰灰的重建，有時是平方誤差偏好的答案",
+      "html": "<p>有兩張乾淨小圖，出現機率各一半：A=[1,0,1,0]、B=[0,1,0,1]。如果這兩張圖都被遮成 [0,0,0,0]，模型每次都收到一模一樣的輸入。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"相同輸入下的輸出選擇\" tabindex=\"0\"><table><caption>相同輸入下的輸出選擇</caption><thead><tr><th scope=\"col\">固定輸出</th><th scope=\"col\">遇到 A 的 MSE</th><th scope=\"col\">遇到 B 的 MSE</th><th scope=\"col\">平均 MSE</th></tr></thead><tbody><tr><th scope=\"row\">直接畫 A</th><td>0</td><td>1</td><td>0.5</td></tr><tr><th scope=\"row\">每格都畫 0.5</th><td>0.25</td><td>0.25</td><td>0.25</td></tr></tbody></table></div><p>每個像素都取兩種可能的平均值，就能把平均平方誤差降得更低。更一般地，平方誤差對應的最佳預測是條件平均 \\(\\mathbb E[x\\mid\\tilde x]\\)。當剩下的線索容許好幾種筆畫時，輸出就可能把它們疊成灰影。</p>"
+    },
+    {
+      "id": "contractive-goal",
+      "title": "另一種要求：輸入小小變動，code 也小小變動",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001590.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001590.webp\" width=\"960\" height=\"720\" alt=\"去噪 AE 旁補上 contractive autoencoder 參考\" loading=\"lazy\"></a><figcaption>課堂在右上角列出 Rifai 等人的研究，將討論從修復圖像轉向表示本身的穩定性。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1590s\">原片 26:30</a>）</figcaption></figure><p>去噪 AE 把受干擾輸入送過整條重建路徑。Contractive AE 則直接量 encoder 對輸入的敏感度：在訓練資料附近，某個像素動一點點，code 會跟著動多少？</p>\\[\\begin{aligned}J_E(x)_{ij}&=\\frac{\\partial E_i(x)}{\\partial x_j},\\\\L_{\\mathrm{CAE}}&=L(x,\\hat x)+\\lambda\\|J_E(x)\\|_F^2.\\end{aligned}\\]<p>Jacobian 的每一格是一個局部斜率。把這些斜率平方加總，就能懲罰對小變化太敏感的表示；同時保留重建 loss，讓模型繼續保有描述資料的能力。<a href=\"sources/pdf/20261114-seventeenth-autoencoder2016-rifai2011.pdf#page=3\">原論文式 (7)</a>列出這個目標。</p>"
+    },
+    {
+      "id": "contractive-worked",
+      "title": "Jacobian 裡的數字，可以直接對照一次微小擾動",
+      "html": "<p>令 \\(h=\\sigma(Wx+b)\\)，其中 \\(x=(0.2,0.4,0.6)\\)，\\(W=\\begin{bmatrix}1&2&-1\\\\0.5&-0.5&1.5\\end{bmatrix}\\)，\\(b=(0.1,-0.2)\\)。前向計算得到 \\(h=(0.622459,0.645656)\\)。</p>\\[\\begin{aligned}\\frac{\\partial h_i}{\\partial x_j}&=h_i(1-h_i)W_{ij},\\\\\\|J\\|_F^2&=\\sum_i[h_i(1-h_i)]^2\\sum_jW_{ij}^2.\\end{aligned}\\]<figure><a href=\"assets/diagrams/autoencoder-2016/14-contractive-jacobian.webp\"><img src=\"assets/diagrams/autoencoder-2016/14-contractive-jacobian.webp\" width=\"1486\" height=\"607\" alt=\"兩維 code 對三維輸入的 Jacobian 與擾動預測\" loading=\"lazy\"></a><figcaption>左圖每格是局部導數，平方加總為 0.475302。右圖把輸入第一格加 0.0001，實際 code 變化與 Jacobian 預測幾乎相同。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><p>第一個輸入增加 0.0001，兩個 code 的實際變化約為 0.00002350008、0.00001143913。取 Jacobian 第一欄乘 0.0001，得到 0.00002350037、0.00001143921。這就是局部線性近似的具體樣子。<a href=\"sources/pdf/20261114-seventeenth-autoencoder2016-rifai2011.pdf#page=4\">Sigmoid 的閉式計算</a>也可在原論文對照。</p>"
+    },
+    {
+      "id": "regularization-choices",
+      "title": "四種額外要求，各自盯著不同的位置",
+      "html": "<div class=\"table-scroll\" role=\"region\" aria-label=\"加在 AE 上的訓練要求\" tabindex=\"0\"><table><caption>加在 AE 上的訓練要求</caption><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">直接修改的位置</th><th scope=\"col\">這個練習鼓勵什麼</th></tr></thead><tbody><tr><th scope=\"row\">去噪 AE</th><td>訓練輸入先受干擾，target 保留乾淨</td><td>利用剩下線索恢復資料</td></tr><tr><th scope=\"row\">Contractive AE</th><td>Encoder 對輸入的 Jacobian</td><td>輸入附近的小變動，對 code 影響較小</td></tr><tr><th scope=\"row\">Code L2</th><td>Code 數值的平方平均</td><td>把 code 的數值尺度往零附近拉</td></tr><tr><th scope=\"row\">Tied weights</th><td>Encoder 與 decoder 的參數關係</td><td>讓兩端共用轉置權重</td></tr></tbody></table></div><p>Rifai 的實驗採用 tied weights。這個設定會把 encoder 縮小、decoder 放大的自由度綁在一起。稍後我們會對沒有綁權重的模型做一次 code 縮放，直接看見 code L2 降低時，decoder 的權重如何跟著改變。</p>"
+    },
+    {
+      "id": "convolutional-autoencoder",
+      "title": "圖片還是圖片，可以一路保留它的空間排列",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001770.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001770.webp\" width=\"960\" height=\"720\" alt=\"CNN encoder 與 decoder 的卷積、池化路徑\" loading=\"lazy\"></a><figcaption>從右上輸入貓圖，經卷積與 pooling 向下縮，再沿左邊 unpooling 與卷積放大，最後比較兩張圖。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1770s\">原片 29:30</a>）</figcaption></figure><p>全連接 AE 把圖攤成 784 個值。CNN AE 則保留高、寬和通道，把局部圖樣交給共享 filter 處理。Encoder 常逐步縮小空間尺寸，decoder 再把特徵圖擴回原圖大小。</p><p>圖中的 unpooling 處理空間位置的擴張，deconvolution 處理可學習的鄰近組合。接下來把兩個步驟分開算，你就能追出每個輸出值從哪裡來。</p>"
+    },
+    {
+      "id": "pooling-switches",
+      "title": "Max pooling 留下最大值，也可以記下它的位置",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001800.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001800.webp\" width=\"960\" height=\"720\" alt=\"Max pooling 同時保留最大值位置的 switches\" loading=\"lazy\"></a><figcaption>右下每個小區域只留下最高的一根柱子；中央 switches 記錄這根柱子原本在哪一格。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1800s\">原片 30:00</a>）</figcaption></figure><p>以 2×2 區塊 [1,3;5,6] 為例，max pooling 輸出 6。如果同時保存 argmax，還會知道 6 原本位在區塊右下角。</p><p>四格裡的 1、3、5 沒有進入 pooled value。後面若只把 6 放回右下角，其餘格該填多少，就要由放大規則或後續的可學習層決定。</p>"
+    },
+    {
+      "id": "unpool-switches",
+      "title": "Unpooling 照著位置，把數值放回去",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001860.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001860.webp\" width=\"960\" height=\"720\" alt=\"利用 switches 將 pooled values 放回較大的圖\" loading=\"lazy\"></a><figcaption>左下的非零柱子回到右下曾選中的位置，其餘位置填零。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1860s\">原片 31:00</a>）</figcaption></figure><p>對剛才的區塊，switch unpooling 把 6 放到右下角，得到 [0,0;0,6]。這個動作需要 pooled values 和當時保存的 argmax 位置。</p><p>如果另一個輸入區塊是 [-10,-10;-10,6]，它有相同最大值、相同最大值位置，也會得到同樣的 unpooling 結果。之後的卷積層可以學習如何從這些稀疏位置組合出較完整的圖。<a href=\"https://docs.pytorch.org/docs/2.15/generated/torch.nn.MaxUnpool2d.html\">PyTorch MaxUnpool2d</a>正是使用這種放回並填零的規則。</p>"
+    },
+    {
+      "id": "upsampling-repeat",
+      "title": "也可以把每個值複製成一小塊",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001920.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001920.webp\" width=\"960\" height=\"720\" alt=\"課堂補充以重複數值放大特徵圖\" loading=\"lazy\"></a><figcaption>左下的補充提供另一個選項：直接重複數值。它產生的圖樣會與 switch unpooling 不同。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1920s\">原片 32:00</a>）</figcaption></figure><p>把 pooled value 6 複製成 2×2，就得到 [6,6;6,6]。這種 nearest-neighbor upsampling 用固定規則放大，不必保存 encoder 的 argmax。</p><p>如果 decoder 是從一個外部給定的 code 開始畫圖，手上沒有對應原圖的 switches，固定插值就是容易使用的選擇。<a href=\"https://keras.io/api/layers/reshaping_layers/up_sampling2d/\">Keras UpSampling2D</a>使用 nearest 模式時，會沿高和寬重複各個值。</p>"
+    },
+    {
+      "id": "unpool-numbers",
+      "title": "用四個數字，看清楚兩種放大的差別",
+      "html": "<figure><a href=\"assets/diagrams/autoencoder-2016/09-pool-unpool.webp\"><img src=\"assets/diagrams/autoencoder-2016/09-pool-unpool.webp\" width=\"1600\" height=\"508\" alt=\"4×4 輸入、2×2 max pooling 與兩種 4×4 放大\" loading=\"lazy\"></a><figcaption>四個 pooled values 是 6、8、9、6；第三張圖照 switches 填回原位置，第四張圖把各值重複成區塊。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><p>左上 2×2 區塊最大值是 6，右上是 8，左下是 9，右下是 6。保存的原圖展平索引依序是 5、7、8、15，索引從 0 開始。</p><p>Switch unpooling 讓四個非零值回到這些位置；nearest repeat 則讓 16 格都有值。兩張放大結果的尺寸相同，後續卷積收到的數字排列卻很不同。</p>"
+    },
+    {
+      "id": "forward-convolution",
+      "title": "先算一次普通卷積：五個輸入變三個輸出",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-002025.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-002025.webp\" width=\"960\" height=\"720\" alt=\"長度三的 filter 先讀前三個輸入\" loading=\"lazy\"></a><figcaption>三條顏色不同的連線對應三個 filter 權重，先組合出第一個輸出。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=2025s\">原片 33:45</a>）</figcaption></figure><figure><a href=\"assets/frames/Tk5B4seA-AU/frame-002040.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-002040.webp\" width=\"960\" height=\"720\" alt=\"同一個 filter 向下滑動，得到三個輸出\" loading=\"lazy\"></a><figcaption>連線向下平移，權重重複使用；五個輸入經長度三、stride 1 的 valid 運算，留下三個輸出。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=2040s\">原片 34:00</a>）</figcaption></figure><p>取輸入 x=[1,2,3,4,5]、filter k=[1,2,3]，第一格是 1×1+2×2+3×3=14；接著是 20、26。此處依 PyTorch Conv1d 的 cross-correlation 慣例，直接按這個順序乘 filter。</p>\\[\\begin{aligned}C&=\\begin{bmatrix}1&2&3&0&0\\\\0&1&2&3&0\\\\0&0&1&2&3\\end{bmatrix},\\\\Cx&=\\begin{bmatrix}14\\\\20\\\\26\\end{bmatrix}.\\end{aligned}\\]"
+    },
+    {
+      "id": "transpose-spread",
+      "title": "把連線方向轉過來，一個值向外分送",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-002070.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-002070.webp\" width=\"960\" height=\"720\" alt=\"轉置卷積的第一個值沿三條連線分送\" loading=\"lazy\"></a><figcaption>右半邊的一個輸入，乘上三個權重，送到三個相鄰位置。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=2070s\">原片 34:30</a>）</figcaption></figure><p>現在拿三個數 u=[1,2,3]，用相同 filter 做 transpose convolution。先從第一個值 1 開始，它乘上 [1,2,3]，送到輸出第 1、2、3 格。</p><p>第二個值 2 把 [2,4,6] 送到第 2、3、4 格；第三個值 3 把 [3,6,9] 送到第 3、4、5 格。這個「向外分送」的看法，很適合追蹤轉置卷積。</p>"
+    },
+    {
+      "id": "transpose-overlap",
+      "title": "同一格收到好幾次貢獻，就加起來",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-002100.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-002100.webp\" width=\"960\" height=\"720\" alt=\"相鄰輸入的貢獻在輸出位置重疊相加\" loading=\"lazy\"></a><figcaption>圖上的加號表示，同一個輸出位置會收集不同輸入送來的項目。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=2100s\">原片 35:00</a>）</figcaption></figure><figure><a href=\"assets/diagrams/autoencoder-2016/10-convolution-transpose.webp\"><img src=\"assets/diagrams/autoencoder-2016/10-convolution-transpose.webp\" width=\"1600\" height=\"540\" alt=\"矩陣 C 與三筆展開貢獻加總成長度五的輸出\" loading=\"lazy\"></a><figcaption>中間每列是一個輸入送出的貢獻；沿欄相加，得到右邊的 1、4、10、12、9。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure>\\[C^\\top u=\n\\begin{bmatrix}1\\\\2\\\\3\\\\0\\\\0\\end{bmatrix}+\n\\begin{bmatrix}0\\\\2\\\\4\\\\6\\\\0\\end{bmatrix}+\n\\begin{bmatrix}0\\\\0\\\\3\\\\6\\\\9\\end{bmatrix}\n=\\begin{bmatrix}1\\\\4\\\\10\\\\12\\\\9\\end{bmatrix}.\\]<p>第三格收到 3、4、3，合計 10；第四格收到 6、6，合計 12。把貢獻列完整，就能檢查 padding、stride 或 filter 方向有沒有放錯。</p>"
+    },
+    {
+      "id": "transpose-as-convolution",
+      "title": "補零並翻轉 filter，也能得到相同結果",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-002130.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-002130.webp\" width=\"960\" height=\"720\" alt=\"轉置卷積與補零後的第一個卷積輸出\" loading=\"lazy\"></a><figcaption>右邊先在三個輸入的兩端補零；filter 的權重順序相對左圖翻轉。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=2130s\">原片 35:30</a>）</figcaption></figure><figure><a href=\"assets/frames/Tk5B4seA-AU/frame-002190.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-002190.webp\" width=\"960\" height=\"720\" alt=\"補零與翻轉後的完整五格輸出\" loading=\"lazy\"></a><figcaption>右邊滑動 filter，得到與中間展開相加相同的五個位置。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=2190s\">原片 36:30</a>）</figcaption></figure><p>把 u=[1,2,3] 左右各補兩個零，得到 [0,0,1,2,3,0,0]。再依 cross-correlation 的計算慣例，用翻轉的 [3,2,1] 做 valid 運算。</p><p>第一格是 0×3+0×2+1×1=1；第二格是 0×3+1×2+2×1=4；第三格是 1×3+2×2+3×1=10。依序走完，正好是 [1,4,10,12,9]。這對應到投影片標題想表達的「用卷積形式實作」。</p>"
+    },
+    {
+      "id": "transpose-adjoint",
+      "title": "矩陣轉置回答的是另一個線性關係",
+      "html": "<p>在上面的例子，C 是 3×5，Cᵀ 是 5×3。它們滿足一個有用的關係：先對 x 做 C，再和 u 內積，等於先對 u 做 Cᵀ，再和 x 內積。</p>\\[\\langle Cx,u\\rangle=\\langle x,C^\\top u\\rangle=132.\\]<p>若直接把前向結果 [14,20,26] 丟給 Cᵀ，會得到 [14,48,108,112,78]。要從 Cx 解回 x，則是在解線性方程；這個 3×5 系統保留的方程數比未知數少，還得指定可接受的解或先驗。</p><p>在 CNN decoder 裡，我們把轉置卷積當作可學習的放大運算，透過重建 loss 調整它的 filter。<a href=\"https://docs.pytorch.org/docs/2.15/generated/torch.nn.ConvTranspose1d.html\">PyTorch 文件</a>也把它連到 Conv1d 對輸入的梯度；上面的矩陣就是這個關係的具體版本。</p>"
+    },
+    {
+      "id": "stride-output-size",
+      "title": "Stride 變成 2，貢獻的起點就隔一格",
+      "html": "<p>同樣的 u=[1,2,3] 和 k=[1,2,3]，改用 stride=2：第一筆從第 1 格開始，第二筆從第 3 格開始，第三筆從第 5 格開始。加總後得到 [1,2,5,4,9,6,9]，長度變成 7。</p>\\[\\begin{aligned}L_{\\rm out}={}&(L_{\\rm in}-1)s-2p\\\\&+\\delta(k-1)+o+1.\\end{aligned}\\]<p>這裡 \\(s\\) 是 stride、\\(p\\) 是 padding 參數、\\(\\delta\\) 是 dilation、\\(k\\) 是 kernel size、\\(o\\) 是 output_padding。取 \\(L_{\\rm in}=3,s=2,p=0,\\delta=1,k=3,o=0\\)，得到 \\((3-1)\\times2+3=7\\)。</p><p>若 encoder 的 stride 把不同輸入長度都縮成同一個長度，decoder 可以用 output_padding 或指定 output_size，選定輸出的尺寸。這個參數調整的是輸出形狀；實際數值仍由 filter 和重疊相加規則算出。</p>"
+    },
+    {
+      "id": "cnn-shapes",
+      "title": "寫 CNN AE 時，先沿著尺寸走一遍",
+      "html": "<p>例如輸入是 batch×1×28×28，做 3×3、padding=1 的 Conv2d，若輸出 16 個通道，形狀會是 batch×16×28×28。接 2×2 max pool 後變成 batch×16×14×14。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"一個尺寸能接回原圖的示例\" tabindex=\"0\"><table><caption>一個尺寸能接回原圖的示例</caption><thead><tr><th scope=\"col\">步驟</th><th scope=\"col\">輸出形狀</th></tr></thead><tbody><tr><th scope=\"row\">輸入</th><td>B×1×28×28</td></tr><tr><th scope=\"row\">Conv2d，3×3、padding 1、16 通道</th><td>B×16×28×28</td></tr><tr><th scope=\"row\">MaxPool2d，2×2、stride 2</th><td>B×16×14×14</td></tr><tr><th scope=\"row\">Nearest upsampling，放大 2 倍</th><td>B×16×28×28</td></tr><tr><th scope=\"row\">Conv2d，3×3、padding 1、1 通道</th><td>B×1×28×28</td></tr></tbody></table></div><p>這裡用 nearest upsampling 加普通卷積作為 decoder；若換成 ConvTranspose2d，就依剛才的公式核對長、寬。把每層的 shape 寫出來，能很快找到 27、28、29 這類差一格的接線問題。</p>"
+    },
+    {
+      "id": "sequence-autoencoder",
+      "title": "輸入是一段不同長度的序列，也能學固定表示",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-002220.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-002220.webp\" width=\"960\" height=\"720\" alt=\"不同長度的語音序列映到固定維度的點\" loading=\"lazy\"></a><figcaption>每段波形長度各異，encoder 仍可把整段內容收成一個固定維度的表示。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=2220s\">原片 37:00</a>）</figcaption></figure><p>課堂在這裡把想法延伸到 sequence-to-sequence AE：讀進整段語音或文字，把資訊放進 code，再重建原來的序列。不同長度的輸入，仍能對應到固定大小的表示。</p><p>重建答案除了每一步的內容，也包含序列要在何時結束。原片把具體模型留到 RNN 討論；想接著追逐步輸出的路徑，可讀 <a href=\"lesson.html?id=rnn\">RNN 與 LSTM</a>以及 <a href=\"lesson.html?id=seq2seq-rnn-attention-2017\">RNN 的序列生成與注意力</a>。</p>"
+    },
+    {
+      "id": "decoder-generation",
+      "title": "只留下 decoder，給它一個座標",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-002340.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-002340.webp\" width=\"960\" height=\"720\" alt=\"在二維 code 平面取格點，再由 decoder 畫數字\" loading=\"lazy\"></a><figcaption>左圖紅框選出一塊座標區域，右圖把這個區域的格點逐一解碼，排成數字圖牆。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=2340s\">原片 39:00</a>）</figcaption></figure><p>訓練完成後，decoder 接受的仍然是一串數字。這串數字可以來自 encoder，也可以是我們自己選的座標。Code 只有兩維時，就能像畫地圖一樣，在平面上固定間距取點。</p><p>右邊的圖牆告訴我們：沿著橫向或縱向移動，decoder 會如何改變筆畫。同時看左邊的訓練 code 分布，便能知道哪些格點位在資料密集處，哪些離已看過的表示較遠。</p>"
+    },
+    {
+      "id": "decoder-grid-measured",
+      "title": "把我們自己的二維 decoder 也攤成一張圖",
+      "html": "<figure><a href=\"assets/diagrams/autoencoder-2016/11-ae2-decoder-grid.webp\"><img src=\"assets/diagrams/autoencoder-2016/11-ae2-decoder-grid.webp\" width=\"1541\" height=\"751\" alt=\"二維 AE 的訓練 code 與 13×13 解碼格點\" loading=\"lazy\"></a><figcaption>格點範圍取每個座標的訓練第 1 到第 99 百分位。左圖是 12,000 個訓練 code，右圖是 169 個格點的真正輸出。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><p>圖的上方沿著 code₁ 改變，可以看到細長筆畫逐漸變成彎曲的 2，再走向帶圈的形狀。下方則常出現 7、9、4 一類的筆畫。這些位置是模型學到的座標排列。</p><p>橘框標出整張格點圖中，離最近訓練 code 最遠的位置。普通 AE2 的該點約為 (-19.9163,-8.6541)，最近距離 4.99843。你可以同時讀到：這個位置附近的訓練點很少，decoder 仍會依它學到的函數畫出一張圖。</p>"
+    },
+    {
+      "id": "code-l2",
+      "title": "把 code 拉近原點，訓練目標怎麼改",
+      "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-002460.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-002460.webp\" width=\"960\" height=\"720\" alt=\"加上 code 約束後的分布與數字圖牆\" loading=\"lazy\"></a><figcaption>原課程在結尾展示較集中的 code 分布，以及相應的 decoder 輸出。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=2460s\">原片 41:00</a>）</figcaption></figure><p>課堂接著在重建目標之外，對 code 的大小加一個要求。本篇實驗明確使用每個 code 座標平方值的平均，係數是 0.001。Code 維度仍是 2，初始權重與普通 AE2 相同。</p>\\[\\begin{aligned}L={}&\\frac1{B\\cdot784}\\sum_{n,j}(\\hat x_{nj}-x_{nj})^2\\\\&+0.001\\,\\frac1{B\\cdot2}\\sum_{n,i}z_{ni}^2.\\end{aligned}\\]<p>模型每次更新時，一邊改善重建，一邊讓 code 數值不要長得太大。實際保存哪一回權重，仍用乾淨驗證集的重建 MSE 決定。</p>"
+    },
+    {
+      "id": "code-l2-grid",
+      "title": "相同的格點做法，換到較小的座標範圍",
+      "html": "<figure><a href=\"assets/diagrams/autoencoder-2016/12-ae2_l2-decoder-grid.webp\"><img src=\"assets/diagrams/autoencoder-2016/12-ae2_l2-decoder-grid.webp\" width=\"1533\" height=\"751\" alt=\"Code L2 模型的訓練 code 與 13×13 解碼\" loading=\"lazy\"></a><figcaption>同樣取各座標第 1 到第 99 百分位；右圖每格都是用實際 decoder 計算出來的 28×28 圖片。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><p>這一版的圖軸縮到約 -1 到 1 的尺度，許多筆畫仍沿著座標逐步改變。乾淨測試 MSE 是 0.041749，普通 AE2 是 0.041955；同類檢索 top-1 則從 60.4% 變成 64.0%。</p><p>兩張格點圖都按自己的訓練分布決定範圍。若要比較某個座標到訓練點的距離，先把單位或尺度對齊；下一節直接展示同一個重建函數如何換一套 code 單位。</p>"
+    },
+    {
+      "id": "code-rescaling",
+      "title": "Code 縮成十分之一，重建圖可以保持相同",
+      "html": "<p>本篇的 code 層是線性的，decoder 的第一層也是線性映射。令原本是 \\(z\\)，decoder 第一層算 \\(W_dz+b_d\\)。若改成：</p>\\[\\begin{aligned}z'&=0.1z,\\\\W_d'&=10W_d,\\\\W_d'z'+b_d&=W_dz+b_d.\\end{aligned}\\]<p>實作上，把 encoder 最後一層的權重和 bias 乘 0.1，decoder 第一層權重乘 10，其他參數保留。Code L2 模型在 2,000 張測試圖上的結果如下。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"相同重建函數，改變 code 座標尺度\" tabindex=\"0\"><table><caption>相同重建函數，改變 code 座標尺度</caption><thead><tr><th scope=\"col\">量</th><th scope=\"col\">原模型</th><th scope=\"col\">換尺度後</th></tr></thead><tbody><tr><th scope=\"row\">Code 平方平均</th><td>0.28546640</td><td>0.00285466</td></tr><tr><th scope=\"row\">Encoder 最後一層權重的 norm</th><td>1.441516</td><td>0.144152</td></tr><tr><th scope=\"row\">Decoder 第一層權重的 norm</th><td>10.756729</td><td>107.567291</td></tr></tbody></table></div><p>Code 的平方平均降到百分之一，輸出像素的最大差距約 0.00000185，來自 float32 計算的捨入。這個例子讓我們能具體解讀 code L2：在兩端權重分開學的架構裡，縮小 code 可以由放大 decoder 權重補償；要控制整個表示的幾何，也要一起指定權重關係和尺度。</p>"
+    },
+    {
+      "id": "code-storage",
+      "title": "三十個數字要佔多少空間",
+      "html": "<p>MNIST 原始灰階圖每格一個 uint8，共 784 bytes。本篇 AE 的 30 維 code 若直接存 float32，每格 4 bytes，共 120 bytes；2 維則是 8 bytes。數值精度改變後，實際重建也會跟著變，可以另外量測。</p><p>圖片解碼時會共用 decoder。30 維模型的 decoder 包含 111,440 個參數，若都存 float32，是 445,760 bytes；多張圖共同使用同一組權重，才會把這筆固定成本攤開。</p><p>這也幫你讀懂前面 256-bit 圖像搜尋的例子：它的 code 已經二值化，256 個 bits 是 32 bytes。本篇實驗的 30 個 float32，則是另一種表示格式。</p>"
+    },
+    {
+      "id": "choose-the-output",
+      "title": "要取 code、重建圖，還是誤差，先看你要完成什麼",
+      "html": "<div class=\"table-scroll\" role=\"region\" aria-label=\"沿著同一個 AE 取不同結果\" tabindex=\"0\"><table><caption>沿著同一個 AE 取不同結果</caption><thead><tr><th scope=\"col\">工作</th><th scope=\"col\">拿什麼來用</th><th scope=\"col\">這次實驗的觀察</th></tr></thead><tbody><tr><th scope=\"row\">把圖畫回來</th><td>Decoder 的重建圖與 pixel MSE</td><td>120 回合預算下，AE30 的乾淨 MSE 最低</td></tr><tr><th scope=\"row\">找同一個數字</th><td>Code、距離與同類 precision</td><td>PCA30 的乾淨與遮蔽 query top-1 都最高</td></tr><tr><th scope=\"row\">補隨機黑色缺口</th><td>受遮蔽輸入的乾淨重建</td><td>用遮蔽訓練的 DAE30 最好</td></tr><tr><th scope=\"row\">看二維表示如何安排</th><td>Code 散點圖、固定格點解碼</td><td>訓練點分布與 decoder 圖牆能相互對照</td></tr><tr><th scope=\"row\">讓下游分類器起步</th><td>逐層 encoder 的參數</td><td>固定舊層學新層，再全網路微調</td></tr></tbody></table></div><p>這個表可以當作閱讀路線：先選一個實際用途，再看對應的輸出和分數。遇到數字差距，回去追資料前處理、訓練目標與評分規則，通常比只換模型名稱更快找到原因。</p>"
+    },
+    {
+      "id": "notebook-start",
+      "title": "動手跑：從保存的模型走到每個數值",
+      "html": "<p>開啟 <a href=\"notebooks/20261114-autoencoder2016.ipynb\">Autoencoder 2016 Notebook</a>，依序執行。它會讀入這次保存的資料與權重，重新做 forward、計算重建誤差與最近鄰，再把手算的 Jacobian、unpooling、轉置卷積跑一次。逐層預訓練的小網路也會在 Notebook 裡實際更新。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"檔案入口\" tabindex=\"0\"><table><caption>檔案入口</caption><thead><tr><th scope=\"col\">要看什麼</th><th scope=\"col\">檔案</th></tr></thead><tbody><tr><th scope=\"row\">主訓練與資料切分</th><td><a href=\"experiments/autoencoder-2016/train.py\">train.py</a></td></tr><tr><th scope=\"row\">120 回合訓練預算</th><td><a href=\"experiments/autoencoder-2016/budget120.py\">budget120.py</a></td></tr><tr><th scope=\"row\">30／120 回合完整結果</th><td><a href=\"experiments/autoencoder-2016/results.json\">30 回合</a>、<a href=\"experiments/autoencoder-2016/budget120/results.json\">120 回合</a></td></tr><tr><th scope=\"row\">小型數值機制與逐層訓練</th><td><a href=\"experiments/autoencoder-2016/mechanisms.py\">mechanisms.py</a></td></tr><tr><th scope=\"row\">14 張計算圖</th><td><a href=\"experiments/autoencoder-2016/figures.py\">figures.py</a></td></tr></tbody></table></div><p>所有數值模型都用 CPU 執行；本次環境為 PyTorch 2.15.0+cpu、NumPy 2.5.4。主訓練的種子、batch 大小與驗證選模規則都在程式最上方，修改前可以先記下自己想比較的唯一條件。</p>"
+    },
+    {
+      "id": "notebook-practice",
+      "title": "三個可以接著做的小練習",
+      "html": "<p>第一個練習保留原始權重，把乾淨 query 換成 30% 遮蔽 query；先猜哪種表示掉分最多，再重算 500 次 top-1 和 P@5。Notebook 已保留兩種 query，因此這個練習不必重新訓練。</p><p>第二個練習改轉置卷積的 filter，例如 [1,0,-1]。先寫出三個輸入各自送到哪些位置，再用 ConvTranspose1d 對照加總結果。最後把 stride 從 1 改成 2，檢查輸出長度和重疊位置。</p><p>第三個練習把 code 縮放係數從 0.1 改成 0.5，decoder 第一層權重相應乘 2。預測 code 平方平均會變成幾倍，再檢查重建差距。這會把「表示的單位」變成一個能親手驗證的概念。</p>"
+    },
+    {
+      "id": "course-versions",
+      "title": "同一支影片，在哪幾年的課表出現",
+      "html": "<p>這支影片對應 2016 年秋季的 Auto-encoder 課程，2017 年秋季、2019 年春季與 2020 年春季的官方課表也沿用這個 YouTube 連結。本文以原片的 42 分鐘內容為主線，搭配 2016 年 24 頁投影片。</p><p>後來的 2017 版投影片擴為 29 頁，官方 2020 課表也使用這一版。新增的二維展示包括「先取 32 維特徵，再做 t-SNE」的比較；閱讀那張圖時，座標是最後 t-SNE 排出來的位置。原片中的逐步展開動畫與 sequence-to-sequence 圖，則以影片關鍵幀補齊。</p><p>2019 年該週另附 <a href=\"https://ntumlta2019.github.io/ml-web-hw7/\">官方 HW7 作業入口</a>；2020 年課表另連助教的 <a href=\"https://www.youtube.com/watch?v=2g5VmgRBiM0\">Unsupervised Learning 影片</a>、<a href=\"https://docs.google.com/presentation/d/1ULbTKqn7ikFOTU-r0DoqAca6lej3QmLWwORfcr-0F3o/edit?usp=sharing\">投影片</a>與 <a href=\"https://colab.research.google.com/drive/1sHOS6NFIBW5aZGz5RePyexFe28MvaPU6\">Colab 練習</a>。歷年完整安排可從 <a href=\"https://speech.ee.ntu.edu.tw/~hylee/index.php\">李宏毅課程首頁</a>依年度查看。本文的 MNIST、矩陣和梯度練習由本篇製作，程式與執行結果放在前面的 Notebook。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "一張 28×28 圖進入 30 維瓶頸，encoder 交給 decoder 的是什麼？",
+      "options": [
+        "28 個分類標籤",
+        "整張圖的 784 個值另加 30 個標籤",
+        "每張圖對應的 30 個 code 值",
+        "Decoder 全部權重"
+      ],
+      "answer": 2,
+      "explanation": "Encoder 為每張輸入產生 30 個數值；decoder 的參數在圖片之間共用。"
+    },
+    {
+      "question": "一般 AE 的重建 loss 把輸出和哪一個答案比較？",
+      "options": [
+        "這次輸入的原圖",
+        "數字的 one-hot 標籤",
+        "隨機抽出的另一張圖",
+        "Encoder 第一層權重"
+      ],
+      "answer": 0,
+      "explanation": "原圖自己提供重建 target，encoder 與 decoder 都沿這個 loss 更新。"
+    },
+    {
+      "question": "[0,1,1,0] 重建為 [0.1,0.8,0.9,0.2]，MSE 為多少？",
+      "options": [
+        "0.10",
+        "0.025",
+        "0.05",
+        "0.25"
+      ],
+      "answer": 1,
+      "explanation": "四個平方誤差加總為 0.10，除以 4 個元素得到 0.025。"
+    },
+    {
+      "question": "本篇兩輸入手算例，learning rate=0.1。更新後 encoder 權重是哪一組？",
+      "options": [
+        "(0.425, 0.1)",
+        "(0.5, 0.4)",
+        "(0.65, 0.55)",
+        "(0.575, 0.4)"
+      ],
+      "answer": 3,
+      "explanation": "原本 e=(0.5,0.25)，梯度為 (-0.75,-1.5)；用 e−0.1∇e 得到 (0.575,0.4)。"
+    },
+    {
+      "question": "對測試圖片做 PCA 編碼時，要扣哪一個平均值？",
+      "options": [
+        "每張測試圖自己的像素平均",
+        "訓練資料算出的平均圖",
+        "這次測試集重新算出的平均圖",
+        "所有 code 的平均值"
+      ],
+      "answer": 1,
+      "explanation": "平均圖與主成分一起由訓練資料決定，之後以相同座標系轉換驗證與測試圖。"
+    },
+    {
+      "question": "四筆資料 (±2,0)、(0,±1) 保留水平軸。平均每筆、每座標的 MSE 為多少？",
+      "options": [
+        "0.5",
+        "0.8",
+        "0.25",
+        "2"
+      ],
+      "answer": 2,
+      "explanation": "後兩筆各損失一個單位平方誤差，總和 2，除以 4×2=8 得到 0.25。"
+    },
+    {
+      "question": "線性 AE 把 code 改成 Az，其中 A 可逆。哪個 decoder 改法可保留原重建？",
+      "options": [
+        "先乘 A⁻¹，再交給原 decoder",
+        "先乘 A，再交給原 decoder",
+        "把 decoder 輸出加上 A",
+        "把 code 維度加倍"
+      ],
+      "answer": 0,
+      "explanation": "新的 code 先經 A⁻¹ 就回到原本 z，因此整條重建函數相同。"
+    },
+    {
+      "question": "對五個 (t,t²) 點，手選 encoder 只留下 t。哪個 decoder 可精確重建？",
+      "options": [
+        "D(z)=(0,z)",
+        "D(z)=(z,z)",
+        "D(z)=(z²,z²)",
+        "D(z)=(z,z²)"
+      ],
+      "answer": 3,
+      "explanation": "曲線上的兩個座標由同一個 t 決定；保留 t 後可直接計算 t²。"
+    },
+    {
+      "question": "784→30→784 的權重若綁成 W 和 Wᵀ，忽略 bias，獨立權重有幾個？",
+      "options": [
+        "47,040",
+        "784",
+        "30",
+        "23,520"
+      ],
+      "answer": 3,
+      "explanation": "W 有 784×30=23,520 個值，decoder 直接使用它的轉置。"
+    },
+    {
+      "question": "本篇 30D AE 為何可有 222,126 個參數，卻每張圖只輸出 30 個 code 值？",
+      "options": [
+        "每張圖其實另外傳了所有模型參數",
+        "模型參數在整批圖片之間共用",
+        "30 表示網路共有 30 層",
+        "Code 中每格保存一張完整圖片"
+      ],
+      "answer": 1,
+      "explanation": "模型是一個共用映射；code 是這個映射針對某張圖產生的表示。"
+    },
+    {
+      "question": "三維輸入變成 [x₁,x₂,x₃,0,0]，decoder 取前三格。這個 overcomplete AE 在做什麼？",
+      "options": [
+        "把輸入投影到一維",
+        "學到五個數字類別",
+        "直接複製輸入，重建誤差為零",
+        "把所有資料平均成同一個點"
+      ],
+      "answer": 2,
+      "explanation": "五維 code 留下所有原輸入，所以 decoder 可直接取回。"
+    },
+    {
+      "question": "原課程 30 維重建比較中，Deep AE 與 PCA 最直接共同受限的是什麼？",
+      "options": [
+        "每張圖保留的 code 維度都是 30",
+        "兩者使用相同的全部權重",
+        "兩者都只做一層矩陣乘法",
+        "兩者都以分類正確率訓練"
+      ],
+      "answer": 0,
+      "explanation": "比較圖固定瓶頸維度，讓不同映射方式用同樣數目的 code 座標描述影像。"
+    },
+    {
+      "question": "本篇 AE 訓練時，數字標籤用在哪裡？",
+      "options": [
+        "每次重建 loss 的 target",
+        "Encoder 輸入的第 785 個座標",
+        "訓練後上色與同類檢索評分",
+        "PCA covariance 的權重"
+      ],
+      "answer": 2,
+      "explanation": "主 AE 重建訓練只讀圖片；標籤在之後的散點圖與同類檢索中使用。"
+    },
+    {
+      "question": "120 回合預算的 AE2，驗證集選中第 117 回。測試應使用哪一份權重？",
+      "options": [
+        "固定取第 120 回",
+        "挑測試 MSE 最小的回合",
+        "平均前 117 回的所有權重",
+        "第 117 回保存的權重"
+      ],
+      "answer": 3,
+      "explanation": "預先指定的規則是取最低驗證 MSE；120 是訓練預算，實際選模仍由驗證結果決定。"
+    },
+    {
+      "question": "本篇乾淨測試 MSE，AE2 約 0.041955、AE30 約 0.012427，這次增加 code 維度的結果是什麼？",
+      "options": [
+        "平均像素重建誤差降低",
+        "每張圖的 code 變小",
+        "訓練標籤數量增加",
+        "每張圖都精確重建"
+      ],
+      "answer": 0,
+      "explanation": "在這組相同資料與架構設定下，30 維 code 保留了更多有利於重建的細節。"
+    },
+    {
+      "question": "原課程二維散點圖裡的顏色與數字符號，在這個 AE 設定中扮演什麼角色？",
+      "options": [
+        "兩個 code 座標本身",
+        "訓練後協助觀察類別分布",
+        "重建 loss 裡的目標類別",
+        "Decoder 的 bias"
+      ],
+      "answer": 1,
+      "explanation": "Code 由重建任務學得，類別標記在畫圖時幫助閱讀點的安排。"
+    },
+    {
+      "question": "三個二維 code 圖使用不同數值尺度。要比較同類搜尋品質，本文用什麼方式？",
+      "options": [
+        "固定 query、候選與距離規則，計算 precision",
+        "挑看起來最大的分支",
+        "比較圖片畫布面積",
+        "直接比較 code₁ 的平均絕對值"
+      ],
+      "answer": 0,
+      "explanation": "固定檢索協定後，P@1、P@5 能對應到明確的下游問題。"
+    },
+    {
+      "question": "若想從寶可夢散點圖研究能力配置相似度，合理的下一步是什麼？",
+      "options": [
+        "只把顏色改得更鮮豔",
+        "把所有點移到原點",
+        "核對鄰近點的原始能力值",
+        "直接用點的畫面大小當能力值"
+      ],
+      "answer": 2,
+      "explanation": "先指定要找的規律，再檢查鄰居是否符合這個規律。"
+    },
+    {
+      "question": "q=(1,1,0)、d=(2,2,0)，cosine similarity 為多少？",
+      "options": [
+        "0.5",
+        "2",
+        "0",
+        "1"
+      ],
+      "answer": 3,
+      "explanation": "兩向量方向相同；內積 4，長度乘積也是 4。"
+    },
+    {
+      "question": "字典 [this,is,a,an,apple,pen] 下，This is an apple 的詞袋計數為何？",
+      "options": [
+        "[1,1,1,0,1,0]",
+        "[1,1,0,1,1,0]",
+        "[1,0,0,1,1,1]",
+        "[0,1,1,1,1,0]"
+      ],
+      "answer": 1,
+      "explanation": "句中出現 this、is、an、apple，各一次；a 與 pen 沒出現。"
+    },
+    {
+      "question": "原始文件 AE 使用正規化詞計數，decoder 要重建什麼？",
+      "options": [
+        "每個詞的原始出現位置",
+        "唯一的人工主題標籤",
+        "文章的字型與字級",
+        "文件中各詞的機率分布"
+      ],
+      "answer": 3,
+      "explanation": "原研究以詞分布為輸入與重建目標，並使用 cross entropy。"
+    },
+    {
+      "question": "新 query 要放進文件 AE 的 code 空間，前處理要配合什麼？",
+      "options": [
+        "使用與訓練文件相同的字典及表示規則",
+        "每個 query 自己隨機排列字典",
+        "直接以文章長度當兩維座標",
+        "把 query 的類別名稱當 code"
+      ],
+      "answer": 0,
+      "explanation": "相同詞必須對應相同輸入座標，才能使用學好的 encoder。"
+    },
+    {
+      "question": "Hinton 2006 Figure 4 的檢索曲線與花瓣展示，各使用幾維 AE code？",
+      "options": [
+        "檢索與展示都 2 維",
+        "檢索 10 維；展示 2 維",
+        "檢索 2 維；展示 10 維",
+        "檢索與展示都 50 維"
+      ],
+      "answer": 1,
+      "explanation": "Figure 4 的曲線標示與圖說分別列出 10D 檢索評估與另訓練的 2D 視覺展示。"
+    },
+    {
+      "question": "像素歐氏距離把人臉和馬蹄鐵排近，可能在比較什麼？",
+      "options": [
+        "兩張圖的物體名稱",
+        "拍攝者的意圖",
+        "相同位置的亮度與暗色輪廓",
+        "臉部身分標籤"
+      ],
+      "answer": 2,
+      "explanation": "逐像素距離直接計算位置對應的數值差，因此外圈與中央的配色可能影響排序。"
+    },
+    {
+      "question": "2011 圖像搜尋例子的 256-bit code 佔多少 bytes？",
+      "options": [
+        "256 bytes",
+        "32 bytes",
+        "1,024 bytes",
+        "3,072 bytes"
+      ],
+      "answer": 1,
+      "explanation": "8 bits 為 1 byte，所以 256÷8=32。"
+    },
+    {
+      "question": "短 code 重建的人臉變模糊時，可以怎麼具體讀圖？",
+      "options": [
+        "只看重建圖是否比原圖大",
+        "把灰色像素一律當錯誤標籤",
+        "只讀 encoder 的層數",
+        "逐項追蹤位置、輪廓、配色與細部"
+      ],
+      "answer": 3,
+      "explanation": "固定觀察對象，才能看出哪些資訊留下，哪些細節在重建中被平均或省略。"
+    },
+    {
+      "question": "原圖像搜尋展示的第一格距離為 0，原因是什麼？",
+      "options": [
+        "所有 code 都等於零",
+        "Hamming distance 最大值為零",
+        "展示中也列出了 query 本身",
+        "所有候選圖都完全相同"
+      ],
+      "answer": 2,
+      "explanation": "原圖把 query 放在第一格；本文的 MNIST 實驗則以不同官方 split 區分 query 與候選。"
+    },
+    {
+      "question": "Query 標籤為 3，前五名 [3,3,5,3,3]，P@5 是多少？",
+      "options": [
+        "0.8",
+        "0.6",
+        "1.0",
+        "0.2"
+      ],
+      "answer": 0,
+      "explanation": "五個鄰居中有四個同類，所以 P@5=4/5。"
+    },
+    {
+      "question": "本篇 500 個乾淨 query，PCA30 top-1=92.6%，代表幾次答對？",
+      "options": [
+        "463 次",
+        "449 次",
+        "426 次",
+        "500 次"
+      ],
+      "answer": 0,
+      "explanation": "500×0.926=463；AE30 的 89.8% 則是 449 次。"
+    },
+    {
+      "question": "第二組檢索示例依「像素錯、DAE 對」選出。整批方法排名要讀哪裡？",
+      "options": [
+        "只數第二組圖中的綠框",
+        "全部 500 次查詢的統計表",
+        "只看 query 7 的第一個鄰居",
+        "把示例的比例直接乘 500"
+      ],
+      "answer": 1,
+      "explanation": "示例用來看筆畫與排序，整批結果由固定的全部 query 計算。"
+    },
+    {
+      "question": "逐層預訓練的第一個 784→1000→784 小 AE，重建目標是什麼？",
+      "options": [
+        "十類 one-hot 標籤",
+        "第三層 500 維特徵",
+        "隨機初始化的 W¹",
+        "原始 784 維圖片"
+      ],
+      "answer": 3,
+      "explanation": "第一層先對原圖做重建，完成後保留它的 encoder。"
+    },
+    {
+      "question": "開始訓練第二層前把 W¹ 固定，這時輸出的 a¹ 是什麼？",
+      "options": [
+        "每張圖的數字標籤",
+        "第二層尚未訓練的權重",
+        "學好第一層對每張圖產生的特徵",
+        "Decoder 最終輸出的像素"
+      ],
+      "answer": 2,
+      "explanation": "a¹ 是第一層 encoder 的輸出，會成為下一個小 AE 的資料。"
+    },
+    {
+      "question": "第二層預訓練時，loss 比較哪兩個向量？",
+      "options": [
+        "原圖 x 和數字標籤",
+        "a² 和隨機雜訊",
+        "a¹ 和重建的 a¹",
+        "W¹ 和 W²"
+      ],
+      "answer": 2,
+      "explanation": "第二層把 a¹ 壓成 a²，再用暫時的 decoder 還原 a¹。"
+    },
+    {
+      "question": "第三層以 a² 訓練時，哪些先前權重固定？",
+      "options": [
+        "只有最上面的分類層",
+        "W¹ 與 W²",
+        "W³ 與新的 decoder",
+        "整個新小 AE 的全部權重"
+      ],
+      "answer": 1,
+      "explanation": "已學好的前兩層負責產生固定表示，新階段更新第三層及其暫時 decoder。"
+    },
+    {
+      "question": "接上分類層做完整 fine-tuning，分類梯度會更新哪些參數？",
+      "options": [
+        "分類層及解凍後的前面各層",
+        "只更新輸入圖片",
+        "只更新已移開的小 decoder",
+        "只修改數字標籤"
+      ],
+      "answer": 0,
+      "explanation": "整條 encoder 路徑與新分類層一起針對分類目標更新。"
+    },
+    {
+      "question": "小型預訓練實驗第二階段，第一層最大參數變動為多少？",
+      "options": [
+        "0.17423",
+        "0.50628",
+        "8.16577",
+        "0"
+      ],
+      "answer": 3,
+      "explanation": "第一層在該階段固定；0.17423 是之後全網路微調時第一層權重的最大變動。"
+    },
+    {
+      "question": "Denoising AE 的輸入和 target 分別是哪一組？",
+      "options": [
+        "乾淨輸入、隨機標籤",
+        "受干擾輸入、乾淨原圖",
+        "受干擾輸入、同一張受干擾圖",
+        "兩張互不相關的圖"
+      ],
+      "answer": 1,
+      "explanation": "它練習從剩下線索恢復乾淨資料，因此 loss 的 target 保留原圖。"
+    },
+    {
+      "question": "本篇 30% masking 如何決定每張圖哪些位置被選中？",
+      "options": [
+        "每個像素獨立抽樣，以 0.3 機率設為零",
+        "每張圖精確選出相同的 235 格",
+        "只選白色筆畫的 30%",
+        "每回合永久刪掉 30% 圖片"
+      ],
+      "answer": 0,
+      "explanation": "逐像素 Bernoulli 抽樣讓每張圖的被選中數量略有起伏，背景位置也會被抽中。"
+    },
+    {
+      "question": "比較去噪 AE 與直接保留受遮蔽輸入時，兩者都和什麼比較 MSE？",
+      "options": [
+        "各自不同的輸出",
+        "同一份受遮蔽圖",
+        "同一份乾淨原圖",
+        "訓練集平均 code"
+      ],
+      "answer": 2,
+      "explanation": "共同的乾淨 target 讓分數都描述恢復原圖的程度。"
+    },
+    {
+      "question": "120 回合預算下，哪一個 30D 模型在約 60% 像素歸零條件的 MSE 最低？",
+      "options": [
+        "普通 AE30",
+        "PCA30",
+        "三者相同",
+        "以 30% masking 訓練的去噪 AE30"
+      ],
+      "answer": 3,
+      "explanation": "固定測試結果為 DAE30 0.035724、PCA30 0.055131、AE30 0.064061。"
+    },
+    {
+      "question": "去噪 AE 在 masking 改善、高斯雜訊惡化時，若目標是處理高斯雜訊，下一個直接的實驗是什麼？",
+      "options": [
+        "只把模型名稱改成 Gaussian AE",
+        "從測試 target 重新學 PCA",
+        "把評分 target 改成雜訊本身",
+        "加入匹配的高斯干擾訓練與驗證，再比較乾淨 target"
+      ],
+      "answer": 3,
+      "explanation": "目標破壞方式改變，應讓訓練與驗證涵蓋對應條件，再固定乾淨答案評分。"
+    },
+    {
+      "question": "兩張等機率小圖 [1,0,1,0]、[0,1,0,1] 都被遮成零。平方誤差偏好的固定輸出是什麼？",
+      "options": [
+        "[1,0,1,0]",
+        "[0,0,0,0]",
+        "[0.5,0.5,0.5,0.5]",
+        "[1,1,1,1]"
+      ],
+      "answer": 2,
+      "explanation": "取兩種可能的條件平均，平均 MSE=0.25；選其中一張的平均 MSE=0.5。"
+    },
+    {
+      "question": "Contractive AE 直接懲罰哪個 Jacobian？",
+      "options": [
+        "分類標籤對圖片檔名的導數",
+        "Encoder code 對輸入的導數",
+        "Decoder 參數對訓練回合的導數",
+        "測試集大小對 batch size 的導數"
+      ],
+      "answer": 1,
+      "explanation": "Jacobian 每格描述某個輸入值小幅改變時，某個 code 座標如何變動。"
+    },
+    {
+      "question": "例子的 J₁₁≈0.235004，若 x₁ 增加 0.0001，第一個 code 的線性近似變化為何？",
+      "options": [
+        "約 0.0000235004",
+        "約 0.235104",
+        "約 0.00235004",
+        "約 2.35004"
+      ],
+      "answer": 0,
+      "explanation": "將局部導數乘上輸入變化：0.235004×0.0001。"
+    },
+    {
+      "question": "Code L2 和 contractive penalty 各直接量什麼？",
+      "options": [
+        "輸入大小；分類標籤長度",
+        "重建圖尺寸；訓練回合",
+        "Code 大小；code 對輸入的敏感度",
+        "兩者都只量 decoder 層數"
+      ],
+      "answer": 2,
+      "explanation": "Code L2 計算 code 數值的平方大小（本篇取平均），contractive penalty 則平方加總 encoder 的局部導數。"
+    },
+    {
+      "question": "CNN AE 用卷積表示圖片時，通常保留哪些結構？",
+      "options": [
+        "每個像素的人工類別",
+        "所有資料的文字檔名",
+        "固定一維、無位置的亂數順序",
+        "空間高寬與通道排列"
+      ],
+      "answer": 3,
+      "explanation": "卷積依局部位置共享 filter，在高、寬與通道組成的張量上運算。"
+    },
+    {
+      "question": "2×2 區塊 [1,3;5,6] 經 max pooling，最大值和位置為何？",
+      "options": [
+        "5，左下角",
+        "6，右下角",
+        "3，右上角",
+        "6，左上角"
+      ],
+      "answer": 1,
+      "explanation": "Max pooling 留下 6；保存 argmax 時會記錄它在右下角。"
+    },
+    {
+      "question": "對上題的結果用 switches unpooling，這個區塊變成什麼？",
+      "options": [
+        "[0,0;0,6]",
+        "[1,3;5,6]",
+        "[6,6;6,6]",
+        "[6,0;0,0]"
+      ],
+      "answer": 0,
+      "explanation": "最大值回到記錄的位置，其餘格子填零。"
+    },
+    {
+      "question": "Nearest upsampling 把單一值 6 放大成 2×2，結果是什麼？",
+      "options": [
+        "[0,0;0,6]",
+        "[6,6;6,6]",
+        "[1,3;5,6]",
+        "[3,3;3,3]"
+      ],
+      "answer": 1,
+      "explanation": "Nearest 模式沿高和寬重複這個值。"
+    },
+    {
+      "question": "本篇 4×4 範例保存的展平 indices 是 [5,7,8,15]，這些索引指向什麼？",
+      "options": [
+        "四個 code 座標",
+        "Decoder 的四個 bias",
+        "原圖中四個區塊最大值的位置",
+        "四個區塊的平均值"
+      ],
+      "answer": 2,
+      "explanation": "索引從零開始，unpooling 用它們把 pooled values 放回對應格子。"
+    },
+    {
+      "question": "[1,2,3,4,5] 以 filter [1,2,3] 做 valid cross-correlation，第一個輸出是多少？",
+      "options": [
+        "10",
+        "6",
+        "20",
+        "14"
+      ],
+      "answer": 3,
+      "explanation": "第一格是 1×1+2×2+3×3=14。"
+    },
+    {
+      "question": "Transpose convolution 的輸入第二個值 2，乘 [1,2,3] 後送出什麼？",
+      "options": [
+        "[2,4,6]",
+        "[1,2,3]",
+        "[3,4,5]",
+        "[6,4,2]"
+      ],
+      "answer": 0,
+      "explanation": "向外分送時，每個 filter 權重都乘上該輸入值。"
+    },
+    {
+      "question": "[1,2,3] 以 kernel [1,2,3]、stride 1 做轉置卷積，第三格輸出是多少？",
+      "options": [
+        "10",
+        "6",
+        "9",
+        "14"
+      ],
+      "answer": 0,
+      "explanation": "第三格收到第一筆的 3、第二筆的 4、第三筆的 3，總和 10。"
+    },
+    {
+      "question": "要用普通 valid cross-correlation 重現這個轉置卷積，該如何處理？",
+      "options": [
+        "輸入不補零，kernel 保持原樣",
+        "只把輸入倒過來",
+        "左右各補 1，kernel 全設成 1",
+        "輸入左右各補 2 個零，kernel 翻成 [3,2,1]"
+      ],
+      "answer": 3,
+      "explanation": "這組 padding 與翻轉後的 filter 會得到 [1,4,10,12,9]。"
+    },
+    {
+      "question": "這個例子中，〈Cx,u〉與〈x,Cᵀu〉各是多少？",
+      "options": [
+        "分別為 60、132",
+        "都等於 14",
+        "都等於 132",
+        "分別為 132、264"
+      ],
+      "answer": 2,
+      "explanation": "矩陣轉置滿足內積的 adjoint 關係；直接計算兩邊皆為 132。"
+    },
+    {
+      "question": "輸入長度 3、kernel 3、stride 2、padding 0、dilation 1、output_padding 0，輸出長度為何？",
+      "options": [
+        "5",
+        "7",
+        "6",
+        "9"
+      ],
+      "answer": 1,
+      "explanation": "Lout=(3−1)×2+(3−1)+1=7。"
+    },
+    {
+      "question": "B×16×28×28 經 2×2、stride 2 max pool，形狀變成什麼？",
+      "options": [
+        "B×8×28×28",
+        "B×16×56×56",
+        "B×1×14×14",
+        "B×16×14×14"
+      ],
+      "answer": 3,
+      "explanation": "Pooling 縮小每個通道的高寬，這個設定維持通道數 16。"
+    },
+    {
+      "question": "Sequence AE 要把不同長度序列寫成固定 code，decoder 還需要處理什麼？",
+      "options": [
+        "把所有輸入檔名改成同長度",
+        "每一步內容與序列結束",
+        "只重建輸入第一個樣本",
+        "把所有序列都分類成同一類"
+      ],
+      "answer": 1,
+      "explanation": "重建完整序列需要逐步產生內容，也需要知道何時結束。"
+    },
+    {
+      "question": "二維 decoder 圖牆中的每一小格從哪裡來？",
+      "options": [
+        "把選定的二維座標送入 decoder",
+        "從訓練圖片隨機貼一張",
+        "取距離最近的原圖直接複製",
+        "把數字標籤轉成檔名"
+      ],
+      "answer": 0,
+      "explanation": "圖牆可直接探索 decoder 這個函數在不同 code 位置的輸出。"
+    },
+    {
+      "question": "本篇 13×13 格點的座標上下界怎麼選？",
+      "options": [
+        "測試圖分類正確率最高的位置",
+        "固定在 [0,1]",
+        "每個訓練 code 座標的第 1 到第 99 百分位",
+        "由每張輸出圖自己的像素範圍決定"
+      ],
+      "answer": 2,
+      "explanation": "格點範圍從訓練 code 分布取得，圖上同時保留訓練點與格點的位置。"
+    },
+    {
+      "question": "本篇 AE2-L2 額外加在 loss 的項目是什麼？",
+      "options": [
+        "0.001 乘圖片寬度",
+        "所有模型參數直接設成零",
+        "0.001 乘 code 所有座標平方值的平均",
+        "Decoder 輸出總和"
+      ],
+      "answer": 2,
+      "explanation": "本篇定義包含 batch 與 code 維度的平均，與正文公式一致。"
+    },
+    {
+      "question": "比較普通 AE2 與 AE2-L2 的格點最近距離前，先處理什麼？",
+      "options": [
+        "座標單位與尺度",
+        "只統一圖片背景顏色",
+        "把所有 query 標成同一個數字",
+        "刪掉 decoder"
+      ],
+      "answer": 0,
+      "explanation": "兩個模型的 code 範圍不同；距離數值會隨座標尺度一起改變。"
+    },
+    {
+      "question": "Code 乘 0.1 且 decoder 第一層權重乘 10，code 平方平均會乘多少？",
+      "options": [
+        "0.1",
+        "10",
+        "100",
+        "0.01"
+      ],
+      "answer": 3,
+      "explanation": "平方項會乘 0.1²=0.01，兩端線性映射則互相補償。"
+    },
+    {
+      "question": "30 個 float32 code 值需要多少 bytes？",
+      "options": [
+        "30 bytes",
+        "120 bytes",
+        "240 bytes",
+        "960 bytes"
+      ],
+      "answer": 1,
+      "explanation": "每個 float32 為 4 bytes，所以 30×4=120。"
+    },
+    {
+      "question": "若工作是本篇的同類數字搜尋，依固定實驗應先選哪個表示？",
+      "options": [
+        "PCA30",
+        "因 AE30 重建最好，所以固定選 AE30",
+        "固定選只有兩維的 code",
+        "只依模型參數最多的選"
+      ],
+      "answer": 0,
+      "explanation": "PCA30 在這次乾淨與遮蔽 query 的 top-1 都最高，選擇直接對應工作指標。"
+    },
+    {
+      "question": "想重現 120 回合預算的完整訓練，應讀哪個入口？",
+      "options": [
+        "只開啟 decoder 格點圖片",
+        "budget120.py",
+        "只執行選擇題",
+        "把 results.json 的 epochs 手動改成 120"
+      ],
+      "answer": 1,
+      "explanation": "budget120.py 以相同種子與設定重跑 120 回合，結果另存 budget120 目錄。"
+    },
+    {
+      "question": "把 code 乘 0.5，decoder 第一層權重乘 2，預期 code 平方平均變成多少？",
+      "options": [
+        "原本的一半",
+        "原本的兩倍",
+        "原本的四分之一",
+        "原本的四倍"
+      ],
+      "answer": 2,
+      "explanation": "Code 平方平均按 0.5²=0.25 縮放，decoder 第一層線性部分保持相同。"
+    },
+    {
+      "question": "2017 版新增的「先 32 維、再 t-SNE」圖，最後二維座標由哪一步產生？",
+      "options": [
+        "直接取 AE code 的前兩格",
+        "PCA 的原始 784 個像素",
+        "分類器的標籤",
+        "t-SNE"
+      ],
+      "answer": 3,
+      "explanation": "先取得 32 維表示，再由 t-SNE 排成二維圖；讀圖時要保留這兩個階段。"
+    }
+  ],
+  "related": [
+    "pca",
+    "backpropagation",
+    "rnn",
+    "seq2seq-rnn-attention-2017",
+    "autoencoder-anomaly"
+  ],
+  "updated": "2026-11-14"
+}

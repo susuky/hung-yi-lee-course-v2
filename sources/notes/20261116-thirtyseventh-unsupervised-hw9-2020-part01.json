@@ -1,0 +1,42 @@
+[
+  {
+    "id": "read-the-clusters",
+    "title": "圖片畫得更像，分群卻退步了？",
+    "html": "<p>這份作業把 32×32 的圖片分成兩群：風景（包含植物，例如一片葉子）與其他圖片。訓練時只給圖片，模型先學重建，再把學到的表示交給分群程式。你要沿著一張圖走完這條路：像素、latent、Kernel PCA、t-SNE、群名，最後輸出 CSV。</p><p>本篇重做原資料後，寬版 autoencoder 在第 11 輪分對 391／500 張；第 12 輪重建 MSE 更低，分群卻降到 361／500。這個轉折會貫穿後面的實驗：重建在保留什麼資訊？分群用哪一種距離？固定權重後，換一次 t-SNE 亂數又會改多少？</p><figure><a href=\"assets/frames/unsupervised-hw9-2020/t016000.webp\"><img src=\"assets/frames/unsupervised-hw9-2020/t016000.webp\" width=\"1920\" height=\"1080\" alt=\"左側是貓照片，右側是田野照片；文字將植物也列入風景，並限定使用提供的圖片資料。\" loading=\"eager\" decoding=\"async\"></a><figcaption>目標的「風景」包含植物。原作業限定使用提供的資料與由這些資料訓練出的模型。 <a href=\"https://www.youtube.com/watch?v=2g5VmgRBiM0&amp;t=16s\">原片 0:16</a>。</figcaption></figure><p>可直接下載 <a href=\"notebooks/20261116-unsupervised-hw9-2020.ipynb\">本篇可執行 Notebook</a>。後半會用兩個新 seed 73 模型，從實際訓練一路走到 500 列預測檔。</p>"
+  },
+  {
+    "id": "what-to-deliver",
+    "title": "先把作業報告拆成三個看得見的結果",
+    "html": "<p>原作業要求方法含有 autoencoder，並提供三組報告題。第一題比較至少兩種改善方法：寫出改了哪裡、前後準確率，以及用 validation 標籤上色的二維表示圖。第二題挑最高分 autoencoder，並排指定圖片與重建。第三題沿至少十個停點，同時畫出重建 MSE 和分群準確率。</p><div class=\"table-wrap table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"報告要求與可直接查看的結果\"><table><caption>報告要求與可直接查看的結果</caption><thead><tr><th scope=\"col\">題目</th><th scope=\"col\">要留下的結果</th><th scope=\"col\">本篇如何對照</th></tr></thead><tbody><tr><td>Q1：方法比較</td><td>前後準確率、兩組表示圖、具體設定</td><td>寬度、學習率、denoising，以及固定 latent 後的兩種降維流程</td></tr><tr><td>Q2：重建圖</td><td>train 索引 1、2、3、6、7、9 的原圖與重建</td><td>四路選定權重放在同一張圖比較</td></tr><tr><td>Q3：學習過程</td><td>至少十個 checkpoint 的全 train MSE 與 validation accuracy</td><td>每路保留 epoch 0–12，共十三個停點</td></tr></tbody></table></div><p>Q1 中，方法的效果要照數字寫。提高寬模型的學習率帶來較高分群分數；小模型的 denoising 比同寬乾淨輸入稍高，仍低於寬模型。後面會把各自的比較起點列在同一張表。</p><p>原題與繳交檔名見 <a href=\"sources/pdf/ml2020-hw9-slides.pdf#page=8\">作業 PDF pp.8–13</a>。</p>"
+  },
+  {
+    "id": "data-contract",
+    "title": "8,500 張訓練圖、500 張 validation，各自做什麼",
+    "html": "<p>三個原始檔分別是 trainX.npy、valX.npy、valY.npy。trainX 有 8,500 張 RGB 圖片；validation 有 500 張，兩類各 250 張。autoencoder 的梯度只使用 trainX；valY 在重建訓練後用來對齊兩個群名、計算準確率，並選擇停點。</p><div class=\"table-wrap table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原始陣列\"><table><caption>原始陣列</caption><thead><tr><th scope=\"col\">檔案</th><th scope=\"col\">形狀</th><th scope=\"col\">用途</th></tr></thead><tbody><tr><td>trainX.npy</td><td>(8500,32,32,3)</td><td>重建訓練與訓練 MSE</td></tr><tr><td>valX.npy</td><td>(500,32,32,3)</td><td>比較表示與分群、選擇停點</td></tr><tr><td>valY.npy</td><td>(500,)</td><td>群名整體交換後的 validation accuracy</td></tr></tbody></table></div><figure><a href=\"assets/frames/unsupervised-hw9-2020/t056000.webp\"><img src=\"assets/frames/unsupervised-hw9-2020/t056000.webp\" width=\"1920\" height=\"1080\" alt=\"投影片列出 trainX 的 8500 張圖片與 valX、valY 的 500 筆，並註明 validation 用於檢驗。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>一張圖片是一個 RGB 陣列。先確認檔案的第一個軸，後面所有索引、MSE 與 CSV 才能接回同一張圖。 <a href=\"https://www.youtube.com/watch?v=2g5VmgRBiM0&amp;t=56s\">原片 0:56</a>。</figcaption></figure><p>這 500 張同時參與選模與分數比較。因此本篇的 391／500 是作業 validation 結果；每個表格都沿用這個名稱。</p>"
+  },
+  {
+    "id": "pixels-and-layout",
+    "title": "先把像素值與通道位置接對",
+    "html": "<p>原資料以 uint8 儲存，形狀是 NHWC。PyTorch 卷積接收 NCHW，所以先將最後的 RGB 軸移到第二軸，再把 0–255 轉成 −1–1，配合 decoder 最後的 tanh。</p><p>\\[x_{\\mathrm{float}}=\\frac{x_{\\mathrm{uint8}}}{127.5}-1.\\]</p><div class=\"table-wrap table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"四個像素的實際換算\"><table><caption>四個像素的實際換算</caption><thead><tr><th scope=\"col\">原像素</th><th scope=\"col\">送入模型</th></tr></thead><tbody><tr><td>0</td><td>−1</td></tr><tr><td>127</td><td>−0.00392157</td></tr><tr><td>128</td><td>0.00392157</td></tr><tr><td>255</td><td>1</td></tr></tbody></table></div><pre tabindex=\"0\"><code>x = np.load('trainX.npy')\nx = torch.tensor(x.transpose(0, 3, 1, 2), dtype=torch.float32)\nx = x / 127.5 - 1.0</code></pre><figure><a href=\"assets/experiments/unsupervised-hw9-2020/01-data-samples.png\"><img src=\"assets/experiments/unsupervised-hw9-2020/01-data-samples.png\" width=\"1513\" height=\"441\" alt=\"上排八張訓練圖片、下排八張 validation 圖片，保留原始低解析度。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>上下兩排分別是實際 train 與 validation 的前八張圖片。32×32 的細節有限，顏色、輪廓與背景都可能影響重建和後段距離。</figcaption></figure><p>畫圖時再做 (x+1)/2，並把通道軸移回最後。這一來一回只改儲存形式與數值範圍，圖像內容相同。</p>"
+  },
+  {
+    "id": "representation-pipeline",
+    "title": "每一步到底拿什麼當輸入",
+    "html": "<p>助教先提出「找出更好的圖片表示」，列出 autoencoder、PCA、SVD、t-SNE。原始 Colab 把它們接成一條具體流程：encoder 取 latent，展平後做 RBF Kernel PCA 到 200 維，再以 t-SNE 放到二維，最後 MiniBatchKMeans 分成兩群。</p><figure><a href=\"assets/frames/unsupervised-hw9-2020/t088000.webp\"><img src=\"assets/frames/unsupervised-hw9-2020/t088000.webp\" width=\"1920\" height=\"1080\" alt=\"文字指出原始圖片有冗餘資訊，列出 autoencoder、PCA、SVD 與 t-SNE 作為表示方法。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先選表示，再選分群使用的幾何。本篇會逐步拆開原 Colab 的四段計算。 <a href=\"https://www.youtube.com/watch?v=2g5VmgRBiM0&amp;t=88s\">原片 1:28</a>。</figcaption></figure><div class=\"table-wrap table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原 Colab 的資料流\"><table><caption>原 Colab 的資料流</caption><thead><tr><th scope=\"col\">階段</th><th scope=\"col\">原版每張圖的形狀</th><th scope=\"col\">計算所學到的內容</th></tr></thead><tbody><tr><td>像素</td><td>3×32×32＝3072</td><td>提供的 RGB 數值</td></tr><tr><td>encoder</td><td>256×4×4＝4096</td><td>卷積與空間縮小後的特徵</td></tr><tr><td>Kernel PCA</td><td>200</td><td>中心化 kernel 的主要特徵方向</td></tr><tr><td>t-SNE</td><td>2</td><td>鄰近關係的二維配置</td></tr><tr><td>MiniBatchKMeans</td><td>1 個群名</td><td>二維空間的兩個中心</td></tr></tbody></table></div><p>注意 4,096 大於 3,072。原 autoencoder 縮小的是空間寬高；展平後的座標數增加。真正把數值維度壓到較少的階段，從後面的 Kernel PCA 開始。原程式見 <a href=\"sources/assignments/ml2020-hw9/original.ipynb\">助教 Colab 保存檔</a>。</p>"
+  },
+  {
+    "id": "observed-versions",
+    "title": "影片寫 9,000，PDF 與實檔寫 8,500",
+    "html": "<p>原影片的 requirements 頁寫「9,000 張圖片」，保存的 PDF 同一頁寫「8,500 張」。實際取得的 trainX 是 8,500 張，另有 500 張 validation；本篇訓練照實檔與 PDF 分開處理。這裡列出兩份來源的可見內容，閱讀原片時就能對上數字。</p><figure><a href=\"assets/frames/unsupervised-hw9-2020/t120000.webp\"><img src=\"assets/frames/unsupervised-hw9-2020/t120000.webp\" width=\"1920\" height=\"1080\" alt=\"requirements 頁左側兩處寫 9000；右側以貓圖、卷積、池化與反卷積框表示重建流程。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>影片這一頁印著 9,000。右圖說明先產生 code，再從 code 重建圖片的構想。 <a href=\"https://www.youtube.com/watch?v=2g5VmgRBiM0&amp;t=120s\">原片 2:00</a>。</figcaption></figure><figure><a href=\"assets/slides/ml2020-hw9-slides/page-005.webp\"><img src=\"assets/slides/ml2020-hw9-slides/page-005.webp\" width=\"1440\" height=\"810\" alt=\"PDF requirements 頁要求以 autoencoder 處理 8500 張圖片，再以 latent code 分類。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>取得的 PDF 把數量列為 8,500，與 trainX 的實際第一軸一致。 <a href=\"sources/pdf/ml2020-hw9-slides.pdf#page=5\">作業 PDF p.5</a>。</figcaption></figure><p>兩份來源的繳交指令也不同：影片頁面是兩個參數，PDF 改成 trainX、checkpoint、輸出路徑三個參數。最後「輸出 CSV」一節會以實際執行的三參數流程示範。</p>"
+  },
+  {
+    "id": "csv-and-cluster-names",
+    "title": "CSV 一張圖一列，0 和 1 先當作群名",
+    "html": "<p>投影片以「兩張圖片是否同類」來介紹題目，原 Colab 的輸出則是每張圖各有一個 id、label。若兩張圖拿到相同群名，便可判斷它們被分在同一群。程式讀取的是單張圖片陣列，輸出也保留原索引。</p><pre tabindex=\"0\"><code>id,label\n0,1\n1,0\n2,1</code></pre><p>KMeans 的中心可以交換順序，群名 0、1 也會一起交換。評估時整批比較原標法與交換後標法，取較高的準確率；同一批資料只交換一次。若希望把 0 明確叫作風景，就要用 validation 的整體對應來命名。</p><p>\\[\\begin{aligned}a_0&=\\frac1n\\sum_i[c_i=y_i],\\\\a_1&=\\frac1n\\sum_i[1-c_i=y_i],\\\\\\operatorname{acc}_{\\mathrm{cluster}}&=\\max(a_0,a_1).\\end{aligned}\\]</p><p>後面的小例會親算這個最大值。先保留這個規則，才能讀懂同一張散點圖換顏色後，分群關係其實沒有變。</p>"
+  },
+  {
+    "id": "keep-two-losses",
+    "title": "從第一輪起，同時記重建與分群",
+    "html": "<p>autoencoder 的訓練目標是讓 decoder 的輸出接近輸入。後段分群則取決於 latent 的距離、Kernel PCA 的 kernel、t-SNE 的配置，以及兩個群中心的位置。實驗因此每一輪都保存權重、全訓練集重建 MSE、validation latent 和分群結果。</p><p>每次挑選停點都先比 validation 準確率；完全平手時保留較早的一輪，epoch 0 也參與。MSE 則用來看模型是否持續學會重建。把兩條曲線放在同一時間軸上，正好回答原報告第三題。</p><p>本篇有兩層配對：主訓練比較四路模型；後段再固定選好的權重與 latent，只改降維、分群設定。你可以逐層指出分數變化來自哪一步。固定設定列在 <a href=\"experiments/output/unsupervised-hw9-2020/protocol.json\">實驗 protocol</a>；完整流程由 <a href=\"experiments/unsupervised_hw9_2020.py\">主訓練程式</a> 串起。</p>"
+  }
+]

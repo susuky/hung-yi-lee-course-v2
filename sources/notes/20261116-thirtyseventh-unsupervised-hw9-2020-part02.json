@@ -1,0 +1,42 @@
+[
+  {
+    "id": "encoder-shapes",
+    "title": "三次池化，把 32×32 走到 4×4",
+    "html": "<p>原 encoder 有三段 Conv2d → ReLU → MaxPool2d。卷積用 3×3 kernel、padding 1、stride 1，保留當下的空間尺寸；2×2 池化再讓寬高各減半。通道數則從 3 逐次增加成 w、2w、4w。</p><div class=\"table-wrap table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"encoder 每段輸出\"><table><caption>encoder 每段輸出</caption><thead><tr><th scope=\"col\">步驟</th><th scope=\"col\">原版 w＝64</th><th scope=\"col\">小版 w＝16</th></tr></thead><tbody><tr><td>輸入</td><td>3×32×32</td><td>3×32×32</td></tr><tr><td>第一段後</td><td>64×16×16</td><td>16×16×16</td></tr><tr><td>第二段後</td><td>128×8×8</td><td>32×8×8</td></tr><tr><td>第三段後</td><td>256×4×4</td><td>64×4×4</td></tr></tbody></table></div><p>這個形狀表也能拿來檢查程式。先對兩張圖片做一次前向，逐層列印 shape；如果第三段仍是 8×8，就要回頭查第三次池化。最後才把 C×4×4 展平成一列。</p><figure><a href=\"assets/experiments/unsupervised-hw9-2020/02-shapes-parameters.png\"><img src=\"assets/experiments/unsupervised-hw9-2020/02-shapes-parameters.png\" width=\"1373\" height=\"477\" alt=\"左側比較寬版與小版的可訓練參數量，右側比較原像素、寬版 latent 與小版 latent 的座標數。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原版展平後有 4,096 個座標，小版有 1,024 個。兩者分別使用 1,909,251 與 130,179 個可訓練參數。</figcaption></figure>"
+  },
+  {
+    "id": "latent-dimension",
+    "title": "4,096 個座標，為什麼還叫 encoder",
+    "html": "<p>encoder 的工作是把圖片轉成供後段使用的表示。這份原碼把空間從 32×32 壓到 4×4，同時增加到 256 個通道，因此座標數變成 256×4×4＝4,096。原像素只有 3×32×32＝3,072。</p><p>若想研究「較小的 code 會怎樣」，可以直接調 w。小版 w＝16 的 latent 有 1,024 維，約為原像素的三分之一。本篇保留原版，再做小版配對；後面的表示比較仍各自從它們真正的 4,096／1,024 維開始。</p><p>\\[\\begin{aligned}d_{\\mathrm{input}}&=3\\cdot32\\cdot32=3072,\\\\d_{\\mathrm{wide}}&=256\\cdot4\\cdot4=4096,\\\\d_{\\mathrm{small}}&=64\\cdot4\\cdot4=1024.\\end{aligned}\\]</p><p>通道縮窄也大幅減少參數。以最後 encoder 卷積為例，原版是 256×128×3×3＋256＝295,168；小版是 64×32×3×3＋64＝18,496。這些通道互相連接，所以寬度縮為四分之一，這一層主要的權重數約縮為十六分之一。</p>"
+  },
+  {
+    "id": "decoder-shapes",
+    "title": "decoder 用大 kernel 一步步展開",
+    "html": "<p>原 decoder 的三層都是 ConvTranspose2d，stride 1、padding 0，kernel 分別是 5、9、17。前兩層接 ReLU，最後一層接 tanh。這個設計利用 kernel 的空間範圍，將 4×4 展開成 8×8、16×16、32×32。</p><p>\\[\\begin{aligned}H_{\\mathrm{out}}&=(H_{\\mathrm{in}}-1)s-2p\\\\&\\quad+d(k-1)+o+1.\\end{aligned}\\]</p><p>本例 \\(s=d=1,\\ p=o=0\\)，所以 \\(H_{\\mathrm{out}}=H_{\\mathrm{in}}+k-1\\)。三段依次是 \\(4+5-1=8\\)、\\(8+9-1=16\\)、\\(16+17-1=32\\)。</p><div class=\"table-wrap table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"寬版 decoder，參數含 bias\"><table><caption>寬版 decoder，參數含 bias</caption><thead><tr><th scope=\"col\">decoder 層</th><th scope=\"col\">輸入／輸出通道</th><th scope=\"col\">kernel</th><th scope=\"col\">寬版參數</th></tr></thead><tbody><tr><td>第一層</td><td>256 → 128</td><td>5×5</td><td>819,328</td></tr><tr><td>第二層</td><td>128 → 64</td><td>9×9</td><td>663,616</td></tr><tr><td>第三層</td><td>64 → 3</td><td>17×17</td><td>55,491</td></tr></tbody></table></div><p>前兩層 decoder 就佔了模型很大一部分。重做架構時，既要看 latent 的長度，也要看接回圖片的這三層。公式與 PyTorch weight 排列可對照 <a href=\"https://docs.pytorch.org/docs/stable/generated/torch.nn.ConvTranspose2d.html\">ConvTranspose2d 官方文件</a>。</p>"
+  },
+  {
+    "id": "transpose-scatter",
+    "title": "把轉置卷積攤開，重疊的位置就相加",
+    "html": "<p>先看一個只有一個通道的小例。輸入的每個數字乘上整塊 kernel，再放到對應的輸出位置；多塊重疊的格子相加。這就是 stride 1 的轉置卷積在做的計算。</p><p>\\[X=\\begin{bmatrix}1&2\\\\3&4\\end{bmatrix},\\qquad K=\\begin{bmatrix}1&-1\\\\2&0\\end{bmatrix}.\\]</p><p>\\[\\operatorname{ConvTranspose}(X,K)=\\begin{bmatrix}1&1&-2\\\\5&5&-4\\\\6&8&0\\end{bmatrix}.\\]</p><figure><a href=\"assets/experiments/unsupervised-hw9-2020/03-transpose-scatter.png\"><img src=\"assets/experiments/unsupervised-hw9-2020/03-transpose-scatter.png\" width=\"1373\" height=\"869\" alt=\"上方給出輸入、kernel 與四塊貢獻的總和；下方示範索引 0、1、3 的三塊貢獻。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>輸出中央的 5 來自重疊貢獻：上排右格的 2×2，加上左下格的 3×(−1)，再加右下格的 4×1，合計 5。</figcaption></figure><p>Notebook 保存每一塊貢獻，可以把任一輸入改成 0，觀察哪幾個輸出格會一起改變。這種看法也能解釋大 kernel 為何會把單一 latent 值散布到較大的圖片區域。</p>"
+  },
+  {
+    "id": "reconstruction-objective",
+    "title": "每一個 RGB 數值，都有一個平方誤差",
+    "html": "<p>訓練時把輸入 x 經過 encoder、decoder 得到重建 x̂，對所有圖片、通道與位置的平方誤差取平均。所有圖片尺寸相同，這也等於先算每張圖片的平均，再對圖片平均。</p><p>\\[\\begin{aligned}z_i&=f_\\theta(x_i),\\\\\\hat x_i&=g_\\phi(z_i),\\\\L_{\\mathrm{MSE}}&=\\frac{1}{B\\cdot3\\cdot32\\cdot32}\\\\&\\quad{}\\times\\sum_{i,c,h,w}(\\hat x_{i,c,h,w}-x_{i,c,h,w})^2.\\end{aligned}\\]</p><p>當某個重建像素偏大，該像素對輸出的梯度就為正，梯度下降會把它往小的方向推；偏小時方向相反。分母也跟著算進去，才能將不同 batch 大小的平均損失放在相同尺度。</p><p>\\[\\frac{\\partial L}{\\partial\\hat x_{i,c,h,w}}=\\frac{2(\\hat x_{i,c,h,w}-x_{i,c,h,w})}{B\\cdot3\\cdot32\\cdot32}.\\]</p><p>原片用重建作為表示品質的線索。本篇每輪另外計算分群分數，兩條曲線的關係會在結果段直接出現。</p><figure><a href=\"assets/frames/unsupervised-hw9-2020/t184000.webp\"><img src=\"assets/frames/unsupervised-hw9-2020/t184000.webp\" width=\"1920\" height=\"1080\" alt=\"投影片列出重建、data augmentation、二次降維，以及延伸閱讀連結。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這頁提出幾條可改進表示的方向。本篇逐一取出重建、denoising 與二次降維來實作。 <a href=\"https://www.youtube.com/watch?v=2g5VmgRBiM0&amp;t=184s\">原片 3:04</a>。</figcaption></figure>"
+  },
+  {
+    "id": "mse-reduction",
+    "title": "最後一批比較小，整輪 MSE 要怎麼算",
+    "html": "<p>8,500 張圖片以 batch size 64 訓練，一輪有 132 批完整 batch 和最後 52 張。原 Colab 顯示訓練過程時，把各批 mean MSE 直接相加；報告的全訓練集 MSE 則要依每批的圖片數加權。</p><p>用六張圖片看得更清楚。它們的個別 MSE 是 0.02、0.04、0.06、0.08、0.20、0.40，分成 4 張與 2 張兩批。兩批的平均為 0.05、0.30，直接相加是 0.35；先對兩批平均是 0.175；真正六張圖的平均是 0.133333。</p><p>\\[\\begin{aligned}L_{\\mathrm{all}}&=\\frac{4(0.05)+2(0.30)}{6}\\\\&=0.133333\\ldots.\\end{aligned}\\]</p><figure><a href=\"assets/experiments/unsupervised-hw9-2020/04-mse-reductions.png\"><img src=\"assets/experiments/unsupervised-hw9-2020/04-mse-reductions.png\" width=\"1373\" height=\"477\" alt=\"左圖列六張圖片的 MSE，右圖比較批次平均總和、批次平均的平均，以及依樣本數加權的平均。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>三個數字各有自己的分母。報告的全 train MSE 使用所有圖片等權的平均，因此小批次的權重也較小。</figcaption></figure><p>保存訓練紀錄時，可同時留下 loss_sum 與 sample_count，最後相除。原 Colab 的 cell 19 與 cell 30 採用不同的聚合方式，讀它的列印值時也要連分母一起看。</p>"
+  },
+  {
+    "id": "optimizer-and-step",
+    "title": "一次 Adam 更新，先算重建梯度再改權重",
+    "html": "<p>本篇沿用 Adam，β₁＝0.9、β₂＝0.999、ε＝10⁻⁸，weight decay＝10⁻⁵。這裡使用的是 Adam 的耦合 L2：先把 λθ 加進梯度，再更新一、二階動量。四路實驗都以相同設定比較學習率或表示寬度。</p><p>\\[\\begin{aligned}\\tilde g_t&=\\nabla_\\theta L_t+\\lambda\\theta_t,\\\\m_t&=0.9m_{t-1}+0.1\\tilde g_t,\\\\v_t&=0.999v_{t-1}+0.001\\tilde g_t^2,\\\\\\theta_{t+1}&=\\theta_t-\\eta\\frac{m_t/(1-0.9^t)}{\\sqrt{v_t/(1-0.999^t)}+10^{-8}}.\\end{aligned}\\]</p><p>一輪會實際更新 133 次，12 輪共 1,596 次。寬版兩路共享初始權重與資料順序，僅學習率不同；小版乾淨輸入與 denoising 也共享初始權重和順序。這讓「哪個改動造成差異」有清楚的比較起點。</p><p>可在 <a href=\"experiments/unsupervised_hw9_2020.py\">主程式</a> 找到每個參數的梯度與 Adam 狀態保存位置；Notebook 最後也用有限差分核對 decoder bias 的三個梯度座標。</p>"
+  },
+  {
+    "id": "what-is-saved",
+    "title": "把停點存下來，後段實驗就能重用同一個表示",
+    "html": "<p>每路保存初始權重、每一輪結束的權重、選定與最後權重，以及那個停點的 validation latent、重建、降維與分群輸出。第 1、12 輪的第一批還保留完整梯度與更新前後的 Adam 狀態。</p><p>這些資料讓兩種問題可以分開做：要看學習過程，沿著同一路的 epoch 0–12 讀取權重；要看後段分群的變異，就固定選定權重的 latent，重做降維與分群。後者沒有再更新 autoencoder。</p><div class=\"table-wrap table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"接下來的四種配對\"><table><caption>接下來的四種配對</caption><thead><tr><th scope=\"col\">想觀察的變化</th><th scope=\"col\">固定什麼</th><th scope=\"col\">改什麼</th></tr></thead><tbody><tr><td>學習率</td><td>寬版起始權重、圖片順序</td><td>10⁻⁵ 或 10⁻⁴</td></tr><tr><td>denoising</td><td>小版起始權重、圖片順序、目標原圖</td><td>送入 encoder 的圖片是否加雜訊</td></tr><tr><td>後段亂數</td><td>選定權重與 latent、KMeans seed</td><td>t-SNE seed</td></tr><tr><td>表示幾何</td><td>encoder／decoder 的整體重建函數</td><td>latent 通道正比例縮放</td></tr></tbody></table></div><p>各路訓練與後段結果列在 <a href=\"experiments/output/unsupervised-hw9-2020/results.json\">結果總表</a>。接著從 Kernel PCA 的矩陣開始，逐步看分群使用的距離如何形成。</p>"
+  }
+]

@@ -1,0 +1,42 @@
+[
+  {
+    "id": "batch-shapes",
+    "title": "先在紙上寫出這一批的形狀",
+    "html": "<p>用 B 表示這一批有幾句，T 表示這批最長英文句的長度。原始 ID 矩陣是 B×T；查過 32 維 embedding 後，變成 B×T×32。雙向 GRU 的每個方向各有 32 維 hidden，因此每個 source 位置留下 64 維 annotation。</p><div class=\"table-wrap table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"小模型的主要張量\"><table><caption>小模型的主要張量</caption><thead><tr><th scope=\"col\">名稱</th><th scope=\"col\">本篇形狀</th><th scope=\"col\">用途</th></tr></thead><tbody><tr><th scope=\"row\">x</th><td>B×T，整數</td><td>含 BOS/EOS 與補齊的 PAD</td></tr><tr><th scope=\"row\">lengths</th><td>B</td><td>每句真實長度，包含 BOS/EOS</td></tr><tr><th scope=\"row\">annotations</th><td>B×T×64</td><td>每一個英文位置的雙向表示</td></tr><tr><th scope=\"row\">decoder hidden</th><td>B×64</td><td>當前中文生成狀態</td></tr><tr><th scope=\"row\">一步 logits</th><td>B×3805</td><td>下一個中文 token 的未正規化分數</td></tr></tbody></table></div><p>T 決定整批矩陣寬度，lengths 保留每句有效範圍。後面的 pack 與 attention mask 都由 lengths 建立。</p><p class=\"source-note\"><a href=\"experiments/seq2seq_hw8_2020.py\">本篇 batch、Translator.encode 與 step</a></p>"
+  },
+  {
+    "id": "pack-source-lengths",
+    "title": "PAD 向量是零，hidden 為什麼還會動？",
+    "html": "<p>GRU 的更新同時看輸入、舊 hidden、bias 和 gate。把 PAD 的 embedding 設成零，只消掉其中一個輸入項。讓 GRU 多讀七步零向量，hidden 仍會沿著自己的更新式移動。</p><figure><a href=\"assets/figures/seq2seq-hw8-2020/05-padding-effects.png\"><img src=\"assets/figures/seq2seq-hw8-2020/05-padding-effects.png\" width=\"1695\" height=\"674\" alt=\"多補七格零 embedding PAD 後，直接處理所有位置的 hidden 改變約0.615442；依長度 pack 的 hidden 不變\" loading=\"lazy\" decoding=\"async\"></a><figcaption>固定同一組未訓練權重與兩句真實資料。右圖虛線後是新增的七格 PAD，注意力全部為零；第一句較短，因此它更早進入無效位置。</figcaption></figure><p>這裡 <code>pack_padded_sequence(..., batch_first=True, enforce_sorted=False)</code> 讓每句按真實長度結束，再用 <code>pad_packed_sequence</code> 排回矩陣。雙向 encoder 的反向 recurrence 也從各句真正的尾端開始。</p><pre tabindex=\"0\"><code>packed = pack_padded_sequence(\n    embedded, lengths.cpu(), batch_first=True, enforce_sorted=False)\npacked_out, h = encoder(packed)\nannotations, _ = pad_packed_sequence(\n    packed_out, batch_first=True, total_length=x.shape[1])</code></pre><p class=\"source-note\"><a href=\"https://docs.pytorch.org/docs/2.15/generated/torch.nn.utils.rnn.pack_padded_sequence.html\">PyTorch 2.15：pack_padded_sequence</a></p>"
+  },
+  {
+    "id": "mask-before-softmax",
+    "title": "Mask 放在 softmax 前面",
+    "html": "<p>注意力會把每個位置的分數轉成一份總和為 1 的配額。若先做 softmax、再把 PAD 的權重歸零，剩下的權重總和可能小於 1。直接在 softmax 前把 PAD 分數設成負無限，正規化就只分配給有效位置。</p><div class=\"math\">\\[\n\\alpha_{t,j}=\\frac{\\exp(e_{t,j})}{\\sum_{k\\in\\mathcal V}\\exp(e_{t,k})},\\qquad j\\in\\mathcal V,\n\\]</div><p>無效位置的 \\(\\alpha_{t,j}=0\\)，\\(\\mathcal V\\) 是該句真實的 source 位置，這裡包含 BOS/EOS。</p><p>程式使用 <code>energy.masked_fill(~valid, -torch.inf)</code>。後面的小算例會故意替 PAD 放一個很大的向量，直接看 mask 對讀取結果的影響。</p><p class=\"source-note\"><a href=\"experiments/seq2seq_hw8_2020.py\">Translator.step 的 mask 與 softmax</a></p>"
+  },
+  {
+    "id": "original-code-map",
+    "title": "原 Colab 哪裡已完成，哪裡留給你補？",
+    "html": "<p>原始 Notebook 已經有讀檔、embedding、encoder、decoder、訓練迴圈與 BLEU。作業要補的三個核心入口很集中：Attention.forward、schedule_sampling、Seq2Seq.inference 的 beam search。</p><div class=\"table-wrap table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原始 Colab 的閱讀地圖\"><table><caption>原始 Colab 的閱讀地圖</caption><thead><tr><th scope=\"col\">原碼位置</th><th scope=\"col\">保存的行為</th><th scope=\"col\">閱讀時先看什麼</th></tr></thead><tbody><tr><th scope=\"row\">Encoder</th><td>三層雙向 GRU，embedding 256、每方向 hidden 512</td><td>沒有 pack，會讀到補齊至50的位置</td></tr><tr><th scope=\"row\">Decoder</th><td>三層 GRU hidden 1024，加三個連續 Linear</td><td>attention 留空；Linear 之間沒有 activation</td></tr><tr><th scope=\"row\">Seq2Seq.forward</th><td>每個時間點抽一次 teacher coin</td><td>同一個 coin 控制整個 batch</td></tr><tr><th scope=\"row\">train</th><td>token 平均 CE、忽略 PAD、clip norm 1、Adam</td><td>每300步存一次權重</td></tr><tr><th scope=\"row\">test</th><td>自己的 argmax 歷史、逐句 loss 和 BLEU</td><td>文字在EOS停止，模型計算照固定迴圈繼續</td></tr></tbody></table></div><p>原設定 12,000 次更新、batch 60、learning rate 5×10⁻⁵。測試入口的預設 <code>load_model=False</code> 需要依你保存的權重改好；原 test 還會把 source、prediction、target 三項一起寫入檔案，最終繳交介面則要求每行只有 prediction。</p><p class=\"source-note\"><a href=\"sources/assignments/ml2020-hw8/original.ipynb\">完整保存的原始 Colab，60格／26個程式格</a></p>"
+  },
+  {
+    "id": "gru-directions",
+    "title": "雙向 encoder 的兩個末狀態，怎麼接給 decoder？",
+    "html": "<p>本篇 encoder 每個方向有 32 維 hidden。正向末狀態濃縮由左往右讀完的句子，反向末狀態濃縮由右往左讀完的句子；把兩者沿 feature 維串接，就得到 64 維 decoder 初始狀態。</p><div class=\"math\">\\[\nh^{\\mathrm{dec}}_0=\n\\left[\\overrightarrow h_{\\mathrm{last}};\\overleftarrow h_{\\mathrm{first}}\\right]\n\\in\\mathbb{R}^{64}.\n\\]</div><p>PyTorch 回傳的 <code>h</code> 第一維依 layer、direction 排列。本篇只有一層，所以 <code>torch.cat((h[0], h[1]), dim=1)</code> 就是 B×64。原 Colab 有三層，則先把每層兩個方向配對，逐層接給三層 decoder。</p><figure><a href=\"assets/frames/seq2seq-hw8-2020/t112000.webp\"><img src=\"assets/frames/seq2seq-hw8-2020/t112000.webp\" width=\"1440\" height=\"1080\" alt=\"encoder 將 machine learning 依序讀入，decoder 從 BOS 產生機器、學習與 EOS\" loading=\"lazy\" decoding=\"async\"></a><figcaption>圖上每一步的 hidden 沿時間往後傳。實作雙向 encoder 時，要另外確認 layer 與 direction 的排列，才知道傳給 decoder 的是哪個狀態。 <a href=\"https://www.youtube.com/watch?v=-g6eg7Pv8uA&t=112s\">原片 1:52</a></figcaption></figure><p class=\"source-note\"><a href=\"sources/assignments/ml2020-hw8/original.ipynb\">原 Colab：Encoder 與 Seq2Seq.forward</a></p>"
+  },
+  {
+    "id": "gru-cell-update",
+    "title": "零輸入仍會更新，可以從 GRU 式子看出來",
+    "html": "<p>以 PyTorch 的 GRUCell 為例，這裡採 column vector 記法。輸入是 x，舊 hidden 是 h，reset 與 update gate 分別是 r、z：</p><div class=\"math\">\\[\n\\begin{aligned}\nr&amp;=\\sigma(W_{ir}x+b_{ir}+W_{hr}h+b_{hr}),\\\\\nz&amp;=\\sigma(W_{iz}x+b_{iz}+W_{hz}h+b_{hz}),\\\\\nn&amp;=\\tanh\\!\\bigl(W_{in}x+b_{in}\\\\\n&amp;\\qquad+r\\odot(W_{hn}h+b_{hn})\\bigr),\\\\\nh^+&amp;=(1-z)\\odot n+z\\odot h.\n\\end{aligned}\n\\]</div><p>即使 x=0，右邊仍有舊狀態與 bias。這就是前面多讀 PAD 會改變 hidden 的來源。PyTorch 把 reset gate 乘在 hidden 線性轉換後；讀其他論文的 GRU 式子時，要留意有些版本把 gate 放在線性轉換前。</p><p>程式張量採每列一個樣本，因此實際矩陣運算會出現 <code>x @ W.T</code>。後面的獨立核算與有限差分依同一份 PyTorch 形式計算。</p><p class=\"source-note\"><a href=\"https://docs.pytorch.org/docs/2.15/generated/torch.nn.GRUCell.html\">PyTorch 2.15：GRUCell 公式與權重形狀</a></p>"
+  },
+  {
+    "id": "three-linear-layers",
+    "title": "三個 Linear 中間沒有 activation，會發生什麼？",
+    "html": "<p>原 decoder 把 hidden 送進 1024→2048→4096→3805 三個 Linear，程式沒有在中間加入 activation。固定權重時，把它們代回去就能合併成一個 affine map。</p><div class=\"math\">\\[\\begin{aligned}\nW_{\\mathrm{eff}}&=W_3W_2W_1,\\\\\nb_{\\mathrm{eff}}&=W_3W_2b_1+W_3b_2+b_3,\\\\\nz&=W_{\\mathrm{eff}}h+b_{\\mathrm{eff}}.\n\\end{aligned}\\]</div><figure><a href=\"assets/figures/seq2seq-hw8-2020/06-affine-collapse.png\"><img src=\"assets/figures/seq2seq-hw8-2020/06-affine-collapse.png\" width=\"1552\" height=\"646\" alt=\"同一批三個輸入經過三層 affine 和合併後單層，十五個輸出逐值相同\" loading=\"lazy\" decoding=\"async\"></a><figcaption>小矩陣實算的最大差約 7.11×10⁻¹⁵，來自浮點運算順序。兩側共用色階，方便逐格對照。</figcaption></figure><p>分成多層訓練時，參數化和梯度路徑會不同；這個式子描述的是固定權重所實現的函數。原 Colab 不含 attention 的具體模型共 56,407,517 個參數，本篇改用直接 64→3805 的分類層，讓 CPU 上的配對實驗容易重跑。</p><p class=\"source-note\"><a href=\"experiments/output/seq2seq-hw8-2020/mechanisms/mechanisms.json\">原模型逐層參數計算與 affine 實算</a></p>"
+  },
+  {
+    "id": "small-model-layout",
+    "title": "小模型把容量花在哪裡？",
+    "html": "<p>本篇的共同骨架是：32 維詞向量、單層雙向 GRU encoder（每方向32）、64維 decoder、一次 Linear 輸出3,805個中文分數。attention 版本另外用32維的加法分數，將64維 context 接在32維的上一詞 embedding 後面。</p><div class=\"table-wrap table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"兩種架構的實際差異\"><table><caption>兩種架構的實際差異</caption><thead><tr><th scope=\"col\">部位</th><th scope=\"col\">固定 context</th><th scope=\"col\">Attention</th></tr></thead><tbody><tr><th scope=\"row\">source／target embedding</th><td>兩邊皆32維</td><td>相同</td></tr><tr><th scope=\"row\">encoder</th><td>雙向 GRU，32×2</td><td>相同</td></tr><tr><th scope=\"row\">decoder 輸入</th><td>上一詞 embedding，32維</td><td>embedding＋context，96維</td></tr><tr><th scope=\"row\">decoder hidden</th><td>64維</td><td>64維</td></tr><tr><th scope=\"row\">輸出</th><td>Linear 64→3805</td><td>相同</td></tr></tbody></table></div><p>固定 context 路線只在初始 hidden 接收 encoder 摘要，後續每一步讀上一個中文詞。Attention 路線則在每一步重新讀取 source annotations。共同張量沿用同一組初始化；固定 context 的 decoder input weight 取 attention 版本對應 embedding 的前32欄。</p><p>Q1 的有／無 teacher forcing 兩組，架構和所有初始權重完全相同。Q2 多了 attention 模組和較寬的 decoder input，因此把參數量一併列入結果表。</p><p class=\"source-note\"><a href=\"experiments/output/seq2seq-hw8-2020/protocol.json\">預先固定的六路實驗設定</a></p>"
+  }
+]

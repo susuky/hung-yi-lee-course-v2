@@ -1,0 +1,47 @@
+[
+  {
+    "id": "four-lstm-gates",
+    "title": "四個 gate 在這裡各做什麼",
+    "html": "\n<p>這份小模型用 32 個 hidden units。對每一列輸入，先把當前輸入與前一步狀態做 affine 轉換，得到四組長度 32 的向量：</p>\n\\[\n\\begin{gathered}\n\\begin{aligned}\n[a_i,a_f,a_g,a_o]&=u_tW_x\\\\\n&\\quad+h_{t-1}W_h+b,\n\\end{aligned}\\\\[0.4em]\n\\begin{aligned}\ni_t&=\\sigma(a_i),\\qquad f_t=\\sigma(a_f),\\\\\ng_t&=\\tanh(a_g),\\qquad o_t=\\sigma(a_o),\\\\\nc_t&=f_t\\odot c_{t-1}+i_t\\odot g_t,\\\\\nh_t&=o_t\\odot\\tanh(c_t).\n\\end{aligned}\n\\end{gathered}\n\\]\n<p>輸入 gate 決定這一步寫入多少候選內容，forget gate 決定舊 cell 保留多少，output gate 決定哪些 cell 內容進入 hidden。這些 gate 都由資料與目前狀態計算，外層 loss 會一起訓練它們。</p>\n<p>程式採用 row vector，因此 \\(W_x\\) 是 \\(37\\times128\\)，\\(W_h\\) 是 \\(32\\times128\\)。加上 gate bias 與五類輸出層，共有：</p>\n\\[\n\\begin{aligned}\nP&=37(128)+32(128)+128\\\\\n &\\quad+32(5)+5=9\\,125.\n\\end{aligned}\n\\]\n<p>本篇把 forget gate 的初始 bias 設為 1，其餘 bias 為 0。這是本次實驗的設定；完整 gate 推導與不同變體可接著讀 <a href=\"#/lesson/fully-connected-rnn-2017\">全連接網路與 RNN</a>。</p>\n"
+  },
+  {
+    "id": "plain-lstm-claim",
+    "title": "原片說 LSTM 做不好，具體卡在哪個實驗",
+    "html": "\n<p>課堂在 3:50 左右把焦點轉向記憶結構，列出 MANN 與 SNAIL。這個轉折是在問：如果所有支援例子都擠進一組 recurrent state，有沒有更容易保留、尋找資料的方法？</p>\n<figure><a href=\"assets/frames/ePimv_k-H24/t230000.png\"><img src=\"assets/frames/ePimv_k-H24/t230000.png\" width=\"640\" height=\"480\" alt=\"投影片寫 General LSTM does not work，下面列出 MANN 的 Neural Turing Machine 與 SNAIL 的 Using Attention\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原片用這張投影片引出外部記憶和注意力。下面會按原論文的資料集與實驗條件讀出這句話的範圍。 <a href=\"https://www.youtube.com/watch?v=ePimv_k-H24&t=230s\">原片 3:50</a>。</figcaption></figure>\n<p>MANN 的五類串流實驗中，普通 LSTM 在同類第二次出現時為 49.5%，MANN 為 82.8%；第五次出現時分別為 63.6% 與 94.9%。這組差距很大。SNAIL 附錄中的 stacked LSTM，在 Omniglot 5-way 的 1／5-shot 為 78.1%／90.8%，mini-ImageNet 的設定則未能訓練出有效結果。</p>\n<p>因此本篇會把「有沒有利用支援資料」拆成可觀察的行為：增加例子、清空標籤、反轉順序，以及直接只給 query。這些操作能幫我們看出小型 LSTM 和其他架構實際學到了什麼。</p>\n<p><a href=\"sources/papers/traintestrnn2019-mann2016.pdf#page=5\">MANN 原文 p.5</a> Table 1；<a href=\"sources/papers/traintestrnn2019-snail2018.pdf#page=14\">SNAIL 原文 p.14</a> Table 6。</p>"
+  },
+  {
+    "id": "memory-controller",
+    "title": "MANN：狀態旁邊再放一張可讀寫的表",
+    "html": "\n<p>MANN 保留一個神經網路當 controller，另外加上一張外部記憶矩陣。controller 產生查詢用的 key，再透過可微分的讀寫規則取回、更新記憶。</p>\n<figure><a href=\"assets/papers/train-test-rnn-meta-2019/mann-figure1.png\"><img src=\"assets/papers/train-test-rnn-meta-2019/mann-figure1.png\" width=\"1467\" height=\"423\" alt=\"左邊把圖片和前一步標籤送入序列，右邊用外部記憶連結圖片與稍後才收到的標籤\" loading=\"lazy\" decoding=\"async\"></a><figcaption>MANN 原文 Figure 1。右側藍色路徑表示儲存與取回，紅色反向訊號讓後面的分類錯誤影響前面的編碼方式。 <a href=\"sources/papers/traintestrnn2019-mann2016.pdf#page=3\">原文第 3 頁</a>。</figcaption></figure>\n<p>原論文主要的 LSTM controller 有 200 個 hidden units；記憶是 \\(128\\times40\\)，使用四個 read heads。每個 head 讀出 40 維向量，再把讀取結果接起來交回網路。這些尺寸見原文附錄。</p>\n<p>接下來先縮成三列、每列兩個數的記憶。你可以逐格看到讀取與寫入的結果，再回頭理解原來的大矩陣。</p>\n<p><a href=\"sources/papers/traintestrnn2019-mann2016.pdf#page=11\">MANN 原文 p.11</a> 的主要架構與記憶尺寸。</p>"
+  },
+  {
+    "id": "delayed-labels",
+    "title": "圖片先到，答案晚一拍",
+    "html": "\n<p>MANN 原作的輸入與前面課堂示意有一個值得動手排表的差別：時間 \\(t\\) 收到的是 \\((x_t,y_{t-1})\\)，卻要預測當前圖片的 \\(y_t\\)。每個時間步都會計分。</p>\n<figure><a href=\"assets/experiments/train-test-rnn-meta-2019/04-delayed-labels.png\"><img src=\"assets/experiments/train-test-rnn-meta-2019/04-delayed-labels.png\" width=\"1239\" height=\"541\" alt=\"左圖的當前答案依序為 A、B、A、B；右圖收到的標籤依序為全零、A、B、A\" loading=\"lazy\" decoding=\"async\"></a><figcaption>第三步看到 A 的圖片，輸入標籤卻是上一張 B 的答案。模型要把上一張圖片與晚到的標籤接起來，並利用先前對 A 的記憶回答這一步。</figcaption></figure><div class=\"table-wrap table-scroll\" role=\"region\" aria-labelledby=\"rnn28-delayed-labels\" tabindex=\"0\"><table><caption id=\"rnn28-delayed-labels\">四步串流的對位</caption><thead><tr><th scope=\"col\">時間</th><th scope=\"col\">目前圖片</th><th scope=\"col\">這步收到的標籤</th><th scope=\"col\">這步的 target</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>A 類圖片</td><td>全零</td><td>A</td></tr><tr><th scope=\"row\">2</th><td>B 類圖片</td><td>A</td><td>B</td></tr><tr><th scope=\"row\">3</th><td>另一張 A 圖片</td><td>B</td><td>A</td></tr><tr><th scope=\"row\">4</th><td>另一張 B 圖片</td><td>A</td><td>B</td></tr></tbody></table></div>\n<p>第一步沒有上一張圖的答案，所以標籤輸入設成零。跨回合時，類別、名稱配對與樣本順序一起打散；模型需要在每個回合重新建立關係。</p>\n<p><a href=\"sources/papers/traintestrnn2019-mann2016.pdf#page=2\">MANN 原文 p.2</a> 的 task setup 與 <a href=\"sources/papers/traintestrnn2019-mann2016.pdf#page=3\">MANN 原文 p.3</a> Figure 1。</p>"
+  },
+  {
+    "id": "first-occurrence",
+    "title": "第一次看到某一類，可能已經有排除線索",
+    "html": "\n<p>MANN 表格的「第 1 次出現」是每個類別第一次出現在串流中的位置。除了整個回合的第一步，其他類別的首次出現可能發生在較後面，此時模型已知道一些 local labels 被分配給哪些字形。</p>\n<p>假設五類中已認出三類，而且能判斷新圖片屬於尚未出現的類別，剩下可配的名稱只剩兩個。這時均勻猜剩下兩個名稱，成功機率便是 \\(1/2\\)。在回合最開頭、尚無任何配對資訊時，五個名稱的均勻機率才是 \\(1/5\\)。</p>\n<p>原文主要 MANN 在「每類第一次出現」的平均準確率為 36.4%。讀這個數字時，把類別的出現次數與全回合時間步一起放在旁邊，就能看出它有哪些先前資訊可用。</p>\n<p><a href=\"sources/papers/traintestrnn2019-mann2016.pdf#page=4\">MANN 原文 p.4</a> 的先前標籤資訊分析與 <a href=\"sources/papers/traintestrnn2019-mann2016.pdf#page=5\">MANN 原文 p.5</a> Table 1。</p>"
+  },
+  {
+    "id": "content-read",
+    "title": "用內容找記憶：相似度先變成權重",
+    "html": "\n<p>把外部記憶的第 \\(i\\) 列寫成 \\(M_i\\)，controller 送出的 key 寫成 \\(k\\)。MANN 先算 cosine，再以 softmax 產生各列的讀取權重：</p>\n\\[\n\\begin{aligned}\ns_i&=\\frac{kM_i^\\top}{\\|k\\|_2\\|M_i\\|_2},\\\\\nw_i^r&=\\frac{\\exp(s_i)}{\\sum_j\\exp(s_j)},\\\\\nr&=\\sum_iw_i^rM_i.\n\\end{aligned}\n\\]\n<p>所以讀出的 \\(r\\) 是一個加權向量。兩列都和 key 接近時，兩列內容都會進入結果；相似度很低的列，也會依 softmax 留下一部分權重。</p>\n<p>這條路徑可微分。分類 loss 能改變 controller 產生 key 的方式，也能改變前面寫入記憶的內容，逐漸把有用的資訊放到容易再找到的位置。</p>\n<p><a href=\"sources/papers/traintestrnn2019-mann2016.pdf#page=3\">MANN 原文 p.3</a> 的式 (2)–(4)。</p>"
+  },
+  {
+    "id": "content-read-example",
+    "title": "三列記憶，實際讀一次",
+    "html": "\n<p>令三列記憶是 \\((1,0),(0,1),(-1,0)\\)，key 為 \\((0.6,0.8)\\)。這四個向量的長度都為 1，所以三個 cosine 直接是 \\(0.6,0.8,-0.6\\)。</p>\n<figure><a href=\"assets/experiments/train-test-rnn-meta-2019/05-memory-read.png\"><img src=\"assets/experiments/train-test-rnn-meta-2019/05-memory-read.png\" width=\"1521\" height=\"499\" alt=\"三列二維記憶的 cosine 依序為 0.6、0.8、負 0.6，softmax 權重約為 0.396、0.484、0.119\" loading=\"lazy\" decoding=\"async\"></a><figcaption>第二列最接近 key，拿到最大權重；第一列也提供了相當比例的內容。</figcaption></figure>\n\\[\n\\begin{aligned}\nw^r&\\approx(0.396417,0.484185,0.119398),\\\\\nr_1&=w_1^r-w_3^r\\\\\n   &\\approx0.277018,\\\\\nr_2&\\approx0.484185.\n\\end{aligned}\n\\]\n<p>把最接近的第二列直接取出會得到 \\((0,1)\\)，這次加權讀取則得到 \\((0.277018,0.484185)\\)。兩種運算會把不同的訊息送給下一層；Notebook 保留了完整計算。</p>\n"
+  },
+  {
+    "id": "choose-write-slot",
+    "title": "新內容要放哪裡：最近讀過，還是最少使用",
+    "html": "\n<p>MANN 的 LRUA（Least Recently Used Access）寫入規則，混合兩個位置線索：前一步讀到哪裡，以及哪些記憶列最少使用。設可學的混合門為 \\(a=\\sigma(\\alpha)\\)：</p>\n\\[\nw_t^w=a\\,w_{t-1}^r+(1-a)\\ell_{t-1}.\n\\]\n<p>\\(\\ell\\) 標出使用率最低的列。原作依 read heads 數量選出最低的數列：四個 read heads 時，會把四個最低使用率的位置標成 1；使用率同分的條件也會影響被標到的列數。</p>\n<p>這裡的單 head 小算例使用：</p>\n\\[\n\\begin{aligned}\nu&=(0.1,0.6,0.3),\\\\\n\\ell&=(1,0,0),\\\\\nw_{\\rm prev}^r&=(0.1,0.8,0.1),\\\\\na&=0.25.\n\\end{aligned}\n\\]\n<p>於是 \\(w^w=(0.775,0.200,0.025)\\)。大部分新內容寫入最少使用的 slot 0，另有一部分沿著前一次讀取的位置更新。</p>\n<p><a href=\"sources/papers/traintestrnn2019-mann2016.pdf#page=4\">MANN 原文 p.4</a> 的 LRUA 寫入、使用率與 least-used 定義。</p>"
+  },
+  {
+    "id": "erase-and-write",
+    "title": "先清空，再加上加權的新內容",
+    "html": "\n<p>沿用同一個 key \\((0.6,0.8)\\)。這次先清空最少使用的 slot 0，其他兩列保留原值；然後各列加上 \\(w_i^wk\\)。</p>\n<figure><a href=\"assets/experiments/train-test-rnn-meta-2019/06-memory-write.png\"><img src=\"assets/experiments/train-test-rnn-meta-2019/06-memory-write.png\" width=\"1521\" height=\"538\" alt=\"左圖為原記憶，中圖清空 slot 0，右圖寫入後得到三列 0.465/0.620、0.120/1.160、負 0.985/0.020\" loading=\"lazy\" decoding=\"async\"></a><figcaption>清空與加法是兩個連續步驟。第二列原有的 1 會保留，再加上 0.2×0.8，得到 1.16。</figcaption></figure>\n\\[\nM_{\\rm after}=\n\\begin{bmatrix}\n0.465&0.620\\\\\n0.120&1.160\\\\\n-0.985&0.020\n\\end{bmatrix}.\n\\]\n<p>例如第三列的第一個座標是 \\(-1+0.025(0.6)=-0.985\\)。這份內容會在之後的讀取中再參與 cosine 比較。</p>\n<p>當 least-used mask 同時標了多列時，寫入權重的總和依混合門與列數決定。它控制的是各列加多少內容；讀取 softmax 才有總和為 1 的機率型結構。</p>\n"
+  }
+]

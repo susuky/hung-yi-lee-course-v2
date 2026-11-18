@@ -1,0 +1,57 @@
+[
+  {
+    "id": "rotnet-predicts-the-rotation-we-applied",
+    "title": "旋轉四次，就有四個自動產生的標籤",
+    "html": "<p>RotNet 對同一張影像做 \\(0^\\circ,90^\\circ,180^\\circ,270^\\circ\\) 旋轉，將施加的角度當成四類標籤。原圖若是一棟房子，判斷屋頂和地面的正常方向，就可能幫助模型回答旋轉類別。</p><figure><a href=\"assets/frames/self-supervised-ta-2020/frame-001968.webp\"><img src=\"assets/frames/self-supervised-ta-2020/frame-001968.webp\" width=\"2880\" height=\"1800\" alt=\"同一張角色插圖依序旋轉為 90 度、270 度、180 度與 0 度，角度標籤列在各圖下方。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>角度標籤由施加的旋轉直接產生。這張圖由左到右是 90°、270°、180°、0°；模型每次接收其中一張旋轉後的圖。 <a href=\"https://www.youtube.com/watch?v=ZGnKfoUb7h8&amp;t=1968s\">原片 32:48</a>。</figcaption></figure><p>90 度的倍數可以用轉置和翻轉像素索引完成，無須為中間角度補插值。下一張計算圖用非對稱的 L 形做四次旋轉，可以沿著長邊和短邊追蹤方向；再與四向對稱的十字比較。</p><figure><a href=\"assets/frames/self-supervised-ta-2020/frame-002008.webp\"><img src=\"assets/frames/self-supervised-ta-2020/frame-002008.webp\" width=\"2880\" height=\"1800\" alt=\"同一張鳥影像分成 0、90、180、270 度四條分支，各自經同一個 ConvNet 預測旋轉類別。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>四條分支共享分類網路。訓練目標是把各旋轉影像分到正確角度，學到的中間特徵再用於下游任務。 <a href=\"https://www.youtube.com/watch?v=ZGnKfoUb7h8&amp;t=2008s\">原片 33:28</a>。</figcaption></figure><p>原始任務和四類 loss 見<a href=\"https://arxiv.org/pdf/1803.07728v1#page=3\">RotNet v1 第 3–5 頁</a>。訓練答案來自變換本身，因此也能對沒有物件類別標籤的圖片產生訓練資料。</p>"
+  },
+  {
+    "id": "a-symmetric-image-makes-the-rotation-label-ambiguous",
+    "title": "如果四次旋轉都長一樣，影像能提供什麼答案？",
+    "html": "<p>把一個四向對稱的十字放進同樣流程，四張輸入會完全相同，標籤卻各有一類。對這個特定輸入，若四類均勻出現，模型的最佳機率是每類 \\(1/4\\)。</p>\\[L=-\\frac14\\sum_{r=1}^{4}\\log\\frac14=\\log4.\\]<figure><a href=\"assets/experiments/self-supervised-ta-2020/14-rotation-symmetry.png\"><img src=\"assets/experiments/self-supervised-ta-2020/14-rotation-symmetry.png\" width=\"1803\" height=\"948\" alt=\"上排L形旋轉成四個不同方向；下排十字圖案在四個角度外觀相同，顯示旋轉標籤取決於圖案是否具有對稱性。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>上排的 7×7 L 形在四個角度呈現不同外觀；下排十字旋轉後完全相同。同一個可見輸入對應四個均勻標籤時，最佳分類分布是各 1/4。</figcaption></figure><p>任何固定選一類的分類器，在這組均勻標籤上的準確率都是 25%。若它輸出 \\((0.1,0.2,0.3,0.4)\\)，平均交叉熵約為 1.5081，比均勻分布的 1.3863 高。</p><p>這是一個可以先在資料上檢查的條件：旋轉後是否仍有可辨識的方向？非對稱物體通常能提供線索；完全對稱的圖案則讓同一輸入對應多個標籤。選預訓練任務時，這種資料特性會直接進入 loss。</p>"
+  },
+  {
+    "id": "average-the-four-rotation-losses",
+    "title": "一張原圖的四個方向，怎麼合成一個 loss？",
+    "html": "<p>對原圖 \\(x\\)，令 \\(T_r(x)\\) 是第 \\(r\\) 個旋轉版本，\\(p_\\theta(r\\mid T_r(x))\\) 是模型給正確角度的機率。一張原圖的平均 loss 為：</p>\\[L(x)=-\\frac14\\sum_{r=1}^{4}\\log p_\\theta(r\\mid T_r(x)).\\]<p>模型的四個輸入共用同一組權重，各自產生一個分類結果。CIFAR-10 實驗把一批 128 張原圖的四種旋轉同時送進去，所以實際處理 512 份旋轉影像。這個設定見<a href=\"https://arxiv.org/pdf/1803.07728v1#page=6\">第 6 頁</a>。</p><p>看訓練預算時，可以同時記錄原圖數、增強後影像數和更新步數。這讓你比較「每張原圖只抽一個方向」與「每次使用四個方向」時，知道模型總共處理了多少輸入。</p>"
+  },
+  {
+    "id": "try-the-intermediate-block-before-the-last-one",
+    "title": "分類任務可能更喜歡中間層",
+    "html": "<p>RotNet 的四個 NIN block 模型，在 CIFAR-10 的第 1、2、3、4 個 block 上分別接相同形式的非線性分類器，準確率為 85.07%、89.06%、86.21%、61.73%。最佳位置是第 2 個 block。</p><p>這張表的讀出器有三層全連接層，兩個隱藏層各 200 channels，接 batch normalization 和 ReLU。它用物件類別標籤訓練讀出器，測量旋轉預訓練的各層特徵，設定見<a href=\"https://arxiv.org/pdf/1803.07728v1#page=6\">第 6–7 頁 Table 1</a>。</p><p>後面層越來越貼近旋轉題目，物件分類需要的資訊可能在中間層更容易讀出。實作時可以固定預訓練網路，為幾個候選層使用同樣的分類器訓練規則，再依 validation 選擇輸出位置。</p>"
+  },
+  {
+    "id": "read-the-probe-head-as-part-of-the-result",
+    "title": "看數字時，把讀出器與資料集一起讀",
+    "html": "<p>RotNet 在 ImageNet 也做了兩種測量。Table 4 接可訓練的非線性分類部分；Table 5 則固定預訓練特徵，把特徵圖池化到約 9,000 個元素後，訓練 logistic regression。CIFAR-10 的三層分類器結果與這張線性表，各自回答不同深度的讀出問題。</p><p>例如<a href=\"https://arxiv.org/pdf/1803.07728v1#page=10\">第 10 頁 Table 5</a>的 RotNet Conv3 為 38.7% ImageNet top-1；這是固定表示加線性分類器的設定。第 11 頁 VOC 的分類、偵測、分割，又有固定部分特徵或整體微調的不同欄位。</p><p>因此做比較時，先固定資料集、取哪一層、特徵是否固定、分類頭和訓練預算。這些條件明確後，換預訓練任務所帶來的差異才容易讀出來。</p>"
+  },
+  {
+    "id": "cpc-predicts-a-future-representation-from-context",
+    "title": "CPC：用目前的上下文找出未來那一個表示",
+    "html": "<p>CPC 先用 encoder 把輸入片段 \\(x_t\\) 轉成表示 \\(z_t\\)，再用 autoregressive context model 整理到目前為止的表示：</p>\\[\\begin{aligned}z_t&=g_{\\mathrm{enc}}(x_t),\\\\ c_t&=g_{\\mathrm{ar}}(z_{\\le t}).\\end{aligned}\\]<p>接著，從一組候選表示裡找出真正的未來 \\(z_{t+k}\\)。音訊中，可以讓過去片段形成上下文，再辨認之後的片段；影像中，也可以依空間順序安排上下文與待預測區域。</p><figure><a href=\"assets/frames/self-supervised-ta-2020/frame-002136.webp\"><img src=\"assets/frames/self-supervised-ta-2020/frame-002136.webp\" width=\"2880\" height=\"1800\" alt=\"音訊片段先經 encoder 成為 z，左到右的自迴歸網路彙整成 c，虛線由 c_t 指向後續四個 latent，右下列出 InfoNCE。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>CPC 保留彙整歷史的自迴歸網路，並在 latent 空間辨認與上下文配對的未來內容。下方分母把正例和負例候選放在同一個比較中。 <a href=\"https://www.youtube.com/watch?v=ZGnKfoUb7h8&amp;t=2136s\">原片 35:36</a>。</figcaption></figure><p>原文的 context model 仍是自回歸模型，範例包含 GRU。改變的是預測目標：先編碼未來內容，再透過候選比較學關係。架構與 score 定義見<a href=\"https://arxiv.org/pdf/1807.03748v2#page=3\">CPC v2 第 2–3 頁</a>。</p>"
+  },
+  {
+    "id": "compute-a-bilinear-score-with-compatible-shapes",
+    "title": "先對好尺寸，再算候選分數",
+    "html": "<p>若候選 \\(z_j\\in\\mathbb R^{d_z}\\)、上下文 \\(c\\in\\mathbb R^{d_c}\\)，使用 \\(W\\in\\mathbb R^{d_z\\times d_c}\\) 後，\\(Wc\\) 就能與 \\(z_j\\) 做內積：</p>\\[s_j=z_j^\\mathsf TWc,\\qquad f_j=e^{s_j}.\\]<p>本次取 \\(c=(1,0.5,-0.2)\\)，以及</p>\\[\\begin{aligned}W&=\\begin{bmatrix}0.8&-0.4&0.6\\\\-0.2&0.9&0.5\\end{bmatrix},\\\\ Wc&=\\begin{bmatrix}0.48\\\\0.15\\end{bmatrix}.\\end{aligned}\\]<figure><a href=\"assets/experiments/self-supervised-ta-2020/15-cpc-scores.png\"><img src=\"assets/experiments/self-supervised-ta-2020/15-cpc-scores.png\" width=\"1878\" height=\"868\" alt=\"左圖是四候選對q=(.48,.15)的分數；右圖是softmax機率，橘色的第2候選為正樣本。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先算 q=Wc，再用四個候選與 q 的內積得到 logits。正例是第 2 個候選；四個分數一同進入 softmax，得到 loss 約 1.137015。</figcaption></figure><p>四個候選依序為 \\((1,0),(0.6,0.8),(-1,0.2),(0.1,-0.8)\\)，分數得到 \\((0.48,0.408,-0.45,-0.072)\\)。正例指定為候選 2；它這次還不是分數最高的一個。</p><p>原論文式 (3) 的 \\(z^\\mathsf TWc\\) 與這個尺寸一致。跟著尺寸乘一次，就可以確認程式應使用哪個轉置。</p>"
+  },
+  {
+    "id": "turn-four-candidate-scores-into-an-infonce-update",
+    "title": "四個候選的 softmax，就是一個可手算的更新",
+    "html": "<p>對四個 scores 做 softmax，得到約 0.344723、0.320775、0.136012、0.198490。正例是第 2 個，所以：</p>\\[L=-\\log p_2\\approx1.137015.\\]<p>對 score 的梯度就是 \\(p-y\\)：</p>\\[\\frac{\\partial L}{\\partial s}\\approx\\begin{pmatrix}0.344723\\\\-0.679225\\\\0.136012\\\\0.198490\\end{pmatrix}.\\]<figure><a href=\"assets/experiments/self-supervised-ta-2020/16-cpc-gradient.png\"><img src=\"assets/experiments/self-supervised-ta-2020/16-cpc-gradient.png\" width=\"2188\" height=\"1103\" alt=\"上圖列出context、W及四個candidate共17個解析梯度座標；下圖單獨比較W六個座標的中央差分與解析梯度誤差。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>上方列出 context、W 和四個候選共十七個解析梯度座標；下方另用中央差分核對 W 的六個座標。</figcaption></figure><p>若先把候選向量固定，對 \\(q=Wc\\) 的梯度是 \\(\\sum_j(p_j-y_j)z_j\\)，本例約為 \\((-0.178975,-0.674970)\\)。再沿 \\(q=Wc\\) 求導，就能得到 \\(W\\) 和 \\(c\\) 的梯度；候選 encoder 也可沿 \\(s_j=z_j^\\mathsf Tq\\) 收到更新。</p><p>Notebook 對這個小例的六個 W 座標做有限差分，另保存對上下文與候選的解析梯度。你可以先改候選 2 的方向，再看正例機率與梯度向量如何一起改變。</p>"
+  },
+  {
+    "id": "the-information-bound-uses-a-specific-sampling-experiment",
+    "title": "InfoNCE 的互資訊解讀，需要怎樣的取樣？",
+    "html": "<p>理論上的候選實驗是：給定上下文 \\(C=c\\)，一個正例從條件分布 \\(p(x\\mid c)\\) 抽樣；其餘 \\(K-1\\) 個負例各自從邊際分布 \\(p(x)\\) 獨立抽樣。這裡 \\(K\\) 是候選總數，包含正例。</p><p>若用正值評分函數 \\(f(x,c)\\)，期望 InfoNCE loss 是：</p>\\[\\mathcal L_K=-\\mathbb E\\log\\frac{f(X_+,C)}{\\sum_{j=1}^{K}f(X_j,C)}.\\]<p>在這個取樣設定下，\\(\\log K-\\mathcal L_K\\) 是互資訊 \\(I(X;C)\\) 的下界。最佳分類機率會依密度比 \\(p(x\\mid c)/p(x)\\) 分配，因為一個在目前 context 特別常見、在整體資料較少見的候選，更像正例。</p><p>來源推導見<a href=\"https://arxiv.org/pdf/1807.03748v2#page=4\">第 4 頁</a>。實際 batch 若改用同一條序列的相鄰片段或特別挑過的負例，應先把取樣規則寫出來，再解讀 loss 對應的比較任務。</p>"
+  },
+  {
+    "id": "check-the-information-bound-on-a-small-distribution",
+    "title": "把互資訊與期望 loss 都真的算出來",
+    "html": "<p>取 \\(P(C=0)=0.4,P(C=1)=0.6\\)，以及三類 \\(X\\) 的條件分布：</p>\\[\\begin{aligned}P(X\\mid C=0)&=(0.7,0.2,0.1),\\\\P(X\\mid C=1)&=(0.1,0.3,0.6).\\end{aligned}\\]<p>因此邊際分布是 \\((0.34,0.26,0.4)\\)。把六種 \\((c,x)\\) 組合列出來，直接算 \\(\\sum_{c,x}p(c,x)\\log[p(x\\mid c)/p(x)]\\)，互資訊約為 \\(0.224056\\) nats。</p><figure><a href=\"assets/experiments/self-supervised-ta-2020/17-finite-infonce.png\"><img src=\"assets/experiments/self-supervised-ta-2020/17-finite-infonce.png\" width=\"1412\" height=\"870\" alt=\"候選數2、3、4、6的有限分布逐項期望得到四個InfoNCE下界；橘色虛線為同一分布的精確互資訊.22405587。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>在可逐項列舉的小分布中，以密度比作正值評分，算出不同候選數的 InfoNCE 下界。橘色線是同一分布的互資訊，約 0.224056。</figcaption></figure><p>本例以密度比 \\(r=p(x\\mid c)/p(x)\\) 當正值評分 \\(f\\)，等價於把 \\(\\log r\\) 當 softmax logit。再枚舉正例與所有負例取樣組合，得到：</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>候選總數 K</th><th>期望 loss</th><th>log K − loss</th></tr></thead><tbody><tr><td>2</td><td>0.580550</td><td>0.112598</td></tr><tr><td>3</td><td>0.947630</td><td>0.150983</td></tr><tr><td>4</td><td>1.216386</td><td>0.169908</td></tr><tr><td>6</td><td>1.603288</td><td>0.188472</td></tr></tbody></table></div><p>這組分布中，候選變多時 loss 的基準也隨 \\(\\log K\\) 增加，而下界往真實互資訊靠近。只比較不同 \\(K\\) 的原始 loss 大小，會漏掉這個基準變化。</p>"
+  },
+  {
+    "id": "choose-context-and-negatives-for-the-information-you-need",
+    "title": "上下文、未來距離和負例，都在決定學什麼",
+    "html": "<p>若 encoder 的 receptive field 已經包含待預測的未來片段，模型可以利用重疊內容完成任務。設計時間序列實驗時，先列出 \\(z_t\\) 覆蓋的原始範圍，再看 \\(c_t\\) 使用哪些 \\(z\\)，就能算出正例是否和可見區域重疊。</p><p>未來距離 \\(k\\) 也會改變共享資訊。短距離可能保留局部波形細節，較長距離則可能迫使模型追蹤較慢變化的內容。下游如果需要歷史資訊，可以取 \\(c_t\\)；若單個區域表示已足夠，可以取 \\(z_t\\)，或對多個位置做 pooling。</p><p>CPC 和 Word2vec 都會比較正例與抽樣負例；CPC 這裡同時學 encoder、context model 與未來候選分數，InfoNCE 使用候選集合內的多類 softmax。這些計算步驟可直接對照<a href=\"https://arxiv.org/pdf/1807.03748v2#page=3\">原文第 3–4 頁</a>。接下來的 SimCLR 把正例來源改成同一張圖的兩份增強 view。</p>"
+  }
+]

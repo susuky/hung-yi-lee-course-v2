@@ -1,0 +1,186 @@
+{
+  "part": 3,
+  "sections": [
+    {
+      "id": "regression-output",
+      "title": "回歸：答案是一個數字",
+      "html": "<p>原片的第一個任務是預測 PM2.5。你想得到的是濃度數字，因此把問題寫成回歸。其他例子像房價、溫度或下一小時用電量，也可以先用同樣的輸入輸出形式整理。</p><figure><a href=\"assets/frames/CXgbekl66jc/frame-001035.webp\"><img alt=\"Regression 投影片以明天早上的 PM2.5 預測為例，函數輸出單一數值。\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/CXgbekl66jc/frame-001035.webp\" width=\"960\"/></a><figcaption>先決定要預測哪一個時間點，才知道輸入能包含哪些已知資料。 <a href=\"https://www.youtube.com/watch?v=CXgbekl66jc&amp;t=1035s\">原片 17:15</a></figcaption></figure><p>本文把時間單位定成小時：用 \\(t-8\\) 到 \\(t\\) 的九筆歷史，預測 \\(t+1\\)。這樣做的好處是，資料欄位、誤差與實際使用情境可以對上；當你在 \\(t\\) 時刻使用模型，右邊那一小時的答案還沒出現。</p>"
+    },
+    {
+      "id": "time-targets",
+      "title": "課堂用「天」，作業用「小時」",
+      "html": "<p>課堂圖用前幾天的 PM2.5 連到下一天數值，讓時間預測的意思容易看。圖上有 \\((63,65)\\to100\\)、\\((30,25)\\to20\\) 等示意配對。當年的 HW1 則提供逐小時觀測，要求九小時預測第十小時。</p><figure><a href=\"assets/frames/CXgbekl66jc/frame-001080.webp\"><img alt=\"PM2.5 示意資料把兩天的數值 63、65 對到 100，30、25 對到 20。\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/CXgbekl66jc/frame-001080.webp\" width=\"960\"/></a><figcaption>這是導論的日尺度示意；下面實驗採用原作業的逐小時規格。 <a href=\"https://www.youtube.com/watch?v=CXgbekl66jc&amp;t=1080s\">原片 18:00</a></figcaption></figure><p>把時間單位寫進資料定義，後面的模型比較才有共同基準。同樣是九個輸入，九小時和九天代表的天氣變化範圍很不一樣；要改題目時，就連標籤產生方式一起改。</p>"
+    },
+    {
+      "id": "real-data-source",
+      "title": "打開當年 HW1 的資料",
+      "html": "<p>本文直接使用 <a href=\"https://github.com/ntumlta/2017fall-ml-hw1\">2017 秋季助教的官方 repository</a>。原本的 GitHub Pages 作業網址目前回傳 404，repository 仍保留原作業頁、範例程式、訓練資料與後來公開的 240 題答案。<a href=\"sources/html/20261115-twentyfourth-ml-introduction2017-hw1-original.html\">查看保存的原作業頁</a>。</p><div aria-label=\"原始資料的形狀\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">實際內容</th></tr></thead><tbody><tr><td>站點與年份</td><td>2014 年豐原站</td></tr><tr><td>訓練 CSV</td><td>240 天 × 18 列＝4,320 列，每列 24 小時</td></tr><tr><td>月份</td><td>12 個月，各取前 20 天</td></tr><tr><td>觀測欄位</td><td>溫度、污染物、降雨、濕度、風向與風速，共 18 項</td></tr><tr><td>預測目標</td><td>PM2.5，位於每組 18 列的第 10 列</td></tr><tr><td>另存歷史試題</td><td>240 個九小時視窗，附公開答案</td></tr></tbody></table></div><p>讀檔用 Big5。降雨的 5,388 個 NR 依原範例轉成 0，其他數值保留，包含原資料中少量負值。這些選擇都寫在 <a href=\"experiments/output/machine-learning-introduction-2017/data-info.json\">資料處理紀錄</a>，可以直接對照程式。</p><details class=\"authored-exercise\"><summary>原 CSV 有 NR，也有負數。請寫出本文的解析規則，並說明如何驗證十八通道沒有被日期排序打亂。</summary><p>以 Big5 讀取原檔，依日期、測站與觀測項目重建月份 × 通道 × 小時陣列。本文把雨量欄的 NR 轉成 0，其他可解析數值保持原值，包括負數。</p><p>再依原 TA 的逐月、逐通道迴圈重建另一份輸入，逐值比較。已保存的 5,652 題、915,624 個輸入值最大差為 0；也檢查 18 個通道名稱和 12×18×480 的月陣列形狀。</p></details>"
+    },
+    {
+      "id": "monthly-windows",
+      "title": "每個月有 471 個九對一視窗",
+      "html": "<p>先把同一觀測項目每天的 24 小時接起來，一個月得到 480 小時。第一筆用第 0–8 小時預測第 9 小時，下一筆往後移一小時，最後一筆用第 470–478 小時預測第 479 小時。</p><figure><a href=\"assets/slides/ml2017-hw1-ta-supplement/page-005.webp\"><img alt=\"助教圖把每個月的 480 小時分成獨立長條，並在單一月份內滑動十小時區間。\" decoding=\"async\" height=\"810\" loading=\"lazy\" src=\"assets/slides/ml2017-hw1-ta-supplement/page-005.webp\" width=\"1440\"/></a><figcaption>月內連續移動的視窗可以跨日；每月第 20 天之後與下個月第 1 天之間留有缺口，因此到月底便重新開始。 <a href=\"sources/pdf/ml2017-hw1-ta-supplement.pdf#page=5\">原稿第 5 頁</a></figcaption></figure><div class=\"math-block\">\\[\\begin{aligned}x_s&amp;=(u_s,\\ldots,u_{s+8}),\\\\y_s&amp;=p_{s+9},\\qquad s=0,\\ldots,470,\\\\N_{\\text{month}}&amp;=480-9=471.\\end{aligned}\\]</div><p>\\(u_s\\) 表示該小時的 18 種觀測，\\(p_s\\) 是其中的 PM2.5。12 個月總共 5,652 筆。相鄰視窗共享很多小時，所以資料切分要先決定要評估的時間範圍。</p>"
+    },
+    {
+      "id": "fixed-month-split",
+      "title": "先留出未來月份，再切視窗",
+      "html": "<p>本篇想問的是：用前面的月份學到的函數，接到後面的月份表現如何？因此先決定整月分區，再各自在月內切窗，輸入歷史不跨月份，也不跨訓練、驗證、測試邊界。</p><figure><a href=\"assets/diagrams/20261115-ml-introduction2017/01-time-split.png\"><img alt=\"2014 年 1 至 8 月為訓練，共 3,768 視窗；9 至 10 月驗證、11 至 12 月測試，各 942 視窗。\" decoding=\"async\" height=\"668\" loading=\"lazy\" src=\"assets/diagrams/20261115-ml-introduction2017/01-time-split.png\" width=\"1767\"/></a><figcaption>每月都取原資料提供的前 20 天。這個切法同時留住資料順序與完整的月內時間段。 <a href=\"experiments/output/machine-learning-introduction-2017/data-info.json\">實算資料</a></figcaption></figure><p>訓練平均與標準差也只用前八個月。模型、λ、checkpoint 都由九、十月挑選。每組候選以驗證選中的權重計算十一、十二月與歷史 240 題分數，總贏家也只按九、十月的驗證值決定。資料與模型檔保存這些選擇，Notebook 會重新切一次並逐值對照。</p>"
+    },
+    {
+      "id": "two-feature-families",
+      "title": "只看 PM2.5，還是把其他觀測一起放進來？",
+      "html": "<p>原作業要求比較兩條路線：只取 PM2.5 的歷史，或使用全部 18 種觀測。我們再各做九小時與五小時版本。五小時版本取相同視窗的最後五個小時，讓所有模型回答同一組目標。</p><figure><a href=\"assets/slides/ml2017-hw1-v2/page-005.webp\"><img alt=\"上半圖以九個 PM2.5 值寫出線性預測，下半以三種示意觀測各取五小時擴充輸入。\" decoding=\"async\" height=\"1080\" loading=\"lazy\" src=\"assets/slides/ml2017-hw1-v2/page-005.webp\" width=\"1440\"/></a><figcaption>原稿下半用三種觀測畫示意；本篇全部觀測版本實際放入 18 種。 <a href=\"sources/pdf/ml2017-hw1-v2.pdf#page=5\">原稿第 5 頁</a></figcaption></figure><div aria-label=\"線性模型的輸入與參數數\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">簡稱</th><th scope=\"col\">輸入維度</th><th scope=\"col\">含偏差的參數數</th></tr></thead><tbody><tr><td>PM9</td><td>1 × 9＝9</td><td>10</td></tr><tr><td>PM5</td><td>1 × 5＝5</td><td>6</td></tr><tr><td>ALL9</td><td>18 × 9＝162</td><td>163</td></tr><tr><td>ALL5</td><td>18 × 5＝90</td><td>91</td></tr></tbody></table></div><div class=\"math-block\">\\[\\hat y=b+\\sum_{c=1}^{C}\\sum_{j=1}^{h}w_{c,j}x_{c,j}\\]</div><p>欄位按觀測項目分組，每組內保持時間先後。改用更多輸入時，程式只多一些係數，訓練的核心仍是乘加、算誤差、更新。</p>"
+    },
+    {
+      "id": "hand-update",
+      "title": "第一次更新，可以真的拿紙算完",
+      "html": "<p>先用三筆玩具資料 \\((1,2),(2,3),(3,5)\\)。從 \\(\\hat y=x\\) 開始，預測為 \\((1,2,3)\\)，殘差是 \\((-1,-1,-2)\\)，MSE 為 2。分別對偏差與斜率微分：</p><div class=\"math-block\">\\[\\begin{aligned}\\frac{\\partial L}{\\partial b}&amp;=\\frac23(-1-1-2)=-\\frac83,\\\\\\frac{\\partial L}{\\partial w}&amp;=\\frac23(-1-2-6)=-6.\\end{aligned}\\]</div><p>學習率取 0.1，新的 \\((b,w)=(4/15,1.6)\\)。預測變成 \\((28/15,52/15,76/15)\\)，把新殘差平方平均後得到 0.08。</p><figure><a href=\"assets/diagrams/20261115-ml-introduction2017/04-one-gradient-step.png\"><img alt=\"平方誤差等高線上，參數由斜率 1、偏差 0 移到斜率 1.6、偏差約 0.2667，MSE 從 2 降至 0.08。\" decoding=\"async\" height=\"912\" loading=\"lazy\" src=\"assets/diagrams/20261115-ml-introduction2017/04-one-gradient-step.png\" width=\"1466\"/></a><figcaption>箭頭是一次實際的負梯度更新。橫軸斜率、縱軸偏差，圖中兩點就是上面的手算數字。 <a href=\"experiments/output/machine-learning-introduction-2017/mechanisms.json\">實算資料</a></figcaption></figure><p>梯度同時整理三筆資料的誤差；更新後再把全部三筆代入，才能知道這一步實際降了多少。</p><details class=\"authored-exercise\"><summary>從 b=0、w=1 出發，對三筆 (1,2)、(2,3)、(3,5) 用 MSE 算梯度，再用 η＝0.1 更新一次。</summary><p>殘差 r＝(−1,−1,−2)。偏差梯度為 2Σr／3＝−8／3；權重梯度為 2Σrx／3＝2(−1−2−6)／3＝−6。</p><div class=\"math-block\">\\[\\begin{aligned}b'&amp;=0-0.1(-8/3)=4/15,\\\\w'&amp;=1-0.1(-6)=1.6.\\end{aligned}\\]</div><p>新殘差 (−2／15,7／15,1／15)，MSE＝0.08；更新前是 2。</p></details>"
+    },
+    {
+      "id": "vector-gradient",
+      "title": "把三筆手算，寫成一個矩陣式",
+      "html": "<p>把每筆輸入排成一列，再加一欄 1 表示偏差，便得到設計矩陣 \\(X\\)。所有預測一次算成 \\(Xw\\)，殘差向量記作 \\(r=Xw-y\\)。</p><figure><a href=\"assets/slides/ml2017-hw1-ta-supplement/page-008.webp\"><img alt=\"助教偽程式先算 y'，再令 L 等於預測減真值，並以 2 乘 X 轉置乘 L 計算梯度。\" decoding=\"async\" height=\"810\" loading=\"lazy\" src=\"assets/slides/ml2017-hw1-ta-supplement/page-008.webp\" width=\"1440\"/></a><figcaption>原稿的 L 指整串殘差；本文用 r 表示這個向量，L 留給單一損失數字。 <a href=\"sources/pdf/ml2017-hw1-ta-supplement.pdf#page=8\">原稿第 8 頁</a></figcaption></figure><div class=\"math-block\">\\[\\begin{aligned}L_{\\mathrm{MSE}}(w)&amp;=\\frac1N r^\\top r,\\\\\\nabla_wL_{\\mathrm{MSE}}&amp;=\\frac2N X^\\top r,\\\\\\nabla_w\\!\\left(L_{\\mathrm{MSE}}+\\lambda\\|w\\|^2\\right)&amp;=\\frac2N X^\\top r+2\\lambda w.\\end{aligned}\\]</div><p>\\(X^\\top r\\) 的第 \\(j\\) 個元素，就是把每筆第 \\(j\\) 個特徵乘上該筆殘差，再全部加起來。矩陣式縮短了程式，計算內容仍然和上一節逐項相乘相同。</p><details class=\"authored-exercise\"><summary>把上一題寫成矩陣 X、向量 θ、y，並用一個矩陣乘法算梯度。</summary><div class=\"math-block\">\\[X=\\begin{bmatrix}1&amp;1\\\\1&amp;2\\\\1&amp;3\\end{bmatrix},\\quad\n\\theta=\\begin{bmatrix}0\\\\1\\end{bmatrix},\\quad\ny=\\begin{bmatrix}2\\\\3\\\\5\\end{bmatrix}.\\]</div><div class=\"math-block\">\\[\\begin{aligned}\nr&amp;=X\\theta-y=(-1,-1,-2)^\\top,\\\\\n\\nabla_\\theta L&amp;=\\frac{2}{3}X^\\top r\n=\\begin{bmatrix}-8/3\\\\-6\\end{bmatrix}.\n\\end{aligned}\\]</div><p>第一欄的 1 負責偏差，第二欄負責斜率。換成 ALL9 時，只是把 X 擴成 163 欄，運算方向相同。</p></details>"
+    },
+    {
+      "id": "feature-scale",
+      "title": "標準化以後，學習率還是要看曲線",
+      "html": "<p>風向可能是幾百度，某些污染物卻只有小數。直接對原欄位用同一個步幅，某些方向很容易衝過頭。先用訓練平均 \\(\\mu_j\\) 與標準差 \\(\\sigma_j\\) 改成 \\(z_j=(x_j-\\mu_j)/\\sigma_j\\)，可以調整這些方向的尺度。</p><figure><a href=\"assets/diagrams/20261115-ml-introduction2017/05-coordinate-scale.png\"><img alt=\"相同學習率 0.05 下，原單位與標準化的 MSE 曲線都上升；原單位上升至約 10 的 115 次方，標準化上升較慢。\" decoding=\"async\" height=\"912\" loading=\"lazy\" src=\"assets/diagrams/20261115-ml-introduction2017/05-coordinate-scale.png\" width=\"1616\"/></a><figcaption>這個刻意固定步幅的例子裡，兩條線都發散。標準化改變尺度後，仍要替新的問題選合適的學習率。 <a href=\"experiments/output/machine-learning-introduction-2017/mechanisms.json\">實算資料</a></figcaption></figure><p>主實驗利用平方目標的曲率選步幅：令 \\(Q=Z^\\top Z/N+\\lambda A^\\top A\\)，Hessian 為 \\(H=2Q\\)，使用 \\(\\eta=0.9/\\lambda_{\\max}(H)\\)。\\(A\\) 把標準化係數轉回原單位，所以平方懲罰的意義一路保持相同。</p><div class=\"math-block\">\\[\\begin{aligned}\\beta_{k+1}&=\\beta_k-2\\eta(Q\\beta_k-c),\\\\c&=Z^\\top y/N.\\end{aligned}\\]</div><p>想先做最小版本，可以從 PM9 開始；想理解座標轉換，Notebook 會把同一預測分別用 \\(Z\\beta\\) 與原單位 \\(X(A\\beta)\\) 算一次。</p><details class=\"authored-exercise\"><summary>單一特徵 z=(x−μ)/s，模型用 β₀+β₁z。求原單位的 b、w。再說明把 x 換成 z 後，為什麼同一 η 的更新路徑會改變。</summary><div class=\"math-block\">\\[\\begin{aligned}\n\\beta_0+\\beta_1\\frac{x-\\mu}{s}\n&amp;=\\left(\\beta_0-\\frac{\\beta_1\\mu}{s}\\right)\n+\\frac{\\beta_1}{s}x,\\\\\nb&amp;=\\beta_0-\\beta_1\\mu/s,\\quad w=\\beta_1/s.\n\\end{aligned}\\]</div><p>兩組係數可以表示同一條函數，但參數座標的尺度不同，梯度和曲率也跟著換算。固定 η 會給出不同的函數變化量。本篇 η＝0.05 的小例子中，兩組都發散，標準化那組增長較慢；下一步要依新座標的曲率調整步幅。</p></details>"
+    }
+  ],
+  "assets": [
+    {
+      "path": "assets/frames/CXgbekl66jc/frame-001035.webp",
+      "kind": "video_frame",
+      "width": 960,
+      "height": 720,
+      "alt": "Regression 投影片以明天早上的 PM2.5 預測為例，函數輸出單一數值。",
+      "caption": "先決定要預測哪一個時間點，才知道輸入能包含哪些已知資料。",
+      "seconds": 1035,
+      "video_id": "CXgbekl66jc",
+      "section_id": "regression-output",
+      "native_review": {
+        "status": "passed",
+        "reviewer": "/root/resume_transfer_peer_rl18",
+        "method": "Individual original-resolution image opened and visually read."
+      }
+    },
+    {
+      "path": "assets/frames/CXgbekl66jc/frame-001080.webp",
+      "kind": "video_frame",
+      "width": 960,
+      "height": 720,
+      "alt": "PM2.5 示意資料把兩天的數值 63、65 對到 100，30、25 對到 20。",
+      "caption": "這是導論的日尺度示意；下面實驗採用原作業的逐小時規格。",
+      "seconds": 1080,
+      "video_id": "CXgbekl66jc",
+      "section_id": "time-targets",
+      "native_review": {
+        "status": "passed",
+        "reviewer": "/root/resume_transfer_peer_rl18",
+        "method": "Individual original-resolution image opened and visually read."
+      }
+    },
+    {
+      "path": "assets/slides/ml2017-hw1-ta-supplement/page-005.webp",
+      "kind": "official",
+      "width": 1440,
+      "height": 810,
+      "alt": "助教圖把每個月的 480 小時分成獨立長條，並在單一月份內滑動十小時區間。",
+      "caption": "月內連續移動的視窗可以跨日；每月第 20 天之後與下個月第 1 天之間留有缺口，因此到月底便重新開始。",
+      "source_id": "ml2017-hw1-ta-supplement",
+      "page": 5,
+      "section_id": "monthly-windows",
+      "native_review": {
+        "status": "passed",
+        "reviewer": "/root/resume_transfer_peer_rl18",
+        "method": "Individual original-resolution image opened and visually read."
+      }
+    },
+    {
+      "path": "assets/diagrams/20261115-ml-introduction2017/01-time-split.png",
+      "width": 1767,
+      "height": 668,
+      "title": "Choose months before constructing windows",
+      "kind": "computed",
+      "source": [
+        "data-info.json"
+      ],
+      "alt": "2014 年 1 至 8 月為訓練，共 3,768 視窗；9 至 10 月驗證、11 至 12 月測試，各 942 視窗。",
+      "caption": "每月都取原資料提供的前 20 天。這個切法同時留住資料順序與完整的月內時間段。",
+      "section_id": "fixed-month-split",
+      "native_review": {
+        "status": "passed",
+        "reviewer": "/root/resume_transfer_peer_rl18",
+        "method": "Individual original-resolution image opened and visually read."
+      }
+    },
+    {
+      "path": "assets/slides/ml2017-hw1-v2/page-005.webp",
+      "kind": "official",
+      "width": 1440,
+      "height": 1080,
+      "alt": "上半圖以九個 PM2.5 值寫出線性預測，下半以三種示意觀測各取五小時擴充輸入。",
+      "caption": "原稿下半用三種觀測畫示意；本篇全部觀測版本實際放入 18 種。",
+      "source_id": "ml2017-hw1-v2",
+      "page": 5,
+      "section_id": "two-feature-families",
+      "native_review": {
+        "status": "passed",
+        "reviewer": "/root/resume_transfer_peer_rl18",
+        "method": "Individual original-resolution image opened and visually read."
+      }
+    },
+    {
+      "path": "assets/diagrams/20261115-ml-introduction2017/04-one-gradient-step.png",
+      "width": 1466,
+      "height": 912,
+      "title": "A hand-calculable gradient update",
+      "kind": "computed",
+      "source": [
+        "mechanisms.json"
+      ],
+      "alt": "平方誤差等高線上，參數由斜率 1、偏差 0 移到斜率 1.6、偏差約 0.2667，MSE 從 2 降至 0.08。",
+      "caption": "箭頭是一次實際的負梯度更新。橫軸斜率、縱軸偏差，圖中兩點就是上面的手算數字。",
+      "section_id": "hand-update",
+      "native_review": {
+        "status": "passed",
+        "reviewer": "/root/resume_transfer_peer_rl18",
+        "method": "Individual original-resolution image opened and visually read."
+      }
+    },
+    {
+      "path": "assets/slides/ml2017-hw1-ta-supplement/page-008.webp",
+      "kind": "official",
+      "width": 1440,
+      "height": 810,
+      "alt": "助教偽程式先算 y'，再令 L 等於預測減真值，並以 2 乘 X 轉置乘 L 計算梯度。",
+      "caption": "原稿的 L 指整串殘差；本文用 r 表示這個向量，L 留給單一損失數字。",
+      "source_id": "ml2017-hw1-ta-supplement",
+      "page": 8,
+      "section_id": "vector-gradient",
+      "native_review": {
+        "status": "passed",
+        "reviewer": "/root/resume_transfer_peer_rl18",
+        "method": "Individual original-resolution image opened and visually read."
+      }
+    },
+    {
+      "path": "assets/diagrams/20261115-ml-introduction2017/05-coordinate-scale.png",
+      "width": 1616,
+      "height": 912,
+      "title": "The same learning rate behaves differently after rescaling",
+      "kind": "computed",
+      "source": [
+        "mechanisms.json"
+      ],
+      "alt": "相同學習率 0.05 下，原單位與標準化的 MSE 曲線都上升；原單位上升至約 10 的 115 次方，標準化上升較慢。",
+      "caption": "這個刻意固定步幅的例子裡，兩條線都發散。標準化改變尺度後，仍要替新的問題選合適的學習率。",
+      "section_id": "feature-scale",
+      "native_review": {
+        "status": "passed",
+        "reviewer": "/root/resume_transfer_peer_rl18",
+        "method": "Individual original-resolution image opened and visually read."
+      }
+    }
+  ]
+}

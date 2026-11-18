@@ -1,0 +1,417 @@
+CELL 0 markdown
+# Cycle Detection：把箭頭、列相加與矩陣冪接起來
+
+先執行初始化，再改各節上方的參數。每節都保存本次計算的陣列，圖由同一份資料產生。
+
+原教材：2021 年 10 月 1 日線性代數作業，助教林泓均。[影片](https://www.youtube.com/watch?v=jGXVBxb-Y-U) · [官方投影片](https://docs.google.com/presentation/d/1Ey5iC-kwchNFcObwy6NqbxOx2V6wk8x388_WR7rKy6E/edit) · [原始 Notebook](https://colab.research.google.com/github/hungchun0201/NTUEE_LA2021_HW1/blob/main/LA2021_HW1.ipynb)
+
+這份 Notebook 內含計算與繪圖程式，可下載後獨立執行。使用 NumPy、SciPy、SymPy、Matplotlib、Pillow；各參數格會在標題下說明可以觀察什麼。
+OUTPUT
+
+
+CELL 1 code
+from pathlib import Path
+import json, types, numpy as np
+from IPython.display import display
+import matplotlib.pyplot as plt
+CORE_SOURCE='"""Cycle detection: row shortcuts, walk counts, Boolean powers and explicit graph size."""\nfrom pathlib import Path\nfrom collections import deque\nimport argparse, json, random, time\nimport numpy as np\nimport scipy\nfrom scipy.sparse import csr_matrix, vstack\nimport sympy as sp\n\nORIGINAL=[(0,1),(0,3),(1,2),(1,4),(2,3),(2,5),(4,6),(5,4),(6,7),(7,5)]\nP1_EXAMPLE=[(2,1),(1,0),(0,2),(1,3)]\nP2_EXAMPLE=[(0,2),(1,0),(2,1),(3,1)]\nHINT=[(2,3),(4,1),(3,5),(5,2),(0,1)]\n\nclass Store:\n    def __init__(self):\n        self.arrays={}; self.exact={}; self.float_keys=[]\n    def put(self,prefix,values):\n        keys=[]\n        for name,value in values.items():\n            key=prefix+"_"+name\n            a=np.asarray(value)\n            if a.dtype.kind in "biuO":\n                self.exact[key]={"shape":list(a.shape),"values":[str(int(x)) for x in a.flat]}\n            else:\n                self.float_keys.append(key)\n            self.arrays[key]=np.asarray(a,dtype=float);keys.append(key)\n        return keys\n\ndef graph_input(n,edges):\n    if not isinstance(n,(int,np.integer)) or n<0:\n        raise ValueError("n 要是非負整數。")\n    out=[]\n    for e in edges:\n        if len(e)!=2 or any(not isinstance(v,(int,np.integer)) or not 0<=v<n for v in e):\n            raise ValueError("每條邊要有兩個介於 0 到 n-1 的整數端點。")\n        out.append((int(e[0]),int(e[1])))\n    return int(n),out\n\ndef matrices(n,edges):\n    n,edges=graph_input(n,edges)\n    B=np.zeros((len(edges),n),dtype=np.int64); A=np.zeros((n,n),dtype=np.int64)\n    for r,(u,v) in enumerate(edges):\n        B[r,u]-=1;B[r,v]+=1;A[u,v]+=1\n    return B,A\n\ndef representation(n=8,edges=ORIGINAL):\n    n,edges=graph_input(n,edges);B,A=matrices(n,edges);S=csr_matrix(A)\n    return {"n":[n],"edges":np.array(edges,dtype=int).reshape(-1,2),"B":B,"A":A,\n            "outdegree":A.sum(axis=1),"indegree":A.sum(axis=0),\n            "csr_data":S.data,"csr_indices":S.indices,"csr_indptr":S.indptr,\n            "rank_B":[sp.Matrix(B).rank() if B.size else 0]}\n\ndef p1_has_cycle(sets):\n    """課堂原算法：保留其他列、附加相接列和，最後只刪首列。"""\n    B=csr_matrix(sets,dtype=np.int64);B.eliminate_zeros()\n    if B.shape[0] and np.any(np.diff(B.indptr)==0): return True\n    while B.shape[0]>1:\n        first=B.getrow(0)\n        target=first.indices[first.data==1][0]\n        matched=(B[:,target]==-1).nonzero()[0]\n        added=[first+B.getrow(int(j)) for j in matched if j!=0]\n        if added:\n            new=vstack(added,format="csr");new.eliminate_zeros()\n            if np.any(np.diff(new.indptr)==0): return True\n            B=vstack([B[1:],new],format="csr")\n        else:\n            B=B[1:].tocsr()\n    return False\n\ndef dfs_cycle(n,edges):\n    """用獨立的三色 DFS 回傳一條環；空陣列表示無環。"""\n    n,edges=graph_input(n,edges);adj=[[] for _ in range(n)]\n    for u,v in edges:adj[u].append(v)\n    color=[0]*n;parent=[-1]*n\n    for root in range(n):\n        if color[root]:continue\n        color[root]=1;stack=[(root,iter(adj[root]))]\n        while stack:\n            u,it=stack[-1]\n            try:v=next(it)\n            except StopIteration:\n                color[u]=2;stack.pop();continue\n            if color[v]==0:\n                parent[v]=u;color[v]=1;stack.append((v,iter(adj[v])))\n            elif color[v]==1:\n                chain=[u]\n                while chain[-1]!=v:chain.append(parent[chain[-1]])\n                return list(reversed(chain))+[v]\n    return []\n\ndef p1_trace(n=4,edges=P1_EXAMPLE,order=None):\n    n,edges=graph_input(n,edges)\n    if order is not None:\n        if sorted(order)!=list(range(len(edges))):raise ValueError("order 要把每條邊的編號各列一次。")\n        edges=[edges[i] for i in order]\n    B,A=matrices(n,edges)\n    queue=[(u,v,[u,v],np.eye(len(edges),dtype=int)[i]) for i,(u,v) in enumerate(edges)]\n    states=[];lengths=[];selected=[];matched_counts=[];added_counts=[];witness=[];coeff=np.zeros(len(edges),dtype=int)\n    def rows(q):\n        out=np.zeros((len(q),n),dtype=int)\n        for i,(u,v,walk,c) in enumerate(q):out[i,u]-=1;out[i,v]+=1\n        return out\n    while queue:\n        states.append(rows(queue));lengths.append(len(queue))\n        loops=[r for r in queue if r[0]==r[1]]\n        if loops:witness=loops[0][2];coeff=loops[0][3];break\n        if len(queue)<=1:break\n        u,v,walk,c=queue[0];matched=[j for j in range(1,len(queue)) if queue[j][0]==v]\n        new=[(u,queue[j][1],walk+queue[j][2][1:],c+queue[j][3]) for j in matched]\n        selected.append([u,v]);matched_counts.append(len(matched));added_counts.append(len(new))\n        zeros=[r for r in new if r[0]==r[1]]\n        if zeros:\n            witness=zeros[0][2];coeff=zeros[0][3];queue=queue[1:]+new\n            states.append(rows(queue));lengths.append(len(queue));break\n        queue=queue[1:]+new\n    result={"n":[n],"edges":np.array(edges,dtype=int).reshape(-1,2),"B":B,"A":A,\n            "queue_lengths":np.array(lengths,dtype=int),"selected_edges":np.array(selected,dtype=int).reshape(-1,2),\n            "matched_counts":np.array(matched_counts,dtype=int),"added_counts":np.array(added_counts,dtype=int),\n            "cycle":[bool(witness)],"witness":np.array(witness,dtype=int),"coefficients":coeff,\n            "balance":B.T@coeff,"iterations":[len(selected)]}\n    for i,s in enumerate(states):result[f"state_{i:03}"]=s\n    assert bool(witness)==p1_has_cycle(B)==bool(dfs_cycle(n,edges))\n    return result\n\ndef p2_has_cycle(sets):\n    """Boolean CSR 的第 k 次方，表示恰好走 k 步能否到達。"""\n    A=csr_matrix(sets,dtype=bool);A.eliminate_zeros()\n    n=A.shape[0]\n    if A.shape[1]!=n:raise ValueError("鄰接矩陣要是方陣。")\n    P=A.copy()\n    for k in range(1,n+1):\n        if np.any(P.diagonal()):return True\n        if P.nnz==0:return False\n        if k<n:P=(P@A).tocsr()\n    return False\n\ndef powers(n=4,edges=P2_EXAMPLE,max_power=None):\n    n,edges=graph_input(n,edges);max_power=n if max_power is None else max_power\n    if not isinstance(max_power,(int,np.integer)) or max_power<0:raise ValueError("max_power 要是非負整數。")\n    B,A=matrices(n,edges);P=np.eye(n,dtype=object);S=csr_matrix(A,dtype=bool);Q=csr_matrix(np.eye(n,dtype=bool))\n    counts=[];reach=[];diags=[];nnz=[];first=0\n    for k in range(1,max_power+1):\n        P=P@A;Q=(Q@S).tocsr()\n        counts.append(P.copy());reach.append(Q.toarray().astype(int));diags.append(np.diag(P).copy());nnz.append(Q.nnz)\n        if first==0 and any(np.diag(P)):first=k\n    shape=(max_power,n,n);dshape=(max_power,n)\n    result={"n":[n],"edges":np.array(edges,dtype=int).reshape(-1,2),"B":B,"A":A,\n            "k":np.arange(1,max_power+1),"powers":np.array(counts,dtype=object).reshape(shape),\n            "boolean_powers":np.array(reach,dtype=int).reshape(shape),\n            "diagonals":np.array(diags,dtype=object).reshape(dshape),\n            "traces":np.array([sum(x) for x in diags],dtype=object),"nnz":np.array(nnz,dtype=int),\n            "first_detected":[first],"detected_in_window":[first>0],"graph_has_cycle":[bool(dfs_cycle(n,edges))]}\n    assert p2_has_cycle(A)==bool(dfs_cycle(n,edges))\n    if max_power>=n:assert (first>0)==bool(dfs_cycle(n,edges))\n    return result\n\ndef circulation(reverse=False,scale=1):\n    if not isinstance(scale,(int,np.integer)) or scale<=0:raise ValueError("scale 要是正整數。")\n    edges=[(0,1),(1,2),(2,0)] if not reverse else [(0,1),(1,2),(0,2)]\n    B,A=matrices(3,edges);c=np.array([1,1,1] if not reverse else [1,1,-1])*scale\n    return {"edges":np.array(edges),"B":B,"A":A,"coefficients":c,"balance":B.T@c,\n            "rank":[sp.Matrix(B).rank()],"nonnegative":[bool(np.all(c>=0))],"cycle":[bool(dfs_cycle(3,edges))]}\n\ndef exact_graph(n=8,m=10,seed=61,dag=False):\n    if not isinstance(n,(int,np.integer)) or n<0 or not isinstance(m,(int,np.integer)) or m<0:\n        raise ValueError("n、m 要是非負整數。")\n    maximum=n*(n-1)//2 if dag else n*(n-1)\n    if m>maximum:raise ValueError("指定邊數超過這種簡單圖的上限。")\n    rng=random.Random(int(seed))\n    if dag:\n        order=list(range(n));rng.shuffle(order)\n        candidates=[(order[i],order[j]) for i in range(n) for j in range(i+1,n)]\n        return rng.sample(candidates,m)\n    result=[]\n    for code in rng.sample(range(maximum),m):\n        u=code//(n-1);v=code%(n-1)\n        if v>=u:v+=1\n        result.append((u,v))\n    return result\n\ndef generated(n=8,m=10,seed=61,dag=False):\n    edges=exact_graph(n,m,seed,dag);d=representation(n,edges)\n    d.update(cycle=[bool(dfs_cycle(n,edges))],p1=[p1_has_cycle(d["B"])],p2=[p2_has_cycle(d["A"])])\n    return d\n\ndef original_generator_case(n=4,m=5,seed=0):\n    if n<2 or m<0:raise ValueError("原產生器示範使用 n>=2、m>=0。")\n    rng=np.random.RandomState(seed);rec=[];old=[];draws=[]\n    for _ in range(m):\n        while True:\n            e=rng.randint(0,n,2)\n            if e[0]!=e[1]:\n                draws.append(e.tolist());key=f"{e[0]} {e[1]}"\n                if not rec:rec.append(key)\n                elif key not in rec:old.append(e.tolist());rec.append(key)\n                break\n    new=exact_graph(n,m,seed) if m<=n*(n-1) else []\n    _,oldA=matrices(n,old);_,newA=matrices(n,new)\n    return {"n":[n],"requested":[m],"old_edges":np.array(old,dtype=int).reshape(-1,2),\n            "new_edges":np.array(new,dtype=int).reshape(-1,2),"eligible_draws":np.array(draws,dtype=int).reshape(-1,2),\n            "counts":[len(old),len(new)],"old_A":oldA,"new_A":newA,\n            "first_dropped":np.array(draws[:1],dtype=int).reshape(-1,2),\n            "duplicates_dropped":[m-len(old)-(1 if m else 0)]}\n\ndef isolated_case(n=5,edges=((0,1),)):\n    d=representation(n,edges);represented=max((max(e) for e in edges),default=-1)+1\n    d.update(old_inferred_n=[represented],old_A=d["A"][:represented,:represented],\n             old_B=d["B"][:,:represented],missing_vertices=np.arange(represented,n),\n             cycle=[bool(dfs_cycle(n,edges))])\n    return d\n\ndef dag_order(n=6,edges=((0,1),(0,2),(1,3),(2,3),(3,4))):\n    n,edges=graph_input(n,edges);B,A=matrices(n,edges);adj=[[] for _ in range(n)];deg=np.zeros(n,dtype=int)\n    for u,v in edges:adj[u].append(v);deg[v]+=1\n    work=deque(np.flatnonzero(deg==0).tolist());order=[];hist=[deg.copy()]\n    while work:\n        u=work.popleft();order.append(u)\n        for v in adj[u]:\n            deg[v]-=1\n            if deg[v]==0:work.append(v)\n        hist.append(deg.copy())\n    rest=[i for i in range(n) if i not in order];perm=order+rest\n    return {"n":[n],"edges":np.array(edges,dtype=int).reshape(-1,2),"A":A,"B":B,"order":np.array(order,dtype=int),\n            "remaining":np.array(rest,dtype=int),"degree_history":np.array(hist,dtype=int).reshape(-1,n) if n else np.zeros((1,0),dtype=int),\n            "permutation":np.array(perm,dtype=int),"permuted_A":A[np.ix_(perm,perm)],"cycle":[len(order)<n]}\n\ndef relabeled(n=4,edges=P2_EXAMPLE,order=(2,0,3,1)):\n    n,edges=graph_input(n,edges)\n    if sorted(order)!=list(range(n)):raise ValueError("order 要把每個舊節點列一次。")\n    B,A=matrices(n,edges);P=np.eye(n,dtype=int)[order];inv=np.argsort(order)\n    changed=[(int(inv[u]),int(inv[v])) for u,v in edges];Bnew,Anew=matrices(n,changed)\n    return {"n":[n],"edges":np.array(edges,dtype=int).reshape(-1,2),"order":np.array(order),"P":P,"A":A,"B":B,\n            "new_edges":np.array(changed,dtype=int).reshape(-1,2),"A_new":Anew,"B_new":Bnew,\n            "A_difference":Anew-P@A@P.T,"B_difference":Bnew-B@P.T,\n            "cycle_before":[bool(dfs_cycle(n,edges))],"cycle_after":[bool(dfs_cycle(n,changed))]}\n\ndef closure(n=5,edges=((0,1),(1,2),(2,1),(2,3))):\n    d=powers(n,edges,n);R=np.zeros((n,n),dtype=int);counts=[]\n    for p in d["boolean_powers"]:\n        R|=p;counts.append(int(R.sum()))\n    d.update(positive_closure=R,reflexive_closure=R|np.eye(n,dtype=int),\n             closure_nnz=np.array(counts,dtype=int))\n    return d\n\ndef overflow(width=16,closed=False):\n    if not isinstance(width,(int,np.integer)) or width<1:raise ValueError("width 要是正整數。")\n    n=2*width+2;sink=n-1\n    edges=[(0,i) for i in range(1,width+1)]\n    edges += [(i,j) for i in range(1,width+1) for j in range(width+1,2*width+1)]\n    edges += [(j,sink) for j in range(width+1,2*width+1)]\n    if closed:edges.append((sink,0))\n    _,A=matrices(n,edges);u=A.astype(np.uint8);exact=np.linalg.matrix_power(A,3);wrapped=np.linalg.matrix_power(u,3)\n    boolean=(csr_matrix(A,dtype=bool)@csr_matrix(A,dtype=bool)@csr_matrix(A,dtype=bool)).toarray().astype(int)\n    return {"n":[n],"edges":np.array(edges),"A":A,"width":[width],"sink":[sink],\n            "A3_exact":exact,"A3_uint8":wrapped,"A3_boolean":boolean,\n            "source_to_sink":[exact[0,sink],int(wrapped[0,sink]),int(boolean[0,sink])],\n            "cycle":[bool(dfs_cycle(n,edges))]}\n\ndef ring_overflow(width=4,layers=5):\n    if not isinstance(width,int) or width<1 or not isinstance(layers,int) or layers<2:\n        raise ValueError("width>=1、layers>=2，並使用整數。")\n    n=width*layers;edges=[(a*width+i,((a+1)%layers)*width+j) for a in range(layers) for i in range(width) for j in range(width)]\n    _,A=matrices(n,edges);P=np.eye(n,dtype=object);U=np.eye(n,dtype=np.uint8)\n    diag=[];wrap=[];nnz=[]\n    for k in range(1,layers+1):\n        P=P@A;U=U@A.astype(np.uint8);diag.append(np.diag(P));wrap.append(np.diag(U));nnz.append(np.count_nonzero(U))\n    return {"n":[n],"edges":np.array(edges),"width":[width],"layers":[layers],"A":A,\n            "diagonals_exact":np.array(diag,dtype=object),"diagonals_uint8":np.array(wrap,dtype=int),\n            "uint8_nnz":np.array(nnz),"p2_boolean":[p2_has_cycle(A)],\n            "uint8_detected":[any(np.any(x) for x in wrap)],"exact_detected":[any(any(x) for x in diag)]}\n\ndef sparse_storage(n=10000,reach=2):\n    if not isinstance(n,int) or n<1 or not isinstance(reach,int) or reach<0:\n        raise ValueError("n>=1、reach>=0，並使用整數。")\n    src=[];dst=[]\n    for jump in range(1,min(reach,n-1)+1):\n        src.extend(range(n-jump));dst.extend(range(jump,n))\n    S=csr_matrix((np.ones(len(src),dtype=bool),(src,dst)),shape=(n,n))\n    return {"n":[n],"reach":[reach],"nnz":[S.nnz],"data":S.data,"indices":S.indices,"indptr":S.indptr,\n            "buffer_bytes":[S.data.nbytes,S.indices.nbytes,S.indptr.nbytes],\n            "total_csr_bytes":[S.data.nbytes+S.indices.nbytes+S.indptr.nbytes],\n            "estimated_dense_bytes":[n*n,n*n*8]}\n\ndef helpers(value=9):\n    a=[1,2];b=a;b.append(value);outer=[[1],[2]];shallow=outer.copy();shallow[0].append(value)\n    X=np.array([[0,-1,1],[-1,1,0]]);r,c=np.where(X==-1)\n    return {"alias_a":a,"alias_b":b,"nested_first":outer[0],"nested_second":outer[1],\n            "shallow_first":shallow[0],"matrix":X,"where_rows":r,"where_columns":c}\n\ndef benchmark(sizes=(12,24,36),repeats=2,close=False):\n    if repeats<1 or any(not isinstance(n,int) or n<2 for n in sizes):\n        raise ValueError("測時使用至少 2 個節點與至少 1 次重複。")\n    times=[];answers=[];nnzs=[]\n    for n in sizes:\n        edges=[(i,i+1) for i in range(n-1)]\n        if close:edges.append((n-1,0))\n        B,A=matrices(n,edges);functions=[lambda:p1_has_cycle(B),lambda:p2_has_cycle(A),lambda:bool(dfs_cycle(n,edges))]\n        row=[];truth=[]\n        for f in functions:\n            stamps=[]\n            for _ in range(repeats):\n                start=time.perf_counter();ans=f();stamps.append(time.perf_counter()-start)\n            row.append(float(np.median(stamps)));truth.append(ans)\n        assert len(set(truth))==1\n        times.append(row);answers.append(truth);nnzs.append(len(edges))\n    return {"sizes":np.array(sizes),"edges":np.array(nnzs),"repeats":[repeats],"seconds":np.array(times),\n            "answers":np.array(answers,dtype=int),"closed":[close]}\n\ndef build(output,seed=61):\n    output=Path(output);output.mkdir(parents=True,exist_ok=True);st=Store();cases=[]\n    def save(name,kind,params):\n        vals=globals()[kind](**params);keys=st.put(name,vals);cases.append({"name":name,"kind":kind,"parameters":params,"array_keys":keys})\n    specs=[\n      ("original","representation",dict(n=8,edges=ORIGINAL)),\n      ("p1","p1_trace",dict(n=4,edges=P1_EXAMPLE)),\n      ("p1_original","p1_trace",dict(n=8,edges=ORIGINAL)),\n      ("p1_dag","p1_trace",dict(n=3,edges=[(0,1),(1,2),(0,2)])),\n      ("p2","powers",dict(n=4,edges=P2_EXAMPLE,max_power=4)),\n      ("original_powers","powers",dict(n=8,edges=ORIGINAL,max_power=8)),\n      ("branch","powers",dict(n=5,edges=[(0,1),(0,2),(1,3),(2,3),(3,4)],max_power=4)),\n      ("only_final","powers",dict(n=4,edges=[(0,1),(1,2),(2,0)],max_power=4)),\n      ("long_cycle","powers",dict(n=6,edges=[(i,(i+1)%6) for i in range(6)],max_power=6)),\n      ("chain","powers",dict(n=7,edges=[(i,i+1) for i in range(6)],max_power=7)),\n      ("circulation","circulation",dict(reverse=False,scale=1)),\n      ("signed","circulation",dict(reverse=True,scale=1)),\n      ("hint","representation",dict(n=6,edges=HINT)),\n      ("empty","representation",dict(n=0,edges=[])),\n      ("one_empty","p1_trace",dict(n=1,edges=[])),\n      ("self_loop","p1_trace",dict(n=1,edges=[(0,0)])),\n      ("old_generator","original_generator_case",dict(n=4,m=5,seed=0)),\n      ("isolates","isolated_case",dict(n=5,edges=[(0,1)])),\n      ("topological","dag_order",dict(n=6,edges=[(0,1),(0,2),(1,3),(2,3),(3,4)])),\n      ("relabel","relabeled",dict(n=4,edges=P2_EXAMPLE,order=[2,0,3,1])),\n      ("closure","closure",dict(n=5,edges=[(0,1),(1,2),(2,1),(2,3)])),\n      ("overflow","overflow",dict(width=16,closed=False)),\n      ("ring_overflow","ring_overflow",dict(width=4,layers=5)),\n      ("storage","sparse_storage",dict(n=10000,reach=2)),\n      ("helpers","helpers",dict(value=9)),\n      ("timing","benchmark",dict(sizes=[12,24,36],repeats=2,close=False))]\n    for s in specs:save(*s)\n    for i in range(8):\n        n=3+i%4;m=min(n*(n-1)//2 if i%2 else n*(n-1),n+1)\n        save(f"fresh{i+1}","generated",dict(n=n,m=m,seed=seed+i,dag=bool(i%2)))\n    np.savez_compressed(output/"arrays.npz",**st.arrays)\n    result={"seed":seed,"cases":cases,"array_count":len(st.arrays),"saved_values":sum(a.size for a in st.arrays.values()),\n            "exact_arrays":st.exact,"float_keys":st.float_keys,"scipy_version":scipy.__version__,"training_updates":0}\n    (output/"results.json").write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")\n    return result,st.arrays\n\nif __name__=="__main__":\n    p=argparse.ArgumentParser();p.add_argument("--output",default="experiments/output/cycle-detection-homework-2021/main");p.add_argument("--seed",type=int,default=61)\n    a=p.parse_args();r,_=build(a.output,a.seed)\n    print(json.dumps({k:r[k] for k in ["seed","array_count","saved_values","scipy_version"]}))\n'
+FIGURE_SOURCE='"""Figures built from saved cycle-detection calculations."""\nfrom pathlib import Path\nimport argparse,json,io\nimport numpy as np\nimport matplotlib\nmatplotlib.use("Agg")\nimport matplotlib.pyplot as plt\nfrom matplotlib.font_manager import FontProperties\nfrom matplotlib.patches import FancyArrowPatch,Circle\nfrom matplotlib.ticker import FuncFormatter,MaxNLocator\nfrom PIL import Image\nfont=next((p for p in [Path(r"C:\\Windows\\Fonts\\msjh.ttc"),Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")] if p.exists()),None)\nFONT=FontProperties(fname=str(font)) if font else FontProperties(family="DejaVu Sans")\nplt.rcParams.update({"font.family":[FONT.get_name(),"DejaVu Sans"],"font.size":12,"axes.titlesize":14,"axes.unicode_minus":False,"mathtext.fontset":"stix","figure.facecolor":"white","savefig.facecolor":"white"})\nBLUE="#2867b2";ORANGE="#c4661d";GREEN="#18765c";RED="#b83842";PURPLE="#7750a0";COLORS=[BLUE,ORANGE,GREEN,PURPLE,RED]\nMETA=[\n("original-cycle","沿著箭頭，回到原來的點","紅色的 4→6→7→5→4 是一條有向環。節點 0 能走進這個環，卻沒有路線從環回到 0。","八個節點、十條有向邊，四條環上的邊以紅色顯示。"),\n("incidence","一列記一條邊：出發 −1，抵達 +1","每一列的 −1 與 +1 記錄同一條邊的兩個端點。四條環邊的列加起來，每個位置都互相抵消。","邊為列、節點為欄的十乘八關聯矩陣。"),\n("row-shortcut","拿掉中途停靠點，留下走到哪裡","相接的兩列相加，中間節點的 +1 與 −1 抵消。P1 把這些新捷徑加到尾端，並保留其他舊列。","P1 起始矩陣和第一輪結束後的矩陣。"),\n("row-queue","把每一輪的列完整留下來看","每輪只移除首列，其他列繼續留在佇列。最後出現全零列，表示一段有向行走回到自己的起點。","P1 的逐輪矩陣與全零列。"),\n("queue-size","附加捷徑時，佇列可能先變長","橫軸是已處理的首列數。每輪附加幾列，取決於首列的終點還能接到多少條後續邊。","P1 逐輪待處理列數。"),\n("signed-dependence","有負係數的相依，可能來自一張無環圖","這張圖的三列滿足 r01+r12−r02=0；負號把第三條邊反向抵消。非負循環流才對應沿箭頭繞回來的走法。","三角形 DAG、相依係數與節點平衡。"),\n("two-matrices","同一張圖，換兩種問題來記","B 的列回答一條邊從哪裡到哪裡；A 的第 i 列回答節點 i 下一步可以到哪裡。","同一張圖的關聯矩陣 B 與鄰接矩陣 A。"),\n("first-powers","一步接一步，對角線在第三步出現","A 的來源放在列、目的地放在欄。乘到 A³ 時，三角環上的節點各有一條長度三的閉合行走。","官方 P2 例子的前三次矩陣冪。"),\n("diagonal-history","把每個節點回到自己的次數排開","八點原例的最短環有四條邊，對角線在 k=4 與 k=8 出現。環外的四個節點始終沒有閉合行走。","八點原例 k=1 到 8 的矩陣冪對角線。"),\n("two-walks","不同路線，會加到同一個格子","0→1→3 與 0→2→3 都走兩步，所以 A² 的 (0,3) 是 2。相乘時，中間節點就是被加總的索引。","分岔圖與兩步行走計數矩陣。"),\n("final-power","有環的圖，最後一次對角線也可能全零","三角環加一個孤立點共有四個節點。k=3 能回到起點，k=4 不能，因此要檢查整段 k=1,…,n。","三角環加孤立點的每次冪對角線與跡。"),\n("length-n","剛好繞完 n 條邊，才第一次回來","一個 n 點大環，在第 n 次方才第一次出現非零對角線。迴圈的右端要包含 n。","單一有向大環的首次閉合步數。"),\n("dag-order","把 DAG 重新編號，所有箭頭都朝前","拓樸次序把鄰接矩陣排成嚴格上三角。每走一步都往後面的節點前進，至多 n−1 步就走完。","拓樸次序與重新排序後的鄰接矩陣。"),\n("boolean-walks","只問能不能到，數值就縮成真假","整數矩陣記錄走法數；Boolean 矩陣記錄至少存在一種走法。同一格可能由 2 變成 True，存在性仍保留。","同一次冪的整數行走計數與 Boolean 可達性。"),\n("positive-closure","允許至少一步，和允許零步，對角線不同","左邊彙集長度 1 到 n 的行走；右邊再加入 I，讓每個節點透過零步抵達自己。判環讀左邊的對角線。","正長度可達閉包與加入單位矩陣後的閉包。"),\n("uint8-count","256 種走法，存進 uint8 會變成 0","兩層各有 16 個節點，從起點到終點的三步走法共有 16×16=256。Boolean 乘法保留 True。","同一個矩陣元素的精確計數、uint8 結果與 Boolean 結果。"),\n("uint8-cycle","計數溢位，真的會把環藏起來","五層各四個點的循環圖，每個點有 4⁴=256 條長度五的閉合行走。uint8 的第五次方整張變零，Boolean 版本能找到環。","分層循環圖在各次冪的精確對角線與 uint8 對角線。"),\n("csr-parts","CSR 用三個陣列找到每一列","indptr 指出這列在 data 與 indices 中的起訖；indices 是欄位置，data 是該位置的值。","鄰接矩陣的 CSR data、indices、indptr 三個陣列。"),\n("csr-size","空格很多時，儲存非零項省下多少","圖中列出三個 CSR 陣列的實際位元組數。稠密版本用 n² 乘上每格大小估算，不配置大型稠密矩陣。","CSR 陣列實際大小與兩種稠密矩陣的估算大小。"),\n("generator","要求五條邊，原產生器只留下三條","原程式的第一條合格邊只記入去重清單；重複抽到的邊也耗掉一次名額。新產生器從合法邊集合抽取指定數量。","同樣要求的邊數與原、新產生器實際結果。"),\n("isolated-vertices","節點總數要另外傳進來","邊列表只出現 0 和 1，圖仍可有五個節點。明確的 n 保留後面的孤立點，也讓空圖有確定形狀。","由最大端點推得的二乘二矩陣與完整五乘五矩陣。"),\n("permutation","換編號後，兩種矩陣一起換位置","用置換矩陣 P 重排節點，A 變成 PAPᵀ，B 變成 BPᵀ。數值差矩陣都是零，圖中的環也保留。","重新編號前後的鄰接矩陣與置換公式殘差。"),\n("python-indices","複製哪一層，索引哪一軸，都要看清楚","指定同一個 list 會共用內容；淺複製只換外層容器。二維 np.where 的第一個陣列是列索引，第二個才是欄索引。","list 修改結果與 np.where 的列、欄索引。"),\n("measured-time","在同一批圖上，實際量三種寫法","每個點是同一張圖重複執行後的中位時間。圖形結構、節點數與實作共同決定時間，這裡使用鏈狀圖。","P1、Boolean P2 與迭代 DFS 在鏈狀圖上的實測時間。")]\nCASE_NAMES=["original","original","p1","p1","p1_original","signed","original","p2","original_powers","branch","only_final","long_cycle","topological","branch","closure","overflow","ring_overflow","original","storage","old_generator","isolates","relabel","helpers","timing"]\n\ndef fmt(x):\n    x=float(x)\n    return str(int(x)) if x.is_integer() else f"{x:.4g}"\ndef clean(ax):\n    ax.spines[["top","right"]].set_visible(False);ax.grid(alpha=.16);ax.set_axisbelow(True)\ndef table(ax,M,title,rows=None,cols=None,size=11):\n    M=np.atleast_2d(M);ax.axis("off");ax.set_title(title,pad=12)\n    if not M.size:\n        ax.text(.5,.5,f"{M.shape[0]} × {M.shape[1]} 空矩陣",ha="center",va="center");return\n    t=ax.table(cellText=[[fmt(x) for x in r] for r in M],rowLabels=rows,colLabels=cols,cellLoc="center",loc="center")\n    t.auto_set_font_size(False);t.set_fontsize(size);t.scale(1,1.65)\n    for (i,j),c in t.get_celld().items():\n        c.set_edgecolor("#d7e0e9")\n        if cols is not None and i==0:c.set_facecolor("#eaf1f8")\n        elif j>=0:\n            ir=i-(1 if cols is not None else 0)\n            if 0<=ir<M.shape[0] and M[ir,j]<0:c.set_facecolor("#f9e3e3")\n            elif 0<=ir<M.shape[0] and M[ir,j]>0:c.set_facecolor("#e2effb")\ndef heat(ax,M,title,rows=None,cols=None):\n    M=np.atleast_2d(M)\n    if not M.size:table(ax,M,title);return\n    vmax=max(1,float(np.max(np.abs(M))));ax.imshow(M,cmap="Blues" if np.min(M)>=0 else "RdBu",vmin=0 if np.min(M)>=0 else -vmax,vmax=vmax,aspect="auto")\n    ax.set_title(title,pad=12);ax.set_xticks(range(M.shape[1]),cols if cols is not None else range(M.shape[1]));ax.set_yticks(range(M.shape[0]),rows if rows is not None else range(M.shape[0]))\n    if M.size<=180:\n        for (i,j),v in np.ndenumerate(M):ax.text(j,i,fmt(v),ha="center",va="center",fontsize=10,color="white" if abs(v)>.55*vmax else "#172d42")\ndef graph(ax,n,edges,title,highlight=(),original=False):\n    n=int(n);edges=np.asarray(edges,dtype=int).reshape(-1,2);marked={tuple(e) for e in highlight}\n    if original and n==8:pos={0:(-1.2,0),1:(-.6,.85),2:(-.45,-.05),3:(-.6,-.9),4:(.3,.55),5:(.3,-.55),6:(1.1,.85),7:(1.1,-.85)}\n    else:pos={i:(np.cos(np.pi/2+2*np.pi*i/max(1,n)),np.sin(np.pi/2+2*np.pi*i/max(1,n))) for i in range(n)}\n    edge_set={tuple(e) for e in edges}\n    for u,v in edges:\n        color=RED if (u,v) in marked else "#61768b"\n        if u==v:\n            x,y=pos[u];p=FancyArrowPatch((x-.04,y+.13),(x+.12,y+.05),connectionstyle="arc3,rad=-2",arrowstyle="-|>",mutation_scale=17,lw=1.8,color=color)\n        else:\n            rad=.14 if (v,u) in edge_set else 0\n            p=FancyArrowPatch(pos[u],pos[v],connectionstyle=f"arc3,rad={rad}",arrowstyle="-|>",mutation_scale=16,lw=2.4 if color==RED else 1.5,color=color,shrinkA=15,shrinkB=15)\n        ax.add_patch(p)\n    for i,(x,y) in pos.items():\n        ax.add_patch(Circle((x,y),.13,facecolor=BLUE,edgecolor="white",lw=1.5,zorder=3));ax.text(x,y,str(i),ha="center",va="center",color="white",fontsize=12,zorder=4)\n    if n==0:ax.text(0,0,"沒有節點",ha="center")\n    ax.set(xlim=(-1.5,1.5),ylim=(-1.5,1.5),aspect="equal",title=title);ax.axis("off")\ndef a(d,k):return np.asarray(d[k],dtype=float)\ndef v(d,k):return float(a(d,k).ravel()[0])\ndef draw(number,d):\n    if number==1:\n        fig,ax=plt.subplots(figsize=(8.2,6.1),layout="constrained");graph(ax,v(d,"n"),d["edges"],"沿箭頭回到起點",[(4,6),(6,7),(7,5),(5,4)],original=True)\n    elif number==2:\n        fig,ax=plt.subplots(figsize=(9.5,6.7),layout="constrained");E=np.asarray(d["edges"],dtype=int);heat(ax,a(d,"B"),"B：每條邊各占一列",rows=[f"{u}→{w}" for u,w in E]);ax.set_xlabel("節點")\n    elif number==3:\n        fig,axs=plt.subplots(1,2,figsize=(10.5,5.2),layout="constrained")\n        table(axs[0],a(d,"B"),"處理首列以前",cols=list(range(int(v(d,"n")))))\n        key="state_001" if "state_001" in d else "B"\n        table(axs[1],a(d,key),"移除首列，尾端附加捷徑",cols=list(range(int(v(d,"n")))))\n    elif number==4:\n        keys=sorted(k for k in d if k.startswith("state_"))\n        selected=keys[:4]\n        count=max(1,len(selected));rows=2 if count>2 else 1;cols=2 if count>1 else 1\n        fig,axs=plt.subplots(rows,cols,figsize=(10.5 if cols==2 else 7,7.5 if rows==2 else 4.7),layout="constrained");axs=np.atleast_1d(axs).ravel()\n        for unused in axs[count:]:unused.axis("off")\n        if not keys:table(axs[0],a(d,"B"),"起始佇列為空")\n        for i,k in enumerate(selected):table(axs[i],a(d,k),f"狀態 {int(k[-3:])}",size=10)\n        if len(keys)>4:fig.suptitle(f"前四個狀態；完整資料共 {len(keys)} 個",fontsize=14)\n    elif number==5:\n        fig,ax=plt.subplots(figsize=(9,5),layout="constrained");y=a(d,"queue_lengths").ravel()\n        ax.plot(np.arange(len(y)),y,"o-",color=BLUE);ax.set(xlabel="已處理的首列數",ylabel="待處理列數",title="P1 的佇列大小");ax.xaxis.set_major_locator(MaxNLocator(integer=True));ax.yaxis.set_major_locator(MaxNLocator(integer=True));clean(ax)\n        if not len(y):ax.text(.5,.5,"起始佇列為空",ha="center",transform=ax.transAxes)\n    elif number==6:\n        fig,axs=plt.subplots(1,3,figsize=(12,5),layout="constrained");graph(axs[0],3,d["edges"],"沿箭頭看這張圖")\n        table(axs[1],a(d,"B"),"B");table(axs[2],np.column_stack([a(d,"coefficients"),a(d,"balance")]),"係數 c 與 Bᵀc",cols=["c","Bᵀc"])\n        fig.suptitle(f"有環：{bool(v(d,\'cycle\'))}；所有係數非負：{bool(v(d,\'nonnegative\'))}",fontsize=15)\n    elif number==7:\n        fig,axs=plt.subplots(1,2,figsize=(12,6.5),layout="constrained");heat(axs[0],a(d,"B"),"B：邊 × 節點");heat(axs[1],a(d,"A"),"A：來源 × 目的地");axs[1].set(xlabel="目的地",ylabel="來源")\n    elif number==8:\n        ps=a(d,"powers");count=min(3,len(ps));fig,axs=plt.subplots(1,max(1,count),figsize=(max(8,4*count),4.7),layout="constrained");axs=np.atleast_1d(axs)\n        if not count:table(axs[0],a(d,"A"),"目前未計算正次冪")\n        for i in range(count):table(axs[i],ps[i],f"A 的 {i+1} 次方")\n    elif number in [9,11,12]:\n        fig,axs=plt.subplots(1,2,figsize=(11.5,5.6),layout="constrained");D=a(d,"diagonals");K=a(d,"k")\n        heat(axs[0],D,"每一步的對角線",rows=[f"k={int(x)}" for x in K]);axs[0].set_xlabel("節點")\n        axs[1].plot(K,a(d,"traces"),"o-",color=ORANGE);axs[1].set(xlabel="步數 k",ylabel="trace(Aᵏ)",title="所有閉合行走的總數");axs[1].xaxis.set_major_locator(MaxNLocator(integer=True));clean(axs[1])\n        if not len(K):axs[1].text(.5,.5,"目前沒有正次冪",ha="center",transform=axs[1].transAxes)\n    elif number==10:\n        fig,axs=plt.subplots(1,2,figsize=(10.7,5.4),layout="constrained");graph(axs[0],v(d,"n"),d["edges"],"分岔之後再合流")\n        ps=a(d,"powers");index=min(1,len(ps)-1)\n        table(axs[1],ps[index] if index>=0 else a(d,"A"),f"A 的 {index+1} 次方" if index>=0 else "A")\n    elif number==13:\n        fig,axs=plt.subplots(1,2,figsize=(11,5.5),layout="constrained");graph(axs[0],v(d,"n"),d["edges"],"原節點編號")\n        order=[int(x) for x in a(d,"permutation")];heat(axs[1],a(d,"permuted_A"),"列、欄都按同一次序排列",rows=order,cols=order)\n        fig.suptitle("可取出的拓樸次序："+str(a(d,"order").astype(int).tolist()),fontsize=14)\n    elif number==14:\n        ps=a(d,"powers");bs=a(d,"boolean_powers");i=min(1,len(ps)-1);fig,axs=plt.subplots(1,2,figsize=(10.5,5),layout="constrained")\n        table(axs[0],ps[i] if i>=0 else a(d,"A"),f"整數計數，k={i+1}" if i>=0 else "A")\n        table(axs[1],bs[i] if i>=0 else a(d,"A")>0,f"Boolean，k={i+1}" if i>=0 else "Boolean A")\n    elif number==15:\n        fig,axs=plt.subplots(1,2,figsize=(10.5,5.2),layout="constrained");heat(axs[0],a(d,"positive_closure"),"至少走一步");heat(axs[1],a(d,"reflexive_closure"),"也允許走零步")\n    elif number==16:\n        fig,ax=plt.subplots(figsize=(9,5.4),layout="constrained");y=a(d,"source_to_sink").ravel();ax.bar(["精確整數","uint8","Boolean"],y,color=[BLUE,RED,GREEN])\n        top=max(1,max(y));ax.set(ylim=(0,top*1.2),ylabel="同一格的儲存結果",title=f"三步走法：{int(v(d,\'width\'))} × {int(v(d,\'width\'))}")\n        for i,x in enumerate(y):ax.text(i,x+.035*top,fmt(x),ha="center",fontsize=14)\n        clean(ax)\n    elif number==17:\n        fig,axs=plt.subplots(1,2,figsize=(11.5,5.5),layout="constrained");E=a(d,"diagonals_exact");U=a(d,"diagonals_uint8")\n        # 同一層內與不同層的節點在這張規則圖上有相同閉合計數，取第一點讓文字可讀。\n        k=np.arange(1,len(E)+1)\n        axs[0].plot(k,E[:,0],"o-",color=BLUE,label="精確整數");axs[0].plot(k,U[:,0],"s--",color=RED,label="uint8");axs[0].legend();axs[0].set(xlabel="次方 k",ylabel="第 0 點的閉合走法",title="同一個對角元素");clean(axs[0])\n        axs[1].plot(k,a(d,"uint8_nnz"),"o-",color=PURPLE);axs[1].set(xlabel="次方 k",ylabel="非零項數",title="uint8 的整張矩陣");clean(axs[1])\n        for ax in axs:ax.xaxis.set_major_locator(MaxNLocator(integer=True))\n    elif number==18:\n        fig,axs=plt.subplots(3,1,figsize=(11.5,5.4),layout="constrained")\n        for ax,key,title in zip(axs,["csr_data","csr_indices","csr_indptr"],["data：非零數值","indices：欄位置","indptr：每列起訖位置"]):table(ax,a(d,key).reshape(1,-1),title,size=10)\n    elif number==19:\n        fig,axs=plt.subplots(1,2,figsize=(11.5,5.5),layout="constrained")\n        b=a(d,"buffer_bytes").ravel();axs[0].bar(["data","indices","indptr"],b,color=COLORS[:3]);axs[0].set(ylabel="位元組",title="CSR 三個陣列，實際儲存")\n        for i,x in enumerate(b):axs[0].text(i,x+max(1,max(b))*.035,fmt(x),ha="center",fontsize=11)\n        axs[0].set_ylim(0,max(1,max(b))*1.2);clean(axs[0])\n        y=np.r_[a(d,"total_csr_bytes").ravel(),a(d,"estimated_dense_bytes").ravel()]\n        labels=["CSR 實際","dense bool 估算","dense int64 估算"];axs[1].barh(labels,y,color=[BLUE,ORANGE,PURPLE]);axs[1].set_xscale("log");axs[1].set(xlabel="位元組（對數刻度）",title=f"n={int(v(d,\'n\'))}，非零項 {int(v(d,\'nnz\'))}")\n        axs[1].xaxis.set_major_formatter(FuncFormatter(lambda x,pos:format(x,"g")))\n        for i,x in enumerate(y):axs[1].text(x*1.12,i,fmt(x),va="center",fontsize=10)\n        axs[1].set_xlim(max(1,min(y)*.5),max(y)*8);clean(axs[1])\n    elif number==20:\n        fig,axs=plt.subplots(1,3,figsize=(13,5.4),layout="constrained");n=v(d,"n");graph(axs[0],n,d["old_edges"],"原產生器留下的邊");graph(axs[1],n,d["new_edges"],"新產生器的邊")\n        y=[v(d,"requested"),*a(d,"counts").ravel()];axs[2].bar(["要求","原版","新版"],y,color=[PURPLE,ORANGE,GREEN]);axs[2].set(ylabel="邊數",ylim=(0,max(1,max(y))*1.25),title="實際保留數量")\n        for i,x in enumerate(y):axs[2].text(i,x+.08,fmt(x),ha="center")\n        clean(axs[2])\n    elif number==21:\n        fig,axs=plt.subplots(1,2,figsize=(10.5,5.3),layout="constrained");table(axs[0],a(d,"old_A"),"從最大端點推算");table(axs[1],a(d,"A"),"明確保留 n 個節點")\n    elif number==22:\n        fig,axs=plt.subplots(2,2,figsize=(10.8,7),layout="constrained")\n        for ax,key,title in zip(axs.ravel(),["A","A_new","A_difference","B_difference"],["原本 A","重新編號的 A","A_new − P A Pᵀ","B_new − B Pᵀ"]):table(ax,a(d,key),title)\n    elif number==23:\n        fig,axs=plt.subplots(2,2,figsize=(10.5,7),layout="constrained");axs=axs.ravel();table(axs[0],np.vstack([a(d,"alias_a"),a(d,"alias_b")]),"a 與 b 指到同一個 list",rows=["a","b"])\n        table(axs[1],np.vstack([a(d,"nested_first"),a(d,"shallow_first")]),"淺複製後仍共用內層 list",rows=["原內層","副本內層"])\n        table(axs[2],a(d,"matrix"),"找出 X == −1 的位置");table(axs[3],np.vstack([a(d,"where_rows"),a(d,"where_columns")]),"np.where 回傳的兩個陣列",rows=["列索引","欄索引"])\n    elif number==24:\n        fig,ax=plt.subplots(figsize=(10.5,5.7),layout="constrained");x=a(d,"sizes");y=a(d,"seconds")*1000\n        for j,label in enumerate(["P1 列捷徑","Boolean P2","迭代 DFS"]):ax.plot(x,y[:,j],"o-",label=label,color=COLORS[j])\n        ax.set_yscale("log");ax.yaxis.set_major_formatter(FuncFormatter(lambda x,pos:format(x,"g")));ax.set(xlabel="節點數",ylabel="執行時間（毫秒，對數刻度）",title="同一批 "+("閉合大環" if v(d,"closed") else "鏈狀 DAG"));ax.legend();clean(ax)\n    else:raise ValueError(number)\n    return fig\ndef get_case(data,prefix):\n    return {k[len(prefix)+1:]:v for k,v in data.items() if k.startswith(prefix+"_") and not (prefix=="p1" and (k.startswith("p1_original_") or k.startswith("p1_dag_"))) and not (prefix=="original" and k.startswith("original_powers_"))}\ndef save_figure(fig,path):\n    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True);buf=io.BytesIO();fig.savefig(buf,format="png",dpi=140,bbox_inches="tight");buf.seek(0)\n    im=Image.open(buf).convert("RGB");im.save(path,format="WEBP",quality=92);size=list(im.size);plt.close(fig);return size\ndef build(data_dir,output):\n    data=dict(np.load(Path(data_dir)/"arrays.npz"));output=Path(output);records=[]\n    for number,meta in enumerate(META,1):\n        slug,title,caption,alt=meta;path=output/f"{number:02}-{slug}.webp";size=save_figure(draw(number,get_case(data,CASE_NAMES[number-1])),path)\n        records.append({"number":number,"slug":slug,"title":title,"caption":caption,"alt":alt,"path":path.as_posix(),"width":size[0],"height":size[1],"source_case":CASE_NAMES[number-1]})\n    (output/"manifest.json").write_text(json.dumps(records,ensure_ascii=False,indent=2),encoding="utf-8")\n    return records\nif __name__=="__main__":\n    p=argparse.ArgumentParser();p.add_argument("--data",default="experiments/output/cycle-detection-homework-2021/main");p.add_argument("--output",default="assets/diagrams/cycle-detection-homework-2021")\n    args=p.parse_args();r=build(args.data,args.output);print(json.dumps({"figures":len(r),"paths":[x["path"] for x in r]},ensure_ascii=False))\n'
+core=types.ModuleType("cycle_core")
+figures=types.ModuleType("cycle_figures")
+exec(compile(CORE_SOURCE,"cycle_core.py","exec"),core.__dict__)
+exec(compile(FIGURE_SOURCE,"cycle_figures.py","exec"),figures.__dict__)
+ROOT=Path.cwd()
+OUTPUT=(ROOT/"experiments/output/cycle-detection-homework-2021/notebook-seed81") if (ROOT/"experiments").exists() else ROOT/"cycle-detection-output"
+result, baseline=core.build(OUTPUT,seed=81)
+custom=core.Store()
+custom_cases=[]
+def record(name,kind,parameters,figure):
+    global custom_cases
+    old=next((c for c in custom_cases if c["name"]==name),None)
+    if old:
+        for key in old["array_keys"]:
+            custom.arrays.pop(key,None);custom.exact.pop(key,None)
+            if key in custom.float_keys:custom.float_keys.remove(key)
+    d=getattr(core,kind)(**parameters)
+    keys=custom.put(name,d)
+    custom_cases=[c for c in custom_cases if c["name"]!=name]
+    custom_cases.append({"name":name,"kind":kind,"parameters":parameters,"figure":figure,"array_keys":keys})
+    np.savez_compressed(OUTPUT/"custom.npz",**custom.arrays)
+    metadata={"cases":custom_cases,"array_count":len(custom.arrays),"saved_values":sum(a.size for a in custom.arrays.values()),"exact_arrays":custom.exact,"float_keys":custom.float_keys}
+    (OUTPUT/"custom.json").write_text(json.dumps(metadata,ensure_ascii=False,indent=2),encoding="utf-8")
+    summary={k:np.asarray(d[k]).tolist() for k in ["cycle","p1","p2","iterations","witness","first_detected","detected_in_window","graph_has_cycle","counts","old_inferred_n","cycle_before","cycle_after","source_to_sink","p2_boolean","uint8_detected","exact_detected","total_csr_bytes","order","remaining"] if k in d}
+    if summary:print(json.dumps(summary,ensure_ascii=False))
+    fig=figures.draw(figure,d);display(fig);plt.close(fig)
+    return d
+print("初始化完成；基準資料",result["array_count"],"個陣列。")
+
+OUTPUT
+初始化完成；基準資料 421 個陣列。
+
+
+CELL 2 markdown
+## 一張圖的兩種矩陣
+
+改 N 和 EDGES。B 的形狀是「邊數 × 節點數」，A 是「節點數 × 節點數」；試著加一個孤立點，再比較兩張矩陣。
+OUTPUT
+
+
+CELL 3 code
+N = 8
+EDGES = [[0, 1], [0, 3], [1, 2], [1, 4], [2, 3], [2, 5], [4, 6], [5, 4], [6, 7], [7, 5]]
+latest = record('representation', 'representation', {'n': N, 'edges': EDGES}, 7)
+OUTPUT
+<Figure size 1200x650 with 2 Axes>
+
+CELL 4 markdown
+## P1 的每一輪
+
+改邊列表與 ORDER，追蹤首列如何形成捷徑。ORDER 是邊的索引排列；移除一條邊後也要一起調整。輸出資料保留全部狀態，圖上先呈現前四個。
+OUTPUT
+
+
+CELL 5 code
+N = 4
+EDGES = [[2, 1], [1, 0], [0, 2], [1, 3]]
+ORDER = [0, 1, 2, 3]
+latest = record('p1_steps', 'p1_trace', {'n': N, 'edges': EDGES, 'order': ORDER}, 4)
+OUTPUT
+{"cycle": [true], "iterations": [3], "witness": [0, 2, 1, 0]}
+
+<Figure size 1050x750 with 4 Axes>
+
+CELL 6 markdown
+## 佇列會長到哪裡
+
+用原來八點圖觀察 P1 待處理列數。改 ORDER 可以改變處理過程與找到的環，但有環與否保持一致。
+OUTPUT
+
+
+CELL 7 code
+N = 8
+EDGES = [[0, 1], [0, 3], [1, 2], [1, 4], [2, 3], [2, 5], [4, 6], [5, 4], [6, 7], [7, 5]]
+ORDER = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+latest = record('p1_queue', 'p1_trace', {'n': N, 'edges': EDGES, 'order': ORDER}, 5)
+OUTPUT
+{"cycle": [true], "iterations": [10], "witness": [7, 5, 4, 6, 7]}
+
+<Figure size 900x500 with 1 Axes>
+
+CELL 8 markdown
+## 相依係數能否全部非負
+
+REVERSE=False 是三角環，True 把最後一條邊反向變成 DAG。兩者都有列相依，只有三角環的這組係數全部非負。SCALE 改成正整數，看看平衡是否保留。
+OUTPUT
+
+
+CELL 9 code
+REVERSE = False
+SCALE = 1
+latest = record('circulation', 'circulation', {'reverse': REVERSE, 'scale': SCALE}, 6)
+OUTPUT
+{"cycle": [true]}
+
+<Figure size 1200x500 with 3 Axes>
+
+CELL 10 markdown
+## A、A²、A³ 的每一格
+
+改 N、EDGES、MAX_POWER。計數版本使用 Python 整數，Boolean 版本同時計算可達性；first_detected 是目前計算範圍內第一次有非零對角線的步數，0 表示尚未看到。
+OUTPUT
+
+
+CELL 11 code
+N = 4
+EDGES = [[0, 2], [1, 0], [2, 1], [3, 1]]
+MAX_POWER = 4
+latest = record('p2_steps', 'powers', {'n': N, 'edges': EDGES, 'max_power': MAX_POWER}, 8)
+OUTPUT
+{"first_detected": [3], "detected_in_window": [true], "graph_has_cycle": [true]}
+
+<Figure size 1200x470 with 3 Axes>
+
+CELL 12 markdown
+## 哪些節點可以走回自己
+
+原圖從 0 可走進環，但環上的箭頭沒有回到 0。改掉一條回程邊，觀察每個節點的對角線。
+OUTPUT
+
+
+CELL 13 code
+N = 8
+EDGES = [[0, 1], [0, 3], [1, 2], [1, 4], [2, 3], [2, 5], [4, 6], [5, 4], [6, 7], [7, 5]]
+MAX_POWER = 8
+latest = record('eight_diagonals', 'powers', {'n': N, 'edges': EDGES, 'max_power': MAX_POWER}, 9)
+OUTPUT
+{"first_detected": [4], "detected_in_window": [true], "graph_has_cycle": [true]}
+
+<Figure size 1150x560 with 2 Axes>
+
+CELL 14 markdown
+## 計數與存在性
+
+在分岔後合流的圖，A² 某格會得到 2。Boolean 結果只留下「有走法」。改 EDGES 後，圖會並排顯示同一步的兩種結果。
+OUTPUT
+
+
+CELL 15 code
+N = 5
+EDGES = [[0, 1], [0, 2], [1, 3], [2, 3], [3, 4]]
+MAX_POWER = 4
+latest = record('count_or_bool', 'powers', {'n': N, 'edges': EDGES, 'max_power': MAX_POWER}, 14)
+OUTPUT
+{"first_detected": [0], "detected_in_window": [false], "graph_has_cycle": [false]}
+
+<Figure size 1050x500 with 2 Axes>
+
+CELL 16 markdown
+## 只看最後一次會發生什麼事
+
+三角環加一個孤立點，N=4。把 MAX_POWER 在 2、3、4 間切換，對照視窗內找到的結果與完整圖的判定。
+OUTPUT
+
+
+CELL 17 code
+N = 4
+EDGES = [[0, 1], [1, 2], [2, 0]]
+MAX_POWER = 4
+latest = record('final_power', 'powers', {'n': N, 'edges': EDGES, 'max_power': MAX_POWER}, 11)
+OUTPUT
+{"first_detected": [3], "detected_in_window": [true], "graph_has_cycle": [true]}
+
+<Figure size 1150x560 with 2 Axes>
+
+CELL 18 markdown
+## 第 n 步才找到的環
+
+改 N 和 MAX_POWER。EDGES 會由 N 自動形成一個大環；把 MAX_POWER 設成 N-1，再設回 N。
+OUTPUT
+
+
+CELL 19 code
+N = 6
+MAX_POWER = 6
+latest = record('long_cycle', 'powers', {'n': N, 'edges': [(i,(i+1)%N) for i in range(N)], 'max_power': MAX_POWER}, 12)
+OUTPUT
+{"first_detected": [6], "detected_in_window": [true], "graph_has_cycle": [true]}
+
+<Figure size 1150x560 with 2 Axes>
+
+CELL 20 markdown
+## 用零入度逐個取出節點
+
+改 N、EDGES。order 是成功取出的次序；remaining 是未取出的節點。加入一條回程邊，觀察哪些節點會留下來。
+OUTPUT
+
+
+CELL 21 code
+N = 6
+EDGES = [[0, 1], [0, 2], [1, 3], [2, 3], [3, 4]]
+latest = record('topological', 'dag_order', {'n': N, 'edges': EDGES}, 13)
+OUTPUT
+{"cycle": [false], "order": [0, 5, 1, 2, 3, 4], "remaining": []}
+
+<Figure size 1100x550 with 2 Axes>
+
+CELL 22 markdown
+## 把所有正長度走法合在一起
+
+改 N、EDGES。左邊累積 A 到 Aⁿ 的 Boolean 可達性，右邊加入零步的 I。觀察孤立點與環上節點的差別。
+OUTPUT
+
+
+CELL 23 code
+N = 5
+EDGES = [[0, 1], [1, 2], [2, 1], [2, 3]]
+latest = record('closure', 'closure', {'n': N, 'edges': EDGES}, 15)
+OUTPUT
+{"first_detected": [2], "detected_in_window": [true], "graph_has_cycle": [true]}
+
+<Figure size 1050x520 with 2 Axes>
+
+CELL 24 markdown
+## 重現原產生器漏掉的邊
+
+改 N、M、SEED，比較原程式實際留下幾條邊。新版從無自環、無重複的有向邊集合抽樣，要求 M≤N(N−1)。
+OUTPUT
+
+
+CELL 25 code
+N = 4
+M = 5
+SEED = 0
+latest = record('generator', 'original_generator_case', {'n': N, 'm': M, 'seed': SEED}, 20)
+OUTPUT
+{"counts": [3, 5]}
+
+<Figure size 1300x540 with 3 Axes>
+
+CELL 26 markdown
+## 指定節點與邊數的新圖
+
+改 N、M、SEED、DAG。DAG=True 只在隨機拓樸次序中取向前的邊，因此 M≤N(N−1)/2；False 時容量是 N(N−1)。三套算法會對照答案。
+OUTPUT
+
+
+CELL 27 code
+N = 8
+M = 10
+SEED = 81
+DAG = False
+latest = record('fresh_graph', 'generated', {'n': N, 'm': M, 'seed': SEED, 'dag': DAG}, 7)
+OUTPUT
+{"cycle": [true], "p1": [true], "p2": [true]}
+
+<Figure size 1200x650 with 2 Axes>
+
+CELL 28 markdown
+## 邊列表沒有提到的節點
+
+改 N、EDGES，保留高編號的孤立點。EDGES=[] 時也可比較空邊列表與已知節點總數。
+OUTPUT
+
+
+CELL 29 code
+N = 5
+EDGES = [[0, 1]]
+latest = record('isolates', 'isolated_case', {'n': N, 'edges': EDGES}, 21)
+OUTPUT
+{"cycle": [false], "old_inferred_n": [2]}
+
+<Figure size 1050x530 with 2 Axes>
+
+CELL 30 markdown
+## 換掉節點編號
+
+ORDER 列出「新編號依序對應哪個舊節點」。同一個順序同時作用在 A 的列與欄，B 只換欄。
+OUTPUT
+
+
+CELL 31 code
+N = 4
+EDGES = [[0, 2], [1, 0], [2, 1], [3, 1]]
+ORDER = [2, 0, 3, 1]
+latest = record('relabel', 'relabeled', {'n': N, 'edges': EDGES, 'order': ORDER}, 22)
+OUTPUT
+{"cycle_before": [true], "cycle_after": [true], "order": [2, 0, 3, 1]}
+
+<Figure size 1080x700 with 4 Axes>
+
+CELL 32 markdown
+## 三步走法何時超過 255
+
+改 WIDTH，走法數等於 WIDTH²。CLOSED=True 會加上終點回到起點的邊。先看 WIDTH=15，再看 16 和 17。
+OUTPUT
+
+
+CELL 33 code
+WIDTH = 16
+CLOSED = False
+latest = record('overflow', 'overflow', {'width': WIDTH, 'closed': CLOSED}, 16)
+OUTPUT
+{"cycle": [false], "source_to_sink": [256, 0, 1]}
+
+<Figure size 900x540 with 1 Axes>
+
+CELL 34 markdown
+## 有環卻被 uint8 算成零
+
+改 WIDTH、LAYERS。每個點走完 LAYERS 步回到自己的走法數是 WIDTH^(LAYERS−1)。預設 4⁴=256，整張 uint8 冪矩陣會在第五步歸零。
+OUTPUT
+
+
+CELL 35 code
+WIDTH = 4
+LAYERS = 5
+latest = record('ring_overflow', 'ring_overflow', {'width': WIDTH, 'layers': LAYERS}, 17)
+OUTPUT
+{"p2_boolean": [true], "uint8_detected": [false], "exact_detected": [true]}
+
+
+<Figure size 1150x550 with 2 Axes>
+
+CELL 36 markdown
+## 實際量 CSR 三個陣列
+
+改 N、REACH。每點向後連到至多 REACH 個點；保留 CSR 陣列，讀取各自 nbytes，稠密大小由形狀與型別估算。
+OUTPUT
+
+
+CELL 37 code
+N = 10000
+REACH = 2
+latest = record('storage', 'sparse_storage', {'n': N, 'reach': REACH}, 19)
+OUTPUT
+{"total_csr_bytes": [139989]}
+
+<Figure size 1150x550 with 2 Axes>
+
+CELL 38 markdown
+## list 與 where 的小實驗
+
+改 VALUE，觀察兩個名稱共用同一個 list，以及淺複製後的內層共用。下半部列出 np.where 的兩個索引陣列。
+OUTPUT
+
+
+CELL 39 code
+VALUE = 9
+latest = record('python_helpers', 'helpers', {'value': VALUE}, 23)
+OUTPUT
+<Figure size 1050x700 with 4 Axes>
+
+CELL 40 markdown
+## 量自己的電腦
+
+改 SIZES、REPEATS、CLOSED。False 使用鏈狀 DAG，True 加上最後回第一點的邊。時間以 perf_counter 實測，保存每組中位數。
+OUTPUT
+
+
+CELL 41 code
+SIZES = [12, 24, 36]
+REPEATS = 2
+CLOSED = False
+latest = record('timing', 'benchmark', {'sizes': SIZES, 'repeats': REPEATS, 'close': CLOSED}, 24)
+OUTPUT
+<Figure size 1050x570 with 1 Axes>
+
+CELL 42 markdown
+## 一條邊就回到自己
+
+預設只有 0→0。加法建立 B 時，−1 與 +1 在同一格抵消成零；P1 起始零列和 P2 對角線都能直接找到這個環。
+OUTPUT
+
+
+CELL 43 code
+N = 1
+EDGES = [[0, 0]]
+ORDER = [0]
+latest = record('self_loop', 'p1_trace', {'n': N, 'edges': EDGES, 'order': ORDER}, 4)
+OUTPUT
+{"cycle": [true], "iterations": [0], "witness": [0, 0]}
+
+<Figure size 700x470 with 1 Axes>
+
+CELL 44 markdown
+## 零步視窗與空圖
+
+預設 N=0、沒有邊、MAX_POWER=0。也可以設定 N=3、EDGES=[]，觀察無邊但有節點的圖。完整判環回傳 False，步數視窗沒有資料。
+OUTPUT
+
+
+CELL 45 code
+N = 0
+EDGES = []
+MAX_POWER = 0
+latest = record('empty', 'powers', {'n': N, 'edges': EDGES, 'max_power': MAX_POWER}, 9)
+OUTPUT
+{"first_detected": [0], "detected_in_window": [false], "graph_has_cycle": [false]}
+
+<Figure size 1150x560 with 2 Axes>
+
+CELL 46 markdown
+## 看回計算資料
+
+latest 是剛執行那格的原始結果，包含圖中的矩陣與判斷。custom_cases 記錄各格使用的參數；custom.npz 保存陣列，custom.json 同時保留整數的十進位字串。改同一格後重新執行，會換成該格的新資料。
+
+原始作業的 P1、P2 接收 SciPy CSR 矩陣並回傳 bool。初始化中的 core.p1_has_cycle 和 core.p2_has_cycle 可直接接收自己建立的 B、A。若要追蹤過程，可呼叫 core.p1_trace 與 core.powers。
+OUTPUT

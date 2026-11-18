@@ -1,0 +1,51 @@
+# 2023 Hill Cipher 原尺寸圖面互審
+
+狀態：passed。26 頁官方 PDF、21 張原影片截圖，共 47 張。
+
+- PDF 第 1 頁：封面年份、主題與大綱文字清楚，與來源文字一致。（assets/slides/la2023-la-2023-hw2/p01.png）
+- PDF 第 2 頁：封面年份、主題與大綱文字清楚，與來源文字一致。（assets/slides/la2023-la-2023-hw2/p02.png）
+- PDF 第 3 頁：Alice/Bob 原文傳送與加密傳送圖，箭頭及資料狀態清楚。（assets/slides/la2023-la-2023-hw2/p03.png）
+- PDF 第 4 頁：Alice/Bob 原文傳送與加密傳送圖，箭頭及資料狀態清楚。（assets/slides/la2023-la-2023-hw2/p04.png）
+- PDF 第 5 頁：31 個符號對照表與 n=3 清楚，底線26、句點27、逗點28、問號29、驚嘆號30。（assets/slides/la2023-la-2023-hw2/p05.png）
+- PDF 第 6 頁：THIS_IS_AN_APPLE. 排成六欄；原尾端 E. 補一個句點成 E..，各欄數值吻合。（assets/slides/la2023-la-2023-hw2/p06.png）
+- PDF 第 7 頁：乘法方向與模數例子清楚，35→4、−3→28。（assets/slides/la2023-la-2023-hw2/p07.png）
+- PDF 第 8 頁：原矩陣保留右上−2與左下方−6；原密文第一列第五欄印13，實際應為18，既有講義已有修正。（assets/slides/la2023-la-2023-hw2/p08.png）
+- PDF 第 9 頁：解密頁沿用13的來源筆誤；正確密文18才能回原明文，來源錯誤已明示。（assets/slides/la2023-la-2023-hw2/p09.png）
+- PDF 第 10 頁：兩個矩陣與模反矩陣關係清楚，精確值與既有推導吻合。（assets/slides/la2023-la-2023-hw2/p10.png）
+- PDF 第 11 頁：CP⁻¹ 還原加密矩陣與後續解密關係清楚，講義補上模31可逆前提。（assets/slides/la2023-la-2023-hw2/p11.png）
+- PDF 第 12 頁：2×2 伴隨矩陣與行列式公式清楚、符號正確。（assets/slides/la2023-la-2023-hw2/p12.png）
+- PDF 第 13 頁：3×3 行列式與伴隨矩陣逐格正確；原版長公式排版分兩段，內容完整。（assets/slides/la2023-la-2023-hw2/p13.png）
+- PDF 第 14 頁：200×20≡1(mod31)，反矩陣轉為伴隨矩陣乘模反元素，與文字一致。（assets/slides/la2023-la-2023-hw2/p14.png）
+- PDF 第 15 頁：mod_inv 來源與模31反矩陣公式清楚，整數替代實作在正文已交代。（assets/slides/la2023-la-2023-hw2/p15.png）
+- PDF 第 16 頁：P1/P2 原題明確：P2 先求加密金鑰再解新密文，與新增函式契約一致。（assets/slides/la2023-la-2023-hw2/p16.png）
+- PDF 第 17 頁：新範例五行資料與空白第三行逐字核對，符合獨立參考的 literal input。（assets/slides/la2023-la-2023-hw2/p17.png）
+- PDF 第 18 頁：原四行答案含 B10901112、OD,_A_SNOWBALL_、九數金鑰、TH_VILENE，與精確覆算一致。（assets/slides/la2023-la-2023-hw2/p18.png）
+- PDF 第 19 頁：ID_HW2 一層目錄與三檔規格清楚，_ans.txt、p1.py、p2.py 與正文吻合。（assets/slides/la2023-la-2023-hw2/p19.png）
+- PDF 第 20 頁：金鑰11至19依列 reshape，和文字的欄分組方向有清楚區別。（assets/slides/la2023-la-2023-hw2/p20.png）
+- PDF 第 21 頁：ABCDEFGHIJKLMNO 的三列五欄轉置結果逐值正確。（assets/slides/la2023-la-2023-hw2/p21.png）
+- PDF 第 22 頁：左右兩份測資的密文、金鑰、已知明文與四行答案逐字吻合獨立參考及講義。（assets/slides/la2023-la-2023-hw2/p22.png）
+- PDF 第 23 頁：當年配分40/40/10/10；講義明寫2023歷史資料。（assets/slides/la2023-la-2023-hw2/p23.png）
+- PDF 第 24 頁：2023-11-03 23:59 GMT+8 截止與原規定清楚，正文歷史截止值一致。（assets/slides/la2023-la-2023-hw2/p24.png）
+- PDF 第 25 頁：2023 官方 Colab ID 與 metadata 相符。（assets/slides/la2023-la-2023-hw2/p25.png）
+- PDF 第 26 頁：2022 參考 Notebook ID 相符，已另讀22格來源及保留輸出；年份範圍明確。（assets/slides/la2023-la-2023-hw2/p26.png）
+- 原幀 1536 秒：P1/P2 任務原頁完整，圖說的加密金鑰與兩次解密角色吻合。（assets/frames/legacy-la2023-fall-t02-r004-1/t1536000.png）
+- 原幀 1596 秒：五行資料與第三行空白可辨，S_WOKEISM 及金鑰數字與文字範例一致。（assets/frames/legacy-la2023-fall-t02-r004-1/t1596000.png）
+- 原幀 1644 秒：四行答案與 P2 public key 標示清楚，第三行九數字串正確。（assets/frames/legacy-la2023-fall-t02-r004-1/t1644000.png）
+- 原幀 1716 秒：原課指定的 _HW2 資料夾、_ans.txt 與兩 Python 檔名稱清楚，圖說吻合。（assets/frames/legacy-la2023-fall-t02-r004-1/t1716000.png）
+- 原幀 1764 秒：11至19依列的三乘三矩陣完整可讀，caption/alt 符合原畫面。（assets/frames/legacy-la2023-fall-t02-r004-1/t1764000.png）
+- 原幀 1824 秒：三列五欄、轉置記號與每三字一欄的原圖一致，文字與矩陣數值吻合。（assets/frames/legacy-la2023-fall-t02-r004-1/t1824000.png）
+- 原幀 1848 秒：左右完整測資與四行輸出均可辨，與原PDF第22頁相同。（assets/frames/legacy-la2023-fall-t02-r004-1/t1848000.png）
+- 原幀 1968 秒：Colab 顯示下載學號檔、main、mod_inv 及 P1/P2 標題，caption/alt 對應當下畫面。（assets/frames/legacy-la2023-fall-t02-r004-1/t1968000.png）
+- 原幀 2022 秒：學號文字檔前兩行、空白第三行與後三行可辨；caption僅指排列，沒有把畫面另份測資當成format例。（assets/frames/legacy-la2023-fall-t02-r004-1/t2022000.png）
+- 原幀 2106 秒：decode(cipher,key) docstring、TODO、空字串與 return plain 完整；正文接續解法與原草稿區分清楚。（assets/frames/legacy-la2023-fall-t02-r004-1/t2106000.png）
+- 原幀 2148 秒：逐字可讀 get_key(cipher, plain)、兩個 str 參數與 Return key: str, public key；TODO、key=''、return key 都保留。圖說正確對應函式契約。（assets/frames/legacy-la2023-fall-t02-r004-1/t2148000.png）
+- 原幀 2208 秒：Must Run 實際同一格完整兩行 stu_id='B11901000' 與 main(stu_id)，圖說所述學號及執行順序吻合。（assets/frames/legacy-la2023-fall-t02-r004-1/t2208000.png）
+- 原幀 2268 秒：VS Code 標籤與路徑為 p1 (1).py；可讀 decode(cipher,key)、TODO、plain=''、return plain，確為下載的未填實作。（assets/frames/legacy-la2023-fall-t02-r004-1/t2268000.png）
+- 原幀 2286 秒：P2 標題與 get_key 定義可見，游標正停在該格執行按鈕；與隨後匯出 P2 的順序相符。（assets/frames/legacy-la2023-fall-t02-r004-1/t2286000.png）
+- 原幀 2292 秒：Run me to get p2.py 格完成標記、Downloading p2.py 進度條及 clear_output 函式物件輸出均清楚；caption 寫下載開始，吻合畫面狀態。（assets/frames/legacy-la2023-fall-t02-r004-1/t2292000.png）
+- 原幀 2346 秒：資料夾顯示 B10901112.txt、p1 (1).py、p2 (1).py；caption 明列為整理中狀態並引向最終樹，避免誤認最終檔名。（assets/frames/legacy-la2023-fall-t02-r004-1/t2346000.png）
+- 原幀 2484 秒：unzip 成功列出 B10901112_HW2/B10901112_ans.txt、p1.py、p2.py，未執行的下一格 tree 仍有另一學號；圖說準確限定已完成的解壓縮輸出。（assets/frames/legacy-la2023-fall-t02-r004-1/t2484000.png）
+- 原幀 2502 秒：tree B10901112_HW2 已執行，根下三個指定檔案及 0 directories, 3 files 可讀；caption 與 alt 完全吻合最終狀態。（assets/frames/legacy-la2023-fall-t02-r004-1/t2502000.png）
+- 原幀 2550 秒：Files 的 p2.py 選單已展開，Download 項目在上方；caption 僅說明可選下載，未聲稱此幀已點下。（assets/frames/legacy-la2023-fall-t02-r004-1/t2550000.png）
+- 原幀 2034 秒：Main Function for Testing 與 Calculate Modular Inverse 各有獨立摺疊程式格，位於 Decode and Get Key、P1/P2 上方；未連線畫面與文字並未混寫為已執行。（assets/frames/legacy-la2023-fall-t02-r004-1/t2034000.png）
+- 原幀 2262 秒：P1 匯出格左側有綠色完成勾與 0s，右上有下載提示，clear_output 仍顯示函式物件；與全文及真正 IPython 歷史輸出驗算一致。（assets/frames/legacy-la2023-fall-t02-r004-1/t2262000.png）

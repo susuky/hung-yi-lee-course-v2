@@ -1,0 +1,134 @@
+{
+  "sections": [
+    {
+      "id": "trainable-knots",
+      "title": "讓模型自己決定轉折點要放哪裡",
+      "html": "<p>解析推導預測 \\(x^2\\) 應該等距。接下來把等距答案藏起來，從隨機分段開始，讓梯度下降自己搬動轉折點。</p><p>為了讓每段始終有正長度、總長度為 1，用一組 logits \\(z_i\\) 表示長度：</p>\\[\\ell_i=\\frac{e^{z_i}}{\\sum_je^{z_j}},\\qquad t_0=0,\\quad t_i=\\sum_{j=1}^i\\ell_j.\\]<p>模型在轉折點 \\(t_i\\) 的高度為 \\(v_i\\)，相鄰高度以直線連起來。這是一條連續分段線性函數，換成 ReLU 的方法仍是「初始斜率加上每個轉折的斜率變化」。</p><p>實驗使用 \\(x^2\\) 和 \\(x^4\\)，段數 4、8、16，種子 11、29、47。每組移動轉折點 1,600 次，共 18 組。使用 float64、Adam 學習率 0.025、\\(\\beta_1=0.9,\\beta_2=0.999\\)，每一步的 logits、梯度、損失與高度都存了下來。</p>"
+    },
+    {
+      "id": "solve-heights",
+      "title": "固定位置後，所有高度可以一次解出來",
+      "html": "<p>若轉折點已固定，對高度 \\(v_i\\) 的問題就是線性最小平方。令 \\(\\phi_i(x)\\) 是在第 \\(i\\) 個轉折點等於 1、在其他轉折點等於 0 的三角形基底，則</p>\\[q(x)=\\sum_{i=0}^nv_i\\phi_i(x),\\qquad Mv=b,\\]\\[\\begin{gathered}M_{ij}=\\int_0^1\\phi_i(x)\\phi_j(x)\\,dx,\\\\b_i=\\int_0^1f(x)\\phi_i(x)\\,dx.\\end{gathered}\\]<p>每個基底只和鄰居重疊，矩陣只有主對角與相鄰兩條對角線非零。長度為 \\(\\ell\\) 的一段對左右兩個節點貢獻</p>\\[\\frac{\\ell}{6}\\begin{bmatrix}2&1\\\\1&2\\end{bmatrix}.\\]<p>每次調整轉折點後，先解這個線性方程，讓高度到達當前位置下的最佳值，再對位置做一次 Adam 更新。這樣學習曲線主要反映「轉折點擺哪裡」，高度的誤差會另外用一組純梯度實驗觀察。</p>"
+    },
+    {
+      "id": "quadrature",
+      "title": "怎麼量到很小的誤差，而不漏掉轉折附近",
+      "html": "<p>訓練目標是整個區間上的平方積分。程式在每個線性區間放 8 個 Gauss–Legendre 積分點，依權重計算</p>\\[\\begin{aligned}x_{ir}&=t_{i-1}+\\ell_i u_r,\\\\E_2^2&=\\sum_i\\ell_i\\sum_{r=1}^8w_r\\\\&\\quad\\cdot\\bigl(q(x_{ir})-f(x_{ir})\\bigr)^2.\\end{aligned}\\]<p>8 點規則能精確積分次數至多 15 的多項式。這裡 \\(x^4\\) 減一次函數後平方，最高次數為 8；因此每段的積分在浮點精度內就能算到，不需要靠密集亂數點猜測小誤差。</p><p>畫圖時再另外使用密集網格。訓練使用的是積分權重，圖上的取樣則用來顯示形狀。損失曲線除以「同段數、等距轉折、最佳高度」的平方誤差，所以水平線 1 是一個清楚的比較基準。</p>"
+    },
+    {
+      "id": "x2-training",
+      "title": "x² 的轉折點真的走回等距",
+      "html": "<p>九組 \\(x^2\\) 訓練，包含三種段數與三個隨機起點，最後都走到等距附近。下表列解析最佳平方誤差：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"平方函數的最佳誤差\"><table><thead><tr><th>段數</th><th>\\(E_2^2\\)</th><th>訓練結果</th></tr></thead><tbody><tr><td>4</td><td>\\(2.1701388889\\times10^{-5}\\)</td><td>三個種子都在浮點誤差內吻合</td></tr><tr><td>8</td><td>\\(1.3563368056\\times10^{-6}\\)</td><td>三個種子都在浮點誤差內吻合</td></tr><tr><td>16</td><td>\\(8.4771050347\\times10^{-8}\\)</td><td>種子 29 的相對超額約 \\(1.81\\times10^{-7}\\)</td></tr></tbody></table></div><figure><a href=\"assets/diagrams/deep-vs-shallow-2018/10-x2-training.png\"><img src=\"assets/diagrams/deep-vs-shallow-2018/10-x2-training.png\" width=\"1831\" height=\"737\" loading=\"lazy\" decoding=\"async\" alt=\"九條平方函數訓練軌跡收斂到等距最佳值，右側顯示八段的初始與最終轉折點\"></a><figcaption>曲線保留三個種子。右圖取種子 11 示範位置變化，最後與等距列重合。</figcaption></figure><p>種子 29 的 16 段結果是 \\(8.4771065656\\times10^{-8}\\)，略高於解析最佳值；這個數直接保留在表格資料裡。解析解給了我們一個精確的終點，可以分辨「曲線看起來已經平了」與「離最佳值還有多少」。</p>"
+    },
+    {
+      "id": "x4-training",
+      "title": "換成 x⁴，等距就不再是最佳分配",
+      "html": "<p>\\(x^4\\) 在靠近 0 的地方很平，在靠近 1 的地方彎得快。相同段數下，模型把左側區間拉長、右側區間縮短，讓轉折點集中到右邊。</p><figure><a href=\"assets/diagrams/deep-vs-shallow-2018/11-x4-training.png\"><img src=\"assets/diagrams/deep-vs-shallow-2018/11-x4-training.png\" width=\"1831\" height=\"737\" loading=\"lazy\" decoding=\"async\" alt=\"九條四次函數訓練曲線低於等距基準，八段轉折點向右側集中\"></a><figcaption>四段、八段、十六段都降低了平方誤差；同段數的三個種子保留在圖中。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"四次函數移動轉折點的結果\"><table><thead><tr><th>段數</th><th>等距最佳 \\(E_2^2\\)</th><th>訓練後 \\(E_2^2\\)</th><th>訓練／等距</th></tr></thead><tbody><tr><td>4</td><td>\\(1.6340952071\\times10^{-4}\\)</td><td>\\(4.7188955507\\times10^{-5}\\)</td><td>0.288777</td></tr><tr><td>8</td><td>\\(9.9060664569\\times10^{-6}\\)</td><td>\\(2.7610432609\\times10^{-6}\\)</td><td>0.278722</td></tr><tr><td>16</td><td>\\(6.1277227424\\times10^{-7}\\)</td><td>\\(1.6694864325\\times10^{-7}\\) 至 \\(1.6695059360\\times10^{-7}\\)</td><td>0.272448 至 0.272451</td></tr></tbody></table></div><p>4、8 段的三個種子在表列精度一致；16 段的種子 29 略高，表內列出完整範圍。這裡比較的是相同段數，移動轉折點額外提供了位置自由度。</p>"
+    },
+    {
+      "id": "inspect-residual",
+      "title": "兩條預測幾乎重疊，誤差圖才看得出差別",
+      "html": "<p>只看 \\(x^4\\) 和近似曲線，等距與可移動轉折的預測幾乎貼在一起。把殘差另外畫出來，差異就很清楚：等距模型在最右邊留下較大的尖峰與谷底，移動轉折後，右側振幅縮小了。</p><figure><a href=\"assets/diagrams/deep-vs-shallow-2018/12-adaptive-fit.png\"><img src=\"assets/diagrams/deep-vs-shallow-2018/12-adaptive-fit.png\" width=\"1835\" height=\"738\" loading=\"lazy\" decoding=\"async\" alt=\"左圖兩種八段近似都貼近 x⁴，右圖顯示可移動轉折降低右側的大幅殘差\"></a><figcaption>圖中使用八段、種子 11 的實際最終權重；藍色轉折點對應保存的模型。</figcaption></figure><p>每段並不需要得到完全相同的平方誤差。最佳化要衡量的是：再給這個位置一點解析能力，能減少多少總誤差。靠近 0 的函數很平，一段長直線就能處理；右側則值得分成更多小段。</p><p>實際檢查模型時，可以先看目標與預測的重疊，再看有正負號的殘差，最後看與任務相符的整體誤差。這三種畫法各自把不同的細節放大。</p>"
+    },
+    {
+      "id": "curvature-density",
+      "title": "曲率告訴我們：轉折點密度該怎麼變",
+      "html": "<p>對一個夠短的區間，把函數寫成局部二次近似。二次項係數約為 \\(f''(x)/2\\)，所以局部最佳平方誤差約是</p>\\[\\frac{f''(x)^2}{720}\\ell^5.\\]<p>若 \\(\\rho(x)\\) 表示單位長度分配到的段數比例，且 \\(\\int_0^1\\rho=1\\)，局部長度約 \\(1/(n\\rho)\\)。總誤差的主要項便是</p>\\[\\frac1{720n^4}\\int_0^1\\frac{f''(x)^2}{\\rho(x)^4}\\,dx.\\]<p>對 \\(\\rho\\) 加上總量限制做最佳化，得到 \\(\\rho(x)\\propto|f''(x)|^{2/5}\\)。這是由本篇局部誤差推導的漸近預測。對 \\(x^4\\)，\\(\\rho(x)\\propto x^{4/5}\\)，累積密度反解得到轉折點 \\(t_i\\approx(i/n)^{5/9}\\)。</p><figure><a href=\"assets/diagrams/deep-vs-shallow-2018/13-curvature-allocation.png\"><img src=\"assets/diagrams/deep-vs-shallow-2018/13-curvature-allocation.png\" width=\"1835\" height=\"737\" loading=\"lazy\" decoding=\"async\" alt=\"x⁴ 的訓練誤差比例靠近曲率密度預測，乘 n⁴ 後的常數逐漸穩定\"></a><figcaption>虛線是段數增加時的漸近值；實線是三個種子平均的有限段數訓練結果。</figcaption></figure><p>代入此密度，主要項常數為 \\(625/59049\\approx0.0105844\\)，而等距的常數為 \\(1/25=0.04\\)，比值為 \\(15625/59049\\approx0.26461\\)。16 段實驗的比值約 0.27245；有限段數、連續接合及高次餘項仍包含在實際訓練值中。</p>"
+    },
+    {
+      "id": "learn-heights",
+      "title": "這次連高度也交給 Adam 學",
+      "html": "<p>前面的 18 組實驗每次用線性方程解最佳高度。另做一組固定八等分、只用 Adam 調整九個高度的實驗：從目標端點值加一個小擾動開始，學習率 0.02，共 1,800 次更新。</p><figure><a href=\"assets/diagrams/deep-vs-shallow-2018/14-coefficient-training.png\"><img src=\"assets/diagrams/deep-vs-shallow-2018/14-coefficient-training.png\" width=\"1834\" height=\"737\" loading=\"lazy\" decoding=\"async\" alt=\"八段模型的高度訓練損失接近解析最佳值，右側抽出五個節點的高度誤差\"></a><figcaption>這組使用梯度更新九個高度，右圖抽出五個節點。約 1,000 步後仍有間歇回彈，圖中保留完整軌跡。</figcaption></figure><p>平方誤差由 \\(4.1633388687\\times10^{-4}\\) 降到 \\(1.3563370627\\times10^{-6}\\)，解析最佳值為 \\(1.3563368056\\times10^{-6}\\)。最終節點高度與精確解的最大差約 \\(9.86\\times10^{-7}\\)。</p><p>把學到的折線轉回 ReLU，線性項約 0.1249989，七個內部轉折權重約 0.25，bias 約 −0.00260443。解析值分別是 \\(1/8\\)、\\(1/4\\)、\\(-1/384\\)。18 組位置訓練加上這組高度訓練，共有 30,600 次實際 Adam 更新。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "用 softmax 表示各段長度，直接滿足哪些條件？",
+      "options": [
+        "所有長度相等",
+        "各段長度為正且總和為 1",
+        "每段誤差都相同"
+      ],
+      "answer": 1,
+      "explanation": "softmax 的輸出皆為正且總和為 1。各段可以不等長，這正是要交給最佳化調整的部分。",
+      "section_id": "trainable-knots"
+    },
+    {
+      "question": "一段長度 ℓ 對左右節點的 mass matrix 貢獻為何？",
+      "options": [
+        "ℓ/6 乘 [[2,1],[1,2]]",
+        "單位矩陣",
+        "全零矩陣"
+      ],
+      "answer": 0,
+      "explanation": "線性基底 (1−u)、u 的平方積分分別為 1/3，乘積積分為 1/6，再乘上區間長度 ℓ。",
+      "section_id": "solve-heights"
+    },
+    {
+      "question": "f(x)=x⁴，q 在每段為一次函數時，(f−q)² 的最高次數是多少？",
+      "options": [
+        "4",
+        "8",
+        "16"
+      ],
+      "answer": 1,
+      "explanation": "最高項來自 (x⁴)²=x⁸；8 點 Gauss–Legendre 可積分到 15 次，足以涵蓋這個目標。",
+      "section_id": "quadrature"
+    },
+    {
+      "question": "16 段、種子 29 的結果略高於解析最佳值，報告應怎麼記錄？",
+      "options": [
+        "直接替換成理論值",
+        "保留實際值並列相對超額",
+        "刪除這個種子"
+      ],
+      "answer": 1,
+      "explanation": "實際損失 8.4771065656×10⁻⁸ 與解析值相差約 1.81×10⁻⁷ 的相對比例；兩者一起列出才能知道收斂程度。",
+      "section_id": "x2-training"
+    },
+    {
+      "question": "在 x⁴ 的八段實驗中，轉折點為何集中到右側？",
+      "options": [
+        "右側曲率較大，較短線段能降低當地近似誤差",
+        "右側的資料點數被手動加倍",
+        "softmax 強制所有點往右"
+      ],
+      "answer": 0,
+      "explanation": "f''(x)=12x² 隨 x 增大。訓練的積分權重仍覆蓋整個 [0,1]，位置是由目標的曲率決定。",
+      "section_id": "x4-training"
+    },
+    {
+      "question": "兩條預測曲線肉眼幾乎相同時，哪張圖最適合找出近似差在哪裡？",
+      "options": [
+        "放大的殘差圖",
+        "只顯示模型名稱的圖例",
+        "省略 y 軸的曲線"
+      ],
+      "answer": 0,
+      "explanation": "殘差直接把目標減預測的差放大，能看見特定區間的尖峰、偏移與振幅。",
+      "section_id": "inspect-residual"
+    },
+    {
+      "question": "若 f(x)=x⁴，漸近的轉折點密度與哪個函數成正比？",
+      "options": [
+        "x²",
+        "x⁴",
+        "x^(4/5)"
+      ],
+      "answer": 2,
+      "explanation": "f''=12x²，密度與 |f''|^(2/5) 成正比，所以是常數乘 x^(4/5)。",
+      "section_id": "curvature-density"
+    },
+    {
+      "question": "八段最佳 x² 曲線的七個內部轉折，解析輸出權重是多少？",
+      "options": [
+        "1/8",
+        "1/4",
+        "1/384"
+      ],
+      "answer": 1,
+      "explanation": "一般公式每個內部 hinge 的係數是 2/n；n=8 時為 1/4。1/8 是初始線性斜率。",
+      "section_id": "learn-heights"
+    }
+  ]
+}

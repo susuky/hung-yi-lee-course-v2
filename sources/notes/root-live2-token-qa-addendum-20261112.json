@@ -1,0 +1,94 @@
+{
+  "status": "complete",
+  "video_id": "jCxb9aezG-M",
+  "sections": {
+    "llm-anatomy-workshop": {
+      "after": "embedding-table",
+      "section": {
+        "id": "live-embedding-budget",
+        "title": "Embedding 要多寬？先把一張表的代價算出來",
+        "html": "<p>挑 embedding 維度時，先用記憶體與訓練預算縮小候選，再比較同一份驗證資料上的結果。直播片尾有人提議：先拿 <code>vocab_size</code> 的十分之一當 <code>embedding_dim</code>，再逐漸搜尋。把表格攤開，就能看出這個起點會花掉多少資源。</p>\n<figure><a href=\"assets/frames/jCxb9aezG-M/frame-013020.webp\"><img src=\"assets/frames/jCxb9aezG-M/frame-013020.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" alt=\"直播片尾提問：embedding維度如何選，是否從詞表大小的十分之一開始搜尋\"></a><figcaption>這段問答把詞表列數、向量寬度與硬體預算放在同一個問題裡。下面固定列數，直接計算改變寬度的結果。<a href=\"https://www.youtube.com/watch?v=jCxb9aezG-M&amp;t=12931s\">直播 3:35:31</a>。</figcaption></figure>\n<p>沿用本講 Llama 的詞表列數 \\(V=128256\\)，讓每列寬度 \\(d\\) 改變。表裡每格都是一個參數；若每格以 float16 的兩個 bytes 保存：</p>\n<div class=\"math-block\">\\[\\begin{aligned}\nP&=Vd,\\\\\nM_{\\mathrm{FP16}}&=2Vd\\ \\mathrm{bytes}.\n\\end{aligned}\\]</div>\n<div class=\"table-scroll\"><table><thead><tr><th>每列寬度 d</th><th>表格參數量</th><th>float16 大小</th></tr></thead><tbody>\n<tr><td>768</td><td>98,500,608</td><td>187.875 MiB</td></tr>\n<tr><td>1,536</td><td>197,001,216</td><td>375.75 MiB</td></tr>\n<tr><td>3,072</td><td>394,002,432</td><td>751.5 MiB</td></tr>\n<tr><td>12,288</td><td>1,576,009,728</td><td>3,006 MiB</td></tr>\n</tbody></table></div>\n<p>這裡 \\(1\\ \\mathrm{MiB}=2^{20}\\) bytes。從 768 維改為 3,072 維，這張輸入表正好變成四倍大；最後一列光是這張表就接近 2.94 GiB。輸入與輸出共用權重時計一份；若另設一張獨立輸出表，兩張分別加總。</p>\n<p>寬度還會傳到後面的運算。若某個線性投影使用 \\(d\\times d\\) 矩陣，把 \\(d\\) 加倍，這塊矩陣的參數量會變成四倍。估整個模型時，接著按 <a href=\"#/lesson/llm-anatomy-workshop?section=parameter-counts\">參數加總</a>與<a href=\"#/lesson/llm-anatomy-workshop?section=llama-shapes\">各層形狀</a>逐項計算；訓練記憶體再加入梯度、optimizer 狀態和中間張量。</p>\n<p><strong>使用預訓練模型，就先讀它既定的尺寸。</strong><code>model.get_input_embeddings().weight.shape</code> 會直接給出表格形狀。若要自行設計模型，固定資料切分與訓練預算，為幾個候選寬度各訓練一版，留下驗證 loss、任務成績、實際時間與記憶體用量，再按自己的目標挑選。</p>\n<p><a href=\"experiments/live2_embedding_and_bytes.py\">這份程式</a>已算出表中各列，<a href=\"sources/notes/live2-embedding-and-bytes-results.json\">完整結果</a>保留 bytes、MiB 與 GiB。表格是容量算例；模型品質由前一段的訓練比較取得。</p>"
+      }
+    },
+    "genai-principles-2025": {
+      "after": "token-ids",
+      "section": {
+        "id": "live-byte-tokenization",
+        "title": "整個詞沒在詞表裡，tokenizer 怎麼收進來？",
+        "html": "<p>直播有人問：模型沒學過某個罕見語言，tokenizer 怎麼先把那些文字送進去？可以從更小的單位開始。把字串寫成 UTF-8 bytes，再由 tokenizer 把常用片段合併成 tokens；一個完整的詞可以分成好幾個已有的片段。採用完整 byte 基底的詞表，最細可以回到 256 種 byte 值。</p>\n<figure><a href=\"assets/frames/jCxb9aezG-M/frame-013290.webp\"><img src=\"assets/frames/jCxb9aezG-M/frame-013290.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" alt=\"課堂問答：罕見語言的字詞不在詞表中時，如何形成可輸入模型的tokens\"></a><figcaption>這個問題接回前面把文法書與字典放進上下文的例子。先把文字編成模型能接收的 ID，模型再讀上下文中的規則與範例。<a href=\"https://www.youtube.com/watch?v=jCxb9aezG-M&amp;t=13241s\">直播 3:40:41</a>。</figcaption></figure>\n<p>直接用本篇已保存的 SmolLM2-135M tokenizer 跑四個字串。它的前處理與解碼使用 ByteLevel，詞表有 49,152 個項目。下面是實際輸出：</p>\n<div class=\"table-scroll\"><table><thead><tr><th>輸入</th><th>Token IDs</th><th>完整解碼</th></tr></thead><tbody>\n<tr><td>你</td><td>[18645, 250]</td><td>你</td></tr>\n<tr><td>龘</td><td>[180, 139, 242]</td><td>龘</td></tr>\n<tr><td>Kalamang</td><td>[59, 20462, 604]</td><td>Kalamang</td></tr>\n<tr><td>Qazmiv</td><td>[65, 1437, 93, 380]</td><td>Qazmiv</td></tr>\n</tbody></table></div>\n<p><code>Qazmiv</code> 是這裡自訂的字串；這次被切為 <code>Q／az／m／iv</code>。<code>Kalamang</code> 則切成 <code>K／alam／ang</code>。這些切法與編號來自上面指定的 tokenizer，換一套詞表就按它的實際輸出重新讀。</p>\n<p>中文例子更能看出 byte 的作用。「你」是一個字元，UTF-8 表示是三個 bytes：十六進位的 <code>E4 BD A0</code>，也就是十進位的 <code>228, 189, 160</code>。這套 tokenizer 把它放進兩個 tokens：第一個涵蓋前兩個 bytes，第二個涵蓋最後一個 byte。</p>\n<pre><code>ids = tokenizer.encode(\"你\", add_special_tokens=False)\n# [18645, 250]\n\n[tokenizer.decode([i]) for i in ids]\n# [\"�\", \"�\"]\n\ntokenizer.decode(ids)\n# \"你\"</code></pre>\n<p>每個片段各自解碼時，UTF-8 字元還沒湊齊，所以畫面會出現替代字元 <code>�</code>。把整串 ID 一起交給 decoder，三個 bytes 接回來，原字就完整出現。讀模型逐步產生的 token 時，這個現象很實用：若當下只拿到半個字元，等後續片段接上，再看累積的完整解碼。</p>\n<p>接著才進入翻譯那一段：模型讀取文法書、字典、雙語範例與待翻句子，再預測回答。想比較它從上下文學到了多少，可以準備文法書例句以外的新句子，對照有無這些資料時的翻譯結果。想追 tokenizer，則沿<a href=\"experiments/live2_embedding_and_bytes.py\">同一支程式</a>查看 UTF-8 bytes、詞表片段、ID 與完整解碼。</p>\n<p><a href=\"sources/notes/live2-embedding-and-bytes-results.json\">完整結果檔</a>也列出每個字串的字元數、byte 數與 token 數。「你」在這三欄分別是 <strong>1、3、2</strong>。</p>"
+      }
+    }
+  },
+  "new_exercises": {
+    "llm-anatomy-workshop": [
+      {
+        "question": "固定詞表128256列、每列1536維，這張embedding表有幾個參數？",
+        "options": [
+          "128256＋1536",
+          "197,001,216",
+          "394,002,432"
+        ],
+        "answer": 1,
+        "explanation": "每列1536個數，乘128256列，得到197,001,216個參數。若每個參數占2 bytes，儲存量再乘2。"
+      },
+      {
+        "question": "固定詞表列數，把embedding寬度d加倍；輸入表與一塊d×d投影矩陣的參數量分別如何改變？",
+        "options": [
+          "輸入表2倍、投影矩陣4倍",
+          "兩者都2倍",
+          "輸入表4倍、投影矩陣2倍"
+        ],
+        "answer": 0,
+        "explanation": "輸入表Vd只改一個維度；d×d矩陣的兩邊都加倍，所以是4倍。"
+      }
+    ],
+    "genai-principles-2025": [
+      {
+        "question": "本篇SmolLM2 tokenizer實跑「你」，字元數、UTF-8 byte數、token數依序為何？",
+        "options": [
+          "1、1、1",
+          "3、3、3",
+          "1、3、2"
+        ],
+        "answer": 2,
+        "explanation": "「你」是一個字元，UTF-8為E4 BD A0三個bytes，實跑ID則是[18645,250]兩個tokens。"
+      },
+      {
+        "question": "[18645,250]逐個decode各得到「�」，這次要如何把原字「你」讀回來？",
+        "options": [
+          "把兩個「�」字串相加",
+          "把完整ID序列一起交給tokenizer.decode",
+          "把所有ID都改成0"
+        ],
+        "answer": 1,
+        "explanation": "兩個tokens分別帶著不完整的UTF-8片段；一起解碼時，bytes能接回完整字元。"
+      }
+    ]
+  },
+  "sources_add": [
+    {
+      "id": "context-live2-tail-token-qa",
+      "title": "2025 秋第2講直播：embedding維度與罕見語言token問答",
+      "url": "https://www.youtube.com/watch?v=jCxb9aezG-M",
+      "year": 2025,
+      "kind": "video",
+      "read": "片尾3:35:00–3:46:23.2555已用本機medium修復，26段全文通讀；embedding問題12931–13122秒，罕見語言token問題13241–13323秒。13020與13290秒原尺寸幀已逐張實看。完整直播閱讀另記root-live-jCxb9aezG-M-reading-20261112.json。"
+    },
+    {
+      "id": "live2-embedding-byte-experiment",
+      "title": "embedding容量與SmolLM2 byte編碼實算",
+      "url": "experiments/live2_embedding_and_bytes.py",
+      "year": 2026,
+      "kind": "code",
+      "read": "已在專案torch環境執行，完整輸出讀完。固定V=128256計算四種寬度的float16表格大小；使用本機SmolLM2-135M tokenizer對四個字串列出UTF-8、IDs、詞表片段、逐個／整串解碼。"
+    }
+  ],
+  "experiment": "experiments/live2_embedding_and_bytes.py",
+  "results": "sources/notes/live2-embedding-and-bytes-results.json",
+  "native_frames_viewed": [
+    "assets/frames/jCxb9aezG-M/frame-013020.webp",
+    "assets/frames/jCxb9aezG-M/frame-013290.webp"
+  ],
+  "peer_review": "sources/notes/live2-embedding-bytes-peer-hw8-20261112.json",
+  "root_review": "sources/notes/root-live2-token-qa-final-review-20261112.json"
+}

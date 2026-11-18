@@ -1,0 +1,337 @@
+[
+  {
+    "index": 0,
+    "cell_type": "markdown",
+    "source": "# 深網路怎麼學得動：BN、SELU、Highway 與 Grid LSTM\n\n這份 Notebook 配合 [2018 ForDeep 原課](https://www.youtube.com/watch?v=_OUaad6JSbU)。我們先用三個數字把 Batch Normalization 算清楚，再看 SELU 如何把平均與變異數帶向固定點，最後連到真正的深層 MNIST 訓練。\n\n主實驗已跑完 **9 路線 × 3 seeds × 752 次更新 = 20,304 次更新**。本 Notebook 會重算這些保存模型的預測，並從頭訓練另外六個 seed 59 的小模型。先在專案根目錄執行；所需套件為 NumPy、SciPy、PyTorch、Matplotlib、pandas、Jupyter。圖片和數字的生成程式都在 experiments 資料夾。\n\n本次原始環境使用 PyTorch 2.15、CPU float32 訓練；小型機制推導使用 float64。",
+    "outputs": []
+  },
+  {
+    "index": 1,
+    "cell_type": "code",
+    "source": "from pathlib import Path\nimport os, sys, json, math\nROOT=Path.cwd()\nif not (ROOT/\"experiments\").is_dir() and (ROOT.parent/\"experiments\").is_dir():\n    ROOT=ROOT.parent\nos.chdir(ROOT)\nsys.path.insert(0,str(ROOT/\"experiments\"))\nimport numpy as np\nimport pandas as pd\nimport scipy\nimport torch\nimport matplotlib.pyplot as plt\nfrom IPython.display import display, Image\nfrom threadpoolctl import threadpool_limits\nthreadpool_limits(limits=1)\ntorch.set_num_threads(1)\nimport deep_network_training2018 as training\nimport deep_network_training2018_mechanisms as mechanisms\nOUT=training.OUT\nFIG=ROOT/\"assets/figures/deep-network-training-2018\"\nNBOUT=OUT/\"notebook-seed59\"\nNBOUT.mkdir(parents=True,exist_ok=True)\ndef picture(name):\n    display(Image(filename=str(FIG/(name+\".png\"))))\ndef loadjson(path):\n    return json.loads(Path(path).read_text(encoding=\"utf-8\"))\nprint({\"python\":sys.version.split()[0],\"numpy\":np.__version__,\"scipy\":scipy.__version__,\"torch\":torch.__version__})",
+    "outputs": [
+      "{'python': '3.12.14', 'numpy': '2.5.4', 'scipy': '1.18.1', 'torch': '2.15.0+cpu'}\n"
+    ]
+  },
+  {
+    "index": 2,
+    "cell_type": "markdown",
+    "source": "## 1. 把同一個預測問題換一組座標\n\n四筆資料有兩個特徵，尺度分別是 1 和 100。目標是 \\(3x_1+0.05x_2\\)，loss 使用平均平方誤差的一半。將第二個輸入除以 100，同時把第二個權重乘以 100，起點的預測保持相同。接下來比較 Hessian 和可用的步長。",
+    "outputs": []
+  },
+  {
+    "index": 3,
+    "cell_type": "code",
+    "source": "X=np.array([[-1,-100],[-1,100],[1,-100],[1,100]],dtype=float)\ntarget=X@np.array([3.,.05])\nXs=X/[1.,100.]\nw=np.array([-3.,.15]);u=np.array([-3.,15.])\nprint(\"相同起始預測:\",np.allclose(X@w,Xs@u))\nprint(\"原 Hessian:\\n\",X.T@X/4)\nprint(\"縮放後 Hessian:\\n\",Xs.T@Xs/4)\nlosses=[]\nfor step in range(101):\n    losses.append([step,.5*np.mean((X@w-target)**2),.5*np.mean((Xs@u-target)**2)])\n    if step < 100:\n        w-=.00015*X.T@(X@w-target)/4\n        u-=.5*Xs.T@(Xs@u-target)/4\ndisplay(pd.DataFrame(losses,columns=[\"update\",\"raw_loss\",\"scaled_loss\"]).iloc[[0,1,5,20,100]])\npicture(\"feature-scaling\")",
+    "outputs": [
+      "相同起始預測: True\n原 Hessian:\n [[1.e+00 0.e+00]\n [0.e+00 1.e+04]]\n縮放後 Hessian:\n [[1. 0.]\n [0. 1.]]\n",
+      "     update   raw_loss   scaled_loss\n0         0  68.000000  6.800000e+01\n1         1  30.494600  1.700000e+01\n5         5  18.021846  6.640625e-02\n20       20  17.892315  6.184564e-11\n100     100  17.467980  1.972152e-31",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 4,
+    "cell_type": "markdown",
+    "source": "## 2. BN 的平均與變異數來自同一批資料\n\n只看一個特徵，這批數字是 \\(z=(1,2,4)\\)。用母體變異數 \\(v=\\frac1m\\sum_i(z_i-\\mu)^2\\)，再做\n\n\\[\n\\hat z_i=\\frac{z_i-\\mu}{\\sqrt{v+\\epsilon}},\\qquad\ny_i=\\gamma\\hat z_i+\\beta.\n\\]\n\n這裡 \\(\\gamma=1.5,\\beta=-0.2,\\epsilon=10^{-5}\\)。",
+    "outputs": []
+  },
+  {
+    "index": 5,
+    "cell_type": "code",
+    "source": "z=np.array([1.,2.,4.]);m=len(z);gamma=1.5;beta=-.2;eps=1e-5\nmu=z.mean();variance=z.var();s=np.sqrt(variance+eps)\nzhat=(z-mu)/s;y=gamma*zhat+beta\ndisplay(pd.DataFrame({\"z\":z,\"z-mu\":z-mu,\"normalized\":zhat,\"output\":y}))\nprint(\"mean =\",mu,\"population variance =\",variance)\npicture(\"bn-batch-jacobian\")",
+    "outputs": [
+      "     z      z-mu  normalized    output\n0  1.0 -1.333333   -1.069042 -1.803562\n1  2.0 -0.333333   -0.267260 -0.600891\n2  4.0  1.666667    1.336302  1.804453",
+      "mean = 2.3333333333333335 population variance = 1.5555555555555554\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 6,
+    "cell_type": "markdown",
+    "source": "## 3. 平均和變異數也在計算圖裡\n\n給輸出端的梯度 \\(g=(0.3,-0.2,0.7)\\)。BN 的 Jacobian 是\n\n\\[\nJ=\\frac{\\gamma}{s}\n\\left(I-\\frac{\\mathbf1\\mathbf1^\\top}{m}\n-\\frac{\\hat z\\hat z^\\top}{m}\\right).\n\\]\n\n所以輸入梯度是 \\(J^\\top g\\)。把 \\(\\mu,v\\) 當常數，會少掉後面兩項。\n\n右圖固定輸入為 2，前兩柱使用不同 batch 的統計量；第三柱使用下一節算出的固定 running mean 與 running variance。\n",
+    "outputs": []
+  },
+  {
+    "index": 7,
+    "cell_type": "code",
+    "source": "upstream=np.array([.3,-.2,.7])\nJ=gamma/s*(np.eye(m)-np.ones((m,m))/m-np.outer(zhat,zhat)/m)\nanalytic=J.T@upstream\nzt=torch.tensor(z,dtype=torch.float64,requires_grad=True)\ngt=torch.tensor(gamma,dtype=torch.float64,requires_grad=True)\nbt=torch.tensor(beta,dtype=torch.float64,requires_grad=True)\nyt=gt*(zt-zt.mean())/torch.sqrt(zt.var(unbiased=False)+eps)+bt\n(yt*torch.tensor(upstream)).sum().backward()\ndisplay(pd.DataFrame({\"analytic\":analytic,\"autograd\":zt.grad.numpy(),\"hold_stats_fixed\":gamma/s*upstream}))\nprint(\"sum input gradients =\",analytic.sum())\nprint(\"d gamma =\",float(gt.grad),\"d beta =\",float(bt.grad))\nprint(\"max absolute difference =\",abs(analytic-zt.grad.numpy()).max())\npicture(\"bn-gradients-companions\")",
+    "outputs": [
+      "   analytic  autograd  hold_stats_fixed\n0  0.326438  0.326438          0.360802\n1 -0.489660 -0.489660         -0.240534\n2  0.163222  0.163222          0.841870",
+      "sum input gradients = 1.942890293094024e-16\nd gamma = 0.6681509571564357 d beta = 0.7999999999999999\nmax absolute difference = 1.942890293094024e-16\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 8,
+    "cell_type": "markdown",
+    "source": "## 4. 同一個 2，放進另一批資料會得到多少？\n\n訓練模式的輸出會隨同批樣本改變。推論模式使用已保存的統計量；因此同一個輸入的值會固定。下面也直接查看 PyTorch running variance 更新用到的無偏變異數。",
+    "outputs": []
+  },
+  {
+    "index": 9,
+    "cell_type": "code",
+    "source": "def scalar_bn(values):\n    a=np.array(values,dtype=float)\n    return gamma*(a-a.mean())/np.sqrt(a.var()+eps)+beta\nprint(\"[1, 2, 4] 中的 2:\",scalar_bn([1,2,4])[1])\nprint(\"[-100, 2, 100] 中的 2:\",scalar_bn([-100,2,100])[1])\nnorm=torch.nn.BatchNorm1d(1,eps=eps,momentum=.1).double()\nwith torch.no_grad():\n    norm.weight.fill_(gamma);norm.bias.fill_(beta)\nrows=[]\nfor values in [[1.,2.,4.],[3.,6.,9.]]:\n    a=torch.tensor(values,dtype=torch.float64)[:,None]\n    norm.train();out=norm(a)\n    rows.append([values,float(a.var(unbiased=False)),float(a.var(unbiased=True)),float(norm.running_mean),float(norm.running_var)])\ndisplay(pd.DataFrame(rows,columns=[\"batch\",\"forward_variance\",\"running_update_variance\",\"running_mean\",\"running_variance\"]))\nnorm.eval()\nprint(\"frozen output for 2 =\",norm(torch.tensor([[2.]],dtype=torch.float64)).item())",
+    "outputs": [
+      "[1, 2, 4] 中的 2: -0.6008905742938617\n[-100, 2, 100] 中的 2: -0.1755067354204164\n",
+      "             batch  forward_variance  running_update_variance  running_mean  \\\n0  [1.0, 2.0, 4.0]          1.555556                 2.333333      0.233333   \n1  [3.0, 6.0, 9.0]          6.000000                 9.000000      0.810000   \n\n   running_variance  \n0          1.133333  \n1          1.920000  ",
+      "frozen output for 2 = 1.0882094334216543\n"
+    ]
+  },
+  {
+    "index": 10,
+    "cell_type": "markdown",
+    "source": "## 5. 縮放權重：函數相同，下一步未必相同\n\n這個小例子取 \\(\\epsilon=0\\)，使正比例縮放的等式精確成立。當 \\(w\\) 乘 \\(\\kappa>0\\)，BN 輸出保持相同，對權重的梯度則縮成原來的 \\(1/\\kappa\\)。相同 SGD 學習率會產生不同的函數更新。",
+    "outputs": []
+  },
+  {
+    "index": 11,
+    "cell_type": "code",
+    "source": "bn_report=loadjson(OUT/\"mechanisms/results.json\")[\"batch_normalization\"]\ndisplay(pd.DataFrame(bn_report[\"weight_scaling_epsilon_zero\"]))\nprint(\"linear + frozen BN folding maximum error:\",bn_report[\"fold_max_error\"])\npicture(\"bn-weight-scaling\")",
+    "outputs": [
+      "   kappa                                     outputs                gradient  \\\n0    1.0  [0.470871, -1.009009, -0.874475, 1.412613]  [-0.188714, -0.141535]   \n1    3.0  [0.470871, -1.009009, -0.874475, 1.412613]  [-0.062905, -0.047178]   \n\n             sgd_weights                        output_after_same_lr  \n0  [0.618871, -0.785846]  [0.471035, -0.998061, -0.886079, 1.413105]  \n1   [1.80629, -2.395282]   [0.470891, -1.007793, -0.87577, 1.412672]  ",
+      "linear + frozen BN folding maximum error: 2.220446049250313e-16\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 12,
+    "cell_type": "markdown",
+    "source": "## 6. SELU 的兩個常數從哪裡來？\n\n令 \\(z\\sim N(0,1)\\)。SELU 的正半部為 \\(\\lambda z\\)，負半部為 \\(\\lambda\\alpha(e^z-1)\\)。先讓平均為 0 求 \\(\\alpha\\)，再讓第二動差等於 1 求 \\(\\lambda\\)。",
+    "outputs": []
+  },
+  {
+    "index": 13,
+    "cell_type": "code",
+    "source": "from scipy.special import ndtr\nphi0=1/np.sqrt(2*np.pi)\nnegative_mean=np.exp(.5)*ndtr(-1)-.5\nalpha=-phi0/negative_mean\nnegative_second=np.exp(2)*ndtr(-2)-2*np.exp(.5)*ndtr(-1)+.5\nscale=1/np.sqrt(.5+alpha**2*negative_second)\nprint(\"alpha =\",alpha,\"lambda =\",scale)\nprint(\"moments at (mu,nu,omega,tau)=(0,1,0,1):\",mechanisms.gaussian_moments(0,1))\npicture(\"activation-family\")",
+    "outputs": [
+      "alpha = 1.6732632423543778 lambda = 1.0507009873554807\nmoments at (mu,nu,omega,tau)=(0,1,0,1): [1.74976864e-16 1.00000000e+00]\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 14,
+    "cell_type": "markdown",
+    "source": "## 7. 固定點的 Jacobian\n\n輸入單元的共同平均與變異數記為 \\((\\mu,\\nu)\\)，權重統計量記為 \\(\\omega=\\sum_iw_i\\)、\\(\\tau=\\sum_iw_i^2\\)。在高斯近似下，\\(z\\) 的平均為 \\(\\mu\\omega\\)、變異數為 \\(\\nu\\tau\\)。這裡先固定 \\(\\omega=0,\\tau=1\\)。",
+    "outputs": []
+  },
+  {
+    "index": 15,
+    "cell_type": "code",
+    "source": "Jm=mechanisms.jacobian(lambda q:mechanisms.gaussian_moments(*q),[0,1])\nprint(\"Jacobian:\\n\",Jm)\nprint(\"largest singular value:\",np.linalg.svd(Jm,compute_uv=False)[0])\nrows=[]\nfor mu0,nu0 in [(-.8,.05),(.8,.2),(.3,1.5),(.8,5)]:\n    q=np.array([mu0,nu0])\n    for layer in range(50):q=mechanisms.gaussian_moments(*q)\n    rows.append([mu0,nu0,*q])\ndisplay(pd.DataFrame(rows,columns=[\"start_mean\",\"start_variance\",\"mean_after_50\",\"variance_after_50\"]))\npicture(\"selu-fixed-point\")",
+    "outputs": [
+      "Jacobian:\n [[0.         0.08883476]\n [0.         0.78264788]]\nlargest singular value: 0.7876733605178274\n",
+      "   start_mean  start_variance  mean_after_50  variance_after_50\n0        -0.8            0.05  -2.247393e-06           0.999980\n1         0.8            0.20  -1.004969e-06           0.999991\n2         0.3            1.50   2.145655e-07           1.000002\n3         0.8            5.00   8.247828e-07           1.000007",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 16,
+    "cell_type": "markdown",
+    "source": "## 8. 寬度有限時，直接量每一層\n\n主機制實驗使用 4,096 個 128 維高斯輸入、50 層隨機網路。下列圖分開畫「把所有值混在一起的變異數」與「各單元跨樣本的變異數平均」。SELU 的理論分析談的是後者這類單元統計。",
+    "outputs": []
+  },
+  {
+    "index": 17,
+    "cell_type": "code",
+    "source": "prop=np.load(OUT/\"mechanisms/random-propagation.npz\")\nrows=[]\nfor route in [\"selu_lecun\",\"selu_smallinit\",\"relu_he\",\"relu_lecun\"]:\n    rows.append([route,*prop[route+\"_pooled\"][-1],prop[route+\"_unit_variance\"][-1].mean()])\ndisplay(pd.DataFrame(rows,columns=[\"route\",\"pooled_mean\",\"pooled_variance\",\"mean_unit_variance\"]))\npicture(\"random-propagation\")",
+    "outputs": [
+      "            route   pooled_mean  pooled_variance  mean_unit_variance\n0      selu_lecun  2.219464e-02     1.006679e+00        9.301664e-01\n1  selu_smallinit -5.109342e-06     3.236670e-10        9.528113e-11\n2         relu_he  4.409154e-01     3.586579e-01        4.540987e-02\n3      relu_lecun  1.314030e-08     3.185522e-16        4.033207e-17",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 18,
+    "cell_type": "markdown",
+    "source": "## 9. Alpha Dropout 在目標平均與變異數下做了什麼？\n\n把保留率寫成 \\(q=1-p\\)，負飽和值為 \\(a'=-\\lambda\\alpha\\)。先以機率 \\(p\\) 將輸出換成 \\(a'\\)，再用 \\(A=[q+q(1-q)(a')^2]^{-1/2}\\)、\\(B=-A(1-q)a'\\) 修正。下面重新抽一百萬個標準高斯值。",
+    "outputs": []
+  },
+  {
+    "index": 19,
+    "cell_type": "code",
+    "source": "rng=np.random.default_rng(2026111524)\ndraws=rng.normal(size=1_000_000);uniform=rng.random(len(draws))\nrows=[]\nfor p in [.05,.1,.3]:\n    q=1-p;mask=uniform>=p;aneg=-alpha*scale\n    A=1/np.sqrt(q+q*p*aneg**2);B=-A*p*aneg\n    ordinary=draws*mask/q\n    dropped=A*np.where(mask,draws,aneg)+B\n    rows.append([p,ordinary.mean(),ordinary.var(),dropped.mean(),dropped.var(),A,B])\ndisplay(pd.DataFrame(rows,columns=[\"p\",\"ordinary_mean\",\"ordinary_variance\",\"alpha_mean\",\"alpha_variance\",\"A\",\"B\"]))\npicture(\"dropout-moments\")",
+    "outputs": [
+      "      p  ordinary_mean  ordinary_variance  alpha_mean  alpha_variance  \\\n0  0.05       0.001013           1.051376    0.000837        0.999245   \n1  0.10       0.000751           1.109427    0.000688        0.998960   \n2  0.30       0.001211           1.425155    0.000395        0.999625   \n\n          A         B  \n0  0.954844  0.083936  \n1  0.921285  0.161971  \n2  0.860953  0.454092  ",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 20,
+    "cell_type": "markdown",
+    "source": "## 10. Highway 的導數有三條路\n\n採原論文的 transform gate 記號：\n\n\\[\ny=T(x)\\odot H(x)+(1-T(x))\\odot x.\n\\]\n\n對 \\(x\\) 微分後，除了 \\(T\\,H'\\) 與 carry 路徑，還有 \\((H-x)T'\\)。用二維小例子把三項都列出來。",
+    "outputs": []
+  },
+  {
+    "index": 21,
+    "cell_type": "code",
+    "source": "hw=np.load(OUT/\"mechanisms/highway.npz\")\nx=hw[\"input\"];WH=hw[\"W_H\"];bh=hw[\"b_H\"];WT=hw[\"W_T\"]\nfrom scipy.special import expit\nfor bias in [-3.,0.]:\n    fn=lambda v:expit(WT@v+bias)*np.tanh(WH@v+bh)+(1-expit(WT@v+bias))*v\n    H=np.tanh(WH@x+bh);T=expit(WT@x+bias)\n    direct=np.diag(T)@np.diag(1-H*H)@WH+np.diag(1-T)+np.diag(H-x)@np.diag(T*(1-T))@WT\n    finite=mechanisms.jacobian(fn,x,1e-6)\n    print(\"bias\",bias,\"T\",T,\"output\",fn(x),\"max Jacobian error\",abs(direct-finite).max())\npicture(\"highway-jacobian\")",
+    "outputs": [
+      "bias -3.0 T [0.05732418 0.03768789] output [ 0.20627739 -0.39344338] max Jacobian error 1.5821455257025718e-11\nbias 0.0 T [0.549834   0.44028635] output [ 0.26021063 -0.32340266] max Jacobian error 2.260691633892975e-11\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 22,
+    "cell_type": "markdown",
+    "source": "## 11. ResNet 的相加，以及 Grid LSTM 的兩份記憶\n\n原始 ResNet block 使用 \\(x+F(x)\\)，再接 ReLU。課堂「閘門固定成 0.5」的說法適合聯想兩條路一起走；真正程式採相加，兩個分支各乘 1。\n\nGrid LSTM 在時間和深度各帶一份 cell memory。此算例用課堂圖中的 \\(h=o\\odot\\tanh(c)\\)；Grid LSTM v3 原論文式 (1) 印作 \\(\\tanh(o\\odot c)\\)，程式也保留該形式的對照數值。\n\n這個算例先把兩個舊 hidden 拼成共同輸入，時間與深度方向各更新自己的 cell。原論文第 5 頁另有 priority 排程：先更新其他方向，再把它們的新 hidden 放進指定方向的輸入，因此指定方向最後更新。\n",
+    "outputs": []
+  },
+  {
+    "index": 23,
+    "cell_type": "code",
+    "source": "print(\"x + H(x):\",hw[\"residual_output\"])\nprint(\"0.5 * (x + H(x)):\",hw[\"averaged_output\"])\ngrid=np.load(OUT/\"mechanisms/grid-lstm.npz\")\ndisplay(pd.DataFrame({\"time_memory\":grid[\"output_memory\"][0],\"depth_memory\":grid[\"output_memory\"][1]}))\nprint(\"slide-convention hidden:\\n\",grid[\"output_hidden\"])\nprint(\"paper-printed expression:\\n\",grid[\"original_printed_hidden\"])\nprint(\"time x depth x axis x component:\",grid[\"grid_memory\"].shape)\npicture(\"grid-memory\")",
+    "outputs": [
+      "x + H(x): [ 0.50950692 -0.62602835]\n0.5 * (x + H(x)): [ 0.25475346 -0.31301418]\n",
+      "   time_memory  depth_memory\n0     0.646471     -0.417668\n1    -0.124709      0.590951",
+      "slide-convention hidden:\n [[ 0.3147679  -0.06204843]\n [-0.1902381   0.21776385]]\npaper-printed expression:\n [[ 0.34295949 -0.06228902]\n [-0.19850299  0.23789538]]\ntime x depth x axis x component: (4, 3, 2, 2)\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 24,
+    "cell_type": "markdown",
+    "source": "## 12. 27 組主實驗的條件\n\n固定 6,000 筆訓練、1,000 筆驗證、10,000 筆測試。輸入使用全部訓練像素共同的平均與標準差。每組網路有 31 個隱藏 affine layer、寬 48，Adam 學習率 0.001，batch 64，8 epochs，每組 752 次更新。\n\n每個 seed 內共用對應權重的標準高斯亂數、資料順序和 dropout 隨機帶。Highway 另有閘門參數，因此參數量較多。選模使用驗證 CE 的嚴格最小值，初始化 epoch 0 也列入；測試資料在訓練結束後才計算。",
+    "outputs": []
+  },
+  {
+    "index": 25,
+    "cell_type": "code",
+    "source": "main=loadjson(OUT/\"results.json\")\ntable=loadjson(OUT/\"table-summary.json\")\ndisplay(pd.DataFrame(table)[[\"label\",\"parameters\",\"selected_test_accuracy_mean\",\"selected_test_accuracy_min\",\"selected_test_accuracy_max\",\"selected_epochs\"]])\nprint(\"actual runs / updates:\",len(main[\"runs\"]),main[\"total_updates\"])\npicture(\"training-results\")",
+    "outputs": [
+      "                 label  parameters  selected_test_accuracy_mean  \\\n0            ReLU + He      108730                     0.866867   \n1            ReLU + BN      111706                     0.209567   \n2         SELU + LeCun      108730                     0.904067   \n3       SELU, std 0.05      108730                     0.132867   \n4       SELU + Dropout      108730                     0.312467   \n5  SELU + AlphaDropout      108730                     0.166667   \n6     Highway, bias -3      179290                     0.928200   \n7      Highway, bias 0      179290                     0.565300   \n8        Residual + BN      111706                     0.908700   \n\n   selected_test_accuracy_min  selected_test_accuracy_max selected_epochs  \n0                      0.8470                      0.8947       [8, 7, 7]  \n1                      0.1812                      0.2253       [8, 8, 8]  \n2                      0.8950                      0.9127       [7, 8, 7]  \n3                      0.1080                      0.1760       [8, 0, 0]  \n4                      0.2815                      0.3626       [5, 5, 8]  \n5                      0.0980                      0.2023       [3, 5, 8]  \n6                      0.9228                      0.9338       [5, 8, 6]  \n7                      0.3191                      0.7017       [3, 8, 5]  \n8                      0.9081                      0.9092       [8, 8, 8]  ",
+      "actual runs / updates: 27 20304\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 26,
+    "cell_type": "markdown",
+    "source": "## 13. 用保存的參數重新前向計算\n\n這格重新讀取全部 27 個 selected checkpoint，對完整 10,000 筆測試資料計算 logits、CE 與準確率，並核對選模的 epoch。會把重算結果存進本 Notebook 的輸出資料夾。",
+    "outputs": []
+  },
+  {
+    "index": 27,
+    "cell_type": "code",
+    "source": "data,probe=training.load_data(OUT)\nverification=[]\nfor run in main[\"runs\"]:\n    model=training.DeepNetwork(run[\"route\"],run[\"seed\"])\n    training.restore(model,np.load(Path(run[\"folder\"])/\"selected.npz\"))\n    metric,logits=training.evaluate(model,*data[\"test\"],keep=True)\n    saved=np.load(Path(run[\"folder\"])/\"predictions-selected.npz\")[\"test_logits\"]\n    hist=loadjson(Path(run[\"folder\"])/\"history.json\")\n    chosen=min(hist,key=lambda row:row[\"validation\"][\"ce\"])[\"epoch\"]\n    verification.append({\"route\":run[\"route\"],\"seed\":run[\"seed\"],\"accuracy\":metric[\"accuracy\"],\n        \"max_logit_difference\":float(np.max(abs(logits-saved))),\"selected_epoch\":chosen,\n        \"selected_epoch_matches\":chosen==run[\"selected_epoch\"]})\ntraining.save_json(NBOUT/\"main-checkpoint-replay.json\",verification)\ndisplay(pd.DataFrame(verification))",
+    "outputs": [
+      "                route  seed  accuracy  max_logit_difference  selected_epoch  \\\n0             relu_he    17    0.8589                   0.0               8   \n1             relu_bn    17    0.2222                   0.0               8   \n2          selu_lecun    17    0.9127                   0.0               7   \n3      selu_smallinit    17    0.1760                   0.0               8   \n4        selu_dropout    17    0.2933                   0.0               5   \n5   selu_alphadropout    17    0.1997                   0.0               3   \n6       highway_carry    17    0.9228                   0.0               5   \n7     highway_neutral    17    0.3191                   0.0               3   \n8         residual_bn    17    0.9081                   0.0               8   \n9             relu_he    29    0.8947                   0.0               7   \n10            relu_bn    29    0.2253                   0.0               8   \n11         selu_lecun    29    0.9045                   0.0               8   \n12     selu_smallinit    29    0.1146                   0.0               0   \n13       selu_dropout    29    0.2815                   0.0               5   \n14  selu_alphadropout    29    0.2023                   0.0               5   \n15      highway_carry    29    0.9338                   0.0               8   \n16    highway_neutral    29    0.6751                   0.0               8   \n17        residual_bn    29    0.9092                   0.0               8   \n18            relu_he    43    0.8470                   0.0               7   \n19            relu_bn    43    0.1812                   0.0               8   \n20         selu_lecun    43    0.8950                   0.0               7   \n21     selu_smallinit    43    0.1080                   0.0               0   \n22       selu_dropout    43    0.3626                   0.0               8   \n23  selu_alphadropout    43    0.0980                   0.0               8   \n24      highway_carry    43    0.9280                   0.0               6   \n25    highway_neutral    43    0.7017                   0.0               5   \n26        residual_bn    43    0.9088                   0.0               8   \n\n    selected_epoch_matches  \n0                     True  \n1                     True  \n2                     True  \n3                     True  \n4                     True  \n5                     True  \n6                     True  \n7                     True  \n8                     True  \n9                     True  \n10                    True  \n11                    True  \n12                    True  \n13                    True  \n14                    True  \n15                    True  \n16                    True  \n17                    True  \n18                    True  \n19                    True  \n20                    True  \n21                    True  \n22                    True  \n23                    True  \n24                    True  \n25                    True  \n26                    True  "
+    ]
+  },
+  {
+    "index": 28,
+    "cell_type": "markdown",
+    "source": "## 14. BN 和 skip connection 放在一起看\n\n左圖是每次真正更新時的 minibatch CE（20 次移動平均），右圖是每個 epoch 用 eval mode 算的驗證 CE。淡線保留三個 seed，粗線是平均。\n\n下一張逐層梯度圖使用 RMS。左側 CE 對 64 筆取平均，右側 CE 對 256 筆取平均，所以 RMS 仍包含各自的 1/N 因子。先比較同一面板內的路線與深度；要比左右絕對尺度，乘回樣本數，並固定同一批資料與模式再算。",
+    "outputs": []
+  },
+  {
+    "index": 29,
+    "cell_type": "code",
+    "source": "picture(\"training-normalization\")\npicture(\"gradients-normalization\")",
+    "outputs": [
+      "<IPython.core.display.Image object>",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 30,
+    "cell_type": "markdown",
+    "source": "## 15. 固定權重，改用不同統計量\n\n主實驗另做了兩個計算：用訓練模式重新評估固定權重、用全部 6,000 筆訓練資料逐層重算 BN 統計量。圖中 calibrated test 的統計量只來自訓練資料。這些計算的 optimizer 更新數是 0。",
+    "outputs": []
+  },
+  {
+    "index": 31,
+    "cell_type": "code",
+    "source": "diagnosis=loadjson(OUT/\"fixed-weight-diagnostics/results.json\")\nrows=[]\nfor row in diagnosis[\"runs\"]:\n    if \"population_calibrated\" in row:\n        rows.append([row[\"route\"],row[\"seed\"],row[\"original_eval_train\"][\"accuracy\"],\n            row[\"fixed_weight_train_mode\"][\"accuracy\"],row[\"population_calibrated\"][\"test\"][\"accuracy\"]])\ndisplay(pd.DataFrame(rows,columns=[\"route\",\"seed\",\"train_eval_accuracy\",\"train_batch_accuracy\",\"calibrated_test_accuracy\"]))\npicture(\"bn-fixed-weight-diagnosis\")",
+    "outputs": [
+      "         route  seed  train_eval_accuracy  train_batch_accuracy  \\\n0      relu_bn    17             0.220167              0.233833   \n1  residual_bn    17             0.971000              0.963667   \n2      relu_bn    29             0.217833              0.215833   \n3  residual_bn    29             0.975667              0.971000   \n4      relu_bn    43             0.174667              0.168167   \n5  residual_bn    43             0.974833              0.970167   \n\n   calibrated_test_accuracy  \n0                    0.2414  \n1                    0.9109  \n2                    0.2349  \n3                    0.9076  \n4                    0.1872  \n5                    0.9066  ",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 32,
+    "cell_type": "markdown",
+    "source": "## 16. SELU 與 dropout：把差的結果也追到各層\n\n在這次 31 層、寬 48、每層 dropout 0.1、固定訓練預算的設定中，SELU + LeCun 學得最好；兩種 dropout 都降低了準確率。右側的逐層梯度和 activation moments 可以幫忙查看訊號如何變化。",
+    "outputs": []
+  },
+  {
+    "index": 33,
+    "cell_type": "code",
+    "source": "picture(\"training-selu\")\npicture(\"gradients-selu\")\npicture(\"moments-selu\")",
+    "outputs": [
+      "<IPython.core.display.Image object>",
+      "<IPython.core.display.Image object>",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 34,
+    "cell_type": "markdown",
+    "source": "## 17. Highway gate 學完之後開多大？\n\n我們量的是 transform gate \\(T\\)，值小表示更多訊號走 carry 路徑。lesion 圖會在訓練完成後，每次把一整層 \\(T\\) 固定成 0，對完整 1,000 筆驗證資料重新計算 CE。",
+    "outputs": []
+  },
+  {
+    "index": 35,
+    "cell_type": "code",
+    "source": "picture(\"training-highway\")\npicture(\"highway-gates\")\npicture(\"highway-lesions\")",
+    "outputs": [
+      "<IPython.core.display.Image object>",
+      "<IPython.core.display.Image object>",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 36,
+    "cell_type": "markdown",
+    "source": "## 18. 現在真的訓練六個新模型\n\n新設定使用 seed 59、11 個隱藏 affine layer、寬 32、2,000 筆訓練、1,000 筆驗證、4 epochs。每個 route 有 \\(4\\lceil2000/64\\rceil=128\\) 次更新，總共 768 次。這是另一個較短的深度設定，表格會標出自己的條件。",
+    "outputs": []
+  },
+  {
+    "index": 37,
+    "cell_type": "code",
+    "source": "notebook_routes=[\"relu_he\",\"relu_bn\",\"selu_lecun\",\"selu_alphadropout\",\"highway_carry\",\"residual_bn\"]\nimport subprocess\nrun_output=subprocess.run([sys.executable,\"experiments/deep_network_training2018.py\",\n    \"--out\",str(NBOUT),\"--epochs\",\"4\",\"--width\",\"32\",\"--depth\",\"11\",\"--seeds\",\"59\",\n    \"--routes\",*notebook_routes,\"--workers\",\"1\",\"--train-per-class\",\"200\",\"--val-per-class\",\"100\"],\n    check=True,capture_output=True,text=True,encoding=\"utf-8\")\nprint(run_output.stdout)\nnb_result=loadjson(NBOUT/\"results.json\")\nnb_rows=[{\"route\":r[\"route\"],\"selected_epoch\":r[\"selected_epoch\"],\n          \"validation_accuracy\":r[\"selected\"][\"validation\"][\"accuracy\"],\n          \"test_accuracy\":r[\"selected\"][\"test\"][\"accuracy\"],\"updates\":r[\"updates\"]} for r in nb_result[\"runs\"]]\ndisplay(pd.DataFrame(nb_rows))\nprint(\"Notebook training updates:\",sum(r[\"updates\"] for r in nb_result[\"runs\"]))",
+    "outputs": [
+      "{\"route\": \"relu_he\", \"seed\": 59, \"epoch\": 0, \"updates\": 0, \"train_ce\": 2.4835325379511186, \"validation_accuracy\": 0.116}\n{\"route\": \"relu_he\", \"seed\": 59, \"epoch\": 4, \"updates\": 128, \"train_ce\": 0.523312664139145, \"validation_accuracy\": 0.775}\n{\"route\": \"relu_bn\", \"seed\": 59, \"epoch\": 0, \"updates\": 0, \"train_ce\": 2.483513960305312, \"validation_accuracy\": 0.116}\n{\"route\": \"relu_bn\", \"seed\": 59, \"epoch\": 4, \"updates\": 128, \"train_ce\": 1.4596058472863085, \"validation_accuracy\": 0.493}\n{\"route\": \"selu_lecun\", \"seed\": 59, \"epoch\": 0, \"updates\": 0, \"train_ce\": 2.507486267599089, \"validation_accuracy\": 0.144}\n{\"route\": \"selu_lecun\", \"seed\": 59, \"epoch\": 4, \"updates\": 128, \"train_ce\": 0.3190241730072889, \"validation_accuracy\": 0.814}\n{\"route\": \"selu_alphadropout\", \"seed\": 59, \"epoch\": 0, \"updates\": 0, \"train_ce\": 2.507486267599089, \"validation_accuracy\": 0.144}\n{\"route\": \"selu_alphadropout\", \"seed\": 59, \"epoch\": 4, \"updates\": 128, \"train_ce\": 1.2637766242103967, \"validation_accuracy\": 0.499}\n{\"route\": \"highway_carry\", \"seed\": 59, \"epoch\": 0, \"updates\": 0, \"train_ce\": 2.5821302925506817, \"validation_accuracy\": 0.097}\n{\"route\": \"highway_carry\", \"seed\": 59, \"epoch\": 4, \"updates\": 128, \"train_ce\": 0.31158842439325213, \"validation_accuracy\": 0.866}\n{\"route\": \"residual_bn\", \"seed\": 59, \"epoch\": 0, \"updates\": 0, \"train_ce\": 7.97867262048291, \"validation_accuracy\": 0.082}\n{\"route\": \"residual_bn\", \"seed\": 59, \"epoch\": 4, \"updates\": 128, \"train_ce\": 0.46534704098302443, \"validation_accuracy\": 0.806}\n{\"stage\": \"complete\", \"runs\": 6, \"updates\": 768}\n\n",
+      "               route  selected_epoch  validation_accuracy  test_accuracy  \\\n0            relu_he               4                0.775         0.7869   \n1            relu_bn               4                0.493         0.5143   \n2         selu_lecun               3                0.819         0.8449   \n3  selu_alphadropout               4                0.499         0.5180   \n4      highway_carry               4                0.866         0.8551   \n5        residual_bn               4                0.806         0.8076   \n\n   updates  \n0      128  \n1      128  \n2      128  \n3      128  \n4      128  \n5      128  ",
+      "Notebook training updates: 768\n"
+    ]
+  },
+  {
+    "index": 38,
+    "cell_type": "markdown",
+    "source": "## 19. 新模型的學習曲線\n\n同樣保留每次驗證的 CE 和最終測試結果。讀圖時先看標題中的深度與資料量，再和前面的 31 層主實驗比較。",
+    "outputs": []
+  },
+  {
+    "index": 39,
+    "cell_type": "code",
+    "source": "fig,axs=plt.subplots(1,2,figsize=(11,4),layout=\"constrained\")\nfor run in nb_result[\"runs\"]:\n    history=loadjson(Path(run[\"folder\"])/\"history.json\")\n    axs[0].plot([h[\"epoch\"] for h in history],[h[\"validation\"][\"ce\"] for h in history],\".-\",label=run[\"route\"])\naxs[0].set(xlabel=\"epoch\",ylabel=\"validation CE\",yscale=\"log\",title=\"Seed 59: 11 hidden layers, width 32\")\naxs[0].legend(fontsize=7)\naxs[1].barh([r[\"route\"] for r in nb_rows],[r[\"test_accuracy\"]*100 for r in nb_rows],color=\"#1864ab\")\naxs[1].set(xlabel=\"test accuracy (%)\",xlim=(0,100),title=\"Selected by validation CE; 2,000 train examples\")\nfig.savefig(NBOUT/\"new-training.png\",dpi=150,bbox_inches=\"tight\")\nplt.show()",
+    "outputs": [
+      "<Figure size 1100x400 with 2 Axes>"
+    ]
+  },
+  {
+    "index": 40,
+    "cell_type": "markdown",
+    "source": "## 20. 幾個可接著改的小實驗\n\n1. 保留 SELU + LeCun，把每層 Alpha Dropout 的 \\(p\\) 改成 0.05，再觀察每層梯度與驗證 CE。\n2. 保留 11 層設定，把 BN 的 batch 改成 32 或 128；同時記下總更新數，讓資料掃描次數和更新預算都有可比較的數字。\n3. 將 Highway transform bias 從 −3 改成 −1、0，先看初始 \\(T\\) 分布，再看第一層收到的梯度。\n4. 拿同一份 selected model，每次把一層 \\(T\\) 設為 0，將 CE 增量與該層平均 \\(T\\) 放在一起。",
+    "outputs": []
+  },
+  {
+    "index": 41,
+    "cell_type": "code",
+    "source": "summary={\"main_runs\":len(main[\"runs\"]),\"main_updates\":main[\"total_updates\"],\n    \"checkpoint_replay_max_logit_difference\":max(r[\"max_logit_difference\"] for r in verification),\n    \"all_selected_epochs_match\":all(r[\"selected_epoch_matches\"] for r in verification),\n    \"new_runs\":len(nb_rows),\"new_updates\":sum(r[\"updates\"] for r in nb_rows),\"new_results\":nb_rows,\n    \"bn_gradient_max_difference\":float(abs(analytic-zt.grad.numpy()).max()),\n    \"selu_jacobian\":Jm.tolist(),\"selu_singular_value\":float(np.linalg.svd(Jm,compute_uv=False)[0])}\ntraining.save_json(NBOUT/\"notebook-summary.json\",summary)\nprint(json.dumps(summary,ensure_ascii=False,indent=2))",
+    "outputs": [
+      "{\n  \"main_runs\": 27,\n  \"main_updates\": 20304,\n  \"checkpoint_replay_max_logit_difference\": 0.0,\n  \"all_selected_epochs_match\": true,\n  \"new_runs\": 6,\n  \"new_updates\": 768,\n  \"new_results\": [\n    {\n      \"route\": \"relu_he\",\n      \"selected_epoch\": 4,\n      \"validation_accuracy\": 0.775,\n      \"test_accuracy\": 0.7869,\n      \"updates\": 128\n    },\n    {\n      \"route\": \"relu_bn\",\n      \"selected_epoch\": 4,\n      \"validation_accuracy\": 0.493,\n      \"test_accuracy\": 0.5143,\n      \"updates\": 128\n    },\n    {\n      \"route\": \"selu_lecun\",\n      \"selected_epoch\": 3,\n      \"validation_accuracy\": 0.819,\n      \"test_accuracy\": 0.8449,\n      \"updates\": 128\n    },\n    {\n      \"route\": \"selu_alphadropout\",\n      \"selected_epoch\": 4,\n      \"validation_accuracy\": 0.499,\n      \"test_accuracy\": 0.518,\n      \"updates\": 128\n    },\n    {\n      \"route\": \"highway_carry\",\n      \"selected_epoch\": 4,\n      \"validation_accuracy\": 0.866,\n      \"test_accuracy\": 0.8551,\n      \"updates\": 128\n    },\n    {\n      \"route\": \"residual_bn\",\n      \"selected_epoch\": 4,\n      \"validation_accuracy\": 0.806,\n      \"test_accuracy\": 0.8076,\n      \"updates\": 128\n    }\n  ],\n  \"bn_gradient_max_difference\": 1.942890293094024e-16,\n  \"selu_jacobian\": [\n    [\n      0.0,\n      0.08883475508473003\n    ],\n    [\n      0.0,\n      0.7826478832517746\n    ]\n  ],\n  \"selu_singular_value\": 0.7876733605178274\n}\n"
+    ]
+  },
+  {
+    "index": 42,
+    "cell_type": "markdown",
+    "source": "## 練習與解答\n\n**1.** batch \\((1,2,4)\\) 的母體變異數是多少？  \n**解答：** 平均 \\(7/3\\)，平方差總和 \\(14/3\\)，再除以 3 得 \\(14/9\\)。\n\n**2.** 上游梯度 \\((0.3,-0.2,0.7)\\) 對 \\(\\beta\\) 的梯度是多少？  \n**解答：** 三項相加為 0.8；對 \\(\\gamma\\) 則是 \\(g^\\top\\hat z\\approx0.668151\\)。\n\n**3.** 為什麼 BN 的三個輸入梯度總和接近 0？  \n**解答：** 全批一起加同一個常數，中心化之後保持相同；因此平移方向的方向導數為 0。\n\n**4.** \\(\\omega=0,\\tau=1\\) 的理想 SELU map，平均輸入稍微變動，下一層平均如何變？  \n**解答：** Gaussian preactivation 的平均是 \\(\\mu\\omega=0\\)，所以在此設定下 moment map 對 \\(\\mu\\) 的整欄導數是 0。\n\n**5.** 標準高斯輸入使用普通 inverted dropout，\\(p=0.1\\) 時變異數是多少？  \n**解答：** \\(1/(1-p)=10/9\\)。Alpha Dropout 的仿射係數則針對平均 0、變異數 1 解出。\n\n**6.** Highway 的 transform gate 強制為 0，輸出是什麼？  \n**解答：** 輸出為 \\(x\\)。用模型學到的 gate 計算梯度時，要保留 \\((H-x)T'\\) 那一項。\n\n**7.** 一組資料有 2,000 筆，batch 64，保留最後一批，4 epochs 共幾次更新？  \n**解答：** 每 epoch 32 次，最後一批 16 筆；共 128 次。\n\n**8.** 主實驗比較 Highway carry 與 Highway neutral 時，哪些條件保持相同？  \n**解答：** 架構、179,290 個參數、對應權重亂數、資料順序、Adam 設定和訓練預算相同；transform gate bias 分別為 −3 和 0。",
+    "outputs": []
+  },
+  {
+    "index": 43,
+    "cell_type": "markdown",
+    "source": "## 原始來源\n\n- [官方 ForDeep PDF](https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/ForDeep.pdf)，35 頁。\n- [Ioffe & Szegedy，Batch Normalization](https://arxiv.org/pdf/1502.03167v3.pdf)，Algorithm 1、反向傳播與推論統計。\n- [Klambauer 等，Self-Normalizing Neural Networks](https://arxiv.org/pdf/1706.02515v5.pdf)，第 4–6 頁 moment map、固定點與 Alpha Dropout；第 85–96 頁實驗設定。\n- [Srivastava 等，Training Very Deep Networks](https://arxiv.org/pdf/1507.06228v2.pdf)，Highway 與 lesion 分析。\n- [He 等，Deep Residual Learning](https://arxiv.org/pdf/1512.03385v1.pdf)，原始 post-activation block。\n- [Kalchbrenner 等，Grid Long Short-Term Memory](https://arxiv.org/pdf/1507.01526v3.pdf)，不同軸的 cell memory 與更新次序。\n- [Santurkar 等，How Does Batch Normalization Help Optimization?](https://papers.nips.cc/paper_files/paper/2018/file/905056c1ac1dad141560467e0a99e1cf-Paper.pdf)，課程公開後的 2018 研究，對照 ICS 說法與沿梯度方向的實驗。\n- PyTorch 2.15：[BatchNorm1d](https://docs.pytorch.org/docs/2.15/generated/torch.nn.BatchNorm1d.html)、[SELU](https://docs.pytorch.org/docs/2.15/generated/torch.nn.SELU.html)、[AlphaDropout](https://docs.pytorch.org/docs/2.15/generated/torch.nn.AlphaDropout.html)。",
+    "outputs": []
+  }
+]

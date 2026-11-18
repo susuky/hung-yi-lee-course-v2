@@ -1,0 +1,395 @@
+[
+  {
+    "cell": 0,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "# SVD：把矩陣拆成方向與伸縮\n\n從同一個 3×2 矩陣開始，逐步看奇異值、低秩近似、影像壓縮、降維和偽逆。下方每段程式開頭都有可改的參數，改完重跑該格，數值和圖會一起更新。\n\n需要 Python、NumPy、SymPy、Matplotlib。核心與繪圖程式已放在本 Notebook 中；運算資料會存到 `experiments/output/singular-value-decomposition-2016/notebook-seed75`。",
+    "text_outputs": []
+  },
+  {
+    "cell": 1,
+    "cell_type": "code",
+    "execution_count": 1,
+    "source": "from pathlib import Path\nimport json\nimport numpy as np\nfrom IPython.display import display\nSEED = 75\nOUT = Path('experiments/output/singular-value-decomposition-2016/notebook-seed75')\nOUT.mkdir(parents=True, exist_ok=True)\nnp.set_printoptions(precision=6, suppress=True)",
+    "text_outputs": []
+  },
+  {
+    "cell": 2,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 載入計算\n\n這一格建立固定算例和 8 組新矩陣，並載入後面會用到的函式。下方各段可分別重跑；每段只更新自己保存的結果。",
+    "text_outputs": []
+  },
+  {
+    "cell": 3,
+    "cell_type": "code",
+    "execution_count": 2,
+    "source": "CORE_SOURCE = '\"\"\"SVD lesson: exact examples and editable numerical experiments.\"\"\"\\nfrom pathlib import Path\\nimport argparse,json\\nimport numpy as np\\nimport sympy as sp\\n\\nclass Store:\\n    def __init__(self):\\n        self.arrays={}\\n        self.exact={}\\n        self.float_keys=[]\\n    def put(self,prefix,values,exact=False):\\n        keys=[]\\n        for name,value in values.items():\\n            key=prefix+\"_\"+name\\n            if exact:\\n                matrix=value if isinstance(value,sp.MatrixBase) else sp.Matrix([[sp.sympify(value)]])\\n                self.arrays[key]=np.array(matrix.evalf(17),dtype=float)\\n                self.exact[key]={\"shape\":list(matrix.shape),\"values\":[[str(z) for z in row] for row in matrix.tolist()]}\\n            else:\\n                self.arrays[key]=np.asarray(value,dtype=float)\\n                if key not in self.float_keys:self.float_keys.append(key)\\n            keys.append(key)\\n        return keys\\n\\ndef f2(A):\\n    return sp.simplify(sum(x*x for x in A))\\n\\ndef exact_case(A,U,s,V,r=1):\\n    A,U,V=map(sp.Matrix,(A,U,V))\\n    m,n=A.shape;p=min(m,n);s=list(map(sp.sympify,s))\\n    if len(s)!=p:raise ValueError(\"Use min(m,n) singular values.\")\\n    if not 0<=r<=p:raise ValueError(\"r must be between 0 and min(m,n).\")\\n    Sigma=sp.zeros(m,n)\\n    for i,z in enumerate(s):Sigma[i,i]=z\\n    zero=lambda M:all(sp.simplify(x)==0 for x in M)\\n    assert zero(U.T*U-sp.eye(m)) and zero(V.T*V-sp.eye(n))\\n    assert zero(U*Sigma*V.T-A)\\n    k=sum(z!=0 for z in s)\\n    parts=[sp.simplify(s[i]*U[:,i]*V[:,i].T) for i in range(p)]\\n    sums=[sp.zeros(m,n)]\\n    for z in parts:sums.append(sp.simplify(sums[-1]+z))\\n    Ar=sums[r];E=sp.simplify(A-Ar)\\n    inv=sp.zeros(n,m)\\n    for i,z in enumerate(s):\\n        if z!=0:inv[i,i]=1/z\\n    Ap=sp.simplify(V*inv*U.T);P=sp.simplify(U[:,:k]*U[:,:k].T)\\n    values={\"A\":A,\"U\":U,\"Sigma\":Sigma,\"V\":V,\"Vh\":V.T,\"s\":sp.Matrix([s]),\\n      \"Gram\":A.T*A,\"left_Gram\":A*A.T,\"UtU\":U.T*U,\"VtV\":V.T*V,\\n      \"reconstructed\":sp.simplify(U*Sigma*V.T),\"rank\":sp.Integer(k),\\n      \"Ar\":Ar,\"residual\":E,\"energy\":f2(A),\"error2\":f2(E),\"retained2\":f2(Ar),\\n      \"ranks\":sp.Matrix([[z.rank() for z in sums]]),\\n      \"errors2\":sp.Matrix([[f2(A-z) for z in sums]]),\\n      \"tail2\":sp.Matrix([[sp.simplify(sum(z*z for z in s[j:])) for j in range(p+1)]]),\\n      \"part_inner\":sp.Matrix(p,p,lambda i,j:sp.simplify(sum(a*b for a,b in zip(parts[i],parts[j])))),\\n      \"Z\":sp.simplify(U[:,:r].T*A),\"Ur\":U[:,:r],\"Vr\":V[:,:r],\\n      \"P_selected\":sp.simplify(U[:,:r]*U[:,:r].T),\"Pcol\":P,\\n      \"pseudoinverse\":Ap,\"left_projection\":sp.simplify(A*Ap),\"right_projection\":sp.simplify(Ap*A),\\n      \"compact_U\":U[:,:k],\"compact_Sigma\":sp.diag(*s[:k]) if k else sp.zeros(0,0),\"compact_Vh\":V[:,:k].T}\\n    for i,z in enumerate(parts,1):values[\"part_\"+str(i)]=z\\n    for j,z in enumerate(sums):values[\"rank_\"+str(j)]=z\\n    assert zero(values[\"errors2\"]-values[\"tail2\"])\\n    assert sp.simplify(values[\"energy\"]-values[\"retained2\"]-values[\"error2\"])==0\\n    assert zero(A*Ap*A-A) and zero(Ap*A*Ap-Ap)\\n    return values\\n\\ndef exact_presets():\\n    q=sp.sqrt\\n    A=sp.Matrix([[1,-2],[1,0],[0,1]])\\n    U=sp.Matrix.hstack(sp.Matrix([5,1,-2])/q(30),sp.Matrix([0,2,1])/q(5),sp.Matrix([1,-1,2])/q(6))\\n    V=sp.Matrix.hstack(sp.Matrix([1,-2])/q(5),sp.Matrix([2,1])/q(5))\\n    H=sp.Matrix([[1,1,1,1],[1,-1,1,-1],[1,1,-1,-1],[1,-1,-1,1]])/2\\n    W=sp.Matrix.hstack(sp.Matrix([1,2,3])/q(14),sp.Matrix([2,-1,0])/q(5),sp.Matrix([3,6,-5])/q(70))\\n    L=sp.Matrix.hstack(sp.Matrix([1,2])/q(5),sp.Matrix([-2,1])/q(5))\\n    image=H*sp.diag(480,160,80,0)*H.T\\n    return {\\n      \"main\":(A,U,[q(6),1],V,1),\\n      \"wide\":(A.T,V,[q(6),1],U,1),\\n      \"square_zero\":(A.row_join(sp.zeros(3,1)),U,[q(6),1,0],sp.diag(V,1),2),\\n      \"nilpotent\":(sp.Matrix([[0,1],[0,0]]),sp.eye(2),[1,0],sp.Matrix([[0,1],[1,0]]),1),\\n      \"negative\":(sp.diag(-3,2),sp.diag(-1,1),[3,2],sp.eye(2),1),\\n      \"repeated\":(2*sp.eye(2),sp.eye(2),[2,2],sp.eye(2),1),\\n      \"zero\":(sp.zeros(3,2),sp.eye(3),[0,0],sp.eye(2),0),\\n      \"rankone\":(sp.Matrix([[1,2,3],[2,4,6]]),L,[q(70),0],W,1),\\n      \"image\":(image,H,[480,160,80,0],H,2)}\\n\\ndef matrix_input(A):\\n    A=np.asarray(A,dtype=float)\\n    if A.ndim!=2 or min(A.shape)==0 or not np.all(np.isfinite(A)):\\n        raise ValueError(\"A needs a finite, nonempty two-dimensional matrix.\")\\n    return A\\n\\ndef analyze(A,r=1,relative_cutoff=1e-12):\\n    A=matrix_input(A);m,n=A.shape;p=min(m,n)\\n    if not isinstance(r,(int,np.integer)) or not 0<=r<=p:raise ValueError(\"r must be an integer between 0 and min(m,n).\")\\n    if not np.isfinite(relative_cutoff) or relative_cutoff<0:raise ValueError(\"relative_cutoff must be finite and nonnegative.\")\\n    U,s,Vh=np.linalg.svd(A,full_matrices=True)\\n    Sigma=np.zeros((m,n));Sigma[np.arange(p),np.arange(p)]=s\\n    cutoff=relative_cutoff*(s[0] if p else 0)\\n    active=s>cutoff;k=int(active.sum())\\n    parts=[s[i]*np.outer(U[:,i],Vh[i,:]) for i in range(p)]\\n    Ar=(U[:,:r]*s[:r])@Vh[:r,:]\\n    residual=A-Ar;Ur=U[:,:r]\\n    inv=np.zeros_like(s);inv[active]=1/s[active]\\n    Ap=(Vh[:p,:].T*inv)@U[:,:p].T\\n    errors=np.array([np.linalg.norm(A-(U[:,:j]*s[:j])@Vh[:j,:],\"fro\")**2 for j in range(p+1)])\\n    tails=np.array([np.dot(s[j:],s[j:]) for j in range(p+1)])\\n    energy=np.sum(A*A)\\n    values={\"A\":A,\"U\":U,\"Sigma\":Sigma,\"V\":Vh.T,\"Vh\":Vh,\"s\":s.reshape(1,-1),\\n      \"Gram\":A.T@A,\"left_Gram\":A@A.T,\"UtU\":U.T@U,\"VtV\":Vh@Vh.T,\\n      \"reconstructed\":U@Sigma@Vh,\"rank\":np.array([k]),\"r\":np.array([r]),\"cutoff\":np.array([cutoff]),\\n      \"Ar\":Ar,\"residual\":residual,\"energy\":np.array([energy]),\\n      \"error2\":np.array([np.sum(residual**2)]),\"retained2\":np.array([np.sum(Ar**2)]),\\n      \"errors2\":errors.reshape(1,-1),\"tail2\":tails.reshape(1,-1),\\n      \"Z\":Ur.T@A,\"Ur\":Ur,\"Vr\":Vh[:r,:].T,\"P_selected\":Ur@Ur.T,\\n      \"Pcol\":U[:,:k]@U[:,:k].T,\"pseudoinverse\":Ap,\\n      \"left_projection\":A@Ap,\"right_projection\":Ap@A,\\n      \"compact_U\":U[:,:k],\"compact_Sigma\":np.diag(s[:k]),\"compact_Vh\":Vh[:k,:],\\n      \"part_inner\":np.array([[np.sum(x*y) for y in parts] for x in parts]),\\n      \"storage\":np.array([m*n,r*(m+n+1),r*(m+n+1)/(m*n)]),\\n      \"relative_errors\":np.sqrt(errors/energy).reshape(1,-1) if energy else np.zeros((1,p+1))}\\n    for i,z in enumerate(parts,1):values[\"part_\"+str(i)]=z\\n    for j in range(p+1):values[\"rank_\"+str(j)]=(U[:,:j]*s[:j])@Vh[:j,:]\\n    return values\\n\\ndef geometry(sigma1=3.,sigma2=1.,input_angle=35.,output_angle=-20.,points=181):\\n    if not np.isfinite([sigma1,sigma2,input_angle,output_angle]).all() or not sigma1>=sigma2>=0:raise ValueError(\"Use finite sigma1 >= sigma2 >= 0.\")\\n    def rotation(degrees):\\n        t=np.deg2rad(degrees);return np.array([[np.cos(t),-np.sin(t)],[np.sin(t),np.cos(t)]])\\n    U=rotation(output_angle);V=rotation(input_angle);S=np.diag([sigma1,sigma2])\\n    t=np.linspace(0,2*np.pi,int(points));circle=np.vstack((np.cos(t),np.sin(t)))\\n    rotated=V.T@circle;stretched=S@rotated;output=U@stretched\\n    return {\"U\":U,\"V\":V,\"Sigma\":S,\"A\":U@S@V.T,\"circle\":circle,\"rotated\":rotated,\"stretched\":stretched,\"output\":output,\"s\":np.array([[sigma1,sigma2]])}\\n\\ndef triplets(A,permutation=None,signs=None):\\n    d=analyze(A,1);p=min(d[\"A\"].shape)\\n    permutation=list(reversed(range(p))) if permutation is None else list(permutation)\\n    signs=np.asarray([-1]+[1]*(p-1) if signs is None else signs,dtype=float)\\n    if sorted(permutation)!=list(range(p)) or signs.shape!=(p,) or not np.all(np.isin(signs,[-1,1])):raise ValueError(\"Use a permutation of all indices and one ±1 sign per triplet.\")\\n    U=d[\"U\"][:,:p];s=d[\"s\"].ravel();Vh=d[\"Vh\"][:p,:]\\n    Up=U[:,permutation]*signs;sp_=s[permutation];Vp=Vh[permutation,:]*signs[:,None]\\n    return {\"A\":d[\"A\"],\"U_original\":U,\"s_original\":s.reshape(1,-1),\"Vh_original\":Vh,\\n      \"U_changed\":Up,\"s_changed\":sp_.reshape(1,-1),\"Vh_changed\":Vp,\\n      \"reconstructed\":(Up*sp_)@Vp,\"sigma_only_changed\":(U*sp_)@Vh,\\n      \"permutation\":np.array(permutation),\"signs\":signs}\\n\\ndef projection(A,r,x):\\n    d=analyze(A,r);x=np.asarray(x,dtype=float).reshape(-1,1)\\n    if x.shape[0]!=d[\"A\"].shape[0]:raise ValueError(\"x needs one entry per row of A.\")\\n    d.update({\"x\":x,\"x_coordinates\":d[\"Ur\"].T@x,\"x_projection\":d[\"P_selected\"]@x,\\n      \"x_residual\":x-d[\"P_selected\"]@x})\\n    return d\\n\\ndef repeated_rotation(angle=35.,scale=2.):\\n    if not np.isfinite([angle,scale]).all() or scale<0:raise ValueError(\"Use a finite angle and nonnegative scale.\")\\n    t=np.deg2rad(angle);Q=np.array([[np.cos(t),-np.sin(t)],[np.sin(t),np.cos(t)]])\\n    A=scale*np.eye(2);B=scale*np.outer(Q[:,0],Q[:,0])\\n    return {\"A\":A,\"Q\":Q,\"B\":B,\"residual\":A-B,\"error2\":np.array([np.sum((A-B)**2)]),\"factor_reconstruction\":Q@(scale*np.eye(2))@Q.T}\\n\\ndef image_matrix(height=48,width=64,seed=55,noise=4.):\\n    if height<4 or width<4 or not np.isfinite(noise) or noise<0:raise ValueError(\"Image dimensions must be at least 4 and noise nonnegative.\")\\n    yy,xx=np.mgrid[0:height,0:width];x=xx/max(width-1,1);y=yy/max(height-1,1)\\n    rng=np.random.default_rng(seed)\\n    A=35+55*x+30*y+100*np.exp(-((x-.38)**2/.025+(y-.42)**2/.075))\\n    A+=45*((x>.62)&(x<.82)&(y>.2)&(y<.75))+14*np.sin(6*np.pi*x)*np.cos(4*np.pi*y)\\n    return np.clip(A+noise*rng.standard_normal((height,width)),0,255)\\n\\ndef storage(height=256,width=256,ranks=(1,5,10,20,50,100,256)):\\n    if height<=0 or width<=0:raise ValueError(\"Image dimensions must be positive.\")\\n    r=np.asarray(ranks,dtype=float)\\n    if np.any(r<0) or np.any(r>min(height,width)) or np.any(r!=np.floor(r)):raise ValueError(\"Each rank must be an allowed nonnegative integer.\")\\n    counts=r*(height+width+1)\\n    return {\"ranks\":r,\"counts\":counts,\"original\":np.array([height*width]),\"ratios\":counts/(height*width),\"threshold\":np.array([height*width/(height+width+1)])}\\n\\ndef reduction(A,r=2,center=True):\\n    A=matrix_input(A);mean=A.mean(axis=1,keepdims=True) if center else np.zeros((A.shape[0],1))\\n    X=A-mean;d=analyze(X,r);d[\"data_original\"]=A;d[\"mean\"]=mean\\n    d[\"coordinates\"]=d[\"Ur\"].T@X;d[\"reconstruction\"]=d[\"Ur\"]@d[\"coordinates\"]+mean\\n    d[\"data_residual\"]=A-d[\"reconstruction\"]\\n    return d\\n\\ndef least_squares(A,b,relative_cutoff=1e-12,keep=None):\\n    d=analyze(A,min(np.asarray(A).shape),relative_cutoff);A=d[\"A\"];b=np.asarray(b,dtype=float).reshape(-1,1)\\n    if b.shape[0]!=A.shape[0]:raise ValueError(\"b needs one entry per row of A.\")\\n    s=d[\"s\"].ravel();p=s.size\\n    if keep is not None and (not isinstance(keep,(int,np.integer)) or not 0<=keep<=p):raise ValueError(\"keep must be an integer between 0 and min(m,n).\")\\n    active=s>d[\"cutoff\"][0]\\n    if keep is not None:active[np.arange(p)>=keep]=False\\n    inv=np.zeros(p);inv[active]=1/s[active]\\n    Ap=(d[\"Vh\"][:p].T*inv)@d[\"U\"][:,:p].T;x=Ap@b;fit=A@x\\n    d.update({\"b\":b,\"effective_pseudoinverse\":Ap,\"x\":x,\"fitted\":fit,\"fit_residual\":b-fit,\"normal_residual\":A.T@(b-fit),\"reciprocal_s\":inv.reshape(1,-1),\"x_norm\":np.array([np.linalg.norm(x)])})\\n    return d\\n\\ndef data_cloud(seed=55,count=12):\\n    rng=np.random.default_rng(seed);latent=rng.normal(size=(2,count))\\n    basis=np.array([[1.,0.],[0.,1.],[1.,1.]])\\n    return basis@latent+np.array([[5.],[-2.],[3.]])+0.12*rng.normal(size=(3,count))\\n\\ndef build(output,seed=55,fresh_count=8):\\n    output=Path(output);output.mkdir(parents=True,exist_ok=True);st=Store();cases=[]\\n    def save(name,kind,parameters,values,exact=False):\\n        st.put(name,values,exact);cases.append({\"name\":name,\"kind\":kind,\"parameters\":parameters,\"exact\":exact})\\n    for name,args in exact_presets().items():\\n        vals=exact_case(*args);save(name,\"exact_svd\",{\"A\":str(args[0]),\"r\":args[4]},vals,True)\\n    main=np.array([[1.,-2.],[1.,0.],[0.,1.]])\\n    save(\"geometry\",\"geometry\",{\"sigma1\":3,\"sigma2\":1,\"input_angle\":35,\"output_angle\":-20},geometry())\\n    save(\"triplets\",\"triplets\",{\"A\":main.tolist(),\"permutation\":[1,0],\"signs\":[-1,1]},triplets(main))\\n    save(\"projection\",\"projection\",{\"A\":main.tolist(),\"r\":1,\"x\":[1,3,4]},projection(main,1,[1,3,4]))\\n    save(\"repeat_rot\",\"repeated_rotation\",{\"angle\":35,\"scale\":2},repeated_rotation())\\n    save(\"storage\",\"storage\",{\"height\":256,\"width\":256,\"ranks\":[1,5,10,20,50,100,256]},storage())\\n    im=image_matrix(seed=seed);save(\"bigimage\",\"analyze\",{\"generated\":\"image_matrix\",\"height\":48,\"width\":64,\"seed\":seed,\"noise\":4,\"r\":8},analyze(im,8))\\n    cloud=data_cloud(seed)\\n    save(\"cloud_centered\",\"reduction\",{\"A\":cloud.tolist(),\"r\":2,\"center\":True},reduction(cloud,2,True))\\n    save(\"cloud_raw\",\"reduction\",{\"A\":cloud.tolist(),\"r\":2,\"center\":False},reduction(cloud,2,False))\\n    save(\"ls\",\"least_squares\",{\"A\":main.tolist(),\"b\":[1,3,4],\"relative_cutoff\":1e-12},least_squares(main,[1,3,4]))\\n    small=np.diag([1.,1e-6,0.]);b=[1.,1.,0.]\\n    save(\"ill_full\",\"least_squares\",{\"A\":small.tolist(),\"b\":b,\"relative_cutoff\":1e-12},least_squares(small,b))\\n    save(\"ill_truncated\",\"least_squares\",{\"A\":small.tolist(),\"b\":b,\"relative_cutoff\":1e-12,\"keep\":1},least_squares(small,b,keep=1))\\n    rng=np.random.default_rng(seed)\\n    for i in range(fresh_count):\\n        m,n=[(3,2),(2,4),(4,3),(3,3)][i%4];A=rng.integers(-4,5,(m,n)).astype(float);r=min(1+i%3,min(m,n))\\n        save(f\"fresh{i+1}\",\"analyze\",{\"A\":A.tolist(),\"r\":r},analyze(A,r))\\n    checks=[]\\n    for case in cases:\\n        p=case[\"name\"]+\"_\";a=st.arrays\\n        if p+\"errors2\" in a:\\n            err=float(np.max(np.abs(a[p+\"errors2\"]-a[p+\"tail2\"])))\\n            checks.append({\"name\":p+\"error_tail\",\"max_absolute_difference\":err})\\n            assert np.allclose(a[p+\"errors2\"],a[p+\"tail2\"],rtol=2e-10,atol=2e-8)\\n        if p+\"reconstructed\" in a:\\n            err=float(np.linalg.norm(a[p+\"reconstructed\"]-a[p+\"A\"]))\\n            checks.append({\"name\":p+\"reconstruction\",\"norm\":err})\\n            assert np.allclose(a[p+\"reconstructed\"],a[p+\"A\"],rtol=2e-10,atol=2e-10)\\n    np.savez_compressed(output/\"arrays.npz\",**st.arrays)\\n    report={\"status\":\"passed\",\"seed\":seed,\"fresh_cases\":fresh_count,\"cases\":cases,\"exact_arrays\":st.exact,\"float_keys\":st.float_keys,\"checks\":checks,\"array_count\":len(st.arrays),\"saved_values\":sum(x.size for x in st.arrays.values()),\"training_updates\":0}\\n    (output/\"results.json\").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding=\"utf-8\")\\n    return report,st.arrays\\n\\nif __name__==\"__main__\":\\n    parser=argparse.ArgumentParser();parser.add_argument(\"--output\",default=\"experiments/output/singular-value-decomposition-2016/main\");parser.add_argument(\"--seed\",type=int,default=55)\\n    args=parser.parse_args();report,_=build(args.output,args.seed)\\n    print(json.dumps({k:report[k] for k in [\"status\",\"seed\",\"fresh_cases\",\"array_count\",\"saved_values\",\"training_updates\"]}))\\n'\nCORE={'__name__':'embedded_svd_core'}\nexec(CORE_SOURCE,CORE)\nFIGURE_SOURCE = '\"\"\"Figures derived from saved SVD arrays.\"\"\"\\nfrom pathlib import Path\\nfrom fractions import Fraction\\nimport argparse,json,io\\nimport numpy as np\\nimport matplotlib\\nmatplotlib.use(\"Agg\")\\nimport matplotlib.pyplot as plt\\nfrom matplotlib.font_manager import FontProperties\\nfrom matplotlib.lines import Line2D\\nfrom PIL import Image\\nfont=next((p for p in [Path(r\"C:\\\\Windows\\\\Fonts\\\\msjh.ttc\"),Path(\"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc\")] if p.exists()),None)\\nFONT=FontProperties(fname=str(font)) if font else FontProperties(family=\"DejaVu Sans\")\\nplt.rcParams.update({\"font.family\":[FONT.get_name(),\"DejaVu Sans\"],\"font.size\":12,\"axes.titlesize\":14,\"axes.labelsize\":12,\"mathtext.fontset\":\"stix\",\"axes.unicode_minus\":False,\"figure.facecolor\":\"white\",\"savefig.facecolor\":\"white\"})\\nB=\"#2867b2\";O=\"#d77019\";G=\"#18765c\";R=\"#b83842\";P=\"#7750a0\";GRAY=\"#66788b\";COLORS=[B,O,G,P,R]\\nMETA=[\\n(\"full-factors\",\"把三個因子完整攤開\",\"新算例 A 的完整 SVD：U 是 3×3，Σ 是 3×2，Vᵀ 是 2×2。第三個左方向乘到零列，對重建沒有貢獻。\",\"完整 U、Σ 與 Vᵀ 的數值矩陣。\"),\\n(\"circle-to-ellipse\",\"先換座標，再伸縮，再換回去\",\"同一組圓周點依序通過 Vᵀ、Σ、U。正交變換保留長度，中央兩個奇異值決定橢圓的半軸。\",\"圓周經過三個 SVD 因子的四個階段。\"),\\n(\"gram-spectrum\",\"從 AᵀA 找到 6 和 1\",\"AᵀA=[[2,-2],[-2,5]]，兩個特徵值是 6、1；開平方後，奇異值是 √6、1。\",\"新算例的 A、Gram 矩陣與平方奇異值。\"),\\n(\"paired-directions\",\"每個輸入方向，都有對應的輸出方向\",\"兩欄分別是 Av₁、Av₂。它們也等於 √6u₁、u₂，因此把輸出除以對應奇異值，就得到單位向量。\",\"Avᵢ 與 σᵢuᵢ 的逐分量比較。\"),\\n(\"rank-one-parts\",\"兩張 rank 1 矩陣加回 A\",\"第一項的能量為 6，第二項為 1；逐格相加可恢復 A 的六個元素。\",\"兩個奇異向量外積分量與完整 A。\"),\\n(\"paired-reordering\",\"換順序與正負號，要整組一起換\",\"左圖是原矩陣；中央同時重排三件組並配對改號，仍恢復 A；右圖只交換奇異值，數值便改變。\",\"完整配對變換與只交換奇異值的結果比較。\"),\\n(\"full-reduced-compact\",\"三種尺寸，先看保留了幾個方向\",\"完整形式保留左右兩個空間的基底；reduced 保留 min(m,n) 組；compact 再移除零奇異值所對應的組。\",\"不同形狀矩陣的 full、reduced、compact 尺寸。\"),\\n(\"rank-and-spectrum\",\"非零奇異值數出 rank\",\"零矩陣、冪零矩陣、負對角矩陣和重複奇異值，各自仍能使用同一套 SVD。柱高是奇異值，標題列出秩。\",\"四種特殊矩陣的奇異值與秩。\"),\\n(\"unused-left-direction\",\"第三個左方向，剛好垂直整個欄空間\",\"UᵀA 的第三列為零。u₃=(1,-1,2)/√6，與 A 的兩欄都垂直；前兩列就是完整的二維座標。\",\"UᵀA 的零列、左零空間方向及 Aᵀu₃。\"),\\n(\"rank-one-approximation\",\"留下一項，看看六個元素怎麼變\",\"A₁ 的第一列完全保留，後兩列被改寫成同一個方向的倍數。殘差平方和是 1。\",\"A、rank 1 近似與差矩陣。\"),\\n(\"truncation-energy\",\"總能量 7，留 6，丟 1\",\"r=0、1、2 時，誤差平方依序為 7、1、0；保留能量依序為 0、6、7。\",\"保留方向數與能量、誤差平方的分解。\"),\\n(\"tied-singular-values\",\"同分的方向，可以選出不同答案\",\"A=2I₂ 的兩個奇異值相同。選不同單位方向形成 rank 1 近似，誤差平方都為 4。\",\"兩個不同 rank 1 最佳近似與相同誤差。\"),\\n(\"small-grayscale\",\"用 4×4 灰階圖，把每個像素算清楚\",\"這張新製的灰階矩陣只有三個非零奇異值：480、160、80。留三項時，16 個像素全部恢復。\",\"4×4 原圖與 rank 1、2、3 重建。\"),\\n(\"grayscale-parts\",\"每一項補回一種明暗變化\",\"第一項是整張圖的亮度底色；後兩項各加入一種正負交替的結構。三項相加得到原圖。\",\"合成灰階圖的三個 rank 1 分量。\"),\\n(\"grayscale-energy\",\"看起來很接近時，誤差還有多少\",\"4×4 範例總能量是 262400。留 1、2、3 項的誤差平方為 32000、6400、0，對應保留能量 36/41、40/41、1。\",\"合成灰階圖各個 rank 的誤差平方與保留比例。\"),\\n(\"image-reconstruction\",\"逐漸放回圖中的細節\",\"新製 48×64 灰階資料含漸層、區塊、曲線與微小擾動。各張使用相同 0–255 灰階，直接比較不同 r 的重建。\",\"合成灰階資料在多個 rank 下的重建。\"),\\n(\"image-residual\",\"殘差畫的是每個像素被改動多少\",\"左側保留原圖，中央是 r=8 的重建，右側用有正負號的色階畫 A−A₈。零值表示該像素已恢復。\",\"原始灰階圖、截斷重建與有符號殘差。\"),\\n(\"image-spectrum\",\"用尾端平方和選 r\",\"左圖是實際奇異值，右圖是各個 r 對應的相對 Frobenius 誤差。把可接受的誤差訂出來，就能讀出需要保留幾項。\",\"合成灰階矩陣的奇異值與相對重建誤差曲線。\"),\\n(\"factor-storage\",\"存因子時，要付出多少數字\",\"256×256 灰階矩陣有 65536 個元素。每組因子用 256+256+1=513 個數字；r=20 時共 10260 個。\",\"原矩陣元素數與不同 rank 的因子儲存量。\"),\\n(\"coordinates-and-reconstruction\",\"三維資料，換成兩個座標\",\"每欄是一個資料點。先扣除平均，再用 U₂ᵀ 取出兩個座標；左圖的連線顯示各點重建時捨去的部分。\",\"三維資料與其重建、右側二維 SVD 座標。\"),\\n(\"center-before-reduction\",\"想看變動方向，先把平均移走\",\"同一組資料可比較原位置與扣除平均後的平方奇異值。平均偏移會影響原始資料的主方向；扣掉平均後，方向描述資料點之間的變動。\",\"資料平均與置中前後的平方奇異值。\"),\\n(\"pseudoinverse\",\"把非零奇異值倒過來，接回最小平方\",\"這個新算例得到 A⁺=(1/6)[[1,5,2],[-2,2,2]]。b=(1,3,4) 的係數是 (4,2)，投影為 (0,4,2)，殘差為 (1,-1,2)。\",\"偽逆、最小平方係數、重建與殘差。\"),\\n(\"small-singular-value\",\"小方向取倒數，係數可能變很大\",\"diag(1,10⁻⁶,0) 的第二個方向取倒數後放大 10⁶ 倍。保留它可恢復第二個資料分量；截掉它則把那一部分留在殘差。\",\"保留或截掉小奇異值時的係數與擬合結果。\"),\\n(\"wide-rank-one\",\"寬矩陣，也能只用一個三件組\",\"[[1,2,3],[2,4,6]] 的秩為 1。compact U、Σ、Vᵀ 的尺寸是 2×1、1×1、1×3。\",\"寬 rank 1 矩陣的精簡因子與重建。\")\\n]\\ndef fmt(x):\\n    x=float(x)\\n    if x!=0 and (abs(x)<1e-6 or abs(x)>=1e5):return f\"{x:.3g}\"\\n    f=Fraction(x).limit_denominator(1000)\\n    if abs(float(f)-x)<1e-10 and abs(f.numerator)<10000:return str(f)\\n    return f\"{x:.4g}\"\\ndef table(ax,M,title,size=12):\\n    M=np.atleast_2d(M);ax.axis(\"off\");ax.set_title(title,pad=12)\\n    if not M.size:ax.text(.5,.5,f\"shape={M.shape}\",ha=\"center\",va=\"center\");return\\n    t=ax.table(cellText=[[fmt(v) for v in row] for row in M],loc=\"center\",cellLoc=\"center\")\\n    t.auto_set_font_size(False);t.set_fontsize(size);t.scale(1,1.8)\\n    for cell in t.get_celld().values():cell.set_edgecolor(\"#d6dee5\")\\ndef clean(ax):\\n    ax.spines[[\"top\",\"right\"]].set_visible(False);ax.grid(alpha=.16);ax.set_axisbelow(True)\\ndef bars(ax,values,labels,title,color=B):\\n    values=np.asarray(values).ravel();bb=ax.bar(np.arange(len(values)),values,color=color)\\n    hi=max(float(np.max(values)),1);lo=min(float(np.min(values)),0);span=max(hi-lo,1)\\n    ax.set_ylim(lo-.12*span,hi+.24*span);ax.set_xticks(np.arange(len(values)),labels);ax.set_title(title);clean(ax)\\n    for b,v in zip(bb,values):ax.text(b.get_x()+b.get_width()/2,v+.03*span,fmt(v),ha=\"center\",fontsize=10)\\ndef gray(ax,M,title,labels=False):\\n    ax.imshow(M,cmap=\"gray\",vmin=0,vmax=255,interpolation=\"nearest\");ax.set_title(title);ax.set_xticks([]);ax.set_yticks([])\\n    if labels:\\n        for (i,j),v in np.ndenumerate(M):ax.text(j,i,fmt(v),ha=\"center\",va=\"center\",color=\"black\" if v>128 else \"white\",fontsize=12)\\ndef draw_one(number,data):\\n    slug,title,caption,alt=META[number-1]\\n    a=lambda prefix,key:np.asarray(data[prefix+\"_\"+key],dtype=float)\\n    if number==1:\\n        fig,axs=plt.subplots(1,3,figsize=(11.5,4.7),layout=\"constrained\")\\n        for ax,key,label in zip(axs,[\"U\",\"Sigma\",\"Vh\"],[\"U\",\"Σ\",\"Vᵀ\"]):table(ax,a(\"main\",key),label)\\n    elif number==2:\\n        fig,axs=plt.subplots(1,4,figsize=(13,4.4));fig.subplots_adjust(top=.78,bottom=.17,wspace=.3)\\n        keys=[\"circle\",\"rotated\",\"stretched\",\"output\"];names=[\"輸入圓周\",\"經過 Vᵀ\",\"再經過 Σ\",\"最後經過 U\"]\\n        lim=max(1,float(a(\"geometry\",\"s\").max()))*1.18\\n        for ax,key,label in zip(axs,keys,names):\\n            X=a(\"geometry\",key);ax.plot(*X,color=B,lw=2);ax.scatter(*X[:,0],color=O,s=35,zorder=4)\\n            ax.set(xlim=(-lim,lim),ylim=(-lim,lim),aspect=\"equal\");ax.set_title(label);clean(ax)\\n        fig.text(.5,.035,\"橘點一路標記同一個輸入點；四張圖使用相同座標範圍。\",ha=\"center\",fontsize=11)\\n    elif number==3:\\n        fig,axs=plt.subplots(1,3,figsize=(11.7,4.7),layout=\"constrained\")\\n        table(axs[0],a(\"main\",\"A\"),\"A\");table(axs[1],a(\"main\",\"Gram\"),\"AᵀA\")\\n        bars(axs[2],a(\"main\",\"s\").ravel()**2,[\"λ₁\",\"λ₂\"],\"平方奇異值\",[B,O])\\n    elif number==4:\\n        fig,axs=plt.subplots(1,2,figsize=(9.4,4.7),layout=\"constrained\")\\n        A=a(\"main\",\"A\");U=a(\"main\",\"U\");s=a(\"main\",\"s\").ravel();V=a(\"main\",\"V\")\\n        table(axs[0],A@V,\"Av₁、Av₂\");table(axs[1],U[:,:len(s)]*s,\"σ₁u₁、σ₂u₂\")\\n    elif number in [5,10]:\\n        fig,axs=plt.subplots(1,3,figsize=(11.5,4.7),layout=\"constrained\")\\n        keys,names=([\"part_1\",\"part_2\",\"A\"],[\"σ₁u₁v₁ᵀ\",\"σ₂u₂v₂ᵀ\",\"兩項相加\"]) if number==5 else ([\"A\",\"Ar\",\"residual\"],[\"A\",\"Aᵣ\",\"A - Aᵣ\"])\\n        for ax,key,label in zip(axs,keys,names):table(ax,a(\"main\",key),label)\\n    elif number==6:\\n        fig,axs=plt.subplots(1,3,figsize=(11.5,4.7),layout=\"constrained\")\\n        for ax,key,label in zip(axs,[\"A\",\"reconstructed\",\"sigma_only_changed\"],[\"原矩陣\",\"整組重排並改號\",\"只交換 σ\"]):table(ax,a(\"triplets\",key),label)\\n    elif number==7:\\n        fig,ax=plt.subplots(figsize=(12,4.8),layout=\"constrained\");ax.axis(\"off\")\\n        text=[]\\n        for pre,lab in [(\"main\",\"3×2，rank 2\"),(\"rankone\",\"2×3，rank 1\"),(\"zero\",\"3×2，rank 0\")]:\\n            m,n=a(pre,\"A\").shape;p=min(m,n);k=int(a(pre,\"rank\").ravel()[0])\\n            text.append([f\"{m}×{n}，rank {k}\",f\"{m}×{m} / {m}×{n} / {n}×{n}\",f\"{m}×{p} / {p}×{p} / {p}×{n}\",f\"{m}×{k} / {k}×{k} / {k}×{n}\"])\\n        t=ax.table(cellText=text,colLabels=[\"A\",\"full：U / Σ / Vᵀ\",\"reduced\",\"compact\"],loc=\"center\",cellLoc=\"center\",colWidths=[.2,.3,.25,.25]);t.auto_set_font_size(False);t.set_fontsize(12);t.scale(1,2.1)\\n        for (r,c),cell in t.get_celld().items():cell.set_edgecolor(\"#d6dee5\");cell.set_facecolor(\"#eaf0f5\" if r==0 else \"white\")\\n    elif number==8:\\n        fig,axs=plt.subplots(2,2,figsize=(10,7),layout=\"constrained\")\\n        for ax,pre,label in zip(axs.ravel(),[\"zero\",\"nilpotent\",\"negative\",\"repeated\"],[\"零矩陣\",\"[[0,1],[0,0]]\",\"diag(-3,2)\",\"2I₂\"]):\\n            s=a(pre,\"s\").ravel();bars(ax,s,[f\"σ{i+1}\" for i in range(len(s))],label+f\"：rank {int(a(pre,\\'rank\\').ravel()[0])}\",[B,O][:len(s)])\\n    elif number==9:\\n        fig,axs=plt.subplots(1,3,figsize=(11,4.8),layout=\"constrained\");A=a(\"main\",\"A\");U=a(\"main\",\"U\")\\n        table(axs[0],U.T@A,\"UᵀA\");table(axs[1],U[:,-1:].copy(),\"u₃\");table(axs[2],A.T@U[:,-1:],\"Aᵀu₃\")\\n    elif number==11:\\n        fig,ax=plt.subplots(figsize=(9,5),layout=\"constrained\");e=a(\"main\",\"errors2\").ravel();total=float(a(\"main\",\"energy\").ravel()[0]);kept=total-e;x=np.arange(len(e))\\n        ax.bar(x,kept,label=\"保留能量\",color=B);ax.bar(x,e,bottom=kept,label=\"誤差平方\",color=O)\\n        for i,(k,z) in enumerate(zip(kept,e)):\\n            if k>0:ax.text(i,k/2,fmt(k),ha=\"center\",va=\"center\",color=\"white\")\\n            if z>0:ax.text(i,k+z/2,fmt(z),ha=\"center\",va=\"center\")\\n        ax.set_xticks(x,[f\"r={i}\" for i in x]);ax.set_ylim(0,max(total,1)*1.22);ax.set_ylabel(\"平方和\");ax.legend(loc=\"upper center\",ncol=2,frameon=False);clean(ax)\\n    elif number==12:\\n        fig,axs=plt.subplots(1,3,figsize=(11.4,4.8),layout=\"constrained\")\\n        table(axs[0],a(\"repeated\",\"Ar\"),\"沿第一個座標方向\");table(axs[1],a(\"repeat_rot\",\"B\"),\"沿旋轉後的方向\")\\n        bars(axs[2],[a(\"repeated\",\"error2\").ravel()[0],a(\"repeat_rot\",\"error2\").ravel()[0]],[\"第一種\",\"第二種\"],\"誤差平方\",[B,G])\\n    elif number==13:\\n        fig,axs=plt.subplots(1,4,figsize=(12,3.8),layout=\"constrained\")\\n        for ax,key,lab in zip(axs,[\"A\",\"rank_1\",\"rank_2\",\"rank_3\"],[\"原圖\",\"r=1\",\"r=2\",\"r=3\"]):gray(ax,a(\"image\",key),lab,True)\\n    elif number==14:\\n        fig,axs=plt.subplots(1,3,figsize=(10.5,4),layout=\"constrained\")\\n        limit=max(1e-14,max(float(np.max(np.abs(a(\"image\",\"part_\"+str(i))))) for i in [1,2,3]))\\n        for ax,i in zip(axs,[1,2,3]):\\n            M=a(\"image\",\"part_\"+str(i));ax.imshow(M,cmap=\"RdBu_r\",vmin=-limit,vmax=limit);ax.set_title(f\"第 {i} 個分量\");ax.set_xticks([]);ax.set_yticks([])\\n            for (r,c),v in np.ndenumerate(M):ax.text(c,r,fmt(v),ha=\"center\",va=\"center\",color=\"white\" if abs(v)>.7*limit else \"black\")\\n    elif number==15:\\n        fig,axs=plt.subplots(1,2,figsize=(10.5,4.8),layout=\"constrained\");err=a(\"image\",\"errors2\").ravel();total=a(\"image\",\"energy\").ravel()[0];x=np.arange(len(err))\\n        bars(axs[0],err,[str(i) for i in x],\"誤差平方\",O);bars(axs[1],1-err/total,[str(i) for i in x],\"保留能量比例\",B)\\n        for ax in axs:ax.set_xlabel(\"保留 r 項\")\\n    elif number==16:\\n        fig,axs=plt.subplots(2,3,figsize=(11,7),layout=\"constrained\");p=min(a(\"bigimage\",\"A\").shape);ranks=[0,1,min(4,p),min(8,p),min(16,p),p]\\n        for ax,r in zip(axs.ravel(),ranks):gray(ax,a(\"bigimage\",\"rank_\"+str(r)),f\"r={r}\")\\n    elif number==17:\\n        fig,axs=plt.subplots(1,3,figsize=(12,4.5),layout=\"constrained\")\\n        gray(axs[0],a(\"bigimage\",\"A\"),\"原始資料\");gray(axs[1],a(\"bigimage\",\"Ar\"),\"截斷重建\")\\n        E=a(\"bigimage\",\"residual\");limit=max(float(np.max(np.abs(E))),1e-14);im=axs[2].imshow(E,cmap=\"RdBu_r\",vmin=-limit,vmax=limit);axs[2].set_title(\"殘差 A - Aᵣ\");axs[2].set_xticks([]);axs[2].set_yticks([]);fig.colorbar(im,ax=axs[2],shrink=.65,label=\"像素值差\")\\n    elif number==18:\\n        fig,axs=plt.subplots(1,2,figsize=(11,5),layout=\"constrained\");s=a(\"bigimage\",\"s\").ravel();err=a(\"bigimage\",\"relative_errors\").ravel();positive=s>0\\n        axs[0].semilogy(np.arange(1,len(s)+1)[positive],s[positive],\"o-\",color=B,markersize=3);axs[0].set(xlabel=\"奇異值序號\",ylabel=\"σ\",title=\"奇異值\")\\n        axs[0].yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda value,position:format(value,\"g\")))\\n        axs[0].yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())\\n        axs[1].plot(np.arange(len(err)),err,color=O);axs[1].set(xlabel=\"保留 r 項\",ylabel=\"相對誤差\",title=\"||A-Aᵣ||F / ||A||F\",ylim=(0,1.03))\\n        for ax in axs:clean(ax)\\n    elif number==19:\\n        fig,ax=plt.subplots(figsize=(10,5),layout=\"constrained\");r=a(\"storage\",\"ranks\").ravel();counts=a(\"storage\",\"counts\").ravel();original=a(\"storage\",\"original\").ravel()[0]\\n        positions=np.arange(len(r));ax.bar(positions,counts,color=B,label=\"因子元素數\");ax.axhline(original,color=O,ls=\"--\",label=\"原矩陣元素數\");ax.set(xlabel=\"保留 r 項\",ylabel=\"儲存的數字個數\");ax.set_xticks(positions,[fmt(x) for x in r]);ax.legend(frameon=False);clean(ax)\\n        for x,y in zip(positions,counts):ax.annotate(fmt(y),(x,y),xytext=(0,7),textcoords=\"offset points\",ha=\"center\",fontsize=10)\\n        ax.margins(y=.15)\\n    elif number==20:\\n        fig=plt.figure(figsize=(12,6));left=fig.add_subplot(121,projection=\"3d\");right=fig.add_subplot(122);D=a(\"cloud_centered\",\"data_original\");F=a(\"cloud_centered\",\"reconstruction\");Z=a(\"cloud_centered\",\"coordinates\")\\n        if D.shape[0]!=3 or Z.shape[0]!=2:raise ValueError(\"This view uses a 3-by-n dataset and r=2.\")\\n        left.scatter(*D,c=np.arange(D.shape[1]),cmap=\"viridis\",s=35);left.scatter(*F,marker=\"x\",color=R,s=35)\\n        for i in range(D.shape[1]):left.plot(*np.c_[D[:,i],F[:,i]],color=GRAY,lw=1)\\n        left.set(xlabel=\"x₁\",ylabel=\"x₂\",zlabel=\"x₃\",title=\"原資料點與重建\");left.view_init(22,-55);left.set_box_aspect((1,1,1))\\n        right.scatter(*Z,c=np.arange(D.shape[1]),cmap=\"viridis\",s=40)\\n        for i in range(Z.shape[1]):right.annotate(str(i+1),Z[:,i],xytext=(4,4),textcoords=\"offset points\",fontsize=9)\\n        right.set(xlabel=\"z₁\",ylabel=\"z₂\",title=\"兩個新座標\");clean(right);fig.subplots_adjust(top=.82,bottom=.17,wspace=.25)\\n        fig.legend(handles=[Line2D([0],[0],marker=\"o\",color=\"none\",markerfacecolor=G,label=\"原始資料點\"),Line2D([0],[0],marker=\"x\",color=R,ls=\"\",label=\"重建後位置\")],loc=\"lower center\",ncol=2,frameon=False)\\n    elif number==21:\\n        fig,axs=plt.subplots(1,2,figsize=(10.5,4.8),layout=\"constrained\")\\n        table(axs[0],a(\"cloud_centered\",\"mean\"),\"各分量的資料平均\")\\n        for pre,lab,col in [(\"cloud_raw\",\"原始位置\",O),(\"cloud_centered\",\"扣除平均\",B)]:\\n            s=a(pre,\"s\").ravel();axs[1].semilogy(np.arange(1,len(s)+1),s*s,\"o-\",label=lab,color=col)\\n        axs[1].set(xlabel=\"方向序號\",ylabel=\"σ²\",title=\"各方向的平方能量\");axs[1].legend(frameon=False);clean(axs[1])\\n        axs[1].yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda value,position:format(value,\"g\")))\\n        axs[1].yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())\\n    elif number==22:\\n        fig,axs=plt.subplots(1,2,figsize=(11,4.8),layout=\"constrained\");table(axs[0],a(\"ls\",\"effective_pseudoinverse\"),\"A⁺\")\\n        table(axs[1],np.c_[a(\"ls\",\"b\"),a(\"ls\",\"fitted\"),a(\"ls\",\"fit_residual\")],\"b / AA⁺b / 殘差\")\\n        axs[0].text(.5,.08,\"最小平方係數 x = \"+\", \".join(fmt(x) for x in a(\"ls\",\"x\").ravel()),transform=axs[0].transAxes,ha=\"center\")\\n    elif number==23:\\n        fig,axs=plt.subplots(1,2,figsize=(11,4.8),layout=\"constrained\")\\n        for ax,pre,label in zip(axs,[\"ill_full\",\"ill_truncated\"],[\"依數值門檻計算\",\"限制保留項數後\"]):\\n            table(ax,np.c_[a(pre,\"x\"),a(pre,\"fitted\"),a(pre,\"fit_residual\")],label+\"\\\\nx / 擬合 / 殘差\")\\n    elif number==24:\\n        fig,axs=plt.subplots(1,4,figsize=(12.5,4.8),layout=\"constrained\")\\n        for ax,key,label in zip(axs,[\"compact_U\",\"compact_Sigma\",\"compact_Vh\",\"reconstructed\"],[\"Uₖ\",\"Σₖ\",\"Vₖᵀ\",\"重建的 A\"]):table(ax,a(\"rankone\",key),label,size=11)\\n    else:raise ValueError(number)\\n    fig.suptitle(title,fontsize=17,y=.99 if number in [2,20] else None)\\n    return fig\\n\\ndef render(data_path,figure_dir):\\n    data=dict(np.load(data_path));figure_dir=Path(figure_dir);figure_dir.mkdir(parents=True,exist_ok=True);manifest=[]\\n    for number,(slug,title,caption,alt) in enumerate(META,1):\\n        fig=draw_one(number,data);buffer=io.BytesIO();fig.savefig(buffer,format=\"png\",dpi=125,bbox_inches=\"tight\");plt.close(fig);buffer.seek(0)\\n        path=figure_dir/f\"{number:02}-{slug}.webp\"\\n        with Image.open(buffer) as im:w,h=im.size;im.convert(\"RGB\").save(path,\"WEBP\",quality=92)\\n        manifest.append({\"index\":number,\"slug\":slug,\"title\":title,\"path\":path.as_posix(),\"caption\":caption,\"alt\":alt,\"width\":w,\"height\":h,\"kind\":\"computed\"})\\n    (figure_dir/\"manifest.json\").write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding=\"utf-8\")\\n    return manifest\\nif __name__==\"__main__\":\\n    parser=argparse.ArgumentParser();parser.add_argument(\"--data\",default=\"experiments/output/singular-value-decomposition-2016/main/arrays.npz\");parser.add_argument(\"--figures\",default=\"assets/figures/singular-value-decomposition-2016\")\\n    args=parser.parse_args();manifest=render(args.data,args.figures);print(json.dumps({\"figures\":len(manifest),\"manifest\":str(Path(args.figures)/\"manifest.json\")}))\\n'\nPLOT={'__name__':'embedded_svd_figures'}\nexec(FIGURE_SOURCE,PLOT)\n\nget_ipython().run_line_magic(\"matplotlib\",\"inline\")\nREPORT, BASE_ARRAYS = CORE[\"build\"](OUT, seed=SEED, fresh_count=8)\nCUSTOM=CORE[\"Store\"]()\nCONTROLS={}\ndef bundle(groups):\n    return {prefix+\"_\"+key:value for prefix,values in groups for key,value in values.items()}\ndef commit():\n    np.savez_compressed(OUT/\"custom-arrays.npz\",**CUSTOM.arrays)\n    record={\"seed\":SEED,\"controls\":CONTROLS,\"float_keys\":CUSTOM.float_keys,\"exact_arrays\":CUSTOM.exact,\n            \"array_count\":len(CUSTOM.arrays),\"saved_values\":sum(a.size for a in CUSTOM.arrays.values()),\"training_updates\":0}\n    (OUT/\"custom-results.json\").write_text(json.dumps(record,ensure_ascii=False,indent=2),encoding=\"utf-8\")\ndef remember(name,kind,parameters,values):\n    for key in CONTROLS.get(name,{}).get(\"array_keys\",[]):\n        CUSTOM.arrays.pop(key,None);CUSTOM.exact.pop(key,None)\n        if key in CUSTOM.float_keys:CUSTOM.float_keys.remove(key)\n    keys=CUSTOM.put(name,values,exact=False)\n    CONTROLS[name]={\"kind\":kind,\"parameters\":parameters,\"array_keys\":keys}\n    commit()\ndef show(number,overlays,title=None):\n    data=dict(BASE_ARRAYS)\n    for prefix,values in overlays:\n        for key,value in values.items():data[prefix+\"_\"+key]=np.asarray(value,dtype=float)\n    original=PLOT[\"META\"][number-1]\n    if title:PLOT[\"META\"][number-1]=(original[0],title,original[2],original[3])\n    try:\n        fig=PLOT[\"draw_one\"](number,data)\n        display(fig)\n        PLOT[\"plt\"].close(fig)\n    finally:PLOT[\"META\"][number-1]=original\nprint(\"固定算例、8 組新矩陣與繪圖函式已載入。\")\n",
+    "text_outputs": [
+      "固定算例、8 組新矩陣與繪圖函式已載入。\n"
+    ]
+  },
+  {
+    "cell": 4,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 1．先把三個因子看清楚\n\n改 `A` 的元素或形狀，讀取 full SVD 的三個尺寸，再看相乘後是否恢復原矩陣。",
+    "text_outputs": []
+  },
+  {
+    "cell": 5,
+    "cell_type": "code",
+    "execution_count": 3,
+    "source": "A = np.array([[1., -2.], [1., 0.], [0., 1.]])\nd = CORE[\"analyze\"](A, r=min(1, min(A.shape)))\nremember(\"factors\", \"analyze\", {\"A\":A.tolist(), \"r\":min(1,min(A.shape))}, d)\nprint(\"U / Sigma / Vh shapes:\", d[\"U\"].shape, d[\"Sigma\"].shape, d[\"Vh\"].shape)\nprint(\"重建誤差:\", np.linalg.norm(d[\"reconstructed\"] - A))\nshow(1, [(\"main\",d)], \"改動矩陣後的完整 SVD\")",
+    "text_outputs": [
+      "U / Sigma / Vh shapes: (3, 3) (3, 2) (2, 2)\n重建誤差: 1.354502499018492e-15\n",
+      "<Figure size 1150x470 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 6,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 2．圓為什麼會變成橢圓\n\n改兩個奇異值與角度。橘點標記同一個輸入點，能看出兩次換座標和中間伸縮各自做了什麼。",
+    "text_outputs": []
+  },
+  {
+    "cell": 7,
+    "cell_type": "code",
+    "execution_count": 4,
+    "source": "sigma1, sigma2 = 3., 1.\ninput_angle, output_angle = 35., -20.\nd = CORE[\"geometry\"](sigma1, sigma2, input_angle, output_angle)\nremember(\"geometry\", \"geometry\", dict(sigma1=sigma1,sigma2=sigma2,input_angle=input_angle,output_angle=output_angle), d)\nprint(\"A =\\n\", d[\"A\"])\nshow(2, [(\"geometry\",d)], \"追蹤同一個圓周點\")",
+    "text_outputs": [
+      "A =\n [[ 2.113079  1.897123]\n [-1.379485  0.181227]]\n",
+      "<Figure size 1300x440 with 4 Axes>"
+    ]
+  },
+  {
+    "cell": 8,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 3．把奇異值平方\n\n這格用兩欄矩陣：比較 `A.T @ A` 的特徵值與奇異值平方。可改成任意有限的 3×2 矩陣。",
+    "text_outputs": []
+  },
+  {
+    "cell": 9,
+    "cell_type": "code",
+    "execution_count": 5,
+    "source": "A = np.array([[1., -2.], [1., 0.], [0., 1.]])\nif A.shape != (3,2): raise ValueError(\"這個比較圖使用 3×2 矩陣。\")\nd = CORE[\"analyze\"](A, 1)\nremember(\"gram\", \"analyze\", {\"A\":A.tolist(),\"r\":1}, d)\nprint(\"AᵀA 的特徵值:\", np.linalg.eigvalsh(d[\"Gram\"])[::-1])\nprint(\"奇異值平方:\", d[\"s\"].ravel()**2)\nshow(3, [(\"main\",d)], \"Gram 與平方奇異值\")",
+    "text_outputs": [
+      "AᵀA 的特徵值: [6. 1.]\n奇異值平方: [6. 1.]\n",
+      "<Figure size 1170x470 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 10,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 4．看兩個 rank 1 分量\n\n保持兩欄，改元素後逐格查看兩張外積矩陣。也可讓兩欄相依，觀察第二項縮到浮點誤差附近。",
+    "text_outputs": []
+  },
+  {
+    "cell": 11,
+    "cell_type": "code",
+    "execution_count": 6,
+    "source": "A = np.array([[1., -2.], [1., 0.], [0., 1.]])\nif A.shape != (3,2): raise ValueError(\"這個分量比較使用 3×2 矩陣。\")\nd = CORE[\"analyze\"](A, 1)\nremember(\"parts\", \"analyze\", {\"A\":A.tolist(),\"r\":1}, d)\nprint(\"兩個分量的 Frobenius 內積:\", d[\"part_inner\"][0,1])\nshow(5, [(\"main\",d)], \"逐格相加，恢復原矩陣\")",
+    "text_outputs": [
+      "兩個分量的 Frobenius 內積: 0.0\n",
+      "<Figure size 1150x470 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 12,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 5．整組換順序與正負號\n\n`permutation` 使用從 0 開始的索引；`signs` 的每一項取 +1 或 −1。比較配對變換與只交換奇異值的差別。",
+    "text_outputs": []
+  },
+  {
+    "cell": 13,
+    "cell_type": "code",
+    "execution_count": 7,
+    "source": "A = np.array([[1., -2.], [1., 0.], [0., 1.]])\npermutation, signs = [1,0], [-1,1]\nd = CORE[\"triplets\"](A, permutation, signs)\nremember(\"triplets\", \"triplets\", {\"A\":A.tolist(),\"permutation\":permutation,\"signs\":signs}, d)\nprint(\"配對重建誤差:\", np.linalg.norm(d[\"reconstructed\"]-A))\nshow(6, [(\"triplets\",d)], \"配對後，矩陣保持相同\")",
+    "text_outputs": [
+      "配對重建誤差: 1.3549957509350227e-15\n",
+      "<Figure size 1150x470 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 14,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 6．full、reduced、compact 的尺寸\n\n改第一組 `A`，下方另保留寬 rank 1 矩陣與零矩陣作比較。compact 的方向數依此處 `relative_cutoff` 判斷。",
+    "text_outputs": []
+  },
+  {
+    "cell": 15,
+    "cell_type": "code",
+    "execution_count": 8,
+    "source": "A = np.array([[1.,2.,3.],[2.,4.,6.]])\nrelative_cutoff = 1e-12\nd = CORE[\"analyze\"](A, min(1,min(A.shape)), relative_cutoff)\nremember(\"shapes\", \"analyze\", {\"A\":A.tolist(),\"r\":min(1,min(A.shape)),\"relative_cutoff\":relative_cutoff}, d)\nprint(\"判定 rank:\", int(d[\"rank\"][0]), \"cutoff:\", d[\"cutoff\"][0])\nshow(7, [(\"main\",d)], \"三種形式的方向數\")",
+    "text_outputs": [
+      "判定 rank: 1 cutoff: 8.366600265340757e-12\n",
+      "<Figure size 1200x480 with 1 Axes>"
+    ]
+  },
+  {
+    "cell": 16,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 7．直接選擇保留幾項\n\n改 `r` 為 0、1、2，依序看零矩陣、rank 1 近似與完整重建。也可換成其他非空矩陣。",
+    "text_outputs": []
+  },
+  {
+    "cell": 17,
+    "cell_type": "code",
+    "execution_count": 9,
+    "source": "A = np.array([[1.,-2.],[1.,0.],[0.,1.]])\nr = 1\nd = CORE[\"analyze\"](A, r)\nremember(\"truncation\", \"analyze\", {\"A\":A.tolist(),\"r\":r}, d)\nprint(\"誤差平方:\", d[\"error2\"][0], \"尾端平方和:\", d[\"tail2\"].ravel()[r])\nshow(10, [(\"main\",d)], f\"保留 r={r} 項\")",
+    "text_outputs": [
+      "誤差平方: 1.0 尾端平方和: 1.0000000000000004\n",
+      "<Figure size 1150x470 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 18,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 8．同時看所有 rank 的誤差\n\n這格會計算從 0 項到全部項的誤差。改動矩陣後，保留能量與殘差平方仍加回總能量。",
+    "text_outputs": []
+  },
+  {
+    "cell": 19,
+    "cell_type": "code",
+    "execution_count": 10,
+    "source": "A = np.array([[1.,-2.],[1.,0.],[0.,1.]])\nd = CORE[\"analyze\"](A, min(1,min(A.shape)))\nremember(\"energy\", \"analyze\", {\"A\":A.tolist(),\"r\":min(1,min(A.shape))}, d)\nprint(\"誤差平方序列:\", d[\"errors2\"].ravel())\nshow(11, [(\"main\",d)], \"各個 rank 的能量分配\")",
+    "text_outputs": [
+      "誤差平方序列: [7. 1. 0.]\n",
+      "<Figure size 900x500 with 1 Axes>"
+    ]
+  },
+  {
+    "cell": 20,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 9．兩個奇異值同分\n\n當 `scale>0`，改角度可選到不同的 rank 1 最佳近似；當 `scale=0`，各個方向都重建成零矩陣。",
+    "text_outputs": []
+  },
+  {
+    "cell": 21,
+    "cell_type": "code",
+    "execution_count": 11,
+    "source": "angle, scale = 35., 2.\nd = CORE[\"repeated_rotation\"](angle, scale)\nfirst = CORE[\"analyze\"](scale*np.eye(2), 1)\nremember(\"ties\", \"repeated_comparison\", {\"angle\":angle,\"scale\":scale}, bundle([(\"rotated\",d),(\"first\",first)]))\nprint(\"兩種誤差平方:\", first[\"error2\"][0], d[\"error2\"][0])\nshow(12, [(\"repeat_rot\",d),(\"repeated\",first)], \"同分方向的不同最佳答案\" if scale>0 else \"零矩陣的最佳近似仍是零矩陣\")",
+    "text_outputs": [
+      "兩種誤差平方: 4.0 4.0\n",
+      "<Figure size 1140x480 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 22,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 10．自己安排 4×4 圖的奇異值\n\n`s` 為四個非負數，依大到小填入。把第四項從 0 改成正值，觀察 r=3 時會留下什麼。",
+    "text_outputs": []
+  },
+  {
+    "cell": 23,
+    "cell_type": "code",
+    "execution_count": 12,
+    "source": "s = np.array([480.,160.,80.,0.])\nif s.shape!=(4,) or np.any(s<0) or np.any(np.diff(s)>0): raise ValueError(\"請輸入四個由大到小的非負奇異值。\")\nH = np.array([[1,1,1,1],[1,-1,1,-1],[1,1,-1,-1],[1,-1,-1,1]],float)/2\nA = (H*s)@H.T\nd = CORE[\"analyze\"](A, 2)\nremember(\"gray_reconstruction\", \"hadamard_image\", {\"s\":s.tolist(),\"r\":2}, d)\nprint(\"原始像素值 =\\n\", A)\nshow(13, [(\"image\",d)], \"四個奇異值決定的灰階圖\")",
+    "text_outputs": [
+      "原始像素值 =\n [[180. 100. 140.  60.]\n [100. 180.  60. 140.]\n [140.  60. 180. 100.]\n [ 60. 140. 100. 180.]]\n",
+      "<Figure size 1200x380 with 4 Axes>"
+    ]
+  },
+  {
+    "cell": 24,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 11．看每張外積分量\n\n改 `s` 的前三項，分別觀察亮度底色、橫向與交替結構。色階以 0 為中心，所以負值也有自己的顏色。",
+    "text_outputs": []
+  },
+  {
+    "cell": 25,
+    "cell_type": "code",
+    "execution_count": 13,
+    "source": "s = np.array([480.,160.,80.,0.])\nH = np.array([[1,1,1,1],[1,-1,1,-1],[1,1,-1,-1],[1,-1,-1,1]],float)/2\nif s.shape!=(4,) or np.any(s<0) or np.any(np.diff(s)>0): raise ValueError(\"請輸入四個由大到小的非負奇異值。\")\nd = CORE[\"analyze\"]((H*s)@H.T, 2)\nremember(\"gray_parts\", \"hadamard_image\", {\"s\":s.tolist(),\"r\":2}, d)\nshow(14, [(\"image\",d)], \"不同外積帶回不同明暗結構\")",
+    "text_outputs": [
+      "<Figure size 1050x400 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 26,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 12．把灰階誤差換成比例\n\n至少保留一個正的奇異值，就能計算能量比例。將第二、三項調大，看看只留第一項時會丟失多少。",
+    "text_outputs": []
+  },
+  {
+    "cell": 27,
+    "cell_type": "code",
+    "execution_count": 14,
+    "source": "s = np.array([480.,160.,80.,0.])\nH = np.array([[1,1,1,1],[1,-1,1,-1],[1,1,-1,-1],[1,-1,-1,1]],float)/2\nif s.shape!=(4,) or np.any(s<0) or np.any(np.diff(s)>0) or not np.any(s>0): raise ValueError(\"請輸入四個遞減非負值，且至少一項為正。\")\nd = CORE[\"analyze\"]((H*s)@H.T, 2)\nremember(\"gray_energy\", \"hadamard_image\", {\"s\":s.tolist(),\"r\":2}, d)\nprint(\"保留比例:\", 1-d[\"errors2\"].ravel()/d[\"energy\"][0])\nshow(15, [(\"image\",d)], \"重建誤差與保留比例\")",
+    "text_outputs": [
+      "保留比例: [0.       0.878049 0.97561  1.       1.      ]\n",
+      "<Figure size 1050x480 with 2 Axes>"
+    ]
+  },
+  {
+    "cell": 28,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 13．換一張可重現的合成影像\n\n改大小、亂數種子或擾動強度。每張都是實際數值矩陣；用固定 0–255 色階比較重建。",
+    "text_outputs": []
+  },
+  {
+    "cell": 29,
+    "cell_type": "code",
+    "execution_count": 15,
+    "source": "height, width, seed, noise = 36, 48, SEED, 4.\nA = CORE[\"image_matrix\"](height,width,seed,noise)\nd = CORE[\"analyze\"](A,min(8,min(A.shape)))\nremember(\"image_reconstruction\", \"generated_image\", dict(height=height,width=width,seed=seed,noise=noise,r=min(8,min(A.shape))), d)\nshow(16, [(\"bigimage\",d)], \"同一張影像，逐步放回方向\")",
+    "text_outputs": [
+      "<Figure size 1100x700 with 6 Axes>"
+    ]
+  },
+  {
+    "cell": 30,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 14．找出被丟掉的像素變化\n\n改 `r`。右側畫有正負號的像素差，旁邊色階列出這次的數值範圍。",
+    "text_outputs": []
+  },
+  {
+    "cell": 31,
+    "cell_type": "code",
+    "execution_count": 16,
+    "source": "height, width, seed, noise, r = 36, 48, SEED, 4., 8\nA = CORE[\"image_matrix\"](height,width,seed,noise)\nd = CORE[\"analyze\"](A,r)\nremember(\"image_residual\", \"generated_image\", dict(height=height,width=width,seed=seed,noise=noise,r=r), d)\nprint(\"Frobenius 誤差:\", np.sqrt(d[\"error2\"][0]))\nshow(17, [(\"bigimage\",d)], f\"r={r} 時，各像素留下的差\")",
+    "text_outputs": [
+      "Frobenius 誤差: 126.71997998490868\n",
+      "<Figure size 1200x450 with 4 Axes>"
+    ]
+  },
+  {
+    "cell": 32,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 15．給定誤差，再決定 r\n\n`target_relative_error` 是 Frobenius 相對誤差上限。程式會找出曲線第一次不超過上限的位置。",
+    "text_outputs": []
+  },
+  {
+    "cell": 33,
+    "cell_type": "code",
+    "execution_count": 17,
+    "source": "height, width, seed, noise = 36, 48, SEED, 4.\ntarget_relative_error = .05\nif not 0<=target_relative_error<=1: raise ValueError(\"相對誤差目標請填 0 到 1。\")\nA = CORE[\"image_matrix\"](height,width,seed,noise)\nd = CORE[\"analyze\"](A,min(8,min(A.shape)))\nvalid = np.flatnonzero(d[\"relative_errors\"].ravel()<=target_relative_error)\nchosen = int(valid[0]) if valid.size else None\nremember(\"image_spectrum\", \"generated_image\", dict(height=height,width=width,seed=seed,noise=noise,r=min(8,min(A.shape)),target_relative_error=target_relative_error), d)\nprint(\"目標相對誤差:\",target_relative_error,\"第一個達標 r:\",chosen)\nshow(18, [(\"bigimage\",d)], \"從曲線選擇保留方向數\")",
+    "text_outputs": [
+      "目標相對誤差:",
+      " 0.05 第一個達標 r: 4\n",
+      "<Figure size 1100x500 with 2 Axes>"
+    ]
+  },
+  {
+    "cell": 34,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 16．算因子的儲存量\n\n這裡數的是純數值元素。改圖片大小與 rank，找出 `r*(height+width+1)` 何時少於原本的像素數。",
+    "text_outputs": []
+  },
+  {
+    "cell": 35,
+    "cell_type": "code",
+    "execution_count": 18,
+    "source": "height, width = 256, 256\nranks = [1,5,10,20,50,100,256]\nd = CORE[\"storage\"](height,width,ranks)\nremember(\"storage\", \"storage\", dict(height=height,width=width,ranks=ranks), d)\nprint(\"有元素數節省時，r < \", d[\"threshold\"][0])\nshow(19, [(\"storage\",d)], \"因子需要儲存幾個數字\")",
+    "text_outputs": [
+      "有元素數節省時，r <  127.75048732943469\n",
+      "<Figure size 1000x500 with 1 Axes>"
+    ]
+  },
+  {
+    "cell": 36,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 17．三維資料放到二維\n\n改 `seed` 或點數。這格固定保留兩個方向，顯示每個三維點重建後的位置，以及對應的兩個新座標。",
+    "text_outputs": []
+  },
+  {
+    "cell": 37,
+    "cell_type": "code",
+    "execution_count": 19,
+    "source": "seed, count, center = SEED, 12, True\nA = CORE[\"data_cloud\"](seed,count)\nd = CORE[\"reduction\"](A,2,center)\nremember(\"reduction\", \"generated_cloud\", dict(seed=seed,count=count,r=2,center=center), d)\nprint(\"座標 shape:\",d[\"coordinates\"].shape,\"重建誤差:\",np.linalg.norm(d[\"data_residual\"]))\nshow(20, [(\"cloud_centered\",d)], \"用兩個座標重建三維資料\")",
+    "text_outputs": [
+      "座標 shape: (2, 12) 重建誤差: 0.38497626372908705\n",
+      "<Figure size 1200x600 with 2 Axes>"
+    ]
+  },
+  {
+    "cell": 38,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 18．平均位置會影響方向\n\n同一份資料分別做原始 SVD 與置中 SVD。改資料的偏移量，就能觀察原始主方向如何改變。",
+    "text_outputs": []
+  },
+  {
+    "cell": 39,
+    "cell_type": "code",
+    "execution_count": 20,
+    "source": "seed, count = SEED, 12\noffset = np.array([[3.],[-1.],[2.]])\nA = CORE[\"data_cloud\"](seed,count) + offset\ncentered = CORE[\"reduction\"](A,2,True)\nraw = CORE[\"reduction\"](A,2,False)\nremember(\"centering\", \"centering_comparison\", dict(seed=seed,count=count,offset=offset.tolist(),r=2), bundle([(\"centered\",centered),(\"raw\",raw)]))\nprint(\"資料平均:\",centered[\"mean\"].ravel())\nshow(21, [(\"cloud_centered\",centered),(\"cloud_raw\",raw)], \"置中前後，方向能量怎麼改變\")",
+    "text_outputs": [
+      "資料平均: [ 8.140949 -3.060765  5.133538]\n",
+      "<Figure size 1050x480 with 2 Axes>"
+    ]
+  },
+  {
+    "cell": 40,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 19．改右側資料，重算最小平方\n\n改 `b`，比較係數、重建與殘差。保留所有非零奇異方向時，`A.T @ residual` 會落在數值誤差附近。",
+    "text_outputs": []
+  },
+  {
+    "cell": 41,
+    "cell_type": "code",
+    "execution_count": 21,
+    "source": "A = np.array([[1.,-2.],[1.,0.],[0.,1.]])\nb = [1.,3.,4.]\nrelative_cutoff = 1e-12\nd = CORE[\"least_squares\"](A,b,relative_cutoff)\nremember(\"least_squares\", \"least_squares\", dict(A=A.tolist(),b=b,relative_cutoff=relative_cutoff), d)\nprint(\"x:\",d[\"x\"].ravel(),\"Aᵀ殘差:\",d[\"normal_residual\"].ravel())\nshow(22, [(\"ls\",d)], \"SVD 算出的最小平方解\")",
+    "text_outputs": [
+      "x: [4. 2.] Aᵀ殘差: [ 0. -0.]\n",
+      "<Figure size 1100x480 with 2 Axes>"
+    ]
+  },
+  {
+    "cell": 42,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 20．小奇異值與大的係數\n\n改 `epsilon`、右側資料與保留項數。觀察保留小方向時的係數幅度，以及截斷後留下的擬合誤差。",
+    "text_outputs": []
+  },
+  {
+    "cell": 43,
+    "cell_type": "code",
+    "execution_count": 22,
+    "source": "epsilon, keep, relative_cutoff = 1e-6, 1, 1e-12\nb = [1.,1.,0.]\nif not 0<epsilon<=1: raise ValueError(\"epsilon 請填 0 到 1 之間的正值。\")\nA = np.diag([1.,epsilon,0.])\nfull = CORE[\"least_squares\"](A,b,relative_cutoff)\ncut = CORE[\"least_squares\"](A,b,relative_cutoff,keep=keep)\nremember(\"small_sigma\", \"least_squares_comparison\", dict(epsilon=epsilon,keep=keep,relative_cutoff=relative_cutoff,b=b), bundle([(\"full\",full),(\"truncated\",cut)]))\nprint(\"係數長度:\",full[\"x_norm\"][0],cut[\"x_norm\"][0])\nshow(23, [(\"ill_full\",full),(\"ill_truncated\",cut)], \"保留或捨去小方向\")",
+    "text_outputs": [
+      "係數長度: 1000000.0000005 1.0\n",
+      "<Figure size 1100x480 with 2 Axes>"
+    ]
+  },
+  {
+    "cell": 44,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 21．自己造一個寬 rank 1 矩陣\n\n改兩支非零向量，外積會得到一個 2×3、rank 1 矩陣。觀察 compact 三個因子的形狀。",
+    "text_outputs": []
+  },
+  {
+    "cell": 45,
+    "cell_type": "code",
+    "execution_count": 23,
+    "source": "left, right = np.array([1.,2.]), np.array([1.,2.,3.])\nif left.shape!=(2,) or right.shape!=(3,) or not np.linalg.norm(left) or not np.linalg.norm(right): raise ValueError(\"請用非零的二維與三維向量。\")\nA = np.outer(left,right)\nd = CORE[\"analyze\"](A,1)\nremember(\"wide_rank_one\", \"outer_product\", dict(left=left.tolist(),right=right.tolist(),r=1), d)\nprint(\"奇異值:\",d[\"s\"].ravel())\nshow(24, [(\"rankone\",d)], \"寬矩陣的一個非零三件組\")",
+    "text_outputs": [
+      "奇異值: [8.3666 0.    ]\n",
+      "<Figure size 1250x480 with 4 Axes>"
+    ]
+  },
+  {
+    "cell": 46,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 把結果留在手邊\n\n`arrays.npz` 保存固定算例與 8 組新輸入；`custom-arrays.npz` 保存上面各格目前的運算。`custom-results.json` 記下實際參數和各段的陣列名稱，方便將改動前後的結果拿出來比較。想重跑其中一段，直接回到那一格修改參數即可。",
+    "text_outputs": []
+  }
+]

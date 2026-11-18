@@ -1,0 +1,353 @@
+{
+  "id": "structured-prediction-2016",
+  "title": "結構化預測：替完整答案打分，再把它找出來",
+  "topic": "基礎與訓練",
+  "summary": "答案是一個框、一組摘要句或整條序列時，模型怎麼選？從2016原課的統一評分框架出發，算完摘要、排序、機率與三位置Viterbi，分清評分、推論和訓練各自做什麼。",
+  "level": "進階",
+  "minutes": 80,
+  "prerequisites": [
+    "ml-problem"
+  ],
+  "routes": [
+    "foundations"
+  ],
+  "status": "draft",
+  "keywords": [
+    "Structured Learning",
+    "Structured Prediction",
+    "argmax",
+    "inference",
+    "Viterbi",
+    "energy",
+    "structured hinge",
+    "2016"
+  ],
+  "sources": [
+    {
+      "id": "5OYu0vxXEv8",
+      "title": "Structured Learning 1: Introduction",
+      "year": 2016,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=5OYu0vxXEv8",
+      "transcript": "sources/transcripts/5OYu0vxXEv8.asr.json",
+      "read": "以CUDA medium float16轉錄完整0–1172.21秒，40段逐段讀完；21頁官方投影片全文對照。22張語意候選原幀，採用幀皆逐張原尺寸閱讀。"
+    },
+    {
+      "id": "ml2016-structured-introduction",
+      "title": "Structured Learning：Introduction 官方投影片",
+      "year": 2016,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/ML_2016/Lecture/Structured%20Introduction.pdf",
+      "pdf": "sources/pdf/ml2016-structured-introduction.pdf",
+      "read": "21頁全文；最後一頁列出Viterbi作為後續準備，本講義據此加入自製三位置實算，正文標出延伸位置。"
+    },
+    {
+      "id": "structured-prediction2016-experiment-20261114",
+      "title": "本講義結構化預測完整實算",
+      "year": 2026,
+      "kind": "code",
+      "url": "experiments/structured_prediction_2016.py",
+      "read": "摘要10組、排序6組、softmax、4個框IoU與8條序列全部計算；Viterbi與窮舉相同，保存分數表和前驅。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "structured2016-output",
+      "title": "答案是一句話、一棵樹，或一個框",
+      "html": "<p>輸入一段聲音，答案是一串文字；輸入一句中文，答案可能是一句長度不同的英文；輸入一張圖，答案是一個框的位置。這些任務要求模型產生帶有內部關係的物件：字有先後順序，樹有父子關係，框的四個座標要一起圈出同一個目標。</p><figure><a href=\"assets/frames/5OYu0vxXEv8/frame-000135.webp\"><img src=\"assets/frames/5OYu0vxXEv8/frame-000135.webp\" alt=\"語音辨識把聲音序列變文字，翻譯把句子變句子，句法分析把句子變樹\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>看每一列右邊的答案形式。模型要決定整個物件長什麼樣，答案空間會隨任務變大。 <a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=135s\">原片 2:15</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"structured2016-objects\"><table><caption id=\"structured2016-objects\">同一個輸入，可以對應許多候選答案</caption><thead><tr><th scope=\"col\">任務</th><th scope=\"col\">輸入 x</th><th scope=\"col\">一個候選 y</th></tr></thead><tbody><tr><th scope=\"row\">語音辨識</th><td>一段聲音</td><td>某一串文字</td></tr><tr><th scope=\"row\">翻譯</th><td>一句中文</td><td>某一句英文</td></tr><tr><th scope=\"row\">句法分析</th><td>一句話</td><td>某一棵句法樹</td></tr><tr><th scope=\"row\">物件偵測</th><td>一張圖片</td><td>某個 bounding box</td></tr><tr><th scope=\"row\">擷取式摘要</th><td>一篇文件</td><td>某一組被選出的句子</td></tr><tr><th scope=\"row\">檢索排序</th><td>一個查詢</td><td>文件的某種排列</td></tr></tbody></table></div><p>這堂19分多鐘的課把它們放進同一套寫法。先學會替一對「輸入、候選答案」打分，再找出得分最高的答案。後面會用三個位置的小例子，直接算到完整序列。</p>"
+    },
+    {
+      "id": "structured2016-score",
+      "title": "先替候選答案打分，再選最高的那個",
+      "html": "<p>把所有可能輸入記成 \\(\\mathcal X\\)，所有合法輸出記成 \\(\\mathcal Y\\)。我們要學一個實數分數：</p><p>\\[F_\\theta:\\mathcal X\\times\\mathcal Y\\to\\mathbb R.\\]</p><p>\\(F_\\theta(x,y)\\) 讀取兩個物件，表示候選 \\(y\\) 和輸入 \\(x\\) 有多搭。參數 \\(\\theta\\) 由訓練資料決定。到了預測時固定輸入 \\(x\\)，在候選之間比較：</p><p>\\[\\hat y=\\arg\\max_{y\\in\\mathcal Y(x)}F_\\theta(x,y).\\]</p><figure><a href=\"assets/frames/5OYu0vxXEv8/frame-000195.webp\"><img src=\"assets/frames/5OYu0vxXEv8/frame-000195.webp\" alt=\"上半部訓練評分函數F，下半部對固定輸入搜尋最高分的y\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>上面的函數一次評一對 x、y；下面的 argmax 要在候選中找到贏家。 <a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=195s\">原片 3:15</a></figcaption></figure><p>\\(\\arg\\max\\) 回傳的是候選本身。例如三個候選分數為10、3、−1，最大分數是10，而 \\(\\arg\\max\\) 回傳拿10分的那個候選。若題目要求框，就回傳框；若要求句子，就回傳句子。</p><p>本文把合法輸出寫成 \\(\\mathcal Y(x)\\)，讓圖片大小、摘要句數上限等限制可以依輸入決定。這些限制先界定哪些候選可以參賽，\\(F_\\theta\\) 再決定候選之間的排序。</p>"
+    },
+    {
+      "id": "structured2016-box",
+      "title": "替圖片配一個框：四個座標要一起評分",
+      "html": "<figure><a href=\"assets/frames/5OYu0vxXEv8/frame-000320.webp\"><img src=\"assets/frames/5OYu0vxXEv8/frame-000320.webp\" alt=\"一張涼宮春日圖片以紅色bounding box圈出目標，輸出是框的位置\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這裡的輸出是一個完整框；改變左邊界或高度，都會改變框裡包含的內容。 <a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=320s\">原片 5:20</a></figcaption></figure><p>用 \\(y=(x_{\\rm left},y_{\\rm top},x_{\\rm right},y_{\\rm bottom})\\) 表示框，並要求左&lt;右、上&lt;下。評分函數要讀原圖，也要知道你把框放在哪裡。理想上，圈住目標且範圍合適的框得高分，圈到別人或只剩一部分的框得低分。</p><figure><a href=\"assets/frames/5OYu0vxXEv8/frame-000450.webp\"><img src=\"assets/frames/5OYu0vxXEv8/frame-000450.webp\" alt=\"同一評分函數讀圖片和候選框，右側以不同高度表示框的分數\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>右側紅、綠、藍框圈到的內容不同，評分也跟著變。訓練要讓這種排序從資料中學出來。 <a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=450s\">原片 7:30</a></figcaption></figure><p>把原課提到的10、3、2、−1分放進一個可算的自製座標例子。假設正確框為 \\((10,10,50,50)\\)，下面的分數是我們指定的示例值：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"structured2016-box-iou\"><table><caption id=\"structured2016-box-iou\">自製框例子：分數決定輸出，IoU 用來比較框的重疊</caption><thead><tr><th scope=\"col\">候選框</th><th scope=\"col\">示例 F</th><th scope=\"col\">與正確框的 IoU</th></tr></thead><tbody><tr><th scope=\"row\">(10,10,50,50)</th><td>10</td><td>1</td></tr><tr><th scope=\"row\">(20,10,60,50)</th><td>3</td><td>0.6</td></tr><tr><th scope=\"row\">(0,0,30,30)</th><td>2</td><td>約0.190476</td></tr><tr><th scope=\"row\">(60,60,80,80)</th><td>−1</td><td>0</td></tr></tbody></table></div><p>IoU 是交集面積除以聯集面積。第二個框與真實框的交集是 \\(30\\times40=1200\\)，聯集是 \\(1600+1600-1200=2000\\)，所以得到0.6。這個例子的最高分候選剛好也有最高IoU；真正訓練後，就拿保留資料檢查模型分數選出的框是否對準目標。</p>"
+    },
+    {
+      "id": "structured2016-search",
+      "title": "評完一個框很快，所有框加起來卻很多",
+      "html": "<figure><a href=\"assets/frames/5OYu0vxXEv8/frame-000487.webp\"><img src=\"assets/frames/5OYu0vxXEv8/frame-000487.webp\" alt=\"對同一張新圖片枚舉不同大小與位置的框，再比較評分\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每個候選都能交給 F 評分。畫面下方的省略號，藏著搜尋量。 <a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=487s\">原片 8:07</a></figcaption></figure><p>原課用枚舉所有框說明推論。即使只有100×100像素，若框邊界沿整數像素邊緣放置，水平有101個邊界位置、垂直也有101個。選兩個不同水平位置與兩個不同垂直位置，候選數就是：</p><p>\\[\\binom{101}{2}^2=5050^2=25{,}502{,}500.\\]</p><p>每個框都能算分，整場比賽仍可能太大。這就把兩個工作分開了：給定 \\(x,y\\) 時如何計算 \\(F(x,y)\\)，以及如何在大量 \\(y\\) 中找到最高分。後者稱為 inference 或 decoding。</p><p>若只搜尋某個候選子集合，得到的是那個集合裡的最高分；若要找整個 \\(\\mathcal Y(x)\\) 的最高分，就要利用評分函數的結構，或選擇能承受的搜尋方式。後面的Viterbi例子會示範，如何不列出每條序列也找到精確答案。</p>"
+    },
+    {
+      "id": "structured2016-summary",
+      "title": "摘要挑哪幾句，還要看它們放在一起有沒有重複",
+      "html": "<figure><a href=\"assets/frames/5OYu0vxXEv8/frame-000515.webp\"><img src=\"assets/frames/5OYu0vxXEv8/frame-000515.webp\" alt=\"從長文件s1到si中選出s1、s3、s5組成短摘要\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>擷取式摘要的候選是一組原文句子。挑選哪幾句，決定摘要包含哪些資訊。 <a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=515s\">原片 8:35</a></figcaption></figure><p>假設文件有5句，只能挑2句，共有 \\(\\binom52=10\\) 組候選。若只按單句分數取前兩名，可能剛好挑到兩句在說同一件事。我們用一個自製評分，讓「一起選的效果」也進來：</p><p>\\[\\begin{aligned}F(x,S)&=\\sum_{i\\in S}u_i-3q(S),\\\\|S|&=2.\\end{aligned}\\]</p><p>這裡 \\(q(S)=1\\) 表示第1、2句同時選入；其他組合則是 \\(q(S)=0\\)。</p><p>五句的重要性為 \\(u=(4,3.8,3.5,2,1)\\)。第1、2句講相同重點，若兩句同時被選，扣3分；其他配對不扣。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"structured2016-summary-scores\"><table><caption id=\"structured2016-summary-scores\">挑兩句的幾個候選</caption><thead><tr><th scope=\"col\">候選 S</th><th scope=\"col\">計算</th><th scope=\"col\">分數</th></tr></thead><tbody><tr><th scope=\"row\">{1,2}</th><td>4+3.8−3</td><td>4.8</td></tr><tr><th scope=\"row\">{1,3}</th><td>4+3.5</td><td>7.5</td></tr><tr><th scope=\"row\">{2,3}</th><td>3.8+3.5</td><td>7.3</td></tr><tr><th scope=\"row\">{1,4}</th><td>4+2</td><td>6</td></tr></tbody></table></div><p>最高分變成 \\(\\{1,3\\}\\)。個別分數第二高的第2句落選，是因為它和第1句一起放入摘要的新增資訊較少。這裡的扣分規則是講義指定的；訓練則要從資料學出哪些特徵該加分、哪些組合該扣分。</p><figure><a href=\"assets/frames/5OYu0vxXEv8/frame-000548.webp\"><img src=\"assets/frames/5OYu0vxXEv8/frame-000548.webp\" alt=\"摘要的F讀長文件與候選摘要，推論枚舉句子子集合\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>一個候選摘要整組送入 F，就能把句子之間的重複或互補算進分數。 <a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=548s\">原片 9:08</a></figcaption></figure>"
+    },
+    {
+      "id": "structured2016-ranking",
+      "title": "文件都一樣，換個順序就是另一個答案",
+      "html": "<figure><a href=\"assets/frames/5OYu0vxXEv8/frame-000578.webp\"><img src=\"assets/frames/5OYu0vxXEv8/frame-000578.webp\" alt=\"檢索任務以查詢為輸入、文件排列為輸出，評分函數判斷排序好壞\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一批文件的不同排列，是不同的候選 y。 <a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=578s\">原片 9:38</a></figcaption></figure><p>查詢固定後，假設文件A、B、C的相關分數為3、2、1。若用普通總和替整張清單評分，每種排列都是6，排序就失去作用。我們給前面位置較大權重：</p><p>\\[F(x,\\pi)=r_{\\pi_1}+0.5r_{\\pi_2}+0.25r_{\\pi_3}.\\]</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"structured2016-rank-table\"><table><caption id=\"structured2016-rank-table\">同一批文件的不同排列</caption><thead><tr><th scope=\"col\">排列</th><th scope=\"col\">計算</th><th scope=\"col\">分數</th></tr></thead><tbody><tr><th scope=\"row\">A、B、C</th><td>3+0.5×2+0.25×1</td><td>4.25</td></tr><tr><th scope=\"row\">A、C、B</th><td>3+0.5×1+0.25×2</td><td>4</td></tr><tr><th scope=\"row\">B、A、C</th><td>2+0.5×3+0.25×1</td><td>3.75</td></tr><tr><th scope=\"row\">C、B、A</th><td>1+0.5×2+0.25×3</td><td>2.75</td></tr></tbody></table></div><p>這個例子的 \\(\\arg\\max\\) 是A、B、C。順序出現在特徵與分數裡，模型才有依據偏好某種排列。若題目要讓清單涵蓋不同子題，也可以把重複程度等清單層級特徵放進 \\(F\\)。</p><p>候選數隨文件數快速增加：3篇有6種排列，10篇有 \\(10!=3{,}628{,}800\\) 種。若評分只用上面的獨立相關分數與遞減位置權重，按相關分數排序就能求解；加入候選之間的交互作用後，再按新的評分結構設計搜尋。</p>"
+    },
+    {
+      "id": "structured2016-probability",
+      "title": "用機率打分時，固定 x 就能約掉分母",
+      "html": "<p>一種做法是學聯合機率 \\(P(x,y)\\)，再選條件機率 \\(P(y\\mid x)\\) 最大的輸出。對同一個已觀察到的 \\(x\\)，\\(P(x)&gt;0\\) 是固定值：</p><p>\\[\\begin{aligned}\\hat y&=\\arg\\max_yP(y\\mid x)\\\\&=\\arg\\max_y\\frac{P(x,y)}{P(x)}\\\\&=\\arg\\max_yP(x,y).\\end{aligned}\\]</p><figure><a href=\"assets/frames/5OYu0vxXEv8/frame-000690.webp\"><img src=\"assets/frames/5OYu0vxXEv8/frame-000690.webp\" alt=\"條件機率P(y|x)展成P(x,y)/P(x)，固定輸入後約掉不隨y改變的P(x)\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>比較候選時 x 固定，分母對每個候選一樣，因此不影響誰最大。 <a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=690s\">原片 11:30</a></figcaption></figure><p>例如同一輸入的三個候選聯合機率是0.12、0.06、0.02，且 \\(P(x)=0.2\\)，條件機率就是0.6、0.3、0.1。兩個排序完全一致。</p><p>如果直接學一個實數 \\(F(x,y)\\)，只要它能把候選排對，推論也可以採用同樣的 \\(\\arg\\max\\)。分數可以是10、3、−1，正負與大小的量尺由模型決定。當任務需要機率時，再明確定義如何正規化，機率才有共同分母可解讀。</p><figure><a href=\"assets/frames/5OYu0vxXEv8/frame-000861.webp\"><img src=\"assets/frames/5OYu0vxXEv8/frame-000861.webp\" alt=\"統計框架與實數評分框架並排，投影片引到energy-based model\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>老師把實數分數與機率放在同一個選最高分的框架裡。下一步可以直接算出兩者如何轉換。 <a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=861s\">原片 14:21</a></figcaption></figure>"
+    },
+    {
+      "id": "structured2016-normalize",
+      "title": "把分數變成機率，順序相同，量尺改變",
+      "html": "<p>給定有限候選集，可以用指數正規化，把分數轉成條件機率：</p><p>\\[\\begin{gathered}P_\\theta(y\\mid x)=\\frac{\\exp F_\\theta(x,y)}{Z_\\theta(x)},\\\\Z_\\theta(x)=\\sum_{y'\\in\\mathcal Y(x)}\\exp F_\\theta(x,y').\\end{gathered}\\]</p><p>所有候選共用同一個 \\(Z_\\theta(x)\\)，而 exponential 單調增加，因此最高分候選仍是最高機率候選。取三個分數 \\((2,1,-1)\\) 實算：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"structured2016-softmax\"><table><caption id=\"structured2016-softmax\">自製三候選例子</caption><thead><tr><th scope=\"col\">候選</th><th scope=\"col\">F</th><th scope=\"col\">正規化機率</th><th scope=\"col\">log P</th></tr></thead><tbody><tr><th scope=\"row\">A</th><td>2</td><td>0.705385</td><td>−0.349012</td></tr><tr><th scope=\"row\">B</th><td>1</td><td>0.259496</td><td>−1.349012</td></tr><tr><th scope=\"row\">C</th><td>−1</td><td>0.035119</td><td>−3.349012</td></tr></tbody></table></div><p>這裡 \\(\\log Z\\approx2.349012\\)，所以每個 log probability 都是原分數減去同一個值。把全部分數加100，\\(\\arg\\max\\) 和機率都維持原樣；分子與分母多出的 \\(e^{100}\\) 會約掉。程式用減最大值的方式計算，讓指數的數值保持好處理。</p><p>若定義 energy \\(E_\\theta(x,y)=-F_\\theta(x,y)\\)，同一件事可以寫成找最低能量：\\(\\hat y=\\arg\\min_yE_\\theta(x,y)\\)。這是原課引到 energy-based model 時的正負號關係。</p><p>遇到巨大的候選集合，要分別思考兩種運算：\\(\\arg\\max\\) 要找最高分，\\(Z(x)\\) 要加總所有候選的指數分數。某些模型能用動態規劃完成其中一種或兩種；所用遞迴運算會跟任務改變。</p>"
+    },
+    {
+      "id": "structured2016-three-jobs",
+      "title": "同一個模型，會遇到三種工作",
+      "html": "<figure><a href=\"assets/frames/5OYu0vxXEv8/frame-000920.webp\"><img src=\"assets/frames/5OYu0vxXEv8/frame-000920.webp\" alt=\"Problem1 Evaluation詢問F如何計算輸入與輸出的相容性\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這頁的 Evaluation 指計算一對 x、y 的模型分數。閱讀時把它對到 F 的定義。 <a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=920s\">原片 15:20</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"structured2016-three-jobs-table\"><table><caption id=\"structured2016-three-jobs-table\">把工作對到要交出的結果</caption><thead><tr><th scope=\"col\">工作</th><th scope=\"col\">已給定什麼</th><th scope=\"col\">要求什麼</th></tr></thead><tbody><tr><th scope=\"row\">評分 evaluation</th><td>輸入x、候選y、參數θ</td><td>算出Fθ(x,y)</td></tr><tr><th scope=\"row\">推論 inference</th><td>輸入x、參數θ</td><td>找出最高分的y</td></tr><tr><th scope=\"row\">訓練 training</th><td>正確配對資料</td><td>調整θ，讓好答案排在前面</td></tr></tbody></table></div><figure><a href=\"assets/frames/5OYu0vxXEv8/frame-000942.webp\"><img src=\"assets/frames/5OYu0vxXEv8/frame-000942.webp\" alt=\"Problem2 Inference顯示巨大候選集合中尋找最高分y\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這一步拿已固定的分數規則去搜尋，候選很多時，搜尋本身就成為主要工作。 <a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=942s\">原片 15:42</a></figcaption></figure><figure><a href=\"assets/frames/5OYu0vxXEv8/frame-000959.webp\"><img src=\"assets/frames/5OYu0vxXEv8/frame-000959.webp\" alt=\"Problem3 Training希望正確答案的分數高於錯誤答案\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這一步更新分數規則。正確答案與競爭候選一起決定參數該怎麼調。 <a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=959s\">原片 15:59</a></figcaption></figure><p>前面的摘要例子，計算 \\(\\{1,3\\}\\) 的7.5分是評分；比較10個組合找出 \\(\\{1,3\\}\\) 是推論；從許多文件和人寫的摘要學出重要性與重複懲罰，才是訓練。把這三種輸入與輸出分清楚，就知道手上的演算法解到哪一步。</p>"
+    },
+    {
+      "id": "structured2016-training",
+      "title": "訓練要讓正解贏多少？接上 margin 就能算",
+      "html": "<p>原課在15分多提出訓練問題：正解應該比其他答案高。接著用前一篇SVM的 margin 想法，可以把這句話寫成一個具體算例。以下是講義延伸，原影片在這裡先介紹問題，沒有展開這個loss。</p><p>給正解 \\(y^\\star\\) 和錯誤候選 \\(y\\)，希望正解至少高出 \\(\\Delta(y,y^\\star)\\)。若分錯一律要求高1分，可用：</p><p>把每個候選要求補足的差距記成 \\(r(y)\\)：</p><p>\\[\\begin{aligned}r(y)&=\\Delta(y,y^\\star)\\\\&\\quad+F_\\theta(x,y)-F_\\theta(x,y^\\star).\\end{aligned}\\]</p><p>再取其中最大的值：</p><p>\\[\\ell(\\theta;x,y^\\star)=\\max_{y\\in\\mathcal Y(x)}r(y).\\]</p><p>其中 \\(\\Delta(y^\\star,y^\\star)=0\\)，正解本身也在候選中，因此loss至少為0。令正解分數5、兩個錯誤答案分數4.7與3；各候選的 \\(r(y)\\) 分別是0、0.7、−1，最大值就是0.7。正解已排第一，距離最近對手仍只領先0.3，所以還要補0.7的餘裕。</p><p>若 \\(F_\\theta(x,y)=\\theta^\\mathsf T\\phi(x,y)\\)，並且最高違規候選唯一，這一段對參數的梯度是 \\(\\phi(x,y_{\\rm rival})-\\phi(x,y^\\star)\\)。沿負梯度更新，就會增加正解特徵、減少對手特徵的權重。訓練過程因此也要找競爭候選：它搜尋的分數多了 \\(\\Delta\\)，稱為 loss-augmented inference。</p><p>這裡已經看見三件事如何接在一起：定義 \\(F\\)，搜尋最需要修正的候選，再更新參數。換一種模型或loss時，沿著這三個位置檢查，便能找到改動發生在哪裡。</p>"
+    },
+    {
+      "id": "structured2016-dnn",
+      "title": "熟悉的分類器，也能放進同一個框架",
+      "html": "<p>假設神經網路對十個數字輸出機率 \\(N(x)=(p_0,\\ldots,p_9)\\)。候選 \\(y\\) 是一個one-hot向量，只在某一個數字的位置為1。把候選拿來算cross entropy：</p><p>\\[CE(N(x),y)=-\\sum_k y_k\\log p_k.\\]</p><p>若候選是數字 \\(k\\)，這個式子就是 \\(-\\log p_k\\)。原課定義分數 \\(F(x,y)=-CE(N(x),y)=\\log p_k\\)，再找分數最大者。</p><figure><a href=\"assets/frames/5OYu0vxXEv8/frame-001068.webp\"><img src=\"assets/frames/5OYu0vxXEv8/frame-001068.webp\" alt=\"DNN輸出與候選y送入cross entropy，前面取負號作為F\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>候選 y 指定要取哪一個類別的機率；前面的負號把較小loss轉成較高分。 <a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=1068s\">原片 17:48</a></figcaption></figure><figure><a href=\"assets/frames/5OYu0vxXEv8/frame-001119.webp\"><img src=\"assets/frames/5OYu0vxXEv8/frame-001119.webp\" alt=\"十個one-hot候選逐一交給F，再找最高分者\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>只有10個候選時，逐一比較十分直接。最高 log probability 和最高 probability 指向同一類。 <a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=1119s\">原片 18:39</a></figcaption></figure><p>例如三類機率是 \\((0.7,0.2,0.1)\\)，三個候選分數約為 \\((-0.3567,-1.6094,-2.3026)\\)，第一類最高。對這種固定少數類別，列出候選就夠了。輸出改成長序列後，候選數增長，推論演算法就需要更多結構。</p>"
+    },
+    {
+      "id": "structured2016-sequence",
+      "title": "每個位置各挑最高分，整句可能反而輸了",
+      "html": "<p>官方投影片最後一頁列出 Viterbi 作為後續準備。下面把這個方向縮成一個三位置例子，讓你先看見「序列關係」如何改變答案。這是本講義設計的實算，不是原片的逐字算例。</p><p>每個位置只能選A或B，局部分數如下：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"structured2016-local\"><table><caption id=\"structured2016-local\">三個位置的局部分數 eₜ(label)</caption><thead><tr><th scope=\"col\">標籤</th><th scope=\"col\">位置1</th><th scope=\"col\">位置2</th><th scope=\"col\">位置3</th></tr></thead><tbody><tr><th scope=\"row\">A</th><td>3</td><td>0</td><td>3</td></tr><tr><th scope=\"row\">B</th><td>0</td><td>4</td><td>0</td></tr></tbody></table></div><p>如果只看各位置，會選A、B、A，局部分數總和10。現在加上一個序列偏好：相鄰標籤相同加3分，不同加0分。把整條序列記成 \\(y=(y_1,y_2,y_3)\\)，它的分數是：</p><p>\\[\\begin{aligned}F(y)&=\\sum_{t=1}^3 e_t(y_t)\\\\&\\quad+\\sum_{t=2}^3 a(y_{t-1},y_t).\\end{aligned}\\]</p><p>其中相鄰加分為：</p><p>\\[a(u,v)=3\\mathbf1[u=v].\\]</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"structured2016-path-scores\"><table><caption id=\"structured2016-path-scores\">三位置、兩標籤的8條路徑全部算完</caption><thead><tr><th scope=\"col\">路徑</th><th scope=\"col\">局部分數</th><th scope=\"col\">相鄰加分</th><th scope=\"col\">總分</th></tr></thead><tbody><tr><th scope=\"row\">AAA</th><td>3+0+3=6</td><td>3+3=6</td><td>12</td></tr><tr><th scope=\"row\">AAB</th><td>3+0+0=3</td><td>3+0=3</td><td>6</td></tr><tr><th scope=\"row\">ABA</th><td>3+4+3=10</td><td>0+0=0</td><td>10</td></tr><tr><th scope=\"row\">ABB</th><td>3+4+0=7</td><td>0+3=3</td><td>10</td></tr><tr><th scope=\"row\">BAA</th><td>0+0+3=3</td><td>0+3=3</td><td>6</td></tr><tr><th scope=\"row\">BAB</th><td>0+0+0=0</td><td>0+0=0</td><td>0</td></tr><tr><th scope=\"row\">BBA</th><td>0+4+3=7</td><td>3+0=3</td><td>10</td></tr><tr><th scope=\"row\">BBB</th><td>0+4+0=4</td><td>3+3=6</td><td>10</td></tr></tbody></table></div><p>勝出的是AAA，總分12。它在位置2選了局部分數較低的A，卻換到兩次相鄰加分，整體更划算。當分數包含跨位置關係，就要把這些關係一起放進推論。</p><figure><a href=\"assets/diagrams/structured2016/viterbi.webp\"><img src=\"assets/diagrams/structured2016/viterbi.webp\" alt=\"左圖逐位置選擇得到ABA，右圖考慮相鄰同標籤加三分後，最佳完整路徑為AAA且總分十二\" width=\"1280\" height=\"550\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖只用局部分數，右圖累積了前綴最佳分數。下一節把右圖的6、7、12、10逐一算出來。 <a href=\"experiments/output/structured-prediction-2016/results.json\">實算結果</a></figcaption></figure>"
+    },
+    {
+      "id": "structured2016-viterbi",
+      "title": "Viterbi 留下每個結尾目前最好的前綴",
+      "html": "<p>假設未來的轉移只看上一個標籤。兩條不同前綴若都結尾於A，之後能接上的標籤與加分方式完全相同；保留其中分數較高的前綴就夠了。這個狀態合併，讓我們從枚舉整條序列改成逐欄計算。</p><p>定義 \\(D_t(v)\\) 為「長度 \\(t\\)、最後標籤為 \\(v\\) 的最佳前綴分數」。初始化 \\(D_1(v)=e_1(v)\\)，接著：</p><p>對每個前驅 \\(u\\)，先把「最佳前綴＋轉移分數」記成 \\(c_u\\)：</p><p>\\[c_u=D_{t-1}(u)+a(u,v).\\]</p><p>當前位置的局部分數再加上最大的候選：</p><p>\\[D_t(v)=e_t(v)+\\max_u c_u.\\]</p><p>位置1得到 \\(D_1(A)=3,D_1(B)=0\\)。到位置2，接到A先比較 \\(3+3=6\\) 與 \\(0+0=0\\)；接到B則比較 \\(3+0=3\\) 與 \\(0+3=3\\)：</p><p>\\[\\begin{aligned}D_2(A)&=0+\\max(6,0)=6,\\\\D_2(B)&=4+\\max(3,3)=7.\\end{aligned}\\]</p><p>第一行由A接到A勝出；第二行兩個前驅同分，本例約定先選A。到位置3，接到A先比較 \\(6+3=9\\) 與 \\(7+0=7\\)；接到B則比較 \\(6+0=6\\) 與 \\(7+3=10\\)：</p><p>\\[\\begin{aligned}D_3(A)&=3+\\max(9,7)=12,\\\\D_3(B)&=0+\\max(6,10)=10.\\end{aligned}\\]</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"structured2016-dp\"><table><caption id=\"structured2016-dp\">每格留下最佳分數與其前驅</caption><thead><tr><th scope=\"col\">位置</th><th scope=\"col\">結尾A</th><th scope=\"col\">A的前驅</th><th scope=\"col\">結尾B</th><th scope=\"col\">B的前驅</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>3</td><td>起點</td><td>0</td><td>起點</td></tr><tr><th scope=\"row\">2</th><td>6</td><td>A</td><td>7</td><td>A（同分取先）</td></tr><tr><th scope=\"row\">3</th><td>12</td><td>A</td><td>10</td><td>B</td></tr></tbody></table></div><p>最後一欄選A的12分，再沿著前驅往回走：位置3的A來自位置2的A，位置2的A來自位置1的A，所以答案是AAA。只留下分數可以知道最優值；加存每格的前驅，就能還原整條路徑。</p><p>長度 \\(T\\)、每格 \\(L\\) 個標籤時，直接枚舉有 \\(L^T\\) 條序列；這個一階分解的遞迴要比較約 \\((T-1)L^2\\) 個轉移候選。\\(T=30,L=2\\) 時，前者是1,073,741,824條路徑，後者是116個轉移候選比較，另加初始化與回溯。速度來自「同結尾的未來只依賴這個狀態」這個條件。</p>"
+    },
+    {
+      "id": "structured2016-code",
+      "title": "把三種工作各跑一次",
+      "html": "<p><a href=\"experiments/structured_prediction_2016.ipynb\" download>互動筆記本</a>逐步保存候選、分數、遞迴表與回溯；<a href=\"experiments/structured_prediction_2016.py\" download>完整 Python 程式</a>重建摘要、排序、機率、框與Viterbi例子。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"執行結構化預測實驗\"><code>python -m pip install numpy matplotlib pillow\npython experiments/structured_prediction_2016.py</code></pre><p>以下是三位置Viterbi的核心。矩陣每列是一個時間，每欄依序是A、B：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"Viterbi分數與前驅計算\"><code>import numpy as np\n\nlocal = np.array([[3., 0.], [0., 4.], [3., 0.]])\ntransition = np.array([[3., 0.], [0., 3.]])\ndp = np.zeros_like(local)\nback = np.full(local.shape, -1, dtype=int)\ndp[0] = local[0]\n\nfor t in range(1, len(local)):\n    for current in range(2):\n        candidates = dp[t-1] + transition[:, current]\n        previous = int(np.argmax(candidates))\n        back[t, current] = previous\n        dp[t, current] = local[t, current] + candidates[previous]\n\npath = [int(np.argmax(dp[-1]))]\nfor t in range(len(local)-1, 0, -1):\n    path.append(int(back[t, path[-1]]))\npath.reverse()\nprint(dp)                       # [[3,0],[6,7],[12,10]]\nprint(\"\".join(\"AB\"[i] for i in path))  # AAA</code></pre><p>把「同標籤加3」改成加1，AAA得8分，ABA仍得10分，答案就會改成ABA。這個改動只改評分函數，Viterbi的搜尋流程保持相同。若加入依賴更長歷史的分數，則要把足以決定未來的歷史也放進狀態。</p><p>本片的四個回看點是：<a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=170s\">2:50，統一評分與argmax</a>；<a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=613s\">10:13，機率寫法</a>；<a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=888s\">14:48，評分、推論、訓練</a>；<a href=\"https://www.youtube.com/watch?v=5OYu0vxXEv8&amp;t=1005s\">16:45，接回DNN分類</a>。下一步讀Structured Learning 2時，可以帶著同一個問題：它用什麼特徵算 \\(F\\)，又怎麼找最重要的競爭候選？</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "在結構化預測中，F(x,y)回傳什麼？",
+      "options": [
+        "一對輸入與候選答案的實數分數",
+        "所有候選的完整清單",
+        "模型參數數量",
+        "一定介於0與1的機率"
+      ],
+      "answer": 0,
+      "explanation": "F讀取x與某個y，回傳相容程度的實數。候選本身由argmax搜尋取得。"
+    },
+    {
+      "question": "三個候選A、B、C的分數是10、3、−1，argmax回傳什麼？",
+      "options": [
+        "10",
+        "A",
+        "(10,3,−1)",
+        "−1"
+      ],
+      "answer": 1,
+      "explanation": "max回傳最高值10，argmax回傳取得這個值的候選A。"
+    },
+    {
+      "question": "100×100像素圖，框可使用101個水平與101個垂直整數邊界。合法非零面積框有幾個？",
+      "options": [
+        "10,000",
+        "1,020,100",
+        "25,502,500",
+        "101⁴"
+      ],
+      "answer": 2,
+      "explanation": "水平選兩個不同邊界有C(101,2)=5050種，垂直也有5050種，相乘25,502,500。"
+    },
+    {
+      "question": "兩個40×40的框水平錯開10像素、垂直對齊，IoU是多少？",
+      "options": [
+        "0.25",
+        "0.5",
+        "0.6",
+        "0.75"
+      ],
+      "answer": 2,
+      "explanation": "交集30×40=1200；聯集1600+1600−1200=2000；IoU=1200/2000=0.6。"
+    },
+    {
+      "question": "摘要句子重要性為(4,3.8,3.5,2,1)，挑兩句；同時選1和2扣3分。最高分組合與分數是什麼？",
+      "options": [
+        "{1,2}，7.8",
+        "{1,2}，4.8",
+        "{1,3}，7.5",
+        "{2,3}，7.3"
+      ],
+      "answer": 2,
+      "explanation": "{1,3}得到4+3.5=7.5；{1,2}因重複扣3，只剩4.8。"
+    },
+    {
+      "question": "三篇文件相關分數A=3、B=2、C=1，位置權重(1,0.5,0.25)。排列B、A、C的分數是什麼？",
+      "options": [
+        "6",
+        "4.25",
+        "3.75",
+        "2.75"
+      ],
+      "answer": 2,
+      "explanation": "2+0.5×3+0.25×1=3.75。"
+    },
+    {
+      "question": "固定x時，為何argmax_y P(y|x)可以改成argmax_y P(x,y)？",
+      "options": [
+        "P(x)一定等於1",
+        "正的P(x)對所有候選y相同",
+        "每個y的機率都相同",
+        "因為y沒有任何限制"
+      ],
+      "answer": 1,
+      "explanation": "條件機率是P(x,y)/P(x)。固定x且P(x)>0時，除以相同正數不改變排序。"
+    },
+    {
+      "question": "同一輸入下聯合機率(0.12,0.06,0.02)，P(x)=0.2。條件機率是多少？",
+      "options": [
+        "(0.12,0.06,0.02)",
+        "(0.6,0.3,0.1)",
+        "(0.24,0.12,0.04)",
+        "(0.5,0.25,0.25)"
+      ],
+      "answer": 1,
+      "explanation": "每個聯合機率都除以0.2，得到0.6、0.3、0.1，三者加總1。"
+    },
+    {
+      "question": "分數(2,1,−1)全部加100後，softmax機率如何變化？",
+      "options": [
+        "每個機率加100",
+        "全部變成1/3",
+        "維持相同",
+        "只有argmax保留，機率改變"
+      ],
+      "answer": 2,
+      "explanation": "每個分子和共同分母都乘e^100，約掉後機率相同。"
+    },
+    {
+      "question": "若energy E(x,y)=−F(x,y)，找最高F等價於哪個運算？",
+      "options": [
+        "找最高E",
+        "找最低E",
+        "加總所有E",
+        "把E平方後最大化"
+      ],
+      "answer": 1,
+      "explanation": "乘負號反轉排序，所以最高F對應最低E。"
+    },
+    {
+      "question": "給定文件x與候選摘要S，計算F(x,S)=7.5，這是原課三項工作中的哪一項？",
+      "options": [
+        "評分evaluation",
+        "推論inference",
+        "訓練training",
+        "資料切分"
+      ],
+      "answer": 0,
+      "explanation": "x、y與模型都已給定，求的是這一對的分數。找全部候選的最高分才是推論。"
+    },
+    {
+      "question": "正解F=5，兩個錯誤候選F=4.7、3，錯誤答案的Δ=1、正解Δ=0。structured hinge是多少？",
+      "options": [
+        "0",
+        "0.3",
+        "0.7",
+        "1.7"
+      ],
+      "answer": 2,
+      "explanation": "候選括號值依序0、1+4.7−5=0.7、1+3−5=−1，最大值0.7。"
+    },
+    {
+      "question": "one-hot候選y選到類別k，F(x,y)=−CE(N(x),y)會等於什麼？",
+      "options": [
+        "−p_k",
+        "p_k²",
+        "log p_k",
+        "−log p_k"
+      ],
+      "answer": 2,
+      "explanation": "Cross entropy為−log p_k，前面再取負號後是log p_k；找最高分仍選最高機率的類別。"
+    },
+    {
+      "question": "三位置局部分數A=(3,0,3)、B=(0,4,0)，相鄰相同加3。逐位置選擇與整體最佳各是哪一條？",
+      "options": [
+        "AAA與ABA",
+        "ABA與AAA",
+        "ABA與ABA",
+        "BBB與AAA"
+      ],
+      "answer": 1,
+      "explanation": "逐位置取最大得到ABA，總分10；AAA局部分數6，加上兩次同標籤獎勵6，總分12。"
+    },
+    {
+      "question": "Viterbi例子的D₁(A)=3、D₁(B)=0。位置2選B的局部分數4，相同轉移加3，D₂(B)是多少？",
+      "options": [
+        "4",
+        "6",
+        "7",
+        "10"
+      ],
+      "answer": 2,
+      "explanation": "4+max(3+0,0+3)=7。前驅A與B同分，本例約定取A。"
+    },
+    {
+      "question": "已知D₂(A)=6、D₂(B)=7，位置3選A的局部分數3。D₃(A)是多少？",
+      "options": [
+        "9",
+        "10",
+        "12",
+        "13"
+      ],
+      "answer": 2,
+      "explanation": "3+max(6+3,7+0)=3+9=12，最佳前驅是A。"
+    },
+    {
+      "question": "Viterbi為何能只留同一結尾標籤的最佳前綴？",
+      "options": [
+        "所有前綴分數相同",
+        "在本例分解下，未來只依賴該結尾狀態，較差前綴接任何未來都不會超車",
+        "模型忽略過去",
+        "標籤一定只有兩種"
+      ],
+      "answer": 1,
+      "explanation": "同一結尾的前綴能接上相同未來並取得相同新增分數，因此保留當前較高分者足夠。"
+    },
+    {
+      "question": "長度30、每格2標籤、一階轉移的Viterbi，要比較多少個轉移候選（另計初始化與回溯）？",
+      "options": [
+        "30×2=60",
+        "29×2×2=116",
+        "2³⁰=1,073,741,824",
+        "30²=900"
+      ],
+      "answer": 1,
+      "explanation": "每次從前一格2個標籤接到當前2個標籤，共4種轉移；29次接續，共116個。"
+    },
+    {
+      "question": "Viterbi只保存每格最佳分數，還想還原完整路徑，需增加什麼？",
+      "options": [
+        "每格最佳前驅backpointer",
+        "所有錯誤路徑的圖片",
+        "把分數全部正規化成機率",
+        "訓練集的檔名"
+      ],
+      "answer": 0,
+      "explanation": "從最後最高分狀態開始，按每格最佳前驅倒著走，就能還原整條序列。"
+    },
+    {
+      "question": "將例子的同標籤獎勵由3改為1，AAA與ABA分數各是多少？",
+      "options": [
+        "AAA12、ABA10",
+        "AAA8、ABA10",
+        "AAA6、ABA8",
+        "AAA10、ABA8"
+      ],
+      "answer": 1,
+      "explanation": "AAA局部分數6，兩次同標籤獎勵加2，得到8；ABA沒有同標籤相鄰，維持10。"
+    }
+  ],
+  "related": [
+    "support-vector-machines-2016",
+    "seq2seq-training-decoding",
+    "attention-basics"
+  ],
+  "updated": "2026-11-14"
+}

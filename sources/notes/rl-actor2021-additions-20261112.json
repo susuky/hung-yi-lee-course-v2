@@ -1,0 +1,91 @@
+{
+  "lesson": "actor-critic",
+  "insert_after": "state-history",
+  "sections": [
+    {
+      "id": "unseen-next-state",
+      "title": "如果 A 還能走到 C，0.75 會怎麼變？",
+      "html": "\n<p>中文場最後有同學追問：「A 後面接的不一定是 B，怎麼辦？」原課那八局資料只記到一次 A→B；接下來把這個問題加上一組可計算的環境設定。</p>\n<figure><a href=\"assets/frames/rl-actor2021-kk6DqWreLeU/frame-001020.webp\"><img src=\"assets/frames/rl-actor2021-kk6DqWreLeU/frame-001020.webp\" alt=\"八局資料中 A 只出現一次並走向 B；TD 以 B 的四分之三估值接回 A\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>原課以這八局比較 MC 與 TD；本節從「A 也可能走向 C」的課堂追問延伸。（<a href=\"https://www.youtube.com/watch?v=kk6DqWreLeU&amp;t=1020s\" target=\"_blank\" rel=\"noopener\">原片 17:00</a>）</figcaption></figure>\n<p>沿用 \\(V(B)=0.75\\)，再設定 \\(V(C)=-5\\)。從 A 出發，當步獎勵為 0、折扣 \\(\\gamma=1\\)；環境有 90% 機率走向 B、10% 走向 C。先把 B、C 的值固定，A 的真實期望就是：</p>\n<div class=\"formula\">\\[\n\\begin{aligned}\nV(A)&=0.9V(B)+0.1V(C)\\\\\n&=0.9(0.75)+0.1(-5)\\\\\n&=0.175.\n\\end{aligned}\n\\]</div>\n<p>如果手上的 A 轉移全都走向 B，把觀察到的 TD target 平均就得到 0.75，比真值高 0.575。<strong>誤差來自轉移資料漏掉了 C。</strong>這個算例固定了 B、C 的後續價值，A 的估值差距完全來自這批樣本中的分支比例。</p>\n<p>現在真的獨立造訪 A 20 次，令 \\(K\\) 表示其中走向 C 的次數。每次遇到 B 的 target 是 0.75，遇到 C 的 target 是 −5，所以：</p>\n<div class=\"formula\">\\[\n\\begin{aligned}\nK&\\sim\\operatorname{Binomial}(20,0.1),\\\\\n\\widehat V(A)\n&=\\frac{(20-K)0.75-5K}{20}\\\\\n&=0.75-\\frac{5.75K}{20}.\n\\end{aligned}\n\\]</div>\n<p>如果 \\(K=1\\)，估值是 0.4625；\\(K=2\\) 才剛好是 0.175。完全沒看見 C 的機率為 \\(0.9^{20}\\approx12.16\\%\\)。程式用 seed 2023 實際抽了 5,000 批，每批 20 次轉移，其中 584 批完全漏看 C，占 11.68%；第一批只走到一次 C，算出 0.4625。</p>\n<figure><a href=\"assets/experiments/rl-actor2021/01-unseen-branch-values.png\"><img src=\"assets/experiments/rl-actor2021/01-unseen-branch-values.png\" alt=\"左圖比較20次轉移中 C 次數的二項機率與5000批抽樣比例；右圖估值隨 C 次數下降\" width=\"1690\" height=\"689\" loading=\"lazy\"></a><figcaption>左圖的 K=0 對應整批漏看 C；右圖圈出的估值為0.75，真值虛線為0.175。圖中數字來自固定後續價值的轉移抽樣。</figcaption></figure>\n<p>把所有可能的 K 按二項機率平均，\\(\\mathbb E[\\widehat V(A)]=0.175\\)，估值變異數為 0.14878125。這解釋了兩種觀察如何同時成立：重複抽很多批時，平均能對準真值；手上某一批剛好漏掉 C 時，會高估 0.575。影片 32:44–33:41 也回到這個重點：隨機環境裡的 V 要平均可能的後續，收集到哪些後續會影響實際訓練。</p>\n"
+    },
+    {
+      "id": "visits-before-episodes",
+      "title": "玩100局，和到過A100次差在哪裡？",
+      "html": "\n<p>每次到過 A，才多得到一筆「A 接下來去了哪裡」的資料。若每局有 20% 機率抵達 A，玩 100 局平均只會造訪 A 20 次，而且實際次數還會波動。</p>\n<p>把這件事寫成一個兩階段的小環境：每局起點有兩個動作，Actor 以 \\(q=0.2\\) 選擇前往 A，否則這局結束；抵達 A 後，環境再以 \\(p=0.1\\) 走向 C，否則走向 B。每局最多造訪一次 A，各局獨立。q 來自 Actor 的動作分布，p 則是執行後的環境分支機率。</p>\n<figure><a href=\"assets/frames/rl-actor2021-kk6DqWreLeU/frame-002065.webp\"><img src=\"assets/frames/rl-actor2021-kk6DqWreLeU/frame-002065.webp\" alt=\"共享前端後，Actor分支輸出各動作分數，Critic分支輸出一個價值\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>最後問答用這張圖解釋動作分布：Actor對各動作打分，經softmax轉成機率，再依此抽樣。本節的 q 對應前往A的動作機率。（<a href=\"https://www.youtube.com/watch?v=kk6DqWreLeU&amp;t=2065s\" target=\"_blank\" rel=\"noopener\">原片 34:25</a>）</figcaption></figure>\n<p>於是，一局真的走到 C 的機率是 \\(qp=0.02\\)。用 N 表示已到達 A 的次數、E 表示從起點開始的總局數，兩種漏看機率用的計數單位不同：</p>\n<div class=\"formula\">\\[\n\\begin{aligned}\nP_{\\text{A造訪}}(N)\n&=(1-p)^N,\\\\\nP_{\\text{總局數}}(E)\n&=(1-qp)^E.\n\\end{aligned}\n\\]</div>\n<p>20 次 A 造訪漏看 C 的機率約 12.16%；100 局則約 13.26%。後者還把「這一局根本沒到 A」算進來。兩個數字接近，是因為這裡刻意把平均造訪數設成相同的 20；若策略更少走向 A，總局數就需要增加。</p>\n<p>想讓「至少看過一次 C」的機率達到95%，可以直接反解：</p>\n<div class=\"formula\">\\[\n\\begin{aligned}\nN_{\\min}&=\\left\\lceil\\frac{\\log 0.05}{\\log 0.9}\\right\\rceil=29,\\\\\nE_{\\min}&=\\left\\lceil\\frac{\\log 0.05}{\\log 0.98}\\right\\rceil=149.\n\\end{aligned}\n\\]</div>\n<figure><a href=\"assets/experiments/rl-actor2021/02-visits-and-episodes.png\"><img src=\"assets/experiments/rl-actor2021/02-visits-and-episodes.png\" alt=\"左圖以到達A的次數計算漏看C機率，右圖以總局數計算；95%曾看見C分別需29次與149局\" width=\"1690\" height=\"676\" loading=\"lazy\"></a><figcaption>左邊每次已到A，遇見C的機率為0.1；右邊還要先以0.2到A，遇見C的單局機率變成0.02。</figcaption></figure>\n<p>這個95%目標問的是<strong>是否見過 C</strong>。如果接著要估準 C 的出現頻率，就繼續看 \\(K/N\\) 的波動與前節的估值變異數。在真實 Actor-Critic 訓練裡，可以同時記錄總局數、關鍵狀態的造訪數，以及各轉移分支的次數，定位資料究竟稀疏在哪裡。</p>\n<p><a href=\"experiments/rl_actor2021_coverage_follow_along.ipynb\">預設跟跑 Notebook</a>已依序執行六格程式，包含完整抽樣與兩張重新產生的圖；<a href=\"experiments/rl_actor2021_coverage.py\">Python 程式</a>與<a href=\"experiments/output/rl-actor2021-coverage/default/results.json\">預設數值</a>可以逐項對照。</p>\n<p>試著只把 <code>branch_probability</code> 改成0.2。已執行的<a href=\"experiments/output/rl-actor2021-coverage/variant/follow_along.ipynb\">變參 Notebook</a>得到 \\(V(A)=-0.4\\)，20 次造訪漏看 C 的機率降為1.153%；達到95%見過 C 的目標需要14次 A造訪，或74局。這個環境更常經過負值分支，因此更容易蒐集到它，同時也使 A 的真實價值下降。</p>\n"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "固定 V(B)=0.75、V(C)=−5，A 的當步獎勵為0、折扣為1；環境以0.9走向B、0.1走向C。真實 V(A) 是多少？",
+      "options": [
+        "0.75",
+        "0.175",
+        "−0.5",
+        "−4.25"
+      ],
+      "answer": 1,
+      "explanation": "按轉移機率平均：0.9×0.75＋0.1×(−5)=0.175。只平均目前觀察到的B會得到0.75，對這個指定環境高估0.575。"
+    },
+    {
+      "question": "同一環境中，20次A造訪有1次走向C，其他19次走向B。把這批固定後續價值的target平均，估值是多少？",
+      "options": [
+        "0.175",
+        "0.75",
+        "0.4625",
+        "−0.25"
+      ],
+      "answer": 2,
+      "explanation": "(19×0.75−5)/20=0.4625。這也是seed2023預設實跑第一批的結果；若抽到2次C，這批平均才會是0.175。"
+    },
+    {
+      "question": "每局以q=0.2抵達A，到了A後以p=0.1走向C；各局獨立且每局最多到A一次。100局完全沒見過C的機率是哪一式？",
+      "options": [
+        "(1−0.2×0.1)^100",
+        "(1−0.1)^100",
+        "(1−0.2)^100",
+        "(1−0.1)^20，兩式必定完全相等"
+      ],
+      "answer": 0,
+      "explanation": "每局走到C的機率為qp=0.02，因此漏看機率是0.98^100≈0.13262。0.9^20是已經到A恰好20次的情形；100局中的A造訪數還會隨抽樣改變。"
+    },
+    {
+      "question": "只把p從0.1改成0.2，保留q=0.2、V(B)=0.75、V(C)=−5。哪組變化符合已執行的變參結果？",
+      "options": [
+        "V(A)=0.175，95%曾見C仍需29次A造訪",
+        "V(A)=−0.4，95%曾見C需29次A造訪",
+        "V(A)=0.75，95%曾見C需14次A造訪",
+        "V(A)=−0.4，95%曾見C需14次A造訪"
+      ],
+      "answer": 3,
+      "explanation": "真值為0.8×0.75＋0.2×(−5)=−0.4。求0.8^N≤0.05後向上取整得到14次；若從每局起點計數，單局到C機率0.04，需要74局。"
+    }
+  ],
+  "sources_add": [
+    {
+      "id": "kk6DqWreLeU",
+      "title": "機器學習2021：概述增強式學習（三）Actor-Critic 中文場與課堂問答",
+      "year": 2021,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=kk6DqWreLeU",
+      "read": "全片34:40.04；創作者繁中字幕846段全文（1.46–2078.56秒），包括Critic、MC/TD、八局資料、Advantage、共享網路、DQN與最後問答。71候選幀、6接觸表、16原尺寸關鍵幀已實看，採用3幀。新增兩節對應30:51–31:47、32:26–33:41與33:57–34:38；數值算例由講義延伸。"
+    },
+    {
+      "id": "rl-actor2021-coverage",
+      "title": "A的未見分支：二項分布與真實轉移抽樣",
+      "year": 2026,
+      "kind": "code",
+      "url": "experiments/rl_actor2021_coverage.py",
+      "read": "完整127行程式與13格Notebook；預設p=.1及變參p=.2各6程式格、2張新產圖真實執行。固定V(B)、V(C)、gamma=1、r(A)=0，枚舉二項分布並各抽5000批；另每批100局以q=.2到A。"
+    }
+  ],
+  "replace": [
+    {
+      "section": "td-advantage",
+      "old": "<figure><a href=\"assets/frames/Cf-WkM-Xef0/frame-001510.webp\"><img src=\"assets/frames/Cf-WkM-Xef0/frame-001510.webp\" alt=\"原片完成一步TD advantage公式\" loading=\"lazy\"></a><figcaption>原圖上方補上「立即獎勵＋下一狀態價值−目前價值」。圖中這一段用 \\(\\gamma=1\\)；本文一般公式保留折扣，終局則把下一狀態價值設為0。（<a href=\"https://www.youtube.com/watch?v=Cf-WkM-Xef0&amp;t=1510s\" target=\"_blank\" rel=\"noopener\">原片 25:10</a>）</figcaption></figure>",
+      "new": "<figure><a href=\"assets/frames/rl-actor2021-kk6DqWreLeU/frame-001680.webp\"><img src=\"assets/frames/rl-actor2021-kk6DqWreLeU/frame-001680.webp\" alt=\"中文版Version4以立即獎勵加下一狀態價值，再減目前價值形成TD advantage\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>中文場完整畫出兩種條件：上方從目前狀態出發，平均策略可能採取的動作；下方先執行指定動作、到達下一狀態，再平均後續。圖中gamma=1。（<a href=\"https://www.youtube.com/watch?v=kk6DqWreLeU&amp;t=1680s\" target=\"_blank\" rel=\"noopener\">原片 28:00</a>）</figcaption></figure>"
+    }
+  ],
+  "source_update": {
+    "id": "ml2021-drl-v5",
+    "append_read": "另完整讀取中文場共用PPTX的64張投影片與全部講者備註（sources/slides/rl-actor2021-drl-v5.pptx）；本次重核PDF36–46頁。"
+  }
+}

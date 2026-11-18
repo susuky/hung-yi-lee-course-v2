@@ -1,0 +1,156 @@
+{
+  "sections": [
+    {
+      "id": "pfsp-weights",
+      "title": "PFSP：把勝率變成下一位對手的機率",
+      "html": "<p>歷史對手很多時，平均抽樣可能把訓練時間花在太容易或暫時不重要的對手上。Prioritized Fictitious Self-Play（PFSP）先看自己對各對手的勝率，再把勝率轉成抽樣權重。</p>\n<p>若自己對三位對手的勝率是 \\((0.2,0.5,0.8)\\)，使用 \\(f(x)=(1-x)^2\\)，未正規化權重為 \\((0.64,0.25,0.04)\\)，正規化後約為 \\((0.6882,0.2688,0.0430)\\)。這種選法把更多時間放在自己打不贏的對手。</p>\n<p>另一種 \\(f(x)=x(1-x)\\) 會得到 \\((0.16,0.25,0.16)\\)，正規化後約為 \\((0.2807,0.4386,0.2807)\\)，偏好勝率靠近一半的對手。不同角色可以用不同優先函數，形成不同訓練壓力。</p>\n<p>設計配對時，先問目前需要補哪種能力：修補明確弱點、避免忘記舊對手，或在難度適中的比賽裡持續改善。PFSP 的函數把這個選擇寫成可執行的規則。</p><p class=\"source-note\"><a href=\"https://storage.googleapis.com/deepmind-media/research/alphastar/AlphaStar_unformatted.pdf\">AlphaStar 原論文；第 15–17 頁的 matchmaking 與 PFSP</a></p>"
+    },
+    {
+      "id": "rps-experiment",
+      "title": "實驗：三種對手分布，其他條件全部相同",
+      "html": "<p>剪刀石頭布的循環很適合測對手分布。我們依石頭、布、剪刀排列動作，第一位玩家的 payoff 為：</p>\n<p>\\[\\begin{aligned}A&=\\begin{bmatrix}0&-1&1\\\\1&0&-1\\\\-1&1&0\\end{bmatrix},\\\\u(p,q)&=p^\\top A q.\\end{aligned}\\]</p>\n<p>兩位玩家都用 softmax logits 表示機率，對各自期望 payoff 做梯度上升。每組跑 2,000 次更新，learning rate 0.3，使用 seed 17、29、43。三條路線如下：</p>\n<table><thead><tr><th>路線</th><th>拿來更新的對手</th><th>歷史保存</th></tr></thead><tbody>\n<tr><td>latest</td><td>另一位玩家目前的 policy</td><td>只用於評估時間平均</td></tr>\n<tr><td>archive</td><td>歷史快照的均勻混合</td><td>每 20 次更新存一份</td></tr>\n<tr><td>archive + specialist</td><td>50% 歷史混合＋50% 當前 policy 的精確最佳反制</td><td>同樣每 20 次更新存一份</td></tr>\n</tbody></table>\n<p>每輪只做一次梯度更新。對手分布改變後，policy 需要靠這些連續的小步逐漸回應；softmax 接近頂點時，機率導數也會變小。這個設定讓我們能直接看見更新速度與對手選擇的交互作用。</p><p class=\"source-note\"><a href=\"notebooks/20261114-rl2020-advanced-ta.ipynb\">本講義 Notebook：九組 RPS 訓練，保存每次 policy、對手分布、梯度與指標</a></p>"
+    },
+    {
+      "id": "rps-simplex",
+      "title": "把整段訓練畫在一個三角形裡",
+      "html": "<figure><a href=\"assets/figures/rl2020-advanced-ta/league-simplex.png\"><img src=\"assets/figures/rl2020-advanced-ta/league-simplex.png\" loading=\"lazy\" decoding=\"async\" alt=\"seed 17、玩家 p 的全部 2,000 次更新。三個頂點代表純石頭、純布、純剪刀；中央十字是均勻策略，叉號是起點，圓點是終點。\" width=\"1468\" height=\"510\"></a><figcaption>seed 17、玩家 p 的全部 2,000 次更新。三個頂點代表純石頭、純布、純剪刀；中央十字是均勻策略，叉號是起點，圓點是終點。 <a href=\"notebooks/20261114-rl2020-advanced-ta.ipynb\">執行 Notebook</a></figcaption></figure><p>三個動作機率加起來是 1，所以每個 policy 都能畫在這個三角形裡。越靠近石頭頂點，代表越常出石頭；正中央則三者各占三分之一。</p>\n<p>latest 的路徑繞著三個方向跑，像兩位玩家一直追著彼此弱點。archive 這一組最後停在布的頂點附近；加入 specialist 的路線則移向均勻中心附近。</p>\n<p>這張圖讓「策略改變」變得可讀，但我們還需要一個量來判斷位置好不好。自己的對戰收益可能接近 0，對手卻仍有很容易利用的機會；下一節就把雙方各自能改善多少算出來。</p><p class=\"source-note\"><a href=\"notebooks/20261114-rl2020-advanced-ta.ipynb\">本講義 Notebook：league-simplex 與完整 policy_p／policy_q 陣列</a></p>"
+    },
+    {
+      "id": "nashconv-handcalc",
+      "title": "平手的兩種策略，反制空間差多少",
+      "html": "<p>兩人都只出石頭，當下 payoff 是 0；但任一人改出布，就能從 0 改善到 1。若兩人都均勻混合，任一方單獨改策略都沒有正收益。兩種情況的當下平手相同，可被利用程度差很多。</p>\n<p>我們使用 NashConv，把雙方「單獨換成最佳回應能多拿多少」加起來：</p>\n<p>\\[\n\\begin{aligned}\n&\\mathrm{NashConv}(p,q)\\\\\n&=[\\max_i(Aq)_i-p^\\top A q]\\\\\n&\\quad+[p^\\top A q-\\min_j(p^\\top A)_j]\\\\\n&=\\max_i(Aq)_i-\\min_j(p^\\top A)_j.\n\\end{aligned}\n\\]</p>\n<p>兩人都出石頭時是 \\(1-(-1)=2\\)；兩人都均勻時是 0。分數越低，表示兩邊透過單獨改策略能得到的改善越小。</p>\n<p>Notebook 直接枚舉三個純動作計算這個值。因為 payoff 對混合機率是線性的，最佳回應總能在某個純動作取得，這個小遊戲的指標可以精確算完。</p><p class=\"source-note\"><a href=\"notebooks/20261114-rl2020-advanced-ta.ipynb\">本講義 Notebook：RPS payoff、最佳反制與 NashConv 手算核對</a></p>"
+    },
+    {
+      "id": "current-versus-average",
+      "title": "最後一版在繞圈，時間平均可能很穩",
+      "html": "<figure><a href=\"assets/figures/rl2020-advanced-ta/league-nashconv.png\"><img src=\"assets/figures/rl2020-advanced-ta/league-nashconv.png\" loading=\"lazy\" decoding=\"async\" alt=\"左圖評估當前兩個 policy，右圖評估各自的時間平均機率。粗線為三個 seed 的平均，色帶為最小到最大；縱軸是對數尺度。\" width=\"1435\" height=\"539\"></a><figcaption>左圖評估當前兩個 policy，右圖評估各自的時間平均機率。粗線為三個 seed 的平均，色帶為最小到最大；縱軸是對數尺度。 <a href=\"notebooks/20261114-rl2020-advanced-ta.ipynb\">執行 Notebook</a></figcaption></figure><p>latest 的當前 policy 持續繞圈，時間平均卻能把偏向石頭、布、剪刀的不同階段混起來。因此我們分別計算當前 \\((p_T,q_T)\\) 與平均 \\((\\bar p_T,\\bar q_T)\\) 的 NashConv。</p>\n<p>\\[\\begin{aligned}\\bar p_T&=\\frac1{T+1}\\sum_{t=0}^{T}p_t,\\\\\\bar q_T&=\\frac1{T+1}\\sum_{t=0}^{T}q_t.\\end{aligned}\\]</p>\n<p>平均的是<strong>動作機率</strong>。先平均 logits 再做 softmax，一般會得到不同的分布。這裡的平均也包含每次更新的 policy；訓練使用的 archive 則每 20 次才存一份，兩者的採樣密度不同。</p>\n<p>以 seed 17 為例，latest 最後一版 NashConv 為 1.82559，時間平均為 0.05686。archive 則從 1.99526 變成 1.26742，仍偏高；specialist 路線從 0.02760 變成 0.00254。</p><p class=\"source-note\"><a href=\"notebooks/20261114-rl2020-advanced-ta.ipynb\">本講義 Notebook：current 與 time-average 分開評估</a></p>"
+    },
+    {
+      "id": "archive-negative-result",
+      "title": "這次均勻歷史庫，三個 seed 都走得不好",
+      "html": "<figure><a href=\"assets/figures/rl2020-advanced-ta/league-final.png\"><img src=\"assets/figures/rl2020-advanced-ta/league-final.png\" loading=\"lazy\" decoding=\"async\" alt=\"每個點是一個訓練 seed。archive 在當前與時間平均的 NashConv 都較高；specialist 使用 50% 當前精確最佳反制，三個 seed 都得到較低數值。\" width=\"1386\" height=\"539\"></a><figcaption>每個點是一個訓練 seed。archive 在當前與時間平均的 NashConv 都較高；specialist 使用 50% 當前精確最佳反制，三個 seed 都得到較低數值。 <a href=\"notebooks/20261114-rl2020-advanced-ta.ipynb\">執行 Notebook</a></figcaption></figure><table><thead><tr><th>路線</th><th>最後當前 NashConv 範圍</th><th>最後平均 NashConv 範圍</th></tr></thead><tbody>\n<tr><td>latest</td><td>0.9336–1.8410</td><td>0.01157–0.06539</td></tr>\n<tr><td>archive</td><td>1.9908–1.9953</td><td>1.1560–1.5577</td></tr>\n<tr><td>archive + specialist</td><td>0.02283–0.04252</td><td>0.00104–0.00254</td></tr>\n</tbody></table>\n<p>本實作的「均勻歷史對手＋每輪一次 logit 梯度更新」留下了明確負結果。歷史混合更新得慢，policy 又可能已接近 softmax 頂點，對新弱點的修正會受到更新幅度影響。</p>\n<p>加入當前精確最佳反制後，弱點立刻進入一半的訓練對手分布，這組實驗就能回到較難被利用的區域。若要繼續研究，可以分別改歷史權重、快照間隔、每輪更新次數，再用相同 seed 和 NashConv 對照。每次只改一項，才容易定位是哪個環節救回了訓練。</p>\n<p>AlphaStar 的 league 更複雜，但「歷史庫怎麼取樣、誰負責找新弱點、學習器多久能回應」這三個問題，在小遊戲裡已經能看得很清楚。</p><p class=\"source-note\"><a href=\"notebooks/20261114-rl2020-advanced-ta.ipynb\">本講義 Notebook：九組完整訓練與保存的每次更新資料</a></p>"
+    },
+    {
+      "id": "alphastar-evaluation",
+      "title": "99.8% 是玩家排名，讀結果時先對準分母",
+      "html": "<p>AlphaStar 論文報告，監督式 policy 的等級約高於 84% 的排名玩家；完整系統在三個種族都達到 Grandmaster，整體排名高於 99.8% 的活躍玩家。這兩個百分比描述的是玩家排名位置。</p>\n<p>評估還包含介面條件：使用受相機限制的觀察／操作介面，並限制每五秒最多 22 個非重複動作。三個種族的 MMR 落在約 5,835–6,275，這些數字要連同當時的遊戲版本與對戰設定閱讀。</p>\n<p>論文也比較 league、self-play 等訓練安排。部分消融在單一地圖、Protoss 對 Protoss、簡化設定與 \\(10^{10}\\) 環境步數下進行；這些對照能幫助判斷訓練元件的作用，完整三種族系統則回答更大範圍的實際競爭力。</p>\n<p>閱讀大規模系統時，最有資訊量的順序是：先看評估對手與規則，再看元件消融，最後回到個別對局。這樣比較容易知道哪個結論來自公平對照，哪個來自整套系統的最終表現。</p><p class=\"source-note\"><a href=\"https://storage.googleapis.com/deepmind-media/research/alphastar/AlphaStar_unformatted.pdf\">AlphaStar 原論文；第 2–4、9–10 頁與評估方法</a></p>"
+    },
+    {
+      "id": "hw15-actor-baseline",
+      "title": "回到 2020 HW15：先把 return 和 baseline 接正確",
+      "html": "<figure><a href=\"assets/frames/NHvSxdrDtfw/frame-000045.webp\"><img src=\"assets/frames/NHvSxdrDtfw/frame-000045.webp\" loading=\"lazy\" decoding=\"async\" alt=\"2020 HW15 使用 LunarLander，作業主線包含 policy gradient 與加入 baseline 的版本。\" width=\"1280\" height=\"720\"></a><figcaption>2020 HW15 使用 LunarLander，作業主線包含 policy gradient 與加入 baseline 的版本。 <a href=\"https://www.youtube.com/watch?v=NHvSxdrDtfw&amp;t=45s\">HW15 助教影片 0:45</a></figcaption></figure><figure><a href=\"assets/frames/NHvSxdrDtfw/frame-000255.webp\"><img src=\"assets/frames/NHvSxdrDtfw/frame-000255.webp\" loading=\"lazy\" decoding=\"async\" alt=\"助教把 baseline 寫進 policy gradient 的權重，並另外學習 baseline 的預測。\" width=\"1280\" height=\"720\"></a><figcaption>助教把 baseline 寫進 policy gradient 的權重，並另外學習 baseline 的預測。 <a href=\"https://www.youtube.com/watch?v=NHvSxdrDtfw&amp;t=255s\">HW15 助教影片 4:15</a></figcaption></figure><p>這堂進階 TA 可以接回 2020 課程的 HW15。作業從 LunarLander 的 policy gradient 開始，再加入學到的 baseline。先把每一局的 reward 由後往前折扣累積，得到 \\(G_t\\)。</p>\n<p>actor 使用 \\(A_t=G_t-b_\\phi(s_t)\\) 作權重，baseline 則用 \\(G_t\\) 當回歸目標。這段助教影片稱它為簡化的 Actor-Critic；這裡的 target 來自整局 Monte Carlo return。</p>\n<p>\\[\\begin{aligned}L_{\\mathrm{actor}}&=-\\frac1N\\sum_{n=1}^{N}\\sum_t\\operatorname{stopgrad}(A_{n,t})\\\\&\\qquad\\cdot\\log\\pi_\\theta(a_{n,t}\\mid s_{n,t}),\\\\L_{\\mathrm{baseline}}&=\\operatorname{mean}_{n,t}\\bigl(G_{n,t}-b_\\phi(s_{n,t})\\bigr)^2.\\end{aligned}\\]</p>\n<p>actor 把 advantage 當成這批資料的學習權重；baseline 自己透過回歸 loss 更新。若改用 \\(r_t+\\gamma V(s_{t+1})\\) 當 target，就進入另一種 bootstrapped 設計，實驗時要另立一條路線比較。</p><p class=\"source-note\"><a href=\"https://speech.ee.ntu.edu.tw/~hylee/ml/2020-spring.php\">李弘毅 2020 春季課程：HW15 Reinforcement Learning</a></p><p class=\"source-note\"><a href=\"https://www.youtube.com/watch?v=NHvSxdrDtfw\">HW15 助教完整影片，2020 年 3 月公開</a></p>"
+    },
+    {
+      "id": "experiment-report",
+      "title": "報告裡，把「最後一個 reward」和「整局總分」分開",
+      "html": "<figure><a href=\"assets/frames/NHvSxdrDtfw/frame-000300.webp\"><img src=\"assets/frames/NHvSxdrDtfw/frame-000300.webp\" loading=\"lazy\" decoding=\"async\" alt=\"HW15 助教特別提醒 last reward 與 total reward 的差別；最後一步的值和整局累積結果要分開記錄。\" width=\"1280\" height=\"720\"></a><figcaption>HW15 助教特別提醒 last reward 與 total reward 的差別；最後一步的值和整局累積結果要分開記錄。 <a href=\"https://www.youtube.com/watch?v=NHvSxdrDtfw&amp;t=300s\">HW15 助教影片 5:00</a></figcaption></figure><p>LunarLander 最後一步的 reward 很容易吸引注意，但學習曲線通常要記錄整個 episode 的 total reward。把兩者都存下來：前者幫助辨認結束方式，後者描述這一局整體表現。</p>\n<p>若把這份講義延伸成作業報告，可以先做一個小而完整的對照：policy gradient、同樣 policy 加學到的 Monte Carlo baseline，兩條路線各跑三個 seed。維持互動預算、網路與評估方式一致，畫每條 seed 的學習曲線，再檢查梯度變異和最終固定 policy 的表現。</p>\n<p>本講義的三組實驗已提供同樣的記錄方式：模型控制保存預測與真實計畫成本；meta-RL 保存每次動作、reward、機率與 hidden state；league 保存 policy、對手分布與每次梯度。分數出現反直覺變化時，可以回到那一步重新計算。</p>\n<p>Notebook 共有 49 格、25 個程式格，完整執行會重訓 21 組模型並做 24 組控制評估。這次執行的 33,600 次更新產生 20 張圖，重跑後關鍵結果與原紀錄一致。完整程式、輸出與題解都隨本篇保存。</p><p class=\"source-note\"><a href=\"notebooks/20261114-rl2020-advanced-ta.ipynb\">下載並執行本講義 Notebook</a></p><p class=\"source-note\"><a href=\"https://www.youtube.com/watch?v=NHvSxdrDtfw\">HW15 助教影片：指標與作業報告說明</a></p>"
+    },
+    {
+      "id": "reading-and-practice-route",
+      "title": "從一個現象開始，把整條因果鏈追完",
+      "html": "<p>想先花十分鐘抓住這堂課，可以選一條線讀：</p>\n<ul>\n<li><strong>模型與規劃：</strong>從「訓練 loss 更漂亮，完整範圍卻更差」讀到「每步重算，錯誤還是會一再出現」，再接 MuZero 與 Dreamer。先看清模型被用在哪裡，以及哪種錯誤會影響決策。</li>\n<li><strong>快速適應：</strong>讀 GRU 的拉桿實驗、固定歷史 probe 與中途交換測試，再看 RL²、MAML、meta-gradient。追的是經驗進來之後，到底哪個量在變。</li>\n<li><strong>多 agent：</strong>從固定聯合 reward 的兩人例子，讀到躲貓貓，再接 RPS league。追的是別人的策略如何改變自己的學習資料。</li>\n</ul>\n<p>要看動作的連續過程，可以直接跳到原片的 <a href=\"https://www.youtube.com/watch?v=ZR2AZgupIpc&amp;t=2118s\">35:18 積木操作</a>、<a href=\"https://www.youtube.com/watch?v=ZR2AZgupIpc&amp;t=2415s\">40:15 機械手擾動</a>、<a href=\"https://www.youtube.com/watch?v=ZR2AZgupIpc&amp;t=3846s\">64:06 DeepMimic 動作</a>或<a href=\"https://www.youtube.com/watch?v=ZR2AZgupIpc&amp;t=4809s\">80:09 躲貓貓反制</a>。本篇的連續幀保留了每段的重要前後變化。</p>\n<p>接著打開 <a href=\"notebooks/20261114-rl2020-advanced-ta.ipynb\">可執行 Notebook</a>，挑一個已經看懂的結果，只改一項條件：加寬模型資料範圍、提高任務切換機率，或調整 league 的 specialist 比例。先寫下預期會改變哪張圖，再用保存的逐步輸出找原因。讀論文時學到的方法，就能在這些小問題裡變成可檢驗的直覺。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "自己的勝率為 (0.2,0.5,0.8)，用 f(x)=(1−x)² 選對手時，第一位的正規化機率約多少？",
+      "options": [
+        "0.2807",
+        "0.2000",
+        "0.6882"
+      ],
+      "answer": 2,
+      "explanation": "第一位權重 0.64，總權重 0.64+0.25+0.04=0.93，所以 0.64／0.93≈0.6882。"
+    },
+    {
+      "question": "archive + specialist 裡的 specialist，是如何取得的？",
+      "options": [
+        "固定永遠出石頭",
+        "從完整 payoff 矩陣算出當前 policy 的最佳反制",
+        "從所有 seed 中挑最後 reward 最高的 policy"
+      ],
+      "answer": 1,
+      "explanation": "這個小遊戲的 payoff 已知，可以枚舉對方三個純動作，找出最能利用當前 policy 的那個。"
+    },
+    {
+      "question": "三角形正中央代表什麼 policy？",
+      "options": [
+        "三種動作各 1／3",
+        "永遠選當前機率最大的一個動作",
+        "每次與對手選完全相同的動作"
+      ],
+      "answer": 0,
+      "explanation": "這是三維機率單純形的均勻點；位置表示一個 policy 的混合機率。"
+    },
+    {
+      "question": "兩名玩家都只出石頭時，payoff 與 NashConv 各是多少？",
+      "options": [
+        "payoff=0、NashConv=0",
+        "payoff=1、NashConv=1",
+        "payoff=0、NashConv=2"
+      ],
+      "answer": 2,
+      "explanation": "當下平手，但兩人各自都能透過改出布改善 1；兩個單邊改善量相加為 2。"
+    },
+    {
+      "question": "若要重現本節的時間平均 policy，應平均哪個量？",
+      "options": [
+        "平均 NashConv 後把結果當成一個 policy",
+        "每次更新後的動作機率向量",
+        "平均 logits，再視為與平均機率完全相同"
+      ],
+      "answer": 1,
+      "explanation": "本節定義直接平均機率向量，再用這一對平均 policy 計算 NashConv；其他兩種運算會產生不同結果。"
+    },
+    {
+      "question": "這組 archive 的負結果，最直接支持下一步檢查哪個組合？",
+      "options": [
+        "歷史取樣權重、快照頻率與回應對手的更新速度",
+        "只要保存任何歷史，任何更新規則都必定收斂",
+        "只保留表現最好的 seed 再比較"
+      ],
+      "answer": 0,
+      "explanation": "實驗固定了具體的歷史混合與一次梯度更新規則；調整這些環節，才能追出對手分布與學習速度如何交互影響結果。"
+    },
+    {
+      "question": "論文所說高於 99.8% 的活躍玩家，這個百分比的意思是什麼？",
+      "options": [
+        "對每一位人類對手都有 99.8% 勝率",
+        "99.8% 的動作由人類在對戰中即時指定",
+        "在排名分布中的位置"
+      ],
+      "answer": 2,
+      "explanation": "這是相對活躍玩家的排名百分位，並非對任一對手的單場勝率。"
+    },
+    {
+      "question": "這段 HW15 簡化 Actor-Critic 的 baseline 回歸 target 是什麼？",
+      "options": [
+        "單步的 rₜ+γV(sₜ₊₁) bootstrap target",
+        "由整局 reward 算出的 Monte Carlo return Gt",
+        "baseline 自己目前的預測值，不使用回報"
+      ],
+      "answer": 1,
+      "explanation": "助教的這個版本使用 Gt 訓練 baseline，再以 Gt−b(st) 加權 policy gradient。"
+    },
+    {
+      "question": "比較有無 baseline 時，哪種報告方式最能定位它帶來的影響？",
+      "options": [
+        "固定互動預算與其他設定，保留多 seed 曲線、梯度統計和固定 policy 評估",
+        "只挑兩次訓練各自最高的一個 episode reward",
+        "把 last reward 當成整局 total reward"
+      ],
+      "answer": 0,
+      "explanation": "一致的對照條件與完整曲線能顯示學習速度、變異與最終策略差異；逐步紀錄則方便追查異常。"
+    },
+    {
+      "question": "若想研究模型資料涵蓋範圍的影響，最清楚的第一個改動是什麼？",
+      "options": [
+        "同時更換環境、網路與 optimizer",
+        "只在原資料上增加訓練次數，不改涵蓋範圍",
+        "固定網路、規劃器與 seed，只改模型訓練狀態範圍"
+      ],
+      "answer": 2,
+      "explanation": "固定其他條件後，差異較容易追到資料範圍；再從預測誤差、計畫成本落差與實際軌跡檢查影響如何傳到回報。"
+    }
+  ]
+}

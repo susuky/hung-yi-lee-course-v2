@@ -1,0 +1,23 @@
+# reinforcement-learning-workshop：獨立內容覆核
+
+日期：2026-11-10
+校閱：整合者
+
+## 實際閱讀與檢視
+
+- 草稿28節與12題全文；初稿8a24657ed250e549ab4ee0c73099ac79cc0e1683d71df3d85511921887127d62，修訂版6dd1dec56e4094555e14f62260b9ae7ac69791bab9fdbcef3c9d10c0c19ad156的5節／related精確差異也已讀。
+- experiments/reinforcement_learning_workshop.py全部624行，SHA85de5a80f12376c39897b999e693c9aea99c496bdd6dd127308c4c058d1eca22。
+- checks.json，SHA7a53c5501139d918f6122f7ca7897b49d0fbd0bb2cff070a961ac8b41e7bc106。全部核心語義群組及115項檢查均讀；兩臂全部80次更新紀錄（各批5局的分數、長度、最後回饋、梯度及loss）完整讀完。續訓、動作檔與逐步重播結果一併核對。
+- 兩張實跑圖small-policy-training、real-action-list-replay實際完整檢視；原片185秒MC baseline投影片與1019秒整批標準化程式全尺寸檢視。作者另保存完整489段ASR、11頁PDF、中文59／英文54格Notebook與38候選原幀的閱讀紀錄。
+
+## 核對結果
+
+原始starter採立即reward；本篇折扣分支逐局算Gt，串接五局後以母體std標準化，最後sum loss，順序與程式吻合。跨局return錯誤、正負權重的softmax導數、四種分母、stack保持梯度及constant weights均有可重算數值。
+
+精確起點折扣目標之策略梯度外層gamma^t另行列出；批次標準化採實際指定更新規則。State-only baseline的固定狀態恆等式、actor detach與critic MSE，以及MC尾值／持續任務TD bootstrap條件都已寫清楚。
+
+主比較各200局，但環境步數21120／17635；同一40次更新點的抽樣與greedy結果分列。全局return、最後一步reward、原Notebook的final reward印字含義逐一對照。原課v2與本篇v3版本、seed once與逐局reseed皆有明確流程。
+
+438步action list逐步狀態與reward零差異；短一個、多一個、非法action與reseed四個反例吻合。Episode邊界保存模型、optimizer和亂數狀態後，下一批403步與一次更新精確相同；匯出用的是保存的第40次權重。
+
+本輪已修正四種分母標題、3個圖說公式、舊lesson連結，並補上獨立五局測試到action_list的程式銜接。12題正解與解析逐題通過。結論：內容覆核通過；正式化後由整合者完成建置和桌機／手機驗收。

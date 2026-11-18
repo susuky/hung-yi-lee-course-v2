@@ -1,0 +1,662 @@
+
+CELL 0 markdown
+# 特徵基底與 Gram–Schmidt
+
+從兩支特徵向量開始，逐步算投影係數、正交方向和矩陣作用。八個實驗都有可直接修改的參數；依序執行後，圖與數值保存在 results。
+
+先看 Aq₂ 與 λ₂q₂ 的箭頭終點是否相同，再用殘差矩陣對回圖中的位移。分數可寫成字串，例如 "1/2"。
+
+需要套件：sympy、numpy、matplotlib、pillow、IPython。以下兩格包含全部計算與製圖程式。
+
+來源：[2022 正交複習原片 18:03–20:59](https://www.youtube.com/watch?v=OGQ8_lLK41k&t=1083s)。特徵殘差、參數與 QR 連結是講義的延伸計算。
+END CELL 0
+
+CELL 1 markdown
+## 計算程式
+END CELL 1
+
+CELL 2 code
+"""Exact Gram-Schmidt and eigenbasis experiments for the 2022 orthogonal review."""
+import argparse
+import json
+from pathlib import Path
+import numpy as np
+import sympy as sp
+
+def _matrix(values):
+    return sp.Matrix(values).applyfunc(sp.sympify)
+
+def _simplify(value):
+    return value.applyfunc(sp.simplify) if isinstance(value, sp.MatrixBase) else sp.simplify(value)
+
+def _zero(matrix):
+    return all(sp.simplify(value) == 0 for value in matrix)
+
+def _array(matrix):
+    matrix = sp.Matrix(matrix)
+    numeric = np.array(matrix.evalf(), dtype=float)
+    return dict(shape=[matrix.rows, matrix.cols],
+                exact=[[str(sp.simplify(matrix[i, j])) for j in range(matrix.cols)]
+                       for i in range(matrix.rows)],
+                values=numeric.tolist())
+
+def analyze_basis(name, B_rows, eigenvalues, order=None, A_rows=None, parameters=None):
+    """Orthogonalize a complete real eigenbasis, retaining all intermediate matrices."""
+    B = _matrix(B_rows)
+    values = [sp.sympify(v) for v in eigenvalues]
+    n = B.rows
+    assert B.cols == n and len(values) == n and B.det() != 0
+    assert all(v.is_real for v in B) and all(v.is_real for v in values)
+    order = list(range(n)) if order is None else list(order)
+    assert sorted(order) == list(range(n))
+    D = sp.diag(*values)
+    A = _simplify(B * D * B.inv()) if A_rows is None else _matrix(A_rows)
+    assert A.shape == (n, n) and _zero(A * B - B * D)
+    ordered_B = B[:, order]
+    ordered_values = [values[j] for j in order]
+    ordered_D = sp.diag(*ordered_values)
+    raw_vectors = []
+    coefficients = sp.zeros(n)
+    norms = []
+    for k in range(n):
+        u = ordered_B[:, k]
+        v = u.copy()
+        for j, previous in enumerate(raw_vectors):
+            alpha = sp.simplify((previous.T * u)[0] / (previous.T * previous)[0])
+            coefficients[k, j] = alpha
+            v -= alpha * previous
+        v = _simplify(v)
+        norm_squared = sp.simplify((v.T * v)[0])
+        assert norm_squared > 0
+        raw_vectors.append(v)
+        norms.append(norm_squared)
+    V = sp.Matrix.hstack(*raw_vectors)
+    Q = sp.Matrix.hstack(*[_simplify(v / sp.sqrt(norm)) for v, norm in zip(raw_vectors, norms)])
+    R = _simplify(Q.T * ordered_B)
+    T = _simplify(Q.T * A * Q)
+    residual = _simplify(A * Q - Q * ordered_D)
+    raw_residual = _simplify(A * V - V * ordered_D)
+    rayleigh = sp.Matrix([sp.simplify((Q[:, j].T * A * Q[:, j])[0]) for j in range(n)])
+    residual_sq = sp.Matrix([sp.simplify((residual[:, j].T * residual[:, j])[0])
+                            for j in range(n)])
+    lower_T = sp.Matrix(n, n, lambda i, j: T[i, j] if i > j else 0)
+    lower_R = sp.Matrix(n, n, lambda i, j: R[i, j] if i > j else 0)
+    off_diagonal = T - sp.diag(*[T[j, j] for j in range(n)])
+    matrices = dict(
+        A=A, B=B, D=D, ordered_B=ordered_B, ordered_D=ordered_D,
+        B_gram=B.T * B, V=V, V_gram=V.T * V, Q=Q, Q_gram=Q.T * Q,
+        R=R, T=T, projection_coefficients=coefficients,
+        raw_norm_squared=sp.Matrix(norms), eigenbasis_residual=A * B - B * D,
+        QR_residual=Q * R - ordered_B, AQ=A * Q, eigenvector_residual=residual,
+        raw_eigenvector_residual=raw_residual, residual_norm_squared=residual_sq,
+        rayleigh=rayleigh, diagonal_values=sp.Matrix([T[j, j] for j in range(n)]),
+        triangular_similarity=R * ordered_D * R.inv(),
+        triangular_similarity_residual=T - R * ordered_D * R.inv(),
+        T_lower=lower_T, R_lower=lower_R, T_offdiagonal=off_diagonal,
+        symmetry_residual=A - A.T)
+    matrices = {key: _simplify(value) for key, value in matrices.items()}
+    checks = dict(
+        input_eigenbasis=_zero(matrices['eigenbasis_residual']),
+        orthonormal_Q=Q.T * Q == sp.eye(n),
+        qr_reconstruction=_zero(matrices['QR_residual']),
+        triangular_similarity=_zero(matrices['triangular_similarity_residual']),
+        upper_R=_zero(lower_R), upper_T=_zero(lower_T),
+        diagonal_matches_input=all(sp.simplify(T[j, j] - ordered_values[j]) == 0 for j in range(n)),
+        rayleigh_matches_diagonal=all(sp.simplify(rayleigh[j] - T[j, j]) == 0 for j in range(n)),
+        all_eigenvectors_preserved=_zero(residual),
+        A_symmetric=_zero(A - A.T),
+        transformed_matrix_diagonal=_zero(off_diagonal))
+    for key in ['input_eigenbasis', 'orthonormal_Q', 'qr_reconstruction', 'triangular_similarity',
+                'upper_R', 'upper_T', 'diagonal_matches_input', 'rayleigh_matches_diagonal']:
+        assert checks[key], (name, key)
+    return dict(name=name, group='eigenbasis', parameters=parameters or {},
+                order=order, eigenvalues=[str(v) for v in values],
+                ordered_eigenvalues=[str(v) for v in ordered_values],
+                checks=checks, arrays={key: _array(value) for key, value in matrices.items()})
+
+def pair_case(name='pair', lambda1=1, lambda2=2, shear=1, order=(0, 1), scale1=1, scale2=1):
+    l1, l2, s, s1, s2 = map(sp.sympify, [lambda1, lambda2, shear, scale1, scale2])
+    assert s1 != 0 and s2 != 0
+    B = sp.Matrix([[s1, s2 * s], [0, s2]])
+    A = sp.Matrix([[l1, s * (l2 - l1)], [0, l2]])
+    parameters = dict(lambda1=str(l1), lambda2=str(l2), shear=str(s),
+                      order=list(order), scale1=str(s1), scale2=str(s2))
+    return analyze_basis(name, B, [l1, l2], order, A, parameters)
+
+def same_space_case(name='same_space', plane_value=3, normal_value=1,
+                    shear=1, height=1, first_scale=1, normal_scale=1):
+    a, b, s, h, f, g = map(sp.sympify,
+                           [plane_value, normal_value, shear, height, first_scale, normal_scale])
+    assert h != 0 and f != 0 and g != 0
+    normal = sp.Matrix([1, -1, 0])
+    A = _simplify(a * sp.eye(3) + (b - a) * normal * normal.T / 2)
+    B = sp.Matrix([[f, s, g], [f, s, -g], [0, h, 0]])
+    parameters = dict(plane_value=str(a), normal_value=str(b), shear=str(s), height=str(h),
+                      first_scale=str(f), normal_scale=str(g))
+    packet = analyze_basis(name, B, [a, a, b], [0, 1, 2], A, parameters)
+    assert packet['checks']['all_eigenvectors_preserved'] and packet['checks']['A_symmetric']
+    return packet
+
+def general_case(name='general', B_rows=None, eigenvalues=None, order=None):
+    B_rows = [[1, 1, 1], [0, 1, 1], [0, 0, 1]] if B_rows is None else B_rows
+    eigenvalues = [1, 2, 3] if eigenvalues is None else eigenvalues
+    order = [0, 1, 2] if order is None else order
+    parameters = dict(B_rows=[[str(v) for v in row] for row in B_rows],
+                      eigenvalues=[str(v) for v in eigenvalues], order=list(order))
+    return analyze_basis(name, B_rows, eigenvalues, order, parameters=parameters)
+
+def sweep_case(name='sweep', gap=1, shears=(-2, -1, 0, 1, 2), lambda1=1):
+    gap, lambda1 = map(sp.sympify, [gap, lambda1])
+    shears = [sp.sympify(s) for s in shears]
+    A_rows, residual_rows, squares = [], [], []
+    for shear in shears:
+        A = sp.Matrix([[lambda1, shear * gap], [0, lambda1 + gap]])
+        residual = A * sp.Matrix([0, 1]) - (lambda1 + gap) * sp.Matrix([0, 1])
+        A_rows.append(list(A))
+        residual_rows.append(list(residual))
+        squares.append(sp.simplify((residual.T * residual)[0]))
+        assert squares[-1] == (shear * gap) ** 2
+    matrices = dict(shears=sp.Matrix(shears), eigenvalues=sp.Matrix([lambda1, lambda1 + gap]),
+                    matrix_entries=sp.Matrix(A_rows), residual_vectors=sp.Matrix(residual_rows),
+                    residual_norm_squared=sp.Matrix(squares))
+    return dict(name=name, group='residual_sweep',
+                parameters=dict(gap=str(gap), shears=[str(s) for s in shears], lambda1=str(lambda1)),
+                checks=dict(exact_residual_identity=True),
+                arrays={key: _array(value) for key, value in matrices.items()})
+
+def exact_matrix(packet, key):
+    return sp.Matrix(packet['arrays'][key]['exact']).applyfunc(sp.sympify)
+
+def numeric_matrix(packet, key):
+    return np.asarray(packet['arrays'][key]['values'], dtype=float)
+
+def main_suite():
+    return [
+        pair_case('source_pair'),
+        pair_case('reverse_pair', order=[1, 0]),
+        pair_case('orthogonal_distinct', shear=0),
+        pair_case('repeated_pair', lambda1=2, lambda2=2),
+        pair_case('scaled_pair', scale1=-2, scale2=3),
+        same_space_case('symmetric_repeated'),
+        general_case('triangular_three'),
+        general_case('mixed_three', [[1, 1, 1], [1, 0, 1], [0, 1, 2]],
+                     [-2, 0, 4], [2, 0, 1]),
+        sweep_case('source_sweep')]
+
+def save_suite(packets, output_dir, label):
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    arrays = {}
+    for packet in packets:
+        for key, record in packet['arrays'].items():
+            arrays[packet['name'] + '__' + key] = np.asarray(record['values'], dtype=float)
+    counts = dict(cases=len(packets), arrays=len(arrays),
+                  values=sum(array.size for array in arrays.values()))
+    data = dict(status='passed', label=label, counts=counts, packets=packets)
+    (output_dir / 'calculations.json').write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + '\n', 'utf-8')
+    np.savez(output_dir / 'arrays.npz', **arrays)
+    return data
+
+
+END CELL 2
+
+CELL 3 markdown
+## 製圖程式
+END CELL 3
+
+CELL 4 code
+"""Figures generated from the exact saved calculation packets."""
+from pathlib import Path
+import json
+import numpy as np
+import sympy as sp
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from matplotlib.font_manager import FontProperties
+from matplotlib.lines import Line2D
+from PIL import Image
+
+
+FONT = next((p for p in [Path('C:/Windows/Fonts/msjh.ttc'),
+                        Path('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc')]
+             if p.exists()), None)
+if FONT:
+    plt.rcParams['font.family'] = [FontProperties(fname=str(FONT)).get_name(), 'DejaVu Sans']
+plt.rcParams.update({'font.size': 12, 'axes.titlesize': 14, 'axes.labelsize': 12,
+                     'axes.unicode_minus': False, 'mathtext.fontset': 'stix',
+                     'figure.facecolor': '#f8fafc', 'axes.facecolor': 'white',
+                     'savefig.facecolor': '#f8fafc'})
+COLORS = ['#2369bd', '#d97816', '#237c5e', '#bb414d', '#7756a6']
+
+def _math(value):
+    return '$' + sp.latex(sp.sympify(value)) + '$'
+
+def _finish(fig, title, footer=None):
+    fig.suptitle(title, fontsize=18, fontweight='bold', y=.98)
+    if footer:
+        fig.text(.5, .015, footer, ha='center', va='bottom', fontsize=11)
+    fig.tight_layout(rect=(.01, .055 if footer else .015, .99, .92), pad=2.2)
+    return fig
+
+def _table(ax, matrix, title, headers=None):
+    matrix = sp.Matrix(matrix)
+    ax.axis('off')
+    ax.set_title(title, pad=15)
+    rows = [[_math(matrix[i, j]) for j in range(matrix.cols)] for i in range(matrix.rows)]
+    table = ax.table(cellText=rows, colLabels=headers, cellLoc='center',
+                     bbox=[.07, .11, .86, .70])
+    table.auto_set_font_size(False)
+    table.set_fontsize(15 if max(matrix.shape) <= 3 else 12)
+    for (i, j), cell in table.get_celld().items():
+        cell.set_edgecolor('#d5dfeb')
+        if headers and i == 0:
+            cell.set_facecolor(COLORS[0])
+            cell.set_text_props(color='white')
+        else:
+            cell.set_facecolor('#edf3fb' if i % 2 == 0 else 'white')
+    return table
+
+def _arrows(ax, matrix, labels, title, limits=None, axis_labels=('第1分量', '第2分量')):
+    matrix = np.asarray(matrix, dtype=float)
+    assert matrix.shape[0] == 2
+    ax.set_title(title, pad=15)
+    ax.axhline(0, color='#a2b1c1', lw=1)
+    ax.axvline(0, color='#a2b1c1', lw=1)
+    ax.grid(alpha=.18)
+    handles, used = [], set()
+    for i in range(matrix.shape[1]):
+        if i in used:
+            continue
+        same = [j for j in range(i, matrix.shape[1])
+                if np.allclose(matrix[:, j], matrix[:, i], atol=1e-12)]
+        used.update(same)
+        vector = matrix[:, i]
+        label = ' = '.join(labels[j] for j in same)
+        color = COLORS[i % len(COLORS)]
+        if np.linalg.norm(vector) > 1e-12:
+            ax.annotate('', xy=vector, xytext=(0, 0),
+                        arrowprops=dict(arrowstyle='-|>', color=color, lw=2.7, mutation_scale=17))
+        else:
+            ax.scatter([0], [0], color=color, s=44, zorder=5)
+            label += ' = 0'
+        handles.append(Line2D([0], [0], color=color, lw=2.7, label=label))
+    bound = limits or 1.35 * max(1, float(np.max(np.abs(matrix))))
+    ax.set_xlim(-bound, bound)
+    ax.set_ylim(-bound, bound)
+    ax.set_aspect('equal')
+    ax.set_xlabel(axis_labels[0])
+    ax.set_ylabel(axis_labels[1])
+    ax.legend(handles=handles, loc='upper center', bbox_to_anchor=(.5, -.26), ncol=2, frameon=False, fontsize=10)
+    return handles
+
+def pair_plot(packet):
+    assert numeric_matrix(packet, 'Q').shape == (2, 2)
+    fig, axes = plt.subplots(2, 2, figsize=(11.4, 9))
+    B = numeric_matrix(packet, 'ordered_B')
+    Q = numeric_matrix(packet, 'Q')
+    AQ = numeric_matrix(packet, 'AQ')
+    ordered = [sp.sympify(x) for x in packet['ordered_eigenvalues']]
+    common_bound = 1.35 * max(1, float(np.max(np.abs(B))), float(np.max(np.abs(Q))))
+    _arrows(axes[0, 0], B, ['第1個輸入', '第2個輸入'],
+            '輸入的兩個特徵方向', common_bound)
+    _table(axes[0, 1], exact_matrix(packet, 'T'), '正交座標中的矩陣 QᵀAQ')
+    _arrows(axes[1, 0], Q, ['q₁', 'q₂'], '正交化並單位化後', common_bound)
+    base = float(ordered[1]) * Q[:, 1]
+    end = AQ[:, 1]
+    vectors = np.column_stack([base, end])
+    labels = ['d₂q₂，d₂=' + str(ordered[1]), 'Aq₂']
+    handles = _arrows(axes[1, 1], vectors, labels, '第二個新方向的實際作用')
+    difference = end - base
+    if np.linalg.norm(difference) > 1e-12:
+        axes[1, 1].annotate('', xy=end, xytext=base,
+                           arrowprops=dict(arrowstyle='-|>', color=COLORS[3], lw=2.5,
+                                           linestyle='--', mutation_scale=17))
+        handles.append(Line2D([0], [0], color=COLORS[3], lw=2.5, linestyle='--', label='殘差 r₂'))
+        axes[1, 1].legend(handles=handles, loc='upper center', bbox_to_anchor=(.5, -.26), ncol=2, frameon=False, fontsize=10)
+    result = '兩個新方向都保留特徵向量性質' if packet['checks']['all_eigenvectors_preserved'] else '第二個新方向留下非零殘差'
+    squared = exact_matrix(packet, 'residual_norm_squared')
+    return _finish(fig, result,
+                   '對角倍率 (' + ', '.join(str(v) for v in ordered) + ')；'
+                   '殘差長度平方 (' + ', '.join(str(v) for v in squared) + ')')
+
+def same_space_plot(packet):
+    fig, axes = plt.subplots(2, 2, figsize=(11.4, 8.8))
+    plane = np.array([[1 / np.sqrt(2), 0], [1 / np.sqrt(2), 0], [0, 1]], dtype=float)
+    B = numeric_matrix(packet, 'ordered_B')
+    Q = numeric_matrix(packet, 'Q')
+    before = plane.T @ B[:, :2]
+    after = plane.T @ Q[:, :2]
+    bound = 1.35 * max(1, float(np.max(np.abs(before))), float(np.max(np.abs(after))))
+    labels = ('沿 (1,1,0)/√2', '沿 e₃')
+    _arrows(axes[0, 0], before, ['u₁', 'u₂'], '同一平面內的原始方向', bound, labels)
+    _arrows(axes[0, 1], after, ['q₁', 'q₂'], '在這個平面內扣掉重疊', bound, labels)
+    _table(axes[1, 0], exact_matrix(packet, 'A'), '實對稱矩陣 A')
+    _table(axes[1, 1], exact_matrix(packet, 'T'), 'QᵀAQ 的非對角位置全為零')
+    values = packet['ordered_eigenvalues']
+    return _finish(fig, '同一特徵空間內正交化：方向改變，倍率保持',
+                   '平面內的倍率為 ' + values[0] + '；第三個垂直方向的倍率為 ' + values[2])
+
+def triangular_plot(packet):
+    fig, axes = plt.subplots(2, 3, figsize=(14.5, 8.2))
+    fields = [('ordered_B', '依輸入順序排好的 B'), ('Q', '單位正交基底 Q'),
+              ('R', 'B = QR 的上三角 R'), ('ordered_D', '原本的對角倍率 D'),
+              ('A', '標準座標中的 A'), ('T', 'QᵀAQ = RDR⁻¹')]
+    for ax, (key, title) in zip(axes.flat, fields):
+        _table(ax, exact_matrix(packet, key), title)
+    values = list(exact_matrix(packet, 'residual_norm_squared'))
+    return _finish(fig, '正交化特徵基底，得到上三角表示',
+                   '各欄的特徵殘差長度平方：' + ', '.join(str(v) for v in values))
+
+def sweep_plot(packet):
+    fig, axes = plt.subplots(1, 2, figsize=(11.4, 5.4))
+    shears = numeric_matrix(packet, 'shears').ravel()
+    squares = numeric_matrix(packet, 'residual_norm_squared').ravel()
+    gap = float(sp.sympify(packet['parameters']['gap']))
+    lo, hi = float(min(shears)), float(max(shears))
+    span = max(1, hi - lo)
+    xx = np.linspace(lo - .12 * span, hi + .12 * span, 250)
+    axes[0].plot(xx, (xx * gap) ** 2, color=COLORS[0], lw=2)
+    axes[0].scatter(shears, squares, color=COLORS[1], s=55, zorder=4, label='本次輸入')
+    axes[0].set_xlabel('u₂=(s,1) 的第一分量 s')
+    axes[0].set_ylabel('特徵殘差的長度平方')
+    axes[0].set_title('q₂=e₂，殘差為 s(λ₂−λ₁)e₁', pad=15)
+    axes[0].grid(alpha=.2)
+    axes[0].legend()
+    rows = sp.Matrix([[s, sp.sympify(packet['parameters']['gap']) * s, square]
+                      for s, square in zip(exact_matrix(packet, 'shears'),
+                                           exact_matrix(packet, 'residual_norm_squared'))])
+    _table(axes[1], rows, '逐一代回 Aq₂−λ₂q₂', ['s', '第一分量', '長度平方'])
+    return _finish(fig, '第一分量與倍率差一起決定殘差',
+                   'λ₁=' + packet['parameters']['lambda1'] + '，λ₂−λ₁=' + packet['parameters']['gap'])
+
+def save_figure(fig, path):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=125, bbox_inches='tight')
+    plt.close(fig)
+    with Image.open(path) as im:
+        return dict(path=path.as_posix(), width=im.width, height=im.height)
+
+
+END CELL 4
+
+CELL 5 code
+from IPython.display import display, Image as IPImage
+OUTPUT_DIR=Path("results")
+PACKETS=[]
+CONTROL_INPUTS={}
+CONTROL_IMAGES=[]
+DRAW={"pair":pair_plot,"same_space":same_space_plot,
+      "triangular":triangular_plot,"sweep":sweep_plot}
+def show_result(kind,packet,label):
+    PACKETS.append(packet)
+    fig=DRAW[kind](packet)
+    asset=save_figure(fig,OUTPUT_DIR/(label+".png"))
+    CONTROL_IMAGES.append({"id":label,"kind":kind,**asset})
+    print("本次輸入 =",json.dumps(CONTROL_INPUTS[label],ensure_ascii=False))
+    for key in ["A","ordered_B","ordered_D","projection_coefficients","V",
+                "Q","R","T","eigenvector_residual","residual_norm_squared",
+                "residual_vectors"]:
+        if key in packet["arrays"]:
+            print(key+" = "+json.dumps(packet["arrays"][key]["exact"],ensure_ascii=False))
+    display(IPImage(filename=asset["path"]))
+
+END CELL 5
+
+CELL 6 markdown
+## 第一分量與兩個特徵值
+
+先用預設值重現講義，再改 LAMBDA1、LAMBDA2、SHEAR。SHEAR 決定第二個原向量 (SHEAR,1) 的水平分量。比較圖中 Aq₂ 與第二個倍率乘 q₂。
+END CELL 6
+
+CELL 7 code
+LAMBDA1 = 1
+LAMBDA2 = 2
+SHEAR = 1
+CONTROL_INPUTS['01-pair'] = {'LAMBDA1': LAMBDA1, 'LAMBDA2': LAMBDA2, 'SHEAR': SHEAR}
+result = pair_case('pair',LAMBDA1,LAMBDA2,SHEAR)
+show_result('pair',result,'01-pair')
+OUTPUT text
+本次輸入 = {"LAMBDA1": 1, "LAMBDA2": 2, "SHEAR": 1}
+A = [["1", "1"], ["0", "2"]]
+ordered_B = [["1", "1"], ["0", "1"]]
+ordered_D = [["1", "0"], ["0", "2"]]
+projection_coefficients = [["0", "0"], ["1", "0"]]
+V = [["1", "0"], ["0", "1"]]
+Q = [["1", "0"], ["0", "1"]]
+R = [["1", "1"], ["0", "1"]]
+T = [["1", "1"], ["0", "2"]]
+eigenvector_residual = [["0", "1"], ["0", "0"]]
+residual_norm_squared = [["0"], ["1"]]
+
+OUTPUT text/plain
+<IPython.core.display.Image object>
+END CELL 7
+
+CELL 8 markdown
+## 誰先進入 Gram–Schmidt？
+
+ORDER 使用 [0,1] 或 [1,0]。先預測第一個新方向的倍率，再看 QᵀAQ 的第一個對角元素。其他三個參數也可以改。
+END CELL 8
+
+CELL 9 code
+ORDER = [1, 0]
+LAMBDA1 = 1
+LAMBDA2 = 2
+SHEAR = 1
+CONTROL_INPUTS['02-order'] = {'ORDER': ORDER, 'LAMBDA1': LAMBDA1, 'LAMBDA2': LAMBDA2, 'SHEAR': SHEAR}
+result = pair_case('order',LAMBDA1,LAMBDA2,SHEAR,ORDER)
+show_result('pair',result,'02-order')
+OUTPUT text
+本次輸入 = {"ORDER": [1, 0], "LAMBDA1": 1, "LAMBDA2": 2, "SHEAR": 1}
+A = [["1", "1"], ["0", "2"]]
+ordered_B = [["1", "1"], ["1", "0"]]
+ordered_D = [["2", "0"], ["0", "1"]]
+projection_coefficients = [["0", "0"], ["1/2", "0"]]
+V = [["1", "1/2"], ["1", "-1/2"]]
+Q = [["sqrt(2)/2", "sqrt(2)/2"], ["sqrt(2)/2", "-sqrt(2)/2"]]
+R = [["sqrt(2)", "sqrt(2)/2"], ["0", "sqrt(2)/2"]]
+T = [["2", "-1"], ["0", "1"]]
+eigenvector_residual = [["0", "-sqrt(2)/2"], ["0", "-sqrt(2)/2"]]
+residual_norm_squared = [["0"], ["1"]]
+
+OUTPUT text/plain
+<IPython.core.display.Image object>
+END CELL 9
+
+CELL 10 markdown
+## 把原方向拉長或反向
+
+SCALE1、SCALE2 取非零實數，分別縮放兩個原特徵向量。改成負值會讓箭頭反向。SHEAR=0 時，原本兩個方向就已正交；試著將它改成非零值。
+END CELL 10
+
+CELL 11 code
+LAMBDA1 = 1
+LAMBDA2 = 2
+SHEAR = 0
+SCALE1 = 1
+SCALE2 = 1
+CONTROL_INPUTS['03-scale'] = {'LAMBDA1': LAMBDA1, 'LAMBDA2': LAMBDA2, 'SHEAR': SHEAR, 'SCALE1': SCALE1, 'SCALE2': SCALE2}
+result = pair_case('scale',LAMBDA1,LAMBDA2,SHEAR,scale1=SCALE1,scale2=SCALE2)
+show_result('pair',result,'03-scale')
+OUTPUT text
+本次輸入 = {"LAMBDA1": 1, "LAMBDA2": 2, "SHEAR": 0, "SCALE1": 1, "SCALE2": 1}
+A = [["1", "0"], ["0", "2"]]
+ordered_B = [["1", "0"], ["0", "1"]]
+ordered_D = [["1", "0"], ["0", "2"]]
+projection_coefficients = [["0", "0"], ["0", "0"]]
+V = [["1", "0"], ["0", "1"]]
+Q = [["1", "0"], ["0", "1"]]
+R = [["1", "0"], ["0", "1"]]
+T = [["1", "0"], ["0", "2"]]
+eigenvector_residual = [["0", "0"], ["0", "0"]]
+residual_norm_squared = [["0"], ["0"]]
+
+OUTPUT text/plain
+<IPython.core.display.Image object>
+END CELL 11
+
+CELL 12 markdown
+## 兩個特徵值設成相同
+
+預設兩個倍率都是 2。把第一分量拉大，看看殘差是否改變；再把兩個倍率分開，重新檢查保留條件。
+END CELL 12
+
+CELL 13 code
+LAMBDA1 = 2
+LAMBDA2 = 2
+SHEAR = 3
+CONTROL_INPUTS['04-equal'] = {'LAMBDA1': LAMBDA1, 'LAMBDA2': LAMBDA2, 'SHEAR': SHEAR}
+result = pair_case('equal',LAMBDA1,LAMBDA2,SHEAR)
+show_result('pair',result,'04-equal')
+OUTPUT text
+本次輸入 = {"LAMBDA1": 2, "LAMBDA2": 2, "SHEAR": 3}
+A = [["2", "0"], ["0", "2"]]
+ordered_B = [["1", "3"], ["0", "1"]]
+ordered_D = [["2", "0"], ["0", "2"]]
+projection_coefficients = [["0", "0"], ["3", "0"]]
+V = [["1", "0"], ["0", "1"]]
+Q = [["1", "0"], ["0", "1"]]
+R = [["1", "3"], ["0", "1"]]
+T = [["2", "0"], ["0", "2"]]
+eigenvector_residual = [["0", "0"], ["0", "0"]]
+residual_norm_squared = [["0"], ["0"]]
+
+OUTPUT text/plain
+<IPython.core.display.Image object>
+END CELL 13
+
+CELL 14 markdown
+## 在同一特徵平面內換基底
+
+前兩支原向量為 FIRST_SCALE·(1,1,0) 與 (SHEAR,SHEAR,HEIGHT)，共同倍率為 PLANE_VALUE；第三支是 NORMAL_SCALE·(1,−1,0)，倍率為 NORMAL_VALUE。HEIGHT、FIRST_SCALE、NORMAL_SCALE 使用非零值。
+END CELL 14
+
+CELL 15 code
+PLANE_VALUE = 3
+NORMAL_VALUE = 1
+SHEAR = 1
+HEIGHT = 1
+FIRST_SCALE = 1
+NORMAL_SCALE = 1
+CONTROL_INPUTS['05-plane'] = {'PLANE_VALUE': PLANE_VALUE, 'NORMAL_VALUE': NORMAL_VALUE, 'SHEAR': SHEAR, 'HEIGHT': HEIGHT, 'FIRST_SCALE': FIRST_SCALE, 'NORMAL_SCALE': NORMAL_SCALE}
+result = same_space_case('plane',PLANE_VALUE,NORMAL_VALUE,SHEAR,HEIGHT,FIRST_SCALE,NORMAL_SCALE)
+show_result('same_space',result,'05-plane')
+OUTPUT text
+本次輸入 = {"PLANE_VALUE": 3, "NORMAL_VALUE": 1, "SHEAR": 1, "HEIGHT": 1, "FIRST_SCALE": 1, "NORMAL_SCALE": 1}
+A = [["2", "1", "0"], ["1", "2", "0"], ["0", "0", "3"]]
+ordered_B = [["1", "1", "1"], ["1", "1", "-1"], ["0", "1", "0"]]
+ordered_D = [["3", "0", "0"], ["0", "3", "0"], ["0", "0", "1"]]
+projection_coefficients = [["0", "0", "0"], ["1", "0", "0"], ["0", "0", "0"]]
+V = [["1", "0", "1"], ["1", "0", "-1"], ["0", "1", "0"]]
+Q = [["sqrt(2)/2", "0", "sqrt(2)/2"], ["sqrt(2)/2", "0", "-sqrt(2)/2"], ["0", "1", "0"]]
+R = [["sqrt(2)", "sqrt(2)", "0"], ["0", "1", "0"], ["0", "0", "sqrt(2)"]]
+T = [["3", "0", "0"], ["0", "3", "0"], ["0", "0", "1"]]
+eigenvector_residual = [["0", "0", "0"], ["0", "0", "0"], ["0", "0", "0"]]
+residual_norm_squared = [["0"], ["0"], ["0"]]
+
+OUTPUT text/plain
+<IPython.core.display.Image object>
+END CELL 15
+
+CELL 16 markdown
+## 從一組三階特徵基底做 QR
+
+B_ROWS 按矩陣的列填入；每一欄才是一支特徵向量。請用可逆的實矩陣，EIGENVALUES 依原欄順序填入。程式由 A=BDB⁻¹ 建出對應的 A，再依 ORDER 排列輸入。
+END CELL 16
+
+CELL 17 code
+B_ROWS = [[1, 1, 1], [0, 1, 1], [0, 0, 1]]
+EIGENVALUES = [1, 2, 3]
+ORDER = [0, 1, 2]
+CONTROL_INPUTS['06-triangular'] = {'B_ROWS': B_ROWS, 'EIGENVALUES': EIGENVALUES, 'ORDER': ORDER}
+result = general_case('triangular',B_ROWS,EIGENVALUES,ORDER)
+show_result('triangular',result,'06-triangular')
+OUTPUT text
+本次輸入 = {"B_ROWS": [[1, 1, 1], [0, 1, 1], [0, 0, 1]], "EIGENVALUES": [1, 2, 3], "ORDER": [0, 1, 2]}
+A = [["1", "1", "1"], ["0", "2", "1"], ["0", "0", "3"]]
+ordered_B = [["1", "1", "1"], ["0", "1", "1"], ["0", "0", "1"]]
+ordered_D = [["1", "0", "0"], ["0", "2", "0"], ["0", "0", "3"]]
+projection_coefficients = [["0", "0", "0"], ["1", "0", "0"], ["1", "1", "0"]]
+V = [["1", "0", "0"], ["0", "1", "0"], ["0", "0", "1"]]
+Q = [["1", "0", "0"], ["0", "1", "0"], ["0", "0", "1"]]
+R = [["1", "1", "1"], ["0", "1", "1"], ["0", "0", "1"]]
+T = [["1", "1", "1"], ["0", "2", "1"], ["0", "0", "3"]]
+eigenvector_residual = [["0", "1", "1"], ["0", "0", "1"], ["0", "0", "0"]]
+residual_norm_squared = [["0"], ["1"], ["2"]]
+
+OUTPUT text/plain
+<IPython.core.display.Image object>
+END CELL 17
+
+CELL 18 markdown
+## 換一組斜著的三維方向
+
+比較 QᵀAQ 與 RDR⁻¹，並讀取每一欄的殘差長度平方。換順序時，特徵值會依新順序出現在對角線。
+END CELL 18
+
+CELL 19 code
+B_ROWS = [[1, 1, 1], [1, 0, 1], [0, 1, 2]]
+EIGENVALUES = [-2, 0, 4]
+ORDER = [2, 0, 1]
+CONTROL_INPUTS['07-mixed'] = {'B_ROWS': B_ROWS, 'EIGENVALUES': EIGENVALUES, 'ORDER': ORDER}
+result = general_case('mixed',B_ROWS,EIGENVALUES,ORDER)
+show_result('triangular',result,'07-mixed')
+OUTPUT text
+本次輸入 = {"B_ROWS": [[1, 1, 1], [1, 0, 1], [0, 1, 2]], "EIGENVALUES": [-2, 0, 4], "ORDER": [2, 0, 1]}
+A = [["-3", "1", "3"], ["-3", "1", "3"], ["-4", "4", "4"]]
+ordered_B = [["1", "1", "1"], ["1", "1", "0"], ["2", "0", "1"]]
+ordered_D = [["4", "0", "0"], ["0", "-2", "0"], ["0", "0", "0"]]
+projection_coefficients = [["0", "0", "0"], ["1/3", "0", "0"], ["1/2", "0", "0"]]
+V = [["1", "2/3", "1/2"], ["1", "2/3", "-1/2"], ["2", "-2/3", "0"]]
+Q = [["sqrt(6)/6", "sqrt(3)/3", "sqrt(2)/2"], ["sqrt(6)/6", "sqrt(3)/3", "-sqrt(2)/2"], ["sqrt(6)/3", "-sqrt(3)/3", "0"]]
+R = [["sqrt(6)", "sqrt(6)/3", "sqrt(6)/2"], ["0", "2*sqrt(3)/3", "0"], ["0", "0", "sqrt(2)/2"]]
+T = [["4", "-3*sqrt(2)", "-4*sqrt(3)"], ["0", "-2", "0"], ["0", "0", "0"]]
+eigenvector_residual = [["0", "-sqrt(3)", "-2*sqrt(2)"], ["0", "-sqrt(3)", "-2*sqrt(2)"], ["0", "-2*sqrt(3)", "-4*sqrt(2)"]]
+residual_norm_squared = [["0"], ["18"], ["48"]]
+
+OUTPUT text/plain
+<IPython.core.display.Image object>
+END CELL 19
+
+CELL 20 markdown
+## 一次比較幾個第一分量
+
+GAP 是 λ₂−λ₁，SHEARS 是要比較的第一分量清單。先預測 GAP 加倍會讓殘差長度平方變成幾倍，再看圖中的曲線與表格。
+END CELL 20
+
+CELL 21 code
+GAP = 1
+SHEARS = [-2, -1, 0, 1, 2]
+LAMBDA1 = 1
+CONTROL_INPUTS['08-sweep'] = {'GAP': GAP, 'SHEARS': SHEARS, 'LAMBDA1': LAMBDA1}
+result = sweep_case('sweep',GAP,SHEARS,LAMBDA1)
+show_result('sweep',result,'08-sweep')
+OUTPUT text
+本次輸入 = {"GAP": 1, "SHEARS": [-2, -1, 0, 1, 2], "LAMBDA1": 1}
+residual_norm_squared = [["4"], ["1"], ["0"], ["1"], ["4"]]
+residual_vectors = [["-2", "0"], ["-1", "0"], ["0", "0"], ["1", "0"], ["2", "0"]]
+
+OUTPUT text/plain
+<IPython.core.display.Image object>
+END CELL 21
+
+CELL 22 markdown
+## 保存這次的矩陣
+
+calculations.json 保留精確式、數值陣列與你剛才使用的輸入。arrays.npz 可直接交給 NumPy 接著算。
+END CELL 22
+
+CELL 23 code
+report=save_suite(PACKETS,OUTPUT_DIR,"notebook")
+report["control_inputs"]=CONTROL_INPUTS
+report["control_images"]=CONTROL_IMAGES
+(OUTPUT_DIR/"calculations.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),"utf-8")
+print(json.dumps(report["counts"],ensure_ascii=False))
+
+OUTPUT text
+{"cases": 8, "arrays": 201, "values": 1142}
+
+END CELL 23

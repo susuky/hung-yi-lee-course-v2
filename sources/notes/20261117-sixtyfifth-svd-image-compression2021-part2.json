@@ -1,0 +1,92 @@
+[
+  {
+    "id": "ratio-eleven",
+    "title": "k=11，數到每一份因子",
+    "html": "<p>沿用原題的 011 範例，代入 \\(k=11\\)：</p>\\[\\begin{aligned}N_{\\rm factors}&=3\\cdot11\\cdot(3024+4032+1)\\\\&=232{,}881.\\end{aligned}\\]\\[C=\\frac{36{,}578{,}304}{232{,}881}\\approx157.0686488.\\]<p>依原題至少小數三位的格式，可寫 <strong>157.069</strong>。這個數字的方向是「原圖數量／因子數量」；數字越大，表示同樣大小的數值省得越多。</p><p>你也可以拆開再相加：三通道的 U 共 \\(3\\cdot3024\\cdot11=99{,}792\\) 格，奇異值共 33 個，Vᵀ 共 \\(3\\cdot11\\cdot4032=133{,}056\\) 格，合計正好 232,881。</p><figure class=\"lesson-figure\"><a href=\"assets/diagrams/svd-image-compression-homework-2021/08-storage-count.webp\"><img src=\"assets/diagrams/svd-image-compression-homework-2021/08-storage-count.webp\" width=\"1772\" height=\"752\" loading=\"lazy\" decoding=\"async\" alt=\"原像素、U、奇異值、Vᵀ 的數值數與位元組比例。\"></a><figcaption>原圖有 36,578,304 個數值，三組截斷因子共 232,881 個。以 float32 存因子時，再把每個數值的 4 bytes 算進去。</figcaption></figure><p class=\"source-note\">對照：<a href=\"sources/pdf/la2021-svd-image-compression.pdf#page=7\">官方第 7 頁</a>、<a href=\"sources/pdf/la2021-svd-image-compression.pdf#page=8\">官方第 8 頁</a>。</p>"
+  },
+  {
+    "id": "bytes-and-break-even",
+    "title": "用 float32 存因子，比例要再除以 4",
+    "html": "<p>原作業把每個數字視為同大小。若實際原圖採 uint8，每格 1 byte，因子採 float32，每格 4 bytes，位元組比例變成：</p>\\[C_{\\rm bytes}=\\frac{3hw}{4\\cdot3k(h+w+1)}=\\frac{C}{4}.\\]<p>k=11 時約為 <strong>39.2672 倍</strong>。當 k 很大，保存全部因子反而可能比原始像素占更多 bytes。對 Figure1：</p>\\[k&lt;\\frac{hw}{h+w+1}\\approx1727.755\\]<p>可讓數值數減少；若因子是 float32，則需要</p>\\[k&lt;\\frac{hw}{4(h+w+1)}\\approx431.939.\\]<p>因此整數 k 的上限分別是 1727 與 431。這裡計算因子本體，檔案容器和壓縮編碼的大小，下一圖直接量。</p><p class=\"source-note\">對照：<a href=\"sources/pdf/la2021-svd-image-compression.pdf#page=8\">官方第 8 頁</a>。</p>"
+  },
+  {
+    "id": "save-factors-not-pixels",
+    "title": "要保存壓縮表示，就保存三份因子",
+    "html": "<p>輸出 <code>result_5.png</code> 時，程式已經把因子乘回 \\(h\\times w\\times3\\) 個像素，再交給 PNG 編碼。若希望之後用 SVD 的少量數值還原，就保存每通道的 \\(U_k,s_k,Vh_k\\)。</p><pre aria-label=\"要保存壓縮表示，就保存三份因子\" tabindex=\"0\"><code class=\"language-python\">payload = {}\nfor ch, (U, s, Vh) in enumerate(factors):\n    payload[f'U{ch}'] = U[:, :k].astype(np.float32)\n    payload[f's{ch}'] = s[:k].astype(np.float32)\n    payload[f'Vh{ch}'] = Vh[:k, :].astype(np.float32)\nnp.savez_compressed('factors.npz', **payload)</code></pre><p>讀回後仍用 \\((U_k*s_k)@Vh_k\\) 重建。以下小照片的原 RGB 陣列為 9,216 bytes，float32 因子本體為 6,780 bytes；其他檔案大小由本次實際存檔取得。PNG 也會利用像素重複和鄰近關係，因此它與因子數量的比例各自值得量一次。</p><figure class=\"lesson-figure\"><a href=\"assets/diagrams/svd-image-compression-homework-2021/26-factor-files.webp\"><img alt=\"原始像素、浮點因子、NPZ 與 PNG 的實際位元組數。\" decoding=\"async\" height=\"1112\" loading=\"lazy\" src=\"assets/diagrams/svd-image-compression-homework-2021/26-factor-files.webp\" width=\"1727\"/></a><figcaption>圖中位元組數由本次實際序列化取得。NPZ 儲存因子，PNG 儲存重建後的像素；它們保存的物件不同。</figcaption></figure>"
+  },
+  {
+    "id": "tail-energy",
+    "title": "捨掉的奇異值，剛好算出平方誤差",
+    "html": "<p>Frobenius 範數就是把矩陣每格平方後加總，再開根號：</p>\\[\\|M\\|_F^2=\\sum_{i,j}M_{ij}^2.\\]<p>外積圖樣在這個內積下彼此正交。因為</p>\\[\\langle u_iv_i^{\\mathsf T},u_jv_j^{\\mathsf T}\\rangle_F=(u_i^{\\mathsf T}u_j)(v_i^{\\mathsf T}v_j),\\]<p>當 \\(i\\ne j\\) 時結果為零，\\(i=j\\) 時為 1。於是殘差各層的平方誤差可以直接相加：</p>\\[\\begin{aligned}\\|A-A_k\\|_F^2&=\\left\\|\\sum_{i=k+1}^{r}\\sigma_i u_iv_i^{\\mathsf T}\\right\\|_F^2\\\\&=\\sum_{i=k+1}^{r}\\sigma_i^2.\\end{aligned}\\]<p>前面四格例子只捨掉 120，平方誤差就是 \\(120^2=14400\\)。如果奇異值是 \\(9,4,3,1\\)，保留前兩個，剩下的平方誤差就是 \\(3^2+1^2=10\\)。</p>"
+  },
+  {
+    "id": "best-rank-k",
+    "title": "為什麼前 k 項是平方誤差最小的選擇",
+    "html": "<p>可以把問題改寫成：挑一個至多 k 維的欄空間，讓每一欄都盡量貼近原圖。任何 rank 至多 k 的候選矩陣 \\(B\\)，欄都落在某個這樣的空間。令 \\(P\\) 是投影到 \\(\\operatorname{col}(B)\\) 的正交投影。</p><p>把誤差拆成空間外與空間內兩部分：</p>\\[A-B=(I-P)A+(PA-B).\\]<p>兩部分每一欄彼此正交，所以</p>\\[\\begin{aligned}\\|A-B\\|_F^2&=\\|(I-P)A\\|_F^2\\\\&\\quad+\\|PA-B\\|_F^2\\\\&\\ge\\|(I-P)A\\|_F^2.\\end{aligned}\\]<p>固定這個空間，直接取 \\(B=PA\\) 就是最好的近似。接下來只要選空間，讓留下的能量 \\(\\|PA\\|_F^2\\) 最大。</p><p>把 \\(AA^{\\mathsf T}\\) 的特徵值由大到小寫成 \\(\\sigma_i^2\\)，不足 h 個時補零。設 \\(\\alpha_i=u_i^{\\mathsf T}Pu_i\\)，則 \\(0\\le\\alpha_i\\le1\\)，且 \\(\\sum_i\\alpha_i=\\operatorname{rank}(P)\\le k\\)。因此</p>\\[\\|PA\\|_F^2=\\sum_i\\sigma_i^2\\alpha_i\\le\\sum_{i=1}^{k}\\sigma_i^2.\\]<p>把有限名額全放在最大的 k 個權重上，就達到上界。選 \\(P=U_kU_k^{\\mathsf T}\\)，便得到 \\(PA=A_k\\)，因此</p>\\[\\min_{\\operatorname{rank}(B)\\le k}\\|A-B\\|_F^2=\\sum_{i&gt;k}\\sigma_i^2.\\]<p>下圖實際抽其他子空間做投影。點的位置幫你建立直覺；上面的分解與能量上界給出所有候選的結論。</p><figure class=\"lesson-figure\"><a href=\"assets/diagrams/svd-image-compression-homework-2021/22-optimality.webp\"><img src=\"assets/diagrams/svd-image-compression-homework-2021/22-optimality.webp\" width=\"1532\" height=\"722\" loading=\"lazy\" decoding=\"async\" alt=\"隨機子空間投影的平方誤差與截斷 SVD 最佳值。\"></a><figcaption>每個點把 A 投影到一個實際抽出的 k 維子空間。虛線是截斷 SVD 的平方誤差；完整證明放在正文。</figcaption></figure>"
+  },
+  {
+    "id": "worst-direction",
+    "title": "若關心最壞方向，誤差由下一個奇異值決定",
+    "html": "<p>矩陣的 spectral norm 問的是：「輸入長度 1 的向量時，最多把誤差放大到多少？」對截斷 SVD：</p>\\[\\|A-A_k\\|_2=\\sigma_{k+1},\\qquad k&lt;r.\\]<p>理由是殘差沿 \\(v_{k+1}\\) 這個方向仍會放大 \\(\\sigma_{k+1}\\) 倍，其餘被捨棄方向的放大倍率都更小。</p><p>任何 rank 至多 k 的 \\(B\\)，在 \\(v_1,\\ldots,v_{k+1}\\) 張成的 k+1 維空間裡，至少會把一個非零方向送成零。取該方向的單位向量 \\(x\\)，有 \\(Bx=0\\)，而 \\(\\|Ax\\|\\ge\\sigma_{k+1}\\)，所以 \\(\\|A-B\\|_2\\ge\\sigma_{k+1}\\)。保留全部 r 個非零成分後，兩種誤差都為零。</p><p>作業採的是所有色彩值的均方根誤差，再除以 255；這一節把另一個常見的「誤差」用語也接起來。</p>"
+  },
+  {
+    "id": "official-error-definition",
+    "title": "作業的誤差，是每個色彩值的 RMS 再除以 255",
+    "html": "<p>原工具把 RGB 陣列攤平為長度 \\(N=3hw\\) 的向量 \\(v,u\\)，先轉浮點數再相減：</p>\\[\\begin{aligned}E&amp;=\\frac{\\|v-u\\|_2}{255\\sqrt{N}}\\\\&amp;=\\frac1{255}\\sqrt{\\frac1{3hw}\\sum_{y,x,c}(A_{yxc}-\\widehat A_{yxc})^2}.\\end{aligned}\\]<p>它是 normalized RMSE。先平均平方差，再開根號，最後用色彩最大尺度 255 做正規化。若每個色彩值都差 25.5，誤差就是 0.1。</p><pre aria-label=\"作業的誤差，是每個色彩值的 RMS 再除以 255\" tabindex=\"0\"><code class=\"language-python\">difference = original.astype(float) - reconstructed.astype(float)\nerror = np.sqrt(np.mean(difference ** 2)) / 255</code></pre><p>對 RGB 圖，分母算三個通道的總樣本數。若只除以 \\(\\sqrt{hw}\\)，結果會多出 \\(\\sqrt3\\) 倍。</p><figure class=\"lesson-figure\"><a href=\"assets/frames/legacy-la2021-fall-t12-r008-1/t0290000.webp\"><img alt=\"原片列出九個 k，誤差使用攤平向量的 norm／sqrt(總元素數)／255。\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/legacy-la2021-fall-t12-r008-1/t0290000.webp\" width=\"1280\"/></a><figcaption>原片列出九個 k，誤差使用攤平向量的 norm／sqrt(總元素數)／255。 <a href=\"sources/video/legacy-la2021-fall-t12-r008-1.mp4#t=290\">原片 04:50</a></figcaption></figure><p class=\"source-note\">對照：<a href=\"sources/pdf/la2021-svd-image-compression.pdf#page=10\">官方第 10 頁</a>。</p>"
+  },
+  {
+    "id": "official-nine-k",
+    "title": "完整 Figure1 的九個結果",
+    "html": "<p>下表使用官方 ZIP 的 \\(3024\\times4032\\times3\\) 圖片。每個通道做一次完整 thin SVD，再用九個 k 重建；最後的 uint8 欄與原 <code>utils.approx_error</code> 實際算出的結果一致。</p><div aria-label=\"完整 Figure1 的九個結果\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><thead><tr><th>k</th><th>raw 浮點</th><th>clip 後</th><th>uint8 最終</th></tr></thead><tbody><tr><td>1</td><td>0.192965828</td><td>0.192965828</td><td>0.192989857</td></tr><tr><td>5</td><td>0.115640319</td><td>0.115572658</td><td>0.115595682</td></tr><tr><td>50</td><td>0.071517424</td><td>0.071468029</td><td>0.071498766</td></tr><tr><td>150</td><td>0.054038585</td><td>0.053913503</td><td>0.053948870</td></tr><tr><td>400</td><td>0.032918292</td><td>0.032776838</td><td>0.032838536</td></tr><tr><td>600</td><td>0.023905706</td><td>0.023808359</td><td>0.023901710</td></tr><tr><td>800</td><td>0.018234650</td><td>0.018170933</td><td>0.018299586</td></tr><tr><td>1050</td><td>0.013709010</td><td>0.013669212</td><td>0.013845304</td></tr><tr><td>1200</td><td>0.011704742</td><td>0.011673268</td><td>0.011881386</td></tr></tbody></table></div><p>k=1 已經遠好於全黑的約 0.5330；k=5 降到約 0.1156。要把這張圖的最終誤差降到 .05 以下，在題目指定的九點中，第一個達標的是 k=400。</p><p>圖右側把 clip 與 uint8 相對 raw 的細小變化放大。k=800 以後，向下轉整數增加的誤差已超過 clip 減少的部分，因此 uint8 誤差略高於 raw。</p><figure class=\"lesson-figure\"><a href=\"assets/diagrams/svd-image-compression-homework-2021/07-official-errors.webp\"><img alt=\"官方九個 k 的浮點、裁切與整數誤差及差值。\" decoding=\"async\" height=\"722\" loading=\"lazy\" src=\"assets/diagrams/svd-image-compression-homework-2021/07-official-errors.webp\" width=\"1817\"/></a><figcaption>raw 是浮點截斷 SVD；clip 將範圍裁到 0–255；uint8 再向下轉成整數。右圖放大後兩步相對 raw 的變化。</figcaption></figure><p class=\"source-note\">對照：<a href=\"sources/pdf/la2021-svd-image-compression.pdf#page=10\">官方第 10 頁</a>。</p>"
+  },
+  {
+    "id": "reuse-the-decomposition",
+    "title": "多個 k，沿用同一份分解",
+    "html": "<p>原 <code>main.py</code> 每次呼叫壓縮函式都重新分解。若只是要畫不同 k 的曲線，可以把三個通道的因子先存起來，後續只做切片與矩陣乘法：</p><pre aria-label=\"多個 k，沿用同一份分解\" tabindex=\"0\"><code class=\"language-python\">factors = [\n    np.linalg.svd(imArr[:, :, ch].astype(float), full_matrices=False)\n    for ch in range(3)\n]\nfor k in [1, 5, 50, 150, 400, 600, 800, 1050, 1200]:\n    raw = np.stack([\n        (U[:, :k] * s[:k]) @ Vh[:k, :]\n        for U, s, Vh in factors\n    ], axis=-1)\n    reconstructed = np.clip(raw, 0, 255).astype(np.uint8)</code></pre><p>每個 k 使用的都是同一組 SVD；上表就是這樣算的。可下載的解答程式用 <code>compress_many</code> 封裝這個流程，Notebook 的曲線格也會沿用因子。</p><p class=\"source-note\">對照：<a href=\"sources/pdf/la2021-svd-image-compression.pdf#page=9\">官方第 9 頁</a>、<a href=\"sources/pdf/la2021-svd-image-compression.pdf#page=10\">官方第 10 頁</a>。</p>"
+  },
+  {
+    "id": "energy-and-detail",
+    "title": "留下 95% 能量，圖仍可能看起來很糊",
+    "html": "<p>對單通道，總平方能量是 \\(\\sum_i\\sigma_i^2=\\|A\\|_F^2\\)。三通道合計後，保留比例為</p>\\[\\rho_k=\\frac{\\sum_{c=1}^{3}\\sum_{i=1}^{k}\\sigma_{c,i}^2}{\\sum_{c=1}^{3}\\sum_i\\sigma_{c,i}^2}.\\]<p>若原圖全黑，分母和分子都為 0，這個比例在數學上未定義。Notebook 另用 1 標示「已保留全部零能量」，此時 k=0、重建誤差也是 0。</p><p>這張完整 Figure1 在 k=5 已保留約 <strong>95.2934%</strong> 的平方能量，但開頭的圖仍少了許多細節。大面積的亮度對平方和貢獻很大；眼睛辨認毛、字和邊界時，則很在意局部差異。</p><p>選 k 時可以同時看能量曲線、作業誤差和實際重建圖。若目標是讓文字清楚，直接放大文字區，比只看一個總能量百分比更能對準目標。</p><figure class=\"lesson-figure\"><a href=\"assets/diagrams/svd-image-compression-homework-2021/06-official-spectrum.webp\"><img src=\"assets/diagrams/svd-image-compression-homework-2021/06-official-spectrum.webp\" width=\"1817\" height=\"722\" loading=\"lazy\" decoding=\"async\" alt=\"完整 Figure1 三通道奇異值與累積平方能量。\"></a><figcaption>左圖列出三通道奇異值，右圖累積平方能量。保留能量比例與視覺細節可以一起觀察。</figcaption></figure>"
+  },
+  {
+    "id": "clip-step",
+    "title": "clip 為什麼會讓像素平方誤差下降",
+    "html": "<p>SVD 的浮點結果可能小於 0 或大於 255。對原像素 \\(a\\in[0,255]\\)，把重建值 \\(r\\) 投回這個區間，距離會減少或保持：</p>\\[|a-\\operatorname{clip}(r,0,255)|\\le|a-r|.\\]<p>r 小於 0 時，把它移到 0 就往 a 靠近；r 大於 255 時同理；本來就在區間裡則不變。逐格平方相加後，整張圖的 clip 誤差也不會增加。</p><p>下面四個像素的 raw 平方誤差合計為 1025.53，clip 後剩 0.53。負值與超過 255 的部分拉回來，正好去掉大部分誤差。</p><figure class=\"lesson-figure\"><a href=\"assets/diagrams/svd-image-compression-homework-2021/10-pixel-stages.webp\"><img src=\"assets/diagrams/svd-image-compression-homework-2021/10-pixel-stages.webp\" width=\"1637\" height=\"1022\" loading=\"lazy\" decoding=\"async\" alt=\"四個像素在 raw、clip、floor、round 四階段的數值與誤差。\"></a><figcaption>對合法原像素而言，clip 到 0–255 會讓逐格平方誤差減少或不變；向下轉整數與取最近整數各有自己的結果。</figcaption></figure><p class=\"source-note\">對照：<a href=\"sources/pdf/la2021-svd-image-compression.pdf#page=9\">官方第 9 頁</a>。</p>"
+  },
+  {
+    "id": "integer-step",
+    "title": "向下轉成整數，會多出另一層小誤差",
+    "html": "<p>作業的 <code>astype(np.uint8)</code> 對非負小數向下取整。79.8 會變 79，200.7 會變 200。前一節的四格例子，clip 後平方誤差是 0.53，floor 後變成 1；若取最近整數，也得到 1，但誤差落在另一格。</p><p>浮點計算還有一個很可見的角落：理論上 255 的像素，可能算成 <code>254.99999999999997</code>，向下轉整數就變成 254。理想低秩圖的 raw 誤差可能接近零，最終 uint8 仍留下一點誤差。</p><p>每個像素的 floor 變動小於 1。由三角不等式，normalized RMSE 滿足</p>\\[E_{\\rm uint8}\\le E_{\\rm clip}+\\frac1{255}\\le E_{\\rm raw}+\\frac1{255}.\\]<p>Notebook 提供 <code>QUANTIZATION='round'</code> 讓你比較取最近整數的結果，恰好 .5 時選偶數；對照原作業數字時則使用預設 floor。</p><p class=\"source-note\">對照：<a href=\"sources/pdf/la2021-svd-image-compression.pdf#page=9\">官方第 9 頁</a>。</p>"
+  },
+  {
+    "id": "rank-after-processing",
+    "title": "顯示用的圖片，可能有比 k 更高的矩陣秩",
+    "html": "<p>浮點 \\(A_k\\) 的秩至多為 k。逐格 clip 或取整後，原本列與欄的比例可能被改掉。例如</p>\\[\\begin{bmatrix}100&200\\\\200&400\\end{bmatrix}=\\begin{bmatrix}1\\\\2\\end{bmatrix}\\begin{bmatrix}100&200\\end{bmatrix}\\]<p>是 rank one。clip 後變成</p>\\[\\begin{bmatrix}100&200\\\\200&255\\end{bmatrix},\\qquad\\det=-14500,\\]<p>所以秩變成 2。另一個外積 \\(\\begin{bmatrix}.6&1.2\\\\1.2&2.4\\end{bmatrix}\\) 向下取整，得到 \\(\\begin{bmatrix}0&1\\\\1&2\\end{bmatrix}\\)，行列式為 −1，同樣變成 rank two。</p><p>使用最佳 rank-k 近似定理時，對照的是浮點 \\(A_k\\)；檢查最終圖片品質時，則量 clip 與整數化完成後的圖片。</p><figure class=\"lesson-figure\"><a href=\"assets/diagrams/svd-image-compression-homework-2021/11-rank-after-clip.webp\"><img src=\"assets/diagrams/svd-image-compression-homework-2021/11-rank-after-clip.webp\" width=\"1517\" height=\"1037\" loading=\"lazy\" decoding=\"async\" alt=\"rank-one 矩陣裁切與向下取整後變成 rank two 的反例。\"></a><figcaption>左上與左下都是 rank-one 外積；逐格 clip 或 floor 會改變它們原有的比例關係。</figcaption></figure>"
+  },
+  {
+    "id": "cast-before-subtract",
+    "title": "uint8 相減，先讓它能表達負數",
+    "html": "<p>像素差需要正負號。0−255 應該是 −255，但若直接留在 uint8，會按照模 256 的結果存成 1。圖中的其他負差也會繞回正數。</p><p>因此原工具先做 <code>astype(float)</code>，再相減。轉型要放在減法前面：</p><pre aria-label=\"uint8 相減，先讓它能表達負數\" tabindex=\"0\"><code class=\"language-python\">good = original.astype(float) - reconstructed.astype(float)\n# 下面先做了 uint8 減法，負號資訊已經繞回去了：\nbad = (original - reconstructed).astype(float)</code></pre><p><code>bad</code> 轉成浮點數後，保留的是繞回後的數字。先挑一組差很大的黑白像素做小算例，很容易看出兩條寫法的差距。</p><figure class=\"lesson-figure\"><a href=\"assets/diagrams/svd-image-compression-homework-2021/18-uint8-subtraction.webp\"><img alt=\"同一組像素的帶正負差值與 uint8 差值。\" decoding=\"async\" height=\"737\" loading=\"lazy\" src=\"assets/diagrams/svd-image-compression-homework-2021/18-uint8-subtraction.webp\" width=\"1712\"/></a><figcaption>uint8 的減法可能繞回 0–255。原工具先把兩張圖轉成浮點數，才計算像素差。</figcaption></figure><p class=\"source-note\">對照：<a href=\"sources/pdf/la2021-svd-image-compression.pdf#page=10\">官方第 10 頁</a>。</p>"
+  },
+  {
+    "id": "pick-k-by-error",
+    "title": "用能接受的誤差，反過來找 k",
+    "html": "<p>有了三個通道的奇異值，不必每次都乘回整張圖，也能先算浮點誤差：</p>\\[E_{\\rm raw}(k)=\\frac1{255}\\sqrt{\\frac{\\sum_{c=1}^{3}\\sum_{i&gt;k}\\sigma_{c,i}^2}{3hw}}.\\]<p>從 k=0 往上找，第一個讓 \\(E_{\\rm raw}(k)\\le\\varepsilon\\) 的 k，就是滿足這個浮點門檻的最小整數。每多保留一項，尾端平方和只會減少或不變。</p><p>如果要找滿足最終 PNG 誤差門檻的最小整數 k，從 k=0 依序真正重建、clip、轉 uint8 並量誤差，第一個達標值就是答案。尾端平方和可先估計門檻附近的 k；依序實測會同時確認所有更小的 k。題目的 .05 與 .2 都採最終圖片的誤差。</p><p>下圖的浮點範例在 k=2 首次達到 .05。改 Notebook 的三組奇異值或 TARGET，就能看見門檻如何移動。</p><figure class=\"lesson-figure\"><a href=\"assets/diagrams/svd-image-compression-homework-2021/19-choose-k.webp\"><img src=\"assets/diagrams/svd-image-compression-homework-2021/19-choose-k.webp\" width=\"1727\" height=\"737\" loading=\"lazy\" decoding=\"async\" alt=\"三通道範例的尾端能量、誤差曲線與選出的 k。\"></a><figcaption>用被捨棄的奇異值平方和，可以直接計算浮點重建誤差。圓點標出第一個達到指定門檻的 k。</figcaption></figure>"
+  },
+  {
+    "id": "flag-answer",
+    "title": "Q3 的答案：Norway",
+    "html": "<p>投影片給的兩張旗圖實際跑 k=5，結果如下：</p><div aria-label=\"Q3 的答案：Norway\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><thead><tr><th>圖片</th><th>寬×高</th><th>raw 誤差</th><th>最終 uint8 誤差</th></tr></thead><tbody><tr><td>挪威 Norway</td><td>263×191</td><td>0.0000709784</td><td>0.002279459</td></tr><tr><td>日本 Japan</td><td>275×183</td><td>0.0471021443</td><td>0.045222341</td></tr></tbody></table></div><p>挪威十字由橫直色帶組成，許多欄具有相同圖樣；日本圓形在不同水平位置，紅色區域的高度一直改變。相同 k 下，圓弧需要更多方向才能補齊。</p><p>先直接看圖，再把這個說法寫成秩的論證。</p><figure class=\"lesson-figure\"><a href=\"assets/frames/legacy-la2021-fall-t12-r008-1/t0330000.webp\"><img alt=\"原片 Q3 比較挪威與日本兩面旗，要求判斷 k=5 時哪張圖的重建誤差較小。\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/legacy-la2021-fall-t12-r008-1/t0330000.webp\" width=\"1280\"/></a><figcaption>原片 Q3 比較挪威與日本兩面旗，要求判斷 k=5 時哪張圖的重建誤差較小。 <a href=\"sources/video/legacy-la2021-fall-t12-r008-1.mp4#t=330\">原片 05:30</a></figcaption></figure><figure class=\"lesson-figure\"><a href=\"assets/diagrams/svd-image-compression-homework-2021/12-official-flags.webp\"><img alt=\"官方挪威旗、日本旗與它們 k=5 的重建。\" decoding=\"async\" height=\"1187\" loading=\"lazy\" src=\"assets/diagrams/svd-image-compression-homework-2021/12-official-flags.webp\" width=\"1580\"/></a><figcaption>使用投影片內實際旗圖：k=5 的官方誤差約為挪威 0.00228、日本 0.04522。下排保留相同 k，直接比較圓弧與十字。</figcaption></figure><p class=\"source-note\">對照：<a href=\"sources/pdf/la2021-svd-image-compression.pdf#page=11\">官方第 11 頁</a>。</p>"
+  },
+  {
+    "id": "cross-column-types",
+    "title": "把十字旗的欄分成三類",
+    "html": "<p>想像沒有陰影、沒有飄動的平面十字旗。從左到右掃過去，每一欄只會是三種圖樣之一：外側背景欄、白色直條欄、藍色直條欄。每種欄裡，橫向白帶和藍帶的位置固定。</p><p>把三種欄圖樣寫成 \\(a,b,c\\in\\mathbb R^h\\)，每一欄都從它們選一個，因此每個色彩通道都可寫成</p>\\[A=\\begin{bmatrix}a&b&c\\end{bmatrix}C,\\qquad C\\in\\{0,1\\}^{3\\times w}.\\]<p>C 的每一欄只有一格為 1，表示選哪一種圖樣，所以 \\(\\operatorname{rank}(A)\\le3\\)。k=5 已足夠包含這張理想圖的全部非零成分。</p><p>投影片抽出的實際旗圖有縮放與邊界小數效果，raw 誤差很小；最後 floor 又帶來一些一階色階差。這正好和前面兩個處理階段接起來。</p><figure class=\"lesson-figure\"><a href=\"assets/diagrams/svd-image-compression-homework-2021/13-ideal-cross.webp\"><img src=\"assets/diagrams/svd-image-compression-homework-2021/13-ideal-cross.webp\" width=\"1612\" height=\"992\" loading=\"lazy\" decoding=\"async\" alt=\"程式產生的挪威十字旗、各通道奇異值和 k=5 重建。\"></a><figcaption>這張理想十字旗的每一欄只會落在三種模式之一，因此每個通道的秩至多為 3。</figcaption></figure><p class=\"source-note\">對照：<a href=\"sources/pdf/la2021-svd-image-compression.pdf#page=11\">官方第 11 頁</a>。</p>"
+  },
+  {
+    "id": "disk-column-types",
+    "title": "圓的每一欄，都在調整紅色區域的高度",
+    "html": "<p>日本旗的圓心附近，垂直紅段最長；靠近圓的左右邊緣，紅段縮短。把這些欄排在一起，就會出現很多種上下對稱的輪廓。</p><p>小尺寸的離散圓可能只有幾種高度；尺寸增大後，會出現更多不同欄圖樣。下圖把理想圓旗放到與十字旗相同尺寸，直接看奇異值如何衰減，以及 k=5 還留下哪些圓弧誤差。</p><p>若拿自己拍攝、正在飄動的旗幟做實驗，布料皺摺與光影也會成為矩陣的一部分。把照片實際輸入 Notebook，曲線就會反映這些新增結構。</p><figure class=\"lesson-figure\"><a href=\"assets/diagrams/svd-image-compression-homework-2021/14-ideal-disk.webp\"><img src=\"assets/diagrams/svd-image-compression-homework-2021/14-ideal-disk.webp\" width=\"1612\" height=\"992\" loading=\"lazy\" decoding=\"async\" alt=\"理想日本圓旗的奇異值與 k=5 重建。\"></a><figcaption>圓形在不同水平位置有不同的垂直高度，矩陣需要更多個方向才能把邊界補齊。</figcaption></figure><p class=\"source-note\">對照：<a href=\"sources/pdf/la2021-svd-image-compression.pdf#page=11\">官方第 11 頁</a>。</p>"
+  }
+]

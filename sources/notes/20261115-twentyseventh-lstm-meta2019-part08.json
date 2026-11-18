@@ -1,0 +1,37 @@
+[
+  {
+    "id": "run-the-notebook",
+    "title": "從資料生成一路跑到曲線",
+    "html": "<p><a href=\"notebooks/20261115-lstm-learned-optimizer2019.ipynb\">下載已執行 Notebook</a>。模型方程、資料生成、訓練、選模、基線調步長與畫圖都寫在程式格內。先讀任務設定，再逐格執行，就能看見每個張量接到哪一個式子。</p><p>本次已實際跑完 45 格，其中 22 格程式，留下 16 張圖。新種子 73 的六個模型各做 200 次 outer 更新，共 1,200 次 outer 更新、72,000 次任務內更新。主講義的 18 個模型則各做 600 次，兩組預算分別保存。</p><p>可以先改評估時的步數、清空記憶或交換初始參數，這些操作會直接使用已保存的權重。要重新學一個更新器時，再選新的種子與輸出目錄，讓訓練曲線有清楚的對照。</p><p><a href=\"sources/notes/20261115-twentyseventh-lstm-meta2019-notebook-run.json\">Notebook 執行結果</a>；<a href=\"experiments/output/lstm-learned-optimizer-2019/notebook-seed73/training-summary.json\">本次實算紀錄</a>。</p>"
+  },
+  {
+    "id": "new-seed-with-shorter-budget",
+    "title": "新種子、較短預算，結果長什麼樣？",
+    "html": "<p>這六個模型只有 200 次 outer 更新。二次函數的 Gate 在 validation 選到第 0 步：初始點約 1.0775，100 次後約 5.5812，200 次後約 13.6498。依原定規則，正式 test 就使用第 0 步模型。</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>新 seed 73 模型</th><th>選定 outer 步</th><th>test 末步平均損失</th></tr></thead><tbody><tr><td>quadratic-step</td><td>200</td><td>0.544654</td></tr><tr><td>quadratic-delta</td><td>200</td><td>0.752572</td></tr><tr><td>quadratic-gates</td><td>0</td><td>1.209570</td></tr><tr><td>fewshot-step</td><td>200</td><td>0.539879</td></tr><tr><td>fewshot-delta</td><td>200</td><td>0.673450</td></tr><tr><td>fewshot-gates</td><td>200</td><td>3.276703</td></tr></tbody></table></div><p>少樣本 Gate 的 validation 最後下降到約 0.3910，test 平均卻到 3.2767。下面把任務逐一展開，就能看到這個落差由哪一部分構成。</p><p><a href=\"experiments/output/lstm-learned-optimizer-2019/notebook-seed73/training-summary.json\">本次實算紀錄</a>。</p>"
+  },
+  {
+    "id": "one-task-dominates-the-mean",
+    "title": "一個任務占了總損失的 87.63%",
+    "html": "<p>新種子 Gate 的 128 個 test 任務中，中位數為 0.3340，最差的 index 12 卻達 367.537，占總損失 87.63%。完整平均維持 3.2767；其餘 127 個任務的平均為 0.4085，幫我們描述尾端的貢獻。</p><figure><a href=\"assets/experiments/lstm-learned-optimizer-2019/23-notebook-tail.png\"><img src=\"assets/experiments/lstm-learned-optimizer-2019/23-notebook-tail.png\" width=\"1630\" height=\"610\" alt=\"新種子73的Gate-LSTM：左圖逐任務第十步query損失，右圖最差任務與全部任務中位數的五十步軌跡。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>128個固定test任務中，index12的第十步損失為367.537，占總損失87.63%；正式平均3.2767與中位數0.3340都保留。右圖從同一個選定模型繼續跑到50步。</figcaption></figure><p>這個最差任務起初有進展：query 損失從 1.0282 降到第 4 步的 0.4113，之後快速上升，第 10 步到 367.537。右圖保留到第 50 步，能看見誤差快速放大後，長時間維持在高位。</p><p>把當步記錄的門固定，只看參數的線性部分，映射矩陣為 \\(A_t=\\operatorname{diag}(f_t)-\\operatorname{diag}(i_t)H\\)。第 3 次更新的譜半徑約 1.728，後面多次約 2.2；這個固定門的觀察，具體指出某些方向會被放大。完整更新還會隨參數與歷史改變門值，曲線中已保留那些實際反應。</p><p><a href=\"experiments/output/lstm-learned-optimizer-2019/notebook-seed73/tail-diagnostic.json\">本次實算紀錄</a>；<a href=\"sources/notes/20261115-twentyseventh-lstm-meta2019-peer-notebook-tail.json\">固定門映射的獨立計算</a>。</p>"
+  },
+  {
+    "id": "long-feedback-and-rounding",
+    "title": "一百次回饋，會放大多小的差異？",
+    "html": "<p>我們也把同一組固定 Delta-LSTM 權重改用 NumPy 重算，觀察不同浮點運算路徑帶來的差異。這個例子是 quadratic、seed 11、validation 選 outer 500，原本只展開 20 步訓練。</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>適應步數</th><th>兩套計算的最大參數差</th></tr></thead><tbody><tr><td>1</td><td>7.22×10⁻¹⁶</td></tr><tr><td>20</td><td>3.40×10⁻¹¹</td></tr><tr><td>40</td><td>1.93×10⁻⁸</td></tr><tr><td>80</td><td>1.65×10⁻⁴</td></tr><tr><td>100</td><td>0.19027</td></tr></tbody></table></div><p>差異在第 54 步首次超過 \\(10^{-6}\\)。第 100 步的整體平均損失仍很接近：原 Torch 為 0.03322555，NumPy 為 0.03329099，差約 0.197%；個別任務的軌跡卻可能分開得更遠。</p><p>再把原始梯度與損失輸入序列固定，NumPy 的參數差就縮到約 \\(2.22\\times10^{-15}\\)。這說明此例的逐步回饋會放大很小的數值差。若要把更新器用在更長時間，可以一起觀察平均損失、最差任務與相鄰軌跡的分離速度。</p><p><a href=\"sources/notes/20261115-twentyseventh-lstm-meta2019-peer-arithmetic-resolution.json\">完整固定權重對照與每步差異</a>。本文曲線與表格沿用原本保存的 Torch 結果。</p>"
+  },
+  {
+    "id": "official-practice-and-source-map",
+    "title": "想接實作時，從哪份課程材料開始？",
+    "html": "<p>2019 年 5 月 2 日的官方課表把三段影片列在 Meta Learning，連到 Meta2 (v4) PDF 與 PPT。該列沒有另列一份 LSTM optimizer 專屬作業；直接實作可從本篇 Notebook 與 Ravi 作者程式開始。</p><p>若想接正式助教作業，2020 HW13 是跨年度的 Meta Learning 延伸：包含 MAML 的一階近似、多步 Adagrad 與分類練習。它的設定與題解已在 <a href=\"#/lesson/maml-2019\">MAML 講義</a> 接好。比較兩種路線時，可以先問：這次要學的是初始參數，還是整套更新規則？</p><p><a href=\"https://speech.ee.ntu.edu.tw/~hylee/ml/2019-spring.php\">2019 官方課表</a>；<a href=\"https://speech.ee.ntu.edu.tw/~hylee/ml/2020-spring.php\">2020 官方課表</a>；<a href=\"sources/pdf/ml2020-hw13-slides.pdf\">HW13 助教投影片</a>；<a href=\"https://github.com/twitter-research/meta-learning-lstm\">Ravi 作者程式</a>。</p>"
+  },
+  {
+    "id": "connect-the-nearby-lessons",
+    "title": "三條相鄰路線，各自學什麼？",
+    "html": "<p><a href=\"#/lesson/maml-2019\">MAML</a> 把重點放在一個容易適應的起點；本篇學每一步如何更新；<a href=\"#/lesson/metric-meta-learning-2019\">Metric-based Meta Learning</a> 則學適合比較新樣本的表示與距離。</p><p>若想再往更新方法的搜尋走，可以接 <a href=\"#/lesson/learning-to-learn-2018\">Learning to Learn：控制器搜尋更新公式與網路設定</a>。那篇的控制器選擇公式或設定，本篇的 LSTM 則在一次次梯度輸入後直接決定參數更新。</p><p>回到本篇原片時，可以依問題跳到對應位置：想重看記憶式與梯度下降的對齊，選 <a href=\"https://www.youtube.com/watch?v=G_xYYq772NQ&amp;t=15s\">第2段 0:15</a>；想重看共享座標規則，選 <a href=\"https://www.youtube.com/watch?v=p0Tn8oZWZbQ&amp;t=60s\">第3段 1:00</a>；想重看上下兩層與原始結果，選 <a href=\"https://www.youtube.com/watch?v=p0Tn8oZWZbQ&amp;t=375s\">第3段 6:15</a>。</p>"
+  },
+  {
+    "id": "choose-the-next-experiment",
+    "title": "下一次實驗，先改哪一個條件？",
+    "html": "<div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>你觀察到的現象</th><th>下一個可直接改的條件</th><th>要一起看的結果</th></tr></thead><tbody><tr><td>短程好、長程停住</td><td>把較晚時間點納入 outer 目標</td><td>完整軌跡、尾端任務與狀態</td></tr><tr><td>換損失尺度後變差</td><td>訓練任務加入不同尺度</td><td>相對初始損失、gradient 編碼</td></tr><tr><td>少樣本平均好但尾端很大</td><td>增加任務多樣性或調整適應步數</td><td>平均、中位數、最大值與個別軌跡</td></tr><tr><td>交換起點後表現改變</td><td>共同起點訓練或分開學起點</td><td>同起點的基線與 query 曲線</td></tr><tr><td>清空記憶後影響很大</td><td>縮短或延長記憶、改 state 初始化</td><td>固定目前輸入的歷史探針</td></tr></tbody></table></div><p>每次挑一項改動，保留相同任務與評分方式。更新器是一個會在回饋迴路裡反覆使用的模型；從一次更新算對，到整段訓練走得好，中間正好有這些可以逐項觀察的地方。</p>"
+  }
+]

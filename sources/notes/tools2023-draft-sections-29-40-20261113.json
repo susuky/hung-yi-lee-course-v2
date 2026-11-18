@@ -1,0 +1,65 @@
+{
+  "lesson_id": "tool-use-webgpt-toolformer-2023",
+  "sections": [
+    {
+      "id": "query-already-helps",
+      "title": "問題已經洩漏答案時，min 會發揮作用",
+      "html": "<p>再看三組自訂機率。第一組就是前面的有用回傳，改善約 0.818。第二組把「只有呼叫」的損失降到 0.474562，想像問題裡已經帶了答案提示；加上結果後是 0.453784，新增幫助只剩 0.020778。第三組回傳讓原文更難預測，改善變成負值。</p><figure><a href=\"assets/figures/tools2023-learning/01-filter-baselines.png\"><img src=\"assets/figures/tools2023-learning/01-filter-baselines.png\" width=\"1508\" height=\"696\" loading=\"lazy\" alt=\"三組自訂候選各比較無呼叫、只有呼叫與呼叫加結果的損失\"></a><figcaption>同一門檻 0.5 下，只留下第一組。第二組如果只跟無呼叫的 1.518599 比，會得到 1.064815 的改善；與較好的呼叫基線比，才看見回傳值新增的 0.020778。</figcaption></figure><p>讀這張圖時，先在灰、橘兩根柱子中選較低者，再與藍柱相減。藍柱低很多，代表結果帶來較大幫助；差距很小，表示前文和呼叫本身已經提供了多數線索；藍柱更高，則是這個回傳讓正確接續更難。</p><p>門檻可以控制留下多少資料。門檻越高，候選要提供更大的損失改善才會入選。這個判定也會隨評分模型改變：不同模型原本會的東西不同，同一個工具結果帶來的新增資訊也會不同。</p>"
+    },
+    {
+      "id": "prefix-and-insertion",
+      "title": "評分時放在前面，訓練時插回原位置",
+      "html": "<p>原論文有個很容易漏看的實作細節：<strong>篩選時，把工具呼叫與結果當成整段原文的前綴</strong>。當時的模型還沒學過 API 插在句子中的格式，作者希望先用前綴提供資訊，再量後續原文的機率。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"篩選時的前綴格式\"><code>[QA(\"Which mountain in Taiwan is highest?\")-&gt;Yushan]\nThe highest mountain in Taiwan is Yushan, also called Jade Mountain.</code></pre><p>保留下來後，製作微調資料時才把呼叫插回位置 i，也就是模型將來應該停下來使用工具的位置。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"微調資料裡的插入格式\"><code>The highest mountain in Taiwan is [QA(\"Which mountain in Taiwan is highest?\")-&gt;Yushan] Yushan, also called Jade Mountain.</code></pre><p>這兩種擺放方式各有用途：前綴用來測量結果提供了多少資訊；句中插入用來教「現在該呼叫，呼叫後這樣繼續」。跟做程式也分別保存評分前綴與保留下來的訓練文字。<a href=\"sources/papers/tools2023-toolformer-v1.pdf#page=3\">Toolformer §2 註 3 與 Model Finetuning</a>。</p>"
+    },
+    {
+      "id": "finetuning",
+      "title": "把保留下來的資料交回一般語言模型訓練",
+      "html": "<p>候選篩完後，把留下的呼叫連同結果插回原文，得到帶工具紀錄的新語料。接著使用一般語言模型的下一個 token 預測目標微調。模型在這些文字裡會反覆看到：什麼前文後面適合出現 API 起始記號、參數通常怎麼寫，以及工具回傳後應該怎麼接。</p><p>原論文使用 GPT-J 作為標註、評分與微調的基礎模型，文中標為 6.7B。一般工具每種最多取 25,000 個例子，序列上限 1,024，effective batch size 128，最多訓練 2,000 steps，定期用 CCNet 開發資料的 perplexity 選 checkpoint。</p><p>原文中的詞會留在新增語料裡，API 紀錄加在它們中間；實驗也移除了整篇都沒有保留呼叫的文本。因此，分析資料效果時要同時看「插入了哪些紀錄」以及「哪些文件進入了微調」。論文另設 GPT-J + CC 對照，讓額外讀一般文本的效果也有比較對象。<a href=\"sources/papers/tools2023-toolformer-v1.pdf#page=5\">Toolformer §4.1</a>、<a href=\"sources/papers/tools2023-toolformer-v1.pdf#page=17\">附錄 B</a>。</p>"
+    },
+    {
+      "id": "inference-handoff",
+      "title": "真正生成時，箭頭是程式接手的位置",
+      "html": "<p>微調完成後，模型照常生成文字。當它寫到工具呼叫中的箭頭，執行程式先暫停解碼，呼叫相應 API，將回傳字串和結束記號接上，再繼續解碼。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"一次工具交接的逐步文字\"><code>模型生成：The total is [Calculator(17 * 23)-&gt;\n程式執行：17 * 23，取得 391\n程式接上：391]\n模型續寫：391 dollars.</code></pre><p>箭頭前的名稱與算式由模型決定；箭頭後的 <code>391</code> 由這次計算取得。後續句子又回到模型生成。看紀錄時保留這個交接點，就能找出錯誤發生在哪裡：可能是算式選錯、工具回傳錯，也可能是結果正確但後面的句子改寫錯。</p><p>原論文以既有 tokenizer 裡的 <code>[</code>、<code>]</code> 與 <code>-&gt;</code> 序列表示格式，沒有擴充詞彙表。實作時需讓執行程式遵守同一套格式，才能在正確位置接手。</p>"
+    },
+    {
+      "id": "ablation-results",
+      "title": "關掉 API 再測一次，才能看清工具幫了多少",
+      "html": "<p>Toolformer 的圖把同一個微調模型分成兩種測試條件：允許工具的藍線，以及停用 API 的橘線。這個比較保留訓練資料和模型，改變測試時能不能向外取得資訊。</p><figure><a href=\"assets/frames/ZID220t_MpI/frame-001369.webp\"><img src=\"assets/frames/ZID220t_MpI/frame-001369.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" alt=\"三組任務的模型尺寸比較，藍線允許 API、橘線停用 API，虛線為 GPT-3\"></a><figcaption>圖來自 Toolformer v1 Figure 4：GPT-2 各尺寸與 GPT-J 的平均結果；此尺寸實驗使用 QA、Calculator、WikiSearch 三種工具。不同面板各有自己的任務與評分方式。 <a href=\"https://www.youtube.com/watch?v=ZID220t_MpI&t=1369s\">原片 22:49</a>。</figcaption></figure><p>原論文完整工具設定的幾個個別數字如下。LAMA 的 T-REx 是句尾事實補全，判斷正確答案是否出現在前五個預測詞；ASDiv 是數學題，主要取第一個預測數字；WebQS 則檢查前二十個預測詞是否含答案。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Toolformer v1 Table 3–5：同模型的 API 開關\"><table><caption>Toolformer v1 Table 3–5：同模型的 API 開關</caption><thead><tr><th scope=\"col\">任務</th><th scope=\"col\">停用 API</th><th scope=\"col\">允許 API</th><th scope=\"col\">這項評估的工具安排</th></tr></thead><tbody><tr><th scope=\"row\">T-REx</th><td>34.9%</td><td>53.5%</td><td>停用 WikiSearch，以免直接取回 LAMA 的維基原句</td></tr><tr><th scope=\"row\">ASDiv</th><td>14.8%</td><td>40.4%</td><td>數學題多使用 Calculator</td></tr><tr><th scope=\"row\">WebQS</th><td>18.9%</td><td>26.3%</td><td>停用 QA 工具；Atlas 曾在 Natural Questions 微調</td></tr></tbody></table></div><p>三列各自使用同一評分方式作開關比較。藍橘差距讓我們看見推論時的工具資訊有多少幫助；GPT-J + CC 與停用工具的 Toolformer，則提供額外訓練文本和工具紀錄帶來的效果。<a href=\"sources/papers/tools2023-toolformer-v1.pdf#page=6\">Toolformer §4.2</a>。</p>"
+    },
+    {
+      "id": "decoding-rule",
+      "title": "呼叫頻率也會受解碼規則影響",
+      "html": "<p>原論文測試時做了一個解碼調整：當 API 起始 token 排進前 k 名，就讓它開始呼叫。k=1 相當於一般 greedy 選最高機率；主要實驗用 k=10，讓工具更容易被啟用。這裡的 k 是<strong>推論時 token 排名</strong>，前面標註資料的 top-k 位置數則是另一個設定。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Toolformer v1 Table 9：改 k 之後\"><table><caption>Toolformer v1 Table 9：改 k 之後</caption><thead><tr><th scope=\"col\">任務</th><th scope=\"col\">k</th><th scope=\"col\">呼叫 API 的題目比例</th><th scope=\"col\">整體得分</th></tr></thead><tbody><tr><th scope=\"row\">T-REx</th><td>1</td><td>40.3%</td><td>47.8%</td></tr><tr><th scope=\"row\">T-REx</th><td>10</td><td>98.1%</td><td>53.5%</td></tr><tr><th scope=\"row\">WebQS</th><td>1</td><td>8.5%</td><td>19.3%</td></tr><tr><th scope=\"row\">WebQS</th><td>10</td><td>100.0%</td><td>26.3%</td></tr></tbody></table></div><p>例如 WebQS 從少量題目呼叫，變成每題呼叫，整體得分也提高了。因此，當你看到「模型自己決定使用工具」的實驗結果，要把模型與解碼規則一起讀。要比較服務成本，可以把每題呼叫次數、工具耗時和回答品質一起保存；Toolformer v1 的篩選公式本身使用後續文字損失，未把各工具的執行成本寫進這個目標。</p><p>尺寸圖也有具體條件：研究中的數學與 LAMA 表現約從 775M 模型開始出現明顯工具增益，而 WikiSearch 在較小模型上也有幫助。觀察到的門檻跟模型家族、工具介面與任務相連。<a href=\"sources/papers/tools2023-toolformer-v1.pdf#page=8\">Toolformer §4.4–5</a>。</p>"
+    },
+    {
+      "id": "local-experiment-setup",
+      "title": "本機跟做：固定 Qwen，直接讀出 token 機率",
+      "html": "<p>現在用本機可重跑的模型，實測前面的篩選步驟。這裡使用 <strong>Qwen2.5-0.5B-Instruct，494,032,768 個參數</strong>，在 CPU 上以 float32 前向計算，固定模型參數。六個候選由講義作者寫出，計算機結果由 Python 取得，QA 結果來自程式內明列的固定問答表。</p><p>評分採一般文字前綴，沒有套聊天模板。原文先斷詞一次，三種條件都沿用完全相同的原文 token ID，再在前面接不同 API 前綴。這讓每一列損失對準同一批後續 token。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"兩段用來評分的原文\"><code>The total cost of 17 tickets at 23 dollars each is 391 dollars.\nThe highest mountain in Taiwan is Yushan, also called Jade Mountain.</code></pre><p>第一段從 <code>391</code> 起評五個 token：<code>「3」「9」「1」「 dollars」「.」</code>。第二段從 Yushan 起評五個 token：<code>「 Y」「ush」「an」「,」「 also」</code>。每一項機率都來自實際模型輸出，權重採前面的五項下降權重。</p><p>工具呼叫的學習流程與 6.7B 結果來自 Toolformer v1；以下表格則是這次本機 Qwen 算例的結果。程式、參數與完整機率都保存在 <a href=\"experiments/output/tools2023-learning/results.json\">results.json</a>。</p>"
+    },
+    {
+      "id": "local-experiment-results",
+      "title": "六個候選，只有玉山查詢跨過設定門檻",
+      "html": "<p>下表列出本機三組實際損失。每列先在「無呼叫」與「只有呼叫」中取較小值，再減去完整結果的損失，得到 Δ。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"本機 Qwen 篩選結果，損失單位為 nat\"><table><caption>本機 Qwen 篩選結果，損失單位為 nat</caption><thead><tr><th scope=\"col\">候選</th><th scope=\"col\">無呼叫</th><th scope=\"col\">只有呼叫</th><th scope=\"col\">完整結果</th><th scope=\"col\">Δ</th><th scope=\"col\">門檻</th><th scope=\"col\">判定</th></tr></thead><tbody><tr><th scope=\"row\">17×23 → 391</th><td>1.641471</td><td>.743113</td><td>.412426</td><td>.330687</td><td>.5</td><td>淘汰</td></tr><tr><th scope=\"row\">17＋23 → 40</th><td>1.641471</td><td>2.009184</td><td>2.907047</td><td>−1.265576</td><td>.5</td><td>淘汰</td></tr><tr><th scope=\"row\">問題已含 391 → 391</th><td>1.641471</td><td>.680455</td><td>.471340</td><td>.209115</td><td>1.0</td><td>淘汰</td></tr><tr><th scope=\"row\">查臺灣最高山 → Yushan</th><td>3.164424</td><td>2.710836</td><td>1.053308</td><td>1.657528</td><td>1.0</td><td>保留</td></tr><tr><th scope=\"row\">玉山題查 5×30 → 150</th><td>3.164424</td><td>2.949053</td><td>2.947568</td><td>.001485</td><td>.5</td><td>淘汰</td></tr><tr><th scope=\"row\">問題已含 Yushan → Yushan</th><td>3.164424</td><td>1.177188</td><td>1.669740</td><td>−.492552</td><td>1.0</td><td>淘汰</td></tr></tbody></table></div><figure><a href=\"assets/figures/tools2023-learning/03-local-filter.png\"><img src=\"assets/figures/tools2023-learning/03-local-filter.png\" width=\"1638\" height=\"768\" loading=\"lazy\" alt=\"本機 Qwen 六個候選的損失改善，玉山查詢超過門檻，其餘未跨過\"></a><figcaption>藍色列是通過門檻的候選；橘線為各 API 的門檻。數值來自固定 Qwen 模型的實際前向計算，QA 與 Calculator 分別採 1.0 與 0.5。</figcaption></figure><p>保留下來的玉山例子會組成前面展示的句中 API 訓練文字。其餘候選停在篩選階段。你可以在跟做本直接改門檻，再觀察哪些候選會進入資料。</p>"
+    },
+    {
+      "id": "local-interpretation",
+      "title": "正確答案也可能帶來很小的新增幫助",
+      "html": "<p><code>17 × 23</code> 確實得到 391。這一列的完整結果損失是 0.412426，比無呼叫的 1.641471 低很多；但光是提供算式、還沒提供結果，損失已經降到 0.743113。以這個較強基線計算，新增改善只剩 0.330687，所以在門檻 0.5 下被淘汰。</p><p>若只跟無呼叫比較，會得到 <code>1.641471 − 0.412426 = 1.229045</code>，判定就會相反。這一列很適合拿來理解：篩選追的是回傳結果在這個模型、這段上下文裡增加了多少預測幫助。</p><p>「問題已含 Yushan」則更直接。呼叫文字本身把答案線索帶進去，損失先降到 1.177188；追加結果後反而變成 1.669740。字串重複方式與前綴格式都會影響這個小模型的機率。把三組損失各自保存，才看得到變化發生在哪裡。</p><p>若把 Calculator 門檻從 0.5 調成 0.3，正確算式就會留下。這是門檻控制資料選擇的一個具體例子，也說明為什麼換了評分模型後，值得重新觀察候選的 Δ 分布。</p>"
+    },
+    {
+      "id": "follow-along",
+      "title": "跟做：改一個條件，預測誰會留下",
+      "html": "<p><a href=\"experiments/tools2023_learning_follow_along.ipynb\">開啟跟做 Notebook</a>，或下載 <a href=\"experiments/tools2023_learning.py\">完整實驗程式</a>。Notebook 先算固定機率，再讀本機模型的結果，最後實際載入模型、重新量一組 token 機率。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"先重算固定機率的篩選\"><code>from experiments.tools2023_learning import filter_result\n\nrow = filter_result(\n    no_call=[.1, .2, .4, .5, .5],\n    call_only=[.2, .25, .4, .5, .5],\n    with_result=[.8, .7, .6, .5, .5],\n    threshold=.5,\n)\nprint(row['improvement'], row['keep'])\n# 0.8177563199099052 True</code></pre><p>接著做四個改動，每次先寫預測再執行：</p><ol><li>把門檻 .5 改成 1.0，觀察這筆固定機率資料是否留下。</li><li>把「只有呼叫」的第一個機率提高，看看完整結果需要提供多少額外改善。</li><li>在本機結果中把 Calculator 門檻改成 .3，列出新增的保留候選。</li><li>重新算玉山題的「沒有工具、只有查詢、查詢加答案」三組機率，核對五個 token ID 是否相同。</li></ol><p>整份程式可在專案根目錄以既有環境執行：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"Windows 執行完整實驗\"><code>.qa\\torch-env\\Scripts\\python.exe experiments\\tools2023_learning.py</code></pre><p>輸出包含六筆候選的完整條件機率、三組損失、門檻、判定與保留後的訓練文字。固定數字算例另外記錄為 constructed；模型實測另存於 local_lm，兩組資料都可以直接重算。</p>"
+    },
+    {
+      "id": "choose-supervision",
+      "title": "手上有哪些資料，就先教哪一層決定",
+      "html": "<p>若你要讓模型學會一套真實瀏覽操作，可以像 WebGPT 一樣保存「狀態 → 人的下一步」：搜尋詞、點哪個連結、引用哪段、何時結束。想改善整份答案的用途，則請人比較答案與證據，再用偏好訓練或挑選候選。</p><p>若你已有大量原文，也有能批次執行的工具，就可以沿 Toolformer 的路線：少量格式示例 → 模型提出呼叫 → 實際取得結果 → 用後續原文的損失改善選資料 → 微調。這條路讓原文成為評分目標，工具回傳成為可比較的額外資訊。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"資料、訓練訊號與想學的行為\"><table><caption>資料、訓練訊號與想學的行為</caption><thead><tr><th scope=\"col\">手上的資料</th><th scope=\"col\">可用的訊號</th><th scope=\"col\">主要教的決定</th></tr></thead><tbody><tr><th scope=\"row\">人的完整操作紀錄</th><td>狀態下的下一個動作</td><td>怎麼搜尋、點選、選段與結束</td></tr><tr><th scope=\"row\">同題兩份答案的人工比較</th><td>偏好標籤與 RM 分數</td><td>哪份回答更符合人的判準</td></tr><tr><th scope=\"row\">原文＋候選 API 的實際回傳</th><td>後續原文的損失改善</td><td>哪種呼叫在什麼位置對模型有幫助</td></tr></tbody></table></div><p>最後把學到的動作接回執行程式：模型輸出參數，程式執行工具，再把結果交回模型。資料製作、訓練目標與執行介面接得起來，工具使用的行為才有完整路徑可追。</p>"
+    },
+    {
+      "id": "reading-map",
+      "title": "接著讀哪裡，取決於你想追哪一段",
+      "html": "<p>想把文字動作接成能執行的程式，接讀 <a href=\"#/lesson/agent-tool-loop\">工具呼叫與 Agent 迴圈</a>；想比較提示與微調如何改變行為，接讀 <a href=\"#/lesson/prompting-and-finetuning-2023\">Prompting 與 Fine-tuning</a>。這篇的本機跟做集中在資料篩選，兩篇合起來就能把「學會選工具」接到「真的呼叫工具」。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"本篇來源的深入入口\"><table><caption>本篇來源的深入入口</caption><thead><tr><th scope=\"col\">想追的問題</th><th scope=\"col\">來源位置</th></tr></thead><tbody><tr><th scope=\"row\">文字瀏覽器到底提供哪些觀察與動作</th><td>WebGPT v1 §2、Table 1、附錄 A</td></tr><tr><th scope=\"row\">人類怎麼評回答與引用</th><td>WebGPT v1 §3、附錄 C</td></tr><tr><th scope=\"row\">RL 與 best-of-n 的比較</th><td>WebGPT v1 §5；附錄 I 為估計方法</td></tr><tr><th scope=\"row\">Toolformer 三個損失與插入位置</th><td>Toolformer v1 §2，第 3–4 頁</td></tr><tr><th scope=\"row\">五種工具、門檻與提示全文</th><td>Toolformer v1 §3、附錄 A</td></tr><tr><th scope=\"row\">評分規則、API 開關與解碼 k</th><td>Toolformer v1 §4–5，第 5–9 頁</td></tr></tbody></table></div><p>想看 WebGPT 瀏覽時的切換速度，可以回到 <a href=\"https://www.youtube.com/watch?v=ZID220t_MpI&t=950s\">原片 15:50 的河流比較示範</a>；搜尋詞、選段和最終回答的主要狀態已保留在上面的連續圖解裡。</p>"
+    }
+  ]
+}

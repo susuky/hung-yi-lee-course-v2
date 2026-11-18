@@ -1,0 +1,877 @@
+{
+  "id": "constituency-parsing-2020",
+  "title": "Constituency Parsing：把一句話組成一棵樹",
+  "topic": "語音與語言",
+  "summary": "從片語邊界走到 CKY、堆疊動作與樹的序列化。手算 5 棵候選樹、跑完 13 個建樹動作，再用真實 Treebank 訓練 97,381 參數的小模型，逐句查看合法樹如何保留、刪除或選錯片語。",
+  "level": "進階",
+  "minutes": 130,
+  "prerequisites": [
+    "structured-prediction-2016"
+  ],
+  "routes": [
+    "speech"
+  ],
+  "status": "ready",
+  "updated": "2026-11-14",
+  "order": 25.7,
+  "keywords": [
+    "constituency parsing",
+    "CKY",
+    "span classifier",
+    "structured hinge",
+    "RNNG",
+    "stack LSTM",
+    "in-order parsing",
+    "Treebank",
+    "tree linearization",
+    "NULL label"
+  ],
+  "sections": [
+    {
+      "id": "one-sentence-one-tree",
+      "title": "「deep learning」先合起來，整句的意思就有了形狀",
+      "html": "<p>看到 <em>deep learning is very powerful</em>，我們很自然地把 <em>deep learning</em> 當成一個名詞片語，再把 <em>very powerful</em> 當成描述它的形容詞片語。Constituency parsing 要讓電腦也交出這些組合：哪些連續的字屬於同一組、這組叫什麼、它又被哪個更大的片語包住。</p>\n<p>這堂課沿著同一句話走三條路：替所有片段打分，再用 CKY 選樹；用 CREATE、SHIFT、REDUCE 一步步建樹；把樹寫成序列，交給 seq2seq。後半直接訓練一個小 parser，留下答對、答錯，以及加上結構限制後答案改變的真實句子。讀到最後，你可以自己重跑並追到每個邊界分數。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-000325.webp\" width=\"960\" height=\"720\" loading=\"eager\" decoding=\"async\" alt=\"deep learning is very powerful 的片語樹，NP 和 ADJV 分別連到名詞與形容詞片段\"><figcaption>沿著樹往上讀：字組成片語，片語再組成句子。原圖把形容詞片語寫成 ADJV；本文與程式採投影片標籤表中的 ADJP。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=325s\">原片 05:25</a></figcaption></figure>"
+    },
+    {
+      "id": "constituent-units",
+      "title": "片語是能一起往上組合的單位",
+      "html": "<p>以這句話來看，<em>deep learning</em> 可以一起回答「什麼東西很強？」；<em>very powerful</em> 可以一起描述主詞。反過來，<em>learning is</em> 雖然也是連續兩字，這棵樹沒有把它列成一個 constituent。</p>\n<p>Parser 的工作因此包含兩項選擇：先決定片段是不是 constituent，再決定它的類型。最後還要把這些選擇接成一棵完整的樹。訓練資料中的人工樹，提供的就是這三層資訊：邊界、標籤、階層。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-000100.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"投影片用括線標出 deep learning 與 very powerful 片段，並標示 constituent\"><figcaption>先辨認組合單位，再替它加上 NP、ADJP 等名稱。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=100s\">原片 01:40</a></figcaption></figure><p>來源：<a href=\"sources/pdf/dlhlp2020-parsingc-v2.pdf#page=3\">官方投影片第 3 頁</a>。</p>"
+    },
+    {
+      "id": "phrase-labels",
+      "title": "NP、VP、ADJP：標籤回答「這一組是什麼」",
+      "html": "<p>NP 是名詞片語，VP 是動詞片語，ADJP 是形容詞片語，PP 是介系詞片語，S 常用在陳述句。每個單字也能帶上詞性，例如名詞 NN、動詞 VB、限定詞 DT；詞性與片語標籤位在樹的不同層。</p>\n<p>讀圖時先找邊界，再看標籤。譬如 <em>powerful</em> 可以有形容詞詞性 JJ；<em>very powerful</em> 整組則是 ADJP。之後的實作會移除詞性節點、保留片語節點，讓我們集中觀察片語判斷。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-000190.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"官方片語標籤表列出 ADJP、ADVP、NP、PP、S、VP 等名稱，旁邊註記還包括 POS tags\"><figcaption>這張表可當作閱讀後面真實 Treebank 例子的字典；ADJP 是本文採用的形容詞片語名稱。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=190s\">原片 03:10</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"本篇會反覆遇到的標籤\"><table><caption>本篇會反覆遇到的標籤</caption><thead><tr><th scope=\"col\">標籤</th><th scope=\"col\">用途</th><th scope=\"col\">本篇例子</th></tr></thead><tbody><tr><td>NP</td><td>名詞片語</td><td>deep learning</td></tr><tr><td>VP</td><td>動詞片語</td><td>is very powerful</td></tr><tr><td>ADJP</td><td>形容詞片語</td><td>very powerful</td></tr><tr><td>PP</td><td>介系詞片語</td><td>of the votes</td></tr><tr><td>S</td><td>陳述句</td><td>A successor was n’t named</td></tr><tr><td>SBARQ / SQ</td><td>疑問句整體／倒裝子句</td><td>Why are programs …</td></tr></tbody></table></div><p>來源：<a href=\"sources/pdf/dlhlp2020-parsingc-v2.pdf#page=4\">官方投影片第 4 頁</a>；實際例句見本文保存的 Treebank 解析結果。</p>"
+    },
+    {
+      "id": "span-boundaries",
+      "title": "用兩個邊界，準確指到一段話",
+      "html": "<p>程式把五個字編成位置 0 到 4，邊界則是 0 到 5。記號 <code>[i,j)</code> 表示從第 i 個字開始，讀到第 j 個字之前。於是 <code>[0,2)</code> 是 <em>deep learning</em>，<code>[3,5)</code> 是 <em>very powerful</em>。</p>\n<p>一個片語可以包住另一個片語。VP 的 <code>[2,5)</code> 包住 ADJP 的 <code>[3,5)</code>；整句 S 的 <code>[0,5)</code> 再包住兩側。這種套疊正好對應父節點和子節點。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-000280.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"五個字上方疊放 NP、ADJV、VP、S 橫條，呈現片語的包含關係\"><figcaption>橫條讓邊界比樹枝更容易看清楚：短條被長條包含，就能形成上下層。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=280s\">原片 04:40</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一句話的四個片語\"><table><caption>同一句話的四個片語</caption><thead><tr><th scope=\"col\">邊界</th><th scope=\"col\">文字</th><th scope=\"col\">標籤</th></tr></thead><tbody><tr><td>[0,2)</td><td>deep learning</td><td>NP</td></tr><tr><td>[3,5)</td><td>very powerful</td><td>ADJP</td></tr><tr><td>[2,5)</td><td>is very powerful</td><td>VP</td></tr><tr><td>[0,5)</td><td>deep learning is very powerful</td><td>S</td></tr></tbody></table></div>"
+    },
+    {
+      "id": "binary-nary-unary",
+      "title": "樹可以有三個孩子，也可以連續套兩個標籤",
+      "html": "<p>課堂先用二元樹讓切分容易畫。真實樹裡，NP 可以一次接 <em>The</em>、<em>little</em>、<em>boy</em> 三個孩子；也可能有一條 S → VP 的單一子節點鏈，兩個標籤覆蓋完全相同的文字。</p>\n<p>本篇把同邊界的單一子節點鏈合成一個分類標籤，例如 <code>S+VP</code>。解碼時先找一個二元骨架，讓額外中間節點使用 <code>NULL</code>；輸出樹時拿掉這些中間節點，就恢復三個以上孩子的片語。遇到 <code>S+VP</code> 再把鏈展開。</p>\n<p>因此，同一個 span 只需選一個類別，類別本身可以記住一串標籤。這個做法也讓每個 span 的分數能直接加進 chart。來源：<a href=\"sources/papers/constituency2020-stern2017.pdf#page=2\">Stern 等人 §2：unary chains 與 empty label</a>。</p>"
+    },
+    {
+      "id": "two-head-classifier",
+      "title": "先判斷有沒有片語，再判斷是哪一種",
+      "html": "<p>課堂的分類器有兩個輸出：第一個回答 YES／NO，第二個回答 NP、VP、ADJP 等標籤。當第一個輸出 NO，後面的標籤就不用採用。</p>\n<p>實作也能把這兩件事合在同一個 softmax：加入 <code>NULL</code> 表示「這段沒有片語節點」，其餘類別就是片語標籤。後半的小模型用這個版本，共 37 類，包含 NULL 與訓練資料實際出現的單一子節點鏈。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-000505.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"同一個 span 分類器分別輸出二元 constituent 判斷與多類別 label 判斷\"><figcaption>兩個輸出讓任務拆得很清楚；本文實作用一個含 NULL 的類別表把它們合併。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=505s\">原片 08:25</a></figcaption></figure><p>來源：<a href=\"sources/pdf/dlhlp2020-parsingc-v2.pdf#page=8\">官方投影片第 8 頁</a>。</p>"
+    },
+    {
+      "id": "contextual-span-features",
+      "title": "只替一小段打分，仍然可以讀整句",
+      "html": "<p>要判斷 <em>learning</em> 在這裡如何組合，前後文很有幫助。投影片先用 ELMo、BERT 這類模型讀完整句，再抽出指定 span 的表示，交給分類器。候選片段的邊界很短，輸入表示卻已含整句線索。</p>\n<p>Stern 的原論文用雙向 LSTM，再取邊界向量的差。令 \\(f_i\\) 表示邊界 i 左側的前向摘要、\\(b_i\\) 表示邊界 i 右側的後向摘要，span 向量可寫成：</p>\n\\[\nv_{i,j}=\n\\begin{bmatrix}\nf_j-f_i\\\\\nb_i-b_j\n\\end{bmatrix}.\n\\]\n<p>這是可訓練的邊界表示；後面的 MLP 學習哪些差值適合哪些標籤。本文小模型沿用這個取差方式，具體 BOS／EOS 索引會在實作段展開。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-000640.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"ELMo、BERT 預訓練表示連到 Span Feature Extraction，再分別預測片語存在與標籤\"><figcaption>整句先編碼，候選邊界再挑出自己的表示。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=640s\">原片 10:40</a></figcaption></figure><p>來源：<a href=\"sources/pdf/dlhlp2020-parsingc-v2.pdf#page=11\">官方投影片第 11 頁</a>；<a href=\"sources/papers/constituency2020-stern2017.pdf#page=2\">Stern §2</a>。</p>"
+    },
+    {
+      "id": "how-many-spans",
+      "title": "五個字有 10 個多字片段，卻有 14 棵二元樹",
+      "html": "<p>長度至少為二的連續片段共有 \\(N(N-1)/2\\) 個，這是課堂投影片的計數。如果單字 span 也要分類，總數改成 \\(N(N+1)/2\\)。兩種計數只差那 N 個單字位置。</p>\n<p>樹的數量增加得更快。保留詞序、忽略標籤的完整二元樹共有 Catalan 數 \\(C_{N-1}\\)。五個字已經有 14 棵，20 個字則有 1,767,263,190 棵。CKY 的用處，是把相同子問題算好後重用。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-000685.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"投影片列出 N 個 tokens 的 N(N−1)/2 次分類公式\"><figcaption>這行公式數的是至少兩個字的 span；本文訓練也含長度一的片語，因此使用全部非空 span。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=685s\">原片 11:25</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"程式實際列出的計數\"><table><caption>程式實際列出的計數</caption><thead><tr><th scope=\"col\">字數</th><th scope=\"col\">所有非空 span</th><th scope=\"col\">至少兩字的 span</th><th scope=\"col\">二元樹數</th><th scope=\"col\">CKY 切點嘗試</th></tr></thead><tbody><tr><td>3</td><td>6</td><td>3</td><td>2</td><td>4</td></tr><tr><td>4</td><td>10</td><td>6</td><td>5</td><td>10</td></tr><tr><td>5</td><td>15</td><td>10</td><td>14</td><td>20</td></tr><tr><td>10</td><td>55</td><td>45</td><td>4862</td><td>165</td></tr><tr><td>20</td><td>210</td><td>190</td><td>1,767,263,190</td><td>1330</td></tr></tbody></table></div><p>來源：<a href=\"sources/pdf/dlhlp2020-parsingc-v2.pdf#page=12\">官方投影片第 12 頁</a>；<a href=\"experiments/output/constituency-parsing-2020/chart-mechanics.json\">完整枚舉與計數</a>。</p>"
+    },
+    {
+      "id": "crossing-spans",
+      "title": "用交叉條件找出彼此衝突的片段",
+      "html": "<p>如果分類器同時選 <em>deep learning is</em> 的 <code>[0,3)</code>，以及 <em>is very powerful</em> 的 <code>[2,5)</code>，兩段共用了 <em>is</em>，卻沒有任何一段完整包含另一段。它們無法同時成為這種連續片語樹的節點。</p>\n<p>判定條件可以直接寫成：當 \\(i&lt;k&lt;j&lt;l\\)，<code>[i,j)</code> 與 <code>[k,l)</code> 交叉；左右交換也一樣。相較之下，<code>[2,5)</code> 包住 <code>[3,5)</code> 是正常父子關係。</p>\n<p>獨立 argmax 只替每個片段選標籤；CKY 則在整棵樹的範圍內處理這些相容性。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-000730.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"兩個分類器都輸出 YES，紅色的 deep learning is 與藍色的 is very powerful 重疊在 is\"><figcaption>衝突在兩段交叉的位置；包含與彼此分離的片段仍可一起留在樹裡。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=730s\">原片 12:10</a></figcaption></figure><p>來源：<a href=\"sources/pdf/dlhlp2020-parsingc-v2.pdf#page=12\">官方投影片第 12 頁</a>。</p>"
+    },
+    {
+      "id": "sum-tree-scores",
+      "title": "課堂的 1.0 與 1.7，怎麼算出來？",
+      "html": "<p><em>I am good</em> 有兩種二元組法：先合 <em>I am</em>，或先合 <em>am good</em>。投影片給前者的小片段 0.1 分、後者 0.8 分，而共同的整句節點都是 0.9 分。</p>\n\\[\n\\begin{aligned}\ns(T_{\\text{左}})&=0.1+0.9=1.0,\\\\\ns(T_{\\text{右}})&=0.8+0.9=1.7.\n\\end{aligned}\n\\]\n<p>這裡的樹分數是可相加的分數，1.7 表示它在此規則下比較好。若要從分類機率出發，常見做法是先取 log，再相加；本文後面會把 NULL 的基準一起算進去。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-000910.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"上下兩棵 I am good 候選樹，上方分數為 0.1 與 0.9，下方為 0.9 與 0.8\"><figcaption>兩棵樹共享整句的 0.9；真正改變選擇的是下層片段 0.1 與 0.8 的差。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=910s\">原片 15:10</a></figcaption></figure><p>來源：<a href=\"sources/pdf/dlhlp2020-parsingc-v2.pdf#page=13\">官方投影片第 13 頁</a>。</p>"
+    },
+    {
+      "id": "cky-recurrence",
+      "title": "CKY：把每段的最佳答案留在格子裡",
+      "html": "<p>設 \\(c(i,j)\\) 是 span 自己能拿到的最佳標籤分數，\\(V(i,j)\\) 是整棵子樹能拿到的最佳總分。對每個中間切點 k，左邊取已算好的 \\(V(i,k)\\)，右邊取 \\(V(k,j)\\)，再加上目前這段自己的分數。</p>\n\\[\n\\begin{aligned}\nV(i,i+1)&=c(i,i+1),\\\\\nV(i,j)&=c(i,j)\\\\\n&\\quad+\\max_{i&lt;k&lt;j}\n\\bigl[V(i,k)+V(k,j)\\bigr].\n\\end{aligned}\n\\]\n<p>從長度一、二、三依序往上填，較短的格子一定先完成。每格再記住獲勝的切點，從 \\(V(0,N)\\) 往下回溯，就能重建整棵樹。</p>\n<p>標籤打分量約是 \\(O(N^2L)\\)，切點搜尋是 \\(O(N^3)\\)，chart 空間是 \\(O(N^2)\\)。前一節 20 字的十幾億棵樹，在這種分解下只需嘗試 1,330 個 span／切點組合。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-000955.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"I am good 的兩棵候選樹旁標出 WIN，右上灰框註記需要 CKY algorithm\"><figcaption>CKY 保存的是每個子區間的最佳總分和切點，所以同一個子樹可以被多個較大區間重用。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=955s\">原片 15:55</a></figcaption></figure><p>來源：<a href=\"sources/papers/constituency2020-stern2017.pdf#page=3\">Stern §3.1 的 chart recurrence</a>；<a href=\"experiments/output/constituency-parsing-2020/chart-mechanics.json\">切點計數</a>。</p>"
+    },
+    {
+      "id": "four-word-chart",
+      "title": "四個字、五棵樹：把整張 chart 算完",
+      "html": "<p>接著用 <em>a b c d</em> 做一個能全部列完的例子。令 <code>[0,2)</code> 和 <code>[2,4)</code> 各 4 分，<code>[1,3)</code> 和 <code>[1,4)</code> 各 7 分，其餘片段 0 分。每棵樹只加上自己實際選到的片段。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"五棵二元樹的實算總分\"><table><caption>五棵二元樹的實算總分</caption><thead><tr><th scope=\"col\">括號結構</th><th scope=\"col\">非零分數</th><th scope=\"col\">總分</th></tr></thead><tbody><tr><td>(((a b) c) d)</td><td>4</td><td>4</td></tr><tr><td>((a (b c)) d)</td><td>7</td><td>7</td></tr><tr><td>((a b) (c d))</td><td>4 + 4</td><td>8</td></tr><tr><td>(a ((b c) d))</td><td>7 + 7</td><td>14</td></tr><tr><td>(a (b (c d)))</td><td>7 + 4</td><td>11</td></tr></tbody></table></div><p>其中 \\(V(1,4)=7+\\max(0+4,7+0)=14\\)。最外層再選 \\(a\\) 與這棵三字子樹相接，得到 14 分。下圖的每個 chart 格子與五棵枚舉結果，都由同一份程式產生。</p><figure><img src=\"assets/diagrams/constituency-parsing-2020/01-chart-search.webp\" width=\"1586\" height=\"610\" loading=\"lazy\" decoding=\"async\" alt=\"左側是四字 chart 的最佳分數與切點，右側是五棵二元樹分數，最佳 14、局部切分 8\"><figcaption>藍色標出全域最佳 14 分；橘色 8 分是下一節局部切分會選到的結果。</figcaption></figure><p>實算：<a href=\"experiments/output/constituency-parsing-2020/chart-mechanics.json\">五棵樹、chart 與回溯切點</a>。</p>"
+    },
+    {
+      "id": "greedy-split",
+      "title": "只看下一刀，會把 14 分切成 8 分",
+      "html": "<p>如果從根往下切，每次只看「左右孩子目前各幾分」，四字例子在第一刀會比較：切成 a／bcd 得 0+7，切成 ab／cd 得 4+4，切成 abc／d 得 0+0。局部規則因此選中間那刀，最後拿到 8 分。</p>\n<p>CKY 在第一刀看到的是<strong>整棵左右子樹</strong>的最佳總分。bcd 自己 7 分，裡面的 bc 還能再拿 7 分，所以切成 a／bcd 得到 0+14。被局部規則漏看的，正是孩子底下還能出現的好片語。</p>\n<p>Stern 同時研究 chart 與從上往下的局部 parser；兩者也有各自配合的訓練方式。這個例子把固定分數下的搜尋差異單獨拆出來，方便你找到「在哪一刀開始走歪」。來源：<a href=\"sources/papers/constituency2020-stern2017.pdf#page=3\">Stern §3.1 與 §4</a>；<a href=\"experiments/output/constituency-parsing-2020/chart-mechanics.json\">局部與全域搜尋實算</a>。</p>"
+    },
+    {
+      "id": "why-chart-reuses",
+      "title": "整句上下文很豐富，chart 為什麼還能重用？",
+      "html": "<p>關鍵是<strong>一個 span 的分數，對所有候選樹都相同</strong>。句子先經過 BiLSTM 或 BERT；\\(q(i,j,\\ell)\\) 算出來後固定。於是無論 [i,j) 最後接到哪個父節點，它裡面那棵最高分子樹都可以重用。</p>\n<p>若標籤分數與切點分數分開，這一格還能先選最佳標籤，再選最佳切點：</p>\n\\[\n\\begin{aligned}\nc(i,j)&=\\max_\\ell q(i,j,\\ell),\\\\\nk^*&=\\arg\\max_{i&lt;k&lt;j}\n\\{V(i,k)+V(k,j)\\}.\n\\end{aligned}\n\\]\n<p>若改成讓分數依賴「目前已建出的完整子樹」或整段動作歷史，就要把那些資訊納入狀態；只存兩個邊界的格子會把不同情況合在一起。這正好連到後面的 RNNG：它讓堆疊裡的子樹表示參與下一步決定，搜尋方式也跟著改變。</p>\n<p>來源：<a href=\"sources/papers/constituency2020-stern2017.pdf#page=3\">Stern §4 的分數分解</a>；<a href=\"sources/papers/constituency2020-dyer2016.pdf#page=5\">Dyer §4 的解析狀態表示</a>。</p>"
+    },
+    {
+      "id": "structured-hinge",
+      "title": "讓正確樹贏過錯誤樹：一次 margin 更新",
+      "html": "<p>現在假設四字例子的正解是平衡樹 <code>((a b) (c d))</code>，分數 8；模型最喜歡的樹卻是 14 分。單純要求正解略高還不夠明確，我們再要求它比錯樹高出一個與錯誤數有關的 margin。</p>\n<p>本例把錯樹多選的 span 計為 \\(\\Delta\\)：[1,3)、[1,4) 共兩段，所以 \\(\\Delta=2\\)。先把加上 margin 的分數記成 a(T)，structured hinge 是：</p>\n\\[\n\\begin{aligned}\na(T)&=s(T)+\\Delta(T,T^*),\\\\\n\\hat T&=\\arg\\max_T a(T),\\\\\n\\mathcal L&=\\max\\bigl(0,a(\\hat T)-s(T^*)\\bigr),\\\\\n\\mathcal L&=14+2-8=8.\n\\end{aligned}\n\\]\n<p>把每個 span 的分數直接當成可更新變數，錯樹獨有的兩段梯度是 +1，正解獨有的 [0,2)、[2,4) 梯度是 −1，共同的根相消。用學習率 0.25 做一步 gradient descent，正解升到 8.5、錯樹降到 13.5，loss 變成 7。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-001045.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"I am good 的候選樹與分數比較，左上出現 Training 問句，中上方列 Stern ACL 2017 引用\"><figcaption>整棵樹的分數比較也能拿來訓練；margin 把「錯在哪裡」轉成要拉開的差距。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=1045s\">原片 17:25</a></figcaption></figure><figure><img src=\"assets/diagrams/constituency-parsing-2020/02-hinge-gradient.webp\" width=\"1593\" height=\"555\" loading=\"lazy\" decoding=\"async\" alt=\"左圖四個 span 分數的梯度為負一或正一，右圖顯示正解 8 到 8.5、錯樹 14 到 13.5\"><figcaption>直接更新 span 分數的可微小例；共同節點不會收到這次差分的梯度。</figcaption></figure><p>來源：<a href=\"sources/papers/constituency2020-stern2017.pdf#page=3\">Stern §3.2 的 margin 目標</a>；<a href=\"experiments/output/constituency-parsing-2020/chart-mechanics.json\">loss、梯度與更新後分數</a>。</p>"
+    },
+    {
+      "id": "null-relative-score",
+      "title": "NULL 先當基準，留下的片語再補差額",
+      "html": "<p>後半模型輸出每個 span 的 37 個 logits。令 \\(z_\\ell\\) 是某個標籤的 logit、\\(z_\\varnothing\\) 是 NULL logit，我們送進 chart 的分數是：</p>\n\\[\n\\begin{aligned}\nr_\\ell&=\\log p(\\ell\\mid i,j,x),\\\\\nq(i,j,\\ell)&=r_\\ell-r_\\varnothing\\\\\n&=z_\\ell-z_\\varnothing,\\\\\nq(i,j,\\varnothing)&=0.\n\\end{aligned}\n\\]\n<p>可以把它想成：先替所有片段選 NULL；若某段要改成 NP，就加上「NP 相對 NULL 多得到多少 log 分數」。同一個 softmax 的正規化項相消，所以直接減 logits 就能算。</p>\n<p>這也處理了不同樹包含不同數量片語的情況。根節點必須選非 NULL，其他位置可以保持 NULL。輸出時把 NULL 中間節點攤平。程式與完整 log 機率的數值對照，會在實跑分析中一起核算。</p>\n<p>實作：<a href=\"experiments/constituency_parsing2020.py\">chart_decode</a>；<a href=\"experiments/output/constituency-parsing-2020/score-decomposition.json\">四句的分數分解</a>。</p>"
+    },
+    {
+      "id": "stack-and-buffer",
+      "title": "換一條路：把建樹變成一連串動作",
+      "html": "<p>Chart 一次考慮很多片段；transition-based parser 則維護「目前做到哪裡」。buffer 放尚未讀入的字，stack 放打開的片語標記、已讀的字，以及已經完成的子樹。</p>\n<p>課堂使用三種動作：<code>CREATE(X)</code> 打開一個 X 片語，<code>SHIFT</code> 把 buffer 最前面的字移到 stack，<code>REDUCE</code> 關閉最近打開的片語。這是三種動作家族；CREATE(S)、CREATE(NP)、CREATE(VP) 仍是分類器中的不同選項。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-001135.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"空 stack 與五字 buffer，下方列 SHIFT、REDUCE、CREATE(X) 三類動作\"><figcaption>每個動作都能在 stack 和 buffer 上看到立即的效果。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=1135s\">原片 18:55</a></figcaption></figure><p>來源：<a href=\"sources/pdf/dlhlp2020-parsingc-v2.pdf#page=15\">官方投影片第 15 頁</a>；<a href=\"sources/papers/constituency2020-dyer2016.pdf#page=2\">Dyer §3.1，原文把 CREATE 稱為 NT</a>。</p>"
+    },
+    {
+      "id": "create-and-shift",
+      "title": "先打開 S 和 NP，再把 deep、learning 放進去",
+      "html": "<p>開頭的 <code>CREATE(S)</code> 把尚未完成的 S 標記放在 stack；接著 <code>CREATE(NP)</code> 再開一層 NP。這時兩個片語都還沒有完成，buffer 的五個字也都還在。</p>\n<p>第一次 SHIFT 取出 <em>deep</em>，第二次取出 <em>learning</em>。stack 依序成為 <code>(S, (NP, deep, learning</code>，buffer 剩下 <em>is very powerful</em>。開啟標記跟著 stack 走，讓稍後的 REDUCE 找到自己的範圍。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-001270.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"stack 已有 S 與 NP 開啟標記，下一個動作是 SHIFT\"><figcaption>CREATE 先決定要蓋哪種片語；字還留在 buffer，等待 SHIFT。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=1270s\">原片 21:10</a></figcaption></figure><figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-001315.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"deep 已移進 stack，buffer 從 learning 開始，中間列出建樹動作\"><figcaption>SHIFT 每次只取 buffer 最前面的字，輸入詞序一路保留。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=1315s\">原片 21:55</a></figcaption></figure><p>來源：<a href=\"sources/pdf/dlhlp2020-parsingc-v2.pdf#page=17\">官方投影片第 17 頁</a>；<a href=\"sources/papers/constituency2020-dyer2016.pdf#page=2\">Dyer 的 transition 定義</a>。</p>"
+    },
+    {
+      "id": "reduce-subtree",
+      "title": "REDUCE 把一整棵子樹收成一個 stack item",
+      "html": "<p>輪到 REDUCE，就從 stack 頂端取出 <em>learning</em>、<em>deep</em>，一直找到最近的開啟標記 NP。再把孩子按原順序接回 NP，放入完成的 <code>(NP deep learning)</code>。</p>\n<p>這時 stack 只有兩項：未完成的 S、已完成的 NP。下一步可把整棵 NP 當成一個孩子。神經模型也會把這棵子樹壓成一個向量，供後續動作使用。</p>\n<p>孩子數由一對 CREATE／REDUCE 之間累積的項目決定。例如 <code>CREATE(NP), SHIFT, SHIFT, SHIFT, REDUCE</code> 可直接得到 <code>(NP The little boy)</code>。本文的動作模擬已實際跑出這棵三子節點樹。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-001360.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"NP 已用括號關閉，stack 的投影片文字仍展開顯示 deep learning 子樹\"><figcaption>投影片把括號內容攤開方便閱讀；本篇模擬沿原論文，把完成子樹視為一個 stack item。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=1360s\">原片 22:40</a></figcaption></figure><p>來源：<a href=\"sources/papers/constituency2020-dyer2016.pdf#page=2\">Dyer REDUCE 定義</a>；<a href=\"experiments/output/constituency-parsing-2020/action-mechanics.json\">三子節點 NP 與完整 trace</a>。</p>"
+    },
+    {
+      "id": "thirteen-actions",
+      "title": "13 步之後，stack 只剩完整句子",
+      "html": "<p>NP 完成後，打開 VP，把 <em>is</em> 移進去；再打開 ADJP，依序讀 <em>very</em>、<em>powerful</em>。此刻 buffer 已空，stack 上還有三層未完成的片語，要連做三次 REDUCE：先 ADJP，再 VP，最後 S。</p>\n<p>四個片語各需要一次 CREATE 與一次 REDUCE，加上五次 SHIFT，合計 \\(4+4+5=13\\) 步。第 10 步 stack 有七項，第 11、12、13 步依序收成五項、三項、一項。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-001495.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"五字例子的所有 CREATE、SHIFT、REDUCE 動作與最後三個關閉括號都已出現\"><figcaption>buffer 讀完後，建樹還有三個收尾動作；最後留下的唯一項目就是完整 S。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=1495s\">原片 24:55</a></figcaption></figure><figure><img src=\"assets/diagrams/constituency-parsing-2020/03-action-trace.webp\" width=\"1330\" height=\"689\" loading=\"lazy\" decoding=\"async\" alt=\"13 個動作的表格列出每步 stack item 數與剩餘 buffer，最後三次 REDUCE 為 5、3、1 項\"><figcaption>這是程式真正執行動作後記下的狀態。完整 stack 文字保存在 JSON 與 Notebook 第 7 個程式格。</figcaption></figure><p>實算：<a href=\"experiments/output/constituency-parsing-2020/action-mechanics.json\">13 步前後狀態</a>。</p>"
+    },
+    {
+      "id": "legal-actions",
+      "title": "沒有孩子的 NP，這一步還不能 REDUCE",
+      "html": "<p>開好 S、NP，還沒讀入任何字時，NP 下方沒有孩子。這時把 REDUCE 排除，softmax 只在合法動作間分配機率。SHIFT 需要 buffer 尚有字且已有開啟片語；關閉最外層片語則等到 buffer 清空。</p>\n<p>程式按 Dyer 的條件列合法選項：CREATE 需要 buffer 有字，並限制同時開啟的片語少於 100；REDUCE 需要 stack 頂端是已完成的孩子，而且已有至少兩個開啟片語，或 buffer 已空。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-001180.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"三種動作旁出現文字定義：SHIFT 移動 token、REDUCE 關閉 constituent、CREATE 建立 constituent\"><figcaption>動作先受目前狀態約束，再讓模型選擇。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=1180s\">原片 19:40</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"在只有 (S、(NP 的狀態下實算\"><table><caption>在只有 (S、(NP 的狀態下實算</caption><thead><tr><th scope=\"col\">動作</th><th scope=\"col\">logit</th><th scope=\"col\">未加 mask 的機率</th><th scope=\"col\">合法 softmax 機率</th></tr></thead><tbody><tr><td>CREATE(S)</td><td>0.1</td><td>0.07584</td><td>0.15386</td></tr><tr><td>CREATE(NP)</td><td>-0.2</td><td>0.05619</td><td>0.11399</td></tr><tr><td>CREATE(VP)</td><td>0.3</td><td>0.09263</td><td>0.18793</td></tr><tr><td>CREATE(ADJP)</td><td>-0.1</td><td>0.06210</td><td>0.12597</td></tr><tr><td>SHIFT</td><td>1.1</td><td>0.20616</td><td>0.41825</td></tr><tr><td>REDUCE</td><td>2.0</td><td>0.50708</td><td>0</td></tr></tbody></table></div><p>REDUCE 原本 logit 最高；套用合法性後，它的機率是 0，SHIFT 成為最大值。這個例子把「模型偏好」和「目前可做的動作」在一次 forward 裡接了起來。</p><p>來源：<a href=\"sources/papers/constituency2020-dyer2016.pdf#page=3\">Dyer 合法 transition 條件</a>；<a href=\"experiments/output/constituency-parsing-2020/action-mechanics.json\">mask 與機率實算</a>。</p>"
+    },
+    {
+      "id": "three-recurrent-memories",
+      "title": "RNNG 看三份摘要：stack、buffer、做過的動作",
+      "html": "<p>同樣剩下 <em>is very powerful</em>，若 stack 裡的左側結構不同，下一步也可能不同。RNNG 因此把 stack、剩餘 buffer，以及過去動作各自編成一個向量，再合併成狀態，預測下一個合法動作。</p>\n<p>stack LSTM 要支援 push 與 pop：pop 後回到先前的狀態，push 新項目再往前更新。REDUCE 完成子樹時，原論文用雙向 LSTM 讀片語標籤與孩子向量，再經 affine／tanh 得到整棵子樹的向量。後面的決策就能用到「這幾個字已經組成什麼」。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-001630.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Stack、Buffer、Previous actions 各接一個 RNN，三份輸出供下一步動作分類\"><figcaption>三份摘要各自回答：已建好什麼、還沒讀什麼、前面做了什麼。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=1630s\">原片 27:10</a></figcaption></figure><p>來源：<a href=\"sources/pdf/dlhlp2020-parsingc-v2.pdf#page=18\">官方投影片第 18 頁</a>；<a href=\"sources/papers/constituency2020-dyer2016.pdf#page=5\">Dyer §4 與 §4.1，stack LSTM 與 composition</a>；<a href=\"sources/papers/constituency2020-dyer2016.pdf#page=6\">§4.4 的 input buffer 替換</a>。</p>"
+    },
+    {
+      "id": "action-cross-entropy",
+      "title": "有一棵正解樹，就能教每一步選哪個動作",
+      "html": "<p>給定正解樹，依指定的先序走訪就能產生唯一動作序列。訓練時沿正確歷史前進，每一步用 cross entropy 要求模型選下一個正確動作；課堂因此把它說成一般分類訓練。</p>\n\\[\n\\mathcal L_{\\text{actions}}\n=-\\sum_t\\log p(a_t^*\\mid a_{&lt;t}^*,x).\n\\]\n<p>前節的正確動作是 SHIFT，合法機率 0.4182465，因此這一步 loss 為 0.8716843。對直接輸出的合法 logits，梯度是 \\(p(a)-\\mathbf 1[a=\\text{SHIFT}]\\)：SHIFT 為 −0.5817535，其餘合法動作為各自機率，被 mask 的 REDUCE 為 0。</p>\n<p>推論時改成沿自己選出的動作前進，可逐步取最大值，也可保留多條動作序列。訓練中的正確堆疊與推論中的預測堆疊會有差別，這也是動作式 parser 要面對的搜尋問題。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-001765.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"三個 RNN 經 Network 預測動作，圖上以 Ground truth REDUCE 說明分類訓練\"><figcaption>正解樹先變成正解動作，下一步就有明確的監督訊號。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=1765s\">原片 29:25</a></figcaption></figure><p>來源：<a href=\"sources/pdf/dlhlp2020-parsingc-v2.pdf#page=19\">官方投影片第 19 頁</a>；<a href=\"sources/papers/constituency2020-dyer2016.pdf#page=6\">Dyer §4.4</a>；<a href=\"experiments/output/constituency-parsing-2020/action-mechanics.json\">實際 autograd 輸出</a>。</p>"
+    },
+    {
+      "id": "rnng-generative",
+      "title": "讀入字，或自己產生字：RNNG 的兩種用法",
+      "html": "<p>條件式 parser 建模 \\(q(T\\mid x)\\)：整句 x 已知，SHIFT 從 buffer 取出下一個字。生成式 RNNG 建模 \\(p(x,T)\\)：把 SHIFT 換成 GEN(word)，由模型自己選下一個字，解析狀態主要來自 stack 與歷史。</p>\n<p>生成式模型也能拿來解析已知句子。Dyer 的做法用條件模型提出候選樹，再用生成模型打分；語言模型機率則用 importance sampling 估計。這裡的表示含豐富歷史與子樹向量，候選搜尋沿動作序列處理。</p>\n<p>原論文在 PTB Section 23 報告條件式 89.8 F1、生成式候選重排 92.4 F1；它用 Sections 2–21 訓練、Section 24 開發。稍後 Liu 的同框架實驗採 Section 22 開發、不同實作，表中數字會另列清楚。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-001090.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Dyer 原論文的解析動作表，以 hungry cat 句子顯示 stack 與 buffer 演變\"><figcaption>動作表把樹和序列連起來；生成式版本則把取字動作換成產字動作。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=1090s\">原片 18:10</a></figcaption></figure><p>來源：<a href=\"sources/papers/constituency2020-dyer2016.pdf#page=6\">Dyer §5 的推論設定</a>與<a href=\"sources/papers/constituency2020-dyer2016.pdf#page=7\">importance sampling 公式</a>、<a href=\"sources/papers/constituency2020-dyer2016.pdf#page=8\">Table 2 的解析結果</a>。</p>"
+    },
+    {
+      "id": "tree-as-sequence",
+      "title": "把樹照順序唸出來，就得到一條序列",
+      "html": "<p>先序走訪的規則很直覺：進入片語先輸出開啟標記，再按詞序走過孩子，離開時輸出關閉標記。五字例子的開頭因此是 <code>(S (NP deep learning )</code>：先進 S，再進 NP，讀完兩字後關 NP。</p>\n<p>這條輸出可以交給一般 encoder–decoder。輸入是一串字，輸出是另一串包含括號與標籤的符號。它每一步學習預測下一個符號，樹結構則由整條符號序列還原。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-001900.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"S、NP、VP 與 ADJV 組成五字句的樹，準備由根節點開始走訪\"><figcaption>進入父節點時輸出它的開啟標記，接著走第一個孩子。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=1900s\">原片 31:40</a></figcaption></figure><figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-001945.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"先序走訪已完成 NP，輸出列為 (S (NP deep learning )\"><figcaption>走完 NP 的所有孩子後關閉 NP，再接著走 VP。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=1945s\">原片 32:25</a></figcaption></figure><p>來源：<a href=\"sources/pdf/dlhlp2020-parsingc-v2.pdf#page=21\">官方投影片第 21 頁</a>；<a href=\"sources/papers/constituency2020-vinyals2015.pdf#page=3\">Vinyals §2.2：Linearizing Parsing Trees</a>。</p>"
+    },
+    {
+      "id": "xx-and-closing-labels",
+      "title": "輸出 XX，讓模型專心預測樹的形狀",
+      "html": "<p>課堂直接把原字寫進序列，方便和樹對照。Vinyals 的原模型會把詞性統一成 XX，輸出結構與位置占位符；輸入字已知，可以按順序放回每個葉節點。原文的關閉符號也附上標籤，例如 <code>)NP</code>。</p>\n<pre tabindex=\"0\"><code>(S (NP XX XX )NP (VP XX (ADJP XX XX )ADJP )VP )S</code></pre><p>同一棵樹因此有三種容易對照的寫法：保留字、把字的位置換成 XX、再把右括號加上標籤。Notebook 第 8 個程式格會一起列出三條序列，全部長 13 個符號。</p>\n<p>若採用第一種課堂寫法，CREATE(X) 對應 <code>(X</code>、SHIFT 對應取出下一個字、REDUCE 對應 <code>)</code>。對照表解釋了兩種方法為何能輸出同一棵樹；各自的狀態表示與分類器仍依模型設計而定。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-002035.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"整棵樹已標出 1 到 13 的走訪順序，上方顯示完整括號序列\"><figcaption>原圖使用一般右括號；本篇程式也列出論文的 labelled close 版本，便於逐符號比較。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=2035s\">原片 33:55</a></figcaption></figure><p>來源：<a href=\"sources/papers/constituency2020-vinyals2015.pdf#page=3\">Vinyals §2.2</a>、<a href=\"sources/papers/constituency2020-vinyals2015.pdf#page=4\">§2.3 的 POS normalization</a>；<a href=\"experiments/output/constituency-parsing-2020/action-mechanics.json\">三種 linearization 輸出</a>。</p>"
+    },
+    {
+      "id": "seq2seq-attention",
+      "title": "Attention 讓輸出標籤時回頭看輸入位置",
+      "html": "<p>輸出一長串樹符號時，decoder 需要知道目前在處理句子的哪一段。Vinyals 把 attention 加在 encoder 與 decoder 之間，每個輸出時間點都對輸入位置算權重，再取加權內容來預測下一個符號。</p>\n<p>原模型有三層 LSTM、每層 256 個單元，輸入詞表 90K，輸出 128 種符號；輸入句子反向送入，樹序列保持原來走訪順序。小資料版本另加 dropout。Figure 4 的注意力隨輸出沿詞序移動；原文另提到其他未列圖的例子會跳過字。這些移動是模型學出的行為。</p>\n<p>這裡最值得觀察的是時間尺度：一個輸入字附近可能對應好幾個輸出標籤、XX 與關閉括號，因此輸入與輸出長度自然不同。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-001810.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Grammar as a Foreign Language 論文標題與作者列表\"><figcaption>把樹當成目標語言：輸出符號學的是解析結構，attention 協助找到當前相關的輸入位置。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=1810s\">原片 30:10</a></figcaption></figure><p>來源：<a href=\"sources/papers/constituency2020-vinyals2015.pdf#page=3\">Vinyals §2.1 的 attention</a>、<a href=\"sources/papers/constituency2020-vinyals2015.pdf#page=4\">§2.3 的模型設定</a>、<a href=\"sources/papers/constituency2020-vinyals2015.pdf#page=7\">Figure 4 的實際 attention</a>。</p>"
+    },
+    {
+      "id": "balanced-output",
+      "title": "括號怎麼收好？兩種模型各自怎麼做",
+      "html": "<p>RNNG 的 stack 和合法動作明確記錄哪些片語還沒關閉；seq2seq 則從訓練序列學習開關括號與結束位置。讀完一條生成序列，可以逐個開括號 push、遇到右括號 pop，檢查是否留下未完成的節點。</p>\n<p>Vinyals 的 WSJ-only attention 模型在 1,700 句開發資料中產生 25 棵 malformed trees，約 1.5%；使用完整 high-confidence corpus 的模型是 14 棵，約 0.8%。原文對這些例子在序列開頭或結尾補括號，使它平衡。</p>\n<p>這兩個比例對應不同資料量。觀察生成結果時，可以同時記錄結構完整率與 labeled-span F1：前者看能否還原完整樹，後者逐片段檢查邊界與標籤是否和正解一致。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-002215.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"完整括號序列下方逐一對應 CREATE、SHIFT、REDUCE 動作\"><figcaption>一行是符號，一行是建樹動作；對照後就能找到尚未完成的片語與收尾位置。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=2215s\">原片 36:55</a></figcaption></figure><p>來源：<a href=\"sources/pdf/dlhlp2020-parsingc-v2.pdf#page=22\">官方投影片第 22 頁</a>；<a href=\"sources/papers/constituency2020-vinyals2015.pdf#page=5\">Generating well-formed trees 的原始開發集統計</a>。</p>"
+    },
+    {
+      "id": "inorder-parser",
+      "title": "先看第一個孩子，再決定它的父節點",
+      "html": "<p>先序 parser 在看到孩子前先選父標籤。Liu 的 in-order 方法先做第一個孩子，再用 <code>PROJECT(X)</code> 宣告「剛才那個孩子屬於 X」。例如先 SHIFT <em>deep</em>，接著 PROJECT(NP)，再 SHIFT <em>learning</em>。</p>\n<p>此時 stack 是 <code>deep, (NP, learning</code>。REDUCE 會取出標記右邊的孩子，加上標記左邊緊鄰的那個第一孩子，合成 NP。對這個五字例子，完整動作如下：</p>\n<pre tabindex=\"0\"><code>SHIFT, PROJECT(NP), SHIFT, REDUCE,\nPROJECT(S), SHIFT, PROJECT(VP),\nSHIFT, PROJECT(ADJP), SHIFT,\nREDUCE, REDUCE, REDUCE, FINISH</code></pre><p>最後 FINISH 取出根節點並結束，合計 14 步。Notebook 已分別執行先序與 in-order 動作，兩者都得到同一棵 S 樹。這個順序讓父標籤的決策先看到左側孩子，尚未處理的右側孩子再逐步加入。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-002080.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"完整先序樹序列旁補上可嘗試其他 traversal approaches，並引用 Liu TACL 2017\"><figcaption>課堂在這裡留下另一種走訪的入口；in-order 把父標籤的決策移到第一個孩子之後。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=2080s\">原片 34:40</a></figcaption></figure><p>來源：<a href=\"sources/papers/constituency2020-liu2017.pdf#page=4\">Liu Figure 3(c) 與 in-order transition</a>；<a href=\"experiments/output/constituency-parsing-2020/action-mechanics.json\">14 步狀態及 FINISH 輸出</a>。</p>"
+    },
+    {
+      "id": "paper-results",
+      "title": "讀研究結果時，把資料量與搜尋方式帶在旁邊",
+      "html": "<p>四篇論文都做英文片語解析，但模型、資料與候選搜尋設定各有差異。下面把本文用到的結果放回各自的實驗條件，方便你知道改變了哪一項。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原論文的 PTB／WSJ Section 23 結果\"><table><caption>原論文的 PTB／WSJ Section 23 結果</caption><thead><tr><th scope=\"col\">論文與設定</th><th scope=\"col\">F1</th><th scope=\"col\">條件</th></tr></thead><tbody><tr><td>Stern：minimal chart / minimal top-down</td><td>91.69 / 91.58</td><td>訓練 2–21、開發 22；字與預測 POS 表示</td></tr><tr><td>Stern：各自最佳 chart / top-down</td><td>91.79 / 91.77</td><td>單模型，未用額外解析訓練資料</td></tr><tr><td>Dyer：條件式 / 生成式候選重排</td><td>89.8 / 92.4</td><td>訓練 2–21、開發 24；生成式使用 100 個候選</td></tr><tr><td>Vinyals：WSJ-only attention + dropout</td><td>88.3</td><td>單模型；約 40K 人工標註句</td></tr><tr><td>Vinyals：WSJ-only 五模型 ensemble</td><td>90.5</td><td>同資料量，合併五個模型</td></tr><tr><td>Vinyals：high-confidence attention</td><td>92.1</td><td>單模型；約 11M 自動高信心句＋約 90K 人工句</td></tr><tr><td>Liu：同框架 greedy top-down / bottom-up / in-order</td><td>91.2 / 91.3 / 91.8</td><td>開發 22；相同比較框架</td></tr><tr><td>Liu：100 候選加 reranker</td><td>93.3 / 93.3 / 93.6</td><td>Choe–Charniak reranker</td></tr><tr><td>Liu：in-order 半監督 reranking</td><td>94.2</td><td>額外 AFP Gigaword 資料</td></tr></tbody></table></div><p>Stern 的最佳 chart 與 top-down 在同一台 c4.4xlarge、逐句處理時，分別是每秒 20.3 與 75.5 句。這個比較同時交代了搜尋品質與速度；前面的四字反例則把固定分數下的搜尋差距精確列出。</p>\n<p>來源：<a href=\"sources/papers/constituency2020-stern2017.pdf#page=7\">Stern minimal 結果</a>、<a href=\"sources/papers/constituency2020-stern2017.pdf#page=8\">Tables 2–3 與速度</a>；<a href=\"sources/papers/constituency2020-dyer2016.pdf#page=8\">Dyer Table 2</a>；<a href=\"sources/papers/constituency2020-vinyals2015.pdf#page=5\">Vinyals Table 1</a>；<a href=\"sources/papers/constituency2020-liu2017.pdf#page=7\">Liu Tables 3–4</a>。</p>"
+    },
+    {
+      "id": "real-treebank-data",
+      "title": "接著真的訓練：先把 3,914 棵原始樹分好",
+      "html": "<p>實作使用 NLTK 提供的 Treebank sample。這次實際下載的 combined 目錄有 199 個 MRG 檔、3,914 句解析樹。先依檔案分成訓練、開發、測試，再對每組做相同清理、保留 4–18 字的句子。</p>\n<p>在每組合格句子的檔案／句子順序中，以 <code>np.linspace</code> 等距挑出 480／80／80 句。這讓整份實驗能在 CPU 上很快重跑，同時保存每一句原始檔名與句內索引。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"固定資料切分\"><table><caption>固定資料切分</caption><thead><tr><th scope=\"col\">組別</th><th scope=\"col\">MRG 檔案範圍</th><th scope=\"col\">原始句數</th><th scope=\"col\">清理後符合長度</th><th scope=\"col\">實際使用</th></tr></thead><tbody><tr><td>train</td><td>wsj_0001–0149</td><td>3253</td><td>1331</td><td>480</td></tr><tr><td>dev</td><td>wsj_0150–0174</td><td>316</td><td>124</td><td>80</td></tr><tr><td>test</td><td>wsj_0175–0199</td><td>345</td><td>142</td><td>80</td></tr></tbody></table></div><p>來源：<a href=\"https://www.nltk.org/howto/corpus\">NLTK corpus 文件</a>、<a href=\"https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/treebank.zip\">本次資料來源</a>；<a href=\"experiments/output/constituency-parsing-2020/dataset.json\">逐句資料與切分紀錄</a>。</p>"
+    },
+    {
+      "id": "clean-the-trees",
+      "title": "清理會改變樹，所以原樹和新樹一起保存",
+      "html": "<p>原始 Treebank 有詞性、標點、空節點與功能後綴。程式刪除 <code>-NONE-</code> 空節點，以及標點詞性 <code>. , : &#96;&#96; '' -LRB- -RRB-</code>；功能標籤在第一個連字號或等號後截掉，例如 NP-SBJ 留 NP、PP-CLR 留 PP。其餘片語結構保留，詞性節點則轉成底下的字。</p>\n<p>第一句的主詞原本是 NP-SBJ，裡面含 <em>Pierre Vinken</em> 與 <em>61 years old</em>。清理後，這兩部分仍在同一個 NP 中，逗號則已移除；原始樹與清理後的樹都保存在 dataset.json。</p>\n<pre tabindex=\"0\"><code>(NP\n  (NP Pierre Vinken)\n  (ADJP (NP 61 years) old))</code></pre><p>接著走訪每棵清理後的樹，記錄非終端節點的 <code>(i,j,label)</code>。同邊界的單一子節點鏈合併成 <code>A+B</code>，根節點與長度一的片語也留下。後面的每個 TP、FP、FN 都以這套單位計算。</p><p>實作：<a href=\"experiments/constituency_parsing2020.py\">clean_tree、span_records</a>；<a href=\"experiments/output/constituency-parsing-2020/dataset.json\">raw_tree、tree、spans 三份對照</a>。</p>"
+    },
+    {
+      "id": "vocabulary-and-labels",
+      "title": "詞表只從訓練組建立，測試時就會遇到 UNK",
+      "html": "<p>輸入字先轉小寫，再用訓練組建立詞表；加上 PAD、UNK、BOS、EOS，共 2,310 個 ID。模型不輸入 POS。開發與測試遇到詞表外的字時都用 UNK，因此測試 1,045 個字裡有 323 個映成 UNK，約 30.91%。</p>\n<p>標籤表也只看訓練組，共 37 類，含 NULL。開發組各有一個 WHPP、UCP，測試組各有一個 FRAG+ADJP、SQ+VP，在訓練標籤表中沒有出現。評分仍保留這些 gold 片語，因此它們會留在召回率的分母。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"實際詞表覆蓋\"><table><caption>實際詞表覆蓋</caption><thead><tr><th scope=\"col\">組別</th><th scope=\"col\">總字數</th><th scope=\"col\">UNK 字數</th><th scope=\"col\">gold 片語數</th><th scope=\"col\">所有候選 span</th></tr></thead><tbody><tr><td>train</td><td>5976</td><td>0</td><td>5157</td><td>43957</td></tr><tr><td>dev</td><td>1031</td><td>293</td><td>870</td><td>7683</td></tr><tr><td>test</td><td>1045</td><td>323</td><td>853</td><td>7969</td></tr></tbody></table></div><p>這些數字讓後面的錯誤比較有落點。例如完全答對的 <em>A successor was n't named</em> 仍有一個 UNK；另一個問句則因邊界與標籤都選錯，F1 是零。讀結果時可以沿實際詞與片語逐項追查。</p><p>實算：<a href=\"experiments/output/constituency-parsing-2020/dataset.json\">metadata、vocab、labels 與逐句紀錄</a>。</p>"
+    },
+    {
+      "id": "what-f1-counts",
+      "title": "F1 數的是邊界和標籤一起答對的片語",
+      "html": "<p>對每一句，把預測與 gold 都轉成 <code>(i,j,chain_label)</code> 集合。三項完全相同才算 TP；多選的是 FP，漏選的是 FN。各句先累加計數，令預測片語總數為 \\(N_p\\)、gold 總數為 \\(N_g\\)，再算整組 precision、recall 與 F1。</p>\n\\[\n\\begin{aligned}\nP&=\\frac{\\mathrm{TP}}{N_p},\\\\\nR&=\\frac{\\mathrm{TP}}{N_g},\\\\\nF_1&=\\frac{2\\,\\mathrm{TP}}\n{N_p+N_g}.\n\\end{aligned}\n\\]\n<p>本篇的評分保留根與單字長度的片語，並把 unary chain 當成一個原子標籤。論文表使用各自完整 Treebank 設定與評估流程；這裡的數字用來追蹤同一份小資料、同一份 logits 下的解碼差異。</p>\n<p>另外記錄兩個容易解讀的量：整句所有片語完全相同的句數，以及交叉片段對數。只看整體 F1 時，一句裡發生什麼改變容易被平均掉，後面會把具體例子攤開。</p>\n<p>實作：<a href=\"experiments/constituency_parsing2020.py\">score_predictions、crossing_pairs</a>；<a href=\"experiments/output/constituency-parsing-2020/training.json\">三組最終評分</a>。</p>"
+    },
+    {
+      "id": "small-model-shapes",
+      "title": "97,381 個參數，每個 span 都有 37 個 logits",
+      "html": "<p>這個模型從頭訓練：32 維字向量，接一層每方向 32 維的 BiLSTM。句子加上 BOS／EOS 後，以 packed sequence 處理不同長度；每個句子的後向 LSTM 由自己的實際結尾開始。</p>\n<p>若 encoded 的第 0 格是 BOS，第 1 格是 \\(x_0\\)，邊界向量定義成 \\(f_i=\\text{forward}[i]\\)、\\(b_i=\\text{backward}[i+1]\\)。因此 f 看邊界左邊、b 看邊界右邊；\\(v_{i,j}=[f_j-f_i;b_i-b_j]\\) 共 64 維。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"小模型的尺寸與參數\"><table><caption>小模型的尺寸與參數</caption><thead><tr><th scope=\"col\">部分</th><th scope=\"col\">形狀／設定</th><th scope=\"col\">參數數</th></tr></thead><tbody><tr><td>Embedding</td><td>2310 × 32</td><td>73920</td></tr><tr><td>BiLSTM</td><td>input 32，hidden 32，雙向</td><td>16896</td></tr><tr><td>MLP 第一層</td><td>64 → 64，加 bias</td><td>4160</td></tr><tr><td>ReLU + dropout</td><td>dropout 0.1</td><td>0</td></tr><tr><td>MLP 輸出</td><td>64 → 37，加 bias</td><td>2405</td></tr><tr><td>合計</td><td></td><td>97381</td></tr></tbody></table></div><p>第一句清理後 15 個字，共 \\(15\\times16/2=120\\) 個 span；實際 forward 的形狀是 <code>(120, 37)</code>。MLP 共享同一組參數，逐段輸出包含 NULL 的標籤分數。</p><p>實作：<a href=\"experiments/constituency_parsing2020.py\">SpanParser</a>；<a href=\"experiments/output/constituency-parsing-2020/config.json\">固定模型設定</a>。邊界取差參考 <a href=\"sources/papers/constituency2020-stern2017.pdf#page=2\">Stern §2</a>。</p>"
+    },
+    {
+      "id": "actual-training",
+      "title": "跑完 600 次更新，再看模型學到了哪些片語",
+      "html": "<p>每次抽 8 句，在每一句內平均所有非空 span 的 cross entropy，再平均這 8 句。Adam 學習率 0.003，gradient norm 裁到 5；隨機種子固定為 20261114。更新次數預先設為 600，保存最後一次權重。</p>\n<p>開發組在第 0、100、200……600 次更新時觀察；圖左的 loss 是每次記錄當下那批句子的平均 loss。訓練組 43,957 個 span 中有 38,800 個 NULL，約 88.27%，所以我們用 labeled-span F1 觀察真正片語的進展。</p>\n<figure><img src=\"assets/diagrams/constituency-parsing-2020/04-training.webp\" width=\"1594\" height=\"555\" loading=\"lazy\" decoding=\"async\" alt=\"左圖是每 100 更新記錄的一批訓練 loss，右圖是 80 句開發組的 local 與 CKY F1\"><figcaption>Notebook 實際完成 600 次 CPU 更新。第 600 次開發 F1 為 local 49.1636%、CKY 49.6329%；保存的是固定終點權重。</figcaption></figure><p>訓練後，train 的 CKY F1 是 70.1512%，dev 是 49.6329%。後面檢查同一份最終模型的測試句子，看看這個差距具體落在哪些字與標籤上。</p><p>實算：<a href=\"experiments/output/constituency-parsing-2020/training-history.json\">每 100 次更新紀錄</a>、<a href=\"experiments/output/constituency-parsing-2020/config.json\">超參數</a>、<a href=\"experiments/output/constituency-parsing-2020/final-weights.pt\">最終權重</a>。</p>"
+    },
+    {
+      "id": "actual-decoder",
+      "title": "同一份 logits，分別做 local 與 CKY",
+      "html": "<p>最終 forward 只做一次，兩條路共享完全相同的 logits。local 在每個 span 直接取最大類別，選中 NULL 就不輸出；CKY 則先減去 NULL logit，再填 chart，最後回溯一棵完整樹。</p>\n<pre tabindex=\"0\"><code>local_spans = lab.local_decode(logits, len(tokens), data[&#x27;labels&#x27;])\ncky = lab.chart_decode(logits, tokens, data[&#x27;labels&#x27;])\nprint(cky[&#x27;tree&#x27;])\nprint(cky[&#x27;spans&#x27;])</code></pre><p>chart 每一格先選最佳標籤，再挑讓左右子樹總分最高的切點。只有整句根節點強制取非 NULL；根可以是 S、NP、FRAG 等訓練中出現過的標籤。NULL 節點在回溯時把孩子攤平，原子鏈標籤則展開成上下層。</p>\n<p>因此，比較 local 與 CKY 時，變動的是輸出結構的選擇。所有 span 的原始 logits 已另存 NPZ，你可以直接載入同一份陣列，改解碼規則後重算。</p>\n<p>實作：<a href=\"experiments/constituency_parsing2020.py\">local_decode、chart_decode</a>；<a href=\"experiments/output/constituency-parsing-2020/final-test-logits.npz\">80 句測試 logits</a>、<a href=\"experiments/output/constituency-parsing-2020/final-test-predictions.json\">兩條路的完整預測</a>。</p>"
+    },
+    {
+      "id": "run-the-notebook",
+      "title": "跟著 Notebook 跑，從原樹一直走到錯誤分析",
+      "html": "<p><a href=\"notebooks/20261114-constituency-parsing2020.ipynb\">開啟完整 Notebook</a>。它有 20 個程式格，已整份執行完畢；第 11 個程式格真的完成 600 次 optimizer 更新。數據、初始權重、最終權重、每句 logits 與八張圖都由同一趟流程保存。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Notebook 的閱讀位置\"><table><caption>Notebook 的閱讀位置</caption><thead><tr><th scope=\"col\">程式格</th><th scope=\"col\">會得到什麼</th></tr></thead><tbody><tr><td>1–3</td><td>環境、固定切分、第一棵原樹與清理後 span</td></tr><tr><td>4–6</td><td>候選樹計數、CKY 全枚舉、structured hinge 梯度</td></tr><tr><td>7–9</td><td>先序與 in-order 動作、三種序列化、合法 action softmax</td></tr><tr><td>10–12</td><td>模型尺寸、600 次更新、train／dev／test 評分</td></tr><tr><td>13–15</td><td>實際好壞句、NULL 分數分解、重新載入模型預測課堂句</td></tr><tr><td>16–20</td><td>保存結果、逐張顯示八張實算圖</td></tr></tbody></table></div><p>在專案根目錄，用已備妥的 Python 環境可以直接重跑同一支腳本：</p><pre tabindex=\"0\"><code>.\\.qa\\torch-env\\Scripts\\python.exe .\\experiments\\constituency_parsing2020.py</code></pre><p>本次環境為 Torch 2.15.0+cpu、NumPy 2.5.4、NLTK 3.10.4。Notebook 的 kernel 使用同一個 Python。資料與數值輸出在 <code>experiments/output/constituency-parsing-2020/</code>，圖片在 <code>assets/diagrams/constituency-parsing-2020/</code>。</p><p>檔案：<a href=\"experiments/constituency_parsing2020.py\">完整程式</a>、<a href=\"experiments/output/constituency-parsing-2020/results.json\">完整數值結果</a>。</p>"
+    },
+    {
+      "id": "test-results",
+      "title": "交叉歸零了，F1 從 47.2543% 到 47.3416%",
+      "html": "<p>80 句測試資料共有 853 個 gold 片語。local 選出 531 個片語，其中 327 個正確；CKY 選出 520 個，其中 325 個正確。F1 增加約 0.0873 個百分點，precision 上升，recall 略降。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"固定最終權重的測試比較\"><table><caption>固定最終權重的測試比較</caption><thead><tr><th scope=\"col\">指標</th><th scope=\"col\">Local</th><th scope=\"col\">CKY</th></tr></thead><tbody><tr><td>TP</td><td>327</td><td>325</td></tr><tr><td>FP</td><td>204</td><td>195</td></tr><tr><td>FN</td><td>526</td><td>528</td></tr><tr><td>Precision</td><td>61.5819%</td><td>62.5000%</td></tr><tr><td>Recall</td><td>38.3353%</td><td>38.1008%</td></tr><tr><td>Labeled F1</td><td>47.2543%</td><td>47.3416%</td></tr><tr><td>整句完全相同</td><td>2 / 80</td><td>2 / 80</td></tr><tr><td>含交叉的句子</td><td>7</td><td>0</td></tr><tr><td>交叉片段對</td><td>24</td><td>0</td></tr></tbody></table></div><figure><img src=\"assets/diagrams/constituency-parsing-2020/05-test-results.webp\" width=\"1594\" height=\"600\" loading=\"lazy\" decoding=\"async\" alt=\"左圖比較 precision、recall、F1；右圖比較正確、多選與漏選的片語數，標題另列交叉對數 24 到 0\"><figcaption>同一份 logits 交給兩種解碼：少選 11 個片語，也少命中 2 個 gold；後面分別追到變好與變差的句子。</figcaption></figure><p>從計數就能看出這次的小幅上升怎麼來：FP 減少 9，TP 減少 2。CKY 找的是此模型分數下的最佳合法樹，接著要看模型分數究竟把哪些片語排在前面。</p><p>實算：<a href=\"experiments/output/constituency-parsing-2020/training.json\">final.test 評分</a>。</p>"
+    },
+    {
+      "id": "one-exact-tree",
+      "title": "五字短句：四個片語全部答對",
+      "html": "<p>測試索引 10（從 0 起算），來源 <code>wsj_0178.mrg:19</code>：</p><pre tabindex=\"0\"><code>A successor was n&#x27;t named\n(S (NP A successor) (VP was n&#x27;t (VP named)))</code></pre><p>這句有四個 gold 片語：<code>[0,2) NP</code>、<code>[4,5) VP</code>、<code>[2,5) VP</code>、<code>[0,5) S</code>。模型四個都選中，因此這句 P、R、F1 都是 100%。其中 <em>successor</em> 映成 UNK，前後文仍讓這次邊界與標籤選擇正確。</p>\n<p>下圖上排是這句的 gold 與 CKY 樹；下排放下一節的問句，讓兩種結果能直接比較。每個字都排在底部，長度一的 VP 節點也保留下來。</p>\n<figure><img src=\"assets/diagrams/constituency-parsing-2020/06-actual-trees.webp\" width=\"2086\" height=\"1214\" loading=\"lazy\" decoding=\"async\" alt=\"上排比較測試索引 10 的相同 gold 與 CKY 樹，下排比較索引 42 的疑問句 gold 樹與錯誤 S／VP 預測\"><figcaption>上排四個 labeled spans 全對；下排預測三個 span，與八個 gold labeled spans 的交集為零。</figcaption></figure><p>實算：<a href=\"experiments/output/constituency-parsing-2020/case-details.json\">exact 與 error 兩句完整樹</a>。</p>"
+    },
+    {
+      "id": "question-error",
+      "title": "Why 開頭的問句，被模型接成普通 S／VP",
+      "html": "<p>測試索引 42、<code>wsj_0186.mrg:33</code> 的原句是 <em>Why are programs like this not eliminated</em>。gold 的根是 SBARQ，Why 自己是 WHADVP，剩下部分是 SQ；其中 <em>programs like this</em> 還有 NP／PP 的內部結構。</p>\n<p>模型卻輸出 <code>(S Why (VP are programs (VP like this not eliminated)))</code>，只留下三個片語。它的整句邊界雖然正確，根標籤 S 與 gold SBARQ 不同，因此連這一段也不算 TP，最後 labeled F1 是 0。</p>\n<p>訓練組的標籤次數提供一條可追的線索：NP 2,130、VP 1,042、S 618，SBARQ 只有 4、SQ 7、WHADVP 14。這句只有 <em>eliminated</em> 是 UNK。下一個實驗可以固定資料量，調整疑問句的抽樣比例，再看同一類問句的召回率如何變化。</p>\n<p>此例依「不超過 12 字的測試句中，FP+FN 最大」選出，平手取第一句；它原本就沒有交叉，因此 CKY 保留了 local 的三個片語。實算：<a href=\"experiments/output/constituency-parsing-2020/analysis.json\">標籤次數與選例規則</a>、<a href=\"experiments/output/constituency-parsing-2020/case-details.json\">索引 42 的邊界與標籤</a>。</p>"
+    },
+    {
+      "id": "remove-crossings",
+      "title": "長句裡刪掉三個錯誤 NP，F1 從 0.50 變 0.56",
+      "html": "<p>測試索引 15、<code>wsj_0179.mrg:10</code> 是：</p><pre tabindex=\"0\"><code>The Spiegel family has 25 % of the common and 75 % of the votes</code></pre><p>這句 15 字，gold 有 12 個片語。local 選了 16 個，其中 7 個正確、9 個多選，片語之間共有 11 對交叉。CKY 留下 13 個片語，正確數仍是 7，多選降到 6，因此 F1 從 \\(14/28=0.50\\) 變成 \\(14/25=0.56\\)。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"這一句被移除的 local 片語\"><table><caption>這一句被移除的 local 片語</caption><thead><tr><th scope=\"col\">邊界與標籤</th><th scope=\"col\">片段</th><th scope=\"col\">是否 gold</th></tr></thead><tbody><tr><td>[4,12) NP</td><td>25 % of the common and 75 %</td><td>否</td></tr><tr><td>[5,9) NP</td><td>% of the common</td><td>否</td></tr><tr><td>[5,12) NP</td><td>% of the common and 75 %</td><td>否</td></tr></tbody></table></div><figure><img src=\"assets/diagrams/constituency-parsing-2020/07-crossing-spans.webp\" width=\"2226\" height=\"966\" loading=\"lazy\" decoding=\"async\" alt=\"左圖 16 條 local span、右圖 13 條 CKY span；綠色邊界標籤正確，紅色為多選，交叉從 11 對降至 0\"><figcaption>綠色片語保留七個；右邊仍有紅色片語。這次的提升，來自刪掉三個錯誤 NP。</figcaption></figure><p>實算：<a href=\"experiments/output/constituency-parsing-2020/case-details.json\">improvement／crossing 的完整片段對照</a>。</p>"
+    },
+    {
+      "id": "when-chart-removes-gold",
+      "title": "同一個限制，也會刪掉原本正確的片語",
+      "html": "<p>測試索引 23、<code>wsj_0179.mrg:42</code> 是財務報表式片段，gold 根標籤為 NP。local 有 6 個 TP、13 個 FP；CKY 變成 4 個 TP、12 個 FP，這句 F1 從 34.2857% 降到 25%。</p><pre tabindex=\"0\"><code>Third quarter Sept. 30 1989 Net loss $ 11.57 a share vs. net income 37 cents a share</code></pre>\n<p>被刪掉的三段中，<code>[0,5) NP</code> 是 <em>Third quarter Sept. 30 1989</em>，<code>[7,11) NP</code> 是 <em>$ 11.57 a share</em>，兩段都是 gold。它們和模型另外偏好的大範圍 S／VP 或 NP 發生交叉，解碼器依總分選了另一邊。</p>\n<p>根節點的規則只要求非 NULL；這句選成 S 是分類分數的結果。想修這類錯誤，可以先看財務片段的根標籤分布，以及 [0,5)、[7,11) 和衝突 span 的相對分數，再決定要補哪類資料或調整哪個訓練目標。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"索引 23 的三個移除項\"><table><caption>索引 23 的三個移除項</caption><thead><tr><th scope=\"col\">片段</th><th scope=\"col\">gold？</th><th scope=\"col\">對計數的影響</th></tr></thead><tbody><tr><td>[0,5) NP</td><td>是</td><td>TP −1，FN +1</td></tr><tr><td>[6,11) NP</td><td>否</td><td>FP −1</td></tr><tr><td>[7,11) NP</td><td>是</td><td>TP −1，FN +1</td></tr></tbody></table></div><p>實算：<a href=\"experiments/output/constituency-parsing-2020/case-details.json\">harm：完整 18 字、gold／CKY 樹與 removed_local</a>、<a href=\"experiments/output/constituency-parsing-2020/analysis.json\">6 對 local 交叉與選例規則</a>。</p>"
+    },
+    {
+      "id": "length-and-unknowns",
+      "title": "把句長與 UNK 攤開，看下一個實驗該追哪裡",
+      "html": "<p>測試組的句長並不平均：4–8 字有 13 句，9–12 字有 15 句，13–18 字有 52 句。三組 CKY F1 分別約 47.62%、52.34%、46.30%；local／CKY 在中間那組輸出完全相同。</p>\n<p>右圖每一點是一句測試句，橫軸是 UNK 字數占比、縱軸是該句 CKY F1。索引 10 和 42 都只有一個詞表外的字，結果卻分別是 100% 與 0%。詞表覆蓋、句型、標籤與邊界難度，要沿具體句子一起查看。</p>\n<figure><img src=\"assets/diagrams/constituency-parsing-2020/08-length-oov.webp\" width=\"1594\" height=\"600\" loading=\"lazy\" decoding=\"async\" alt=\"左圖是三種句長區間的 local／CKY F1 與句數，右圖是每句 UNK 比例對 CKY F1 的散點圖，標出索引 10、23、42\"><figcaption>左圖每組先加總片語計數再算 F1；右圖每一點則各自算一句 F1，兩邊的平均方式不同。</figcaption></figure><p>這張圖適合幫你挑下一批要看的句子。若想測試字表示的影響，可固定 train／dev／test 與解碼器，改用字元表示或預訓練向量，再比較原本 UNK 較多的那些句子。</p><p>實算：<a href=\"experiments/output/constituency-parsing-2020/analysis.json\">length_groups 與 per_sentence</a>。</p>"
+    },
+    {
+      "id": "log-probability-audit",
+      "title": "把 chart 的 26.2978 分接回完整 log 機率",
+      "html": "<p>再看索引 15。假設所有 span 都先選 NULL，log 機率和是 −37.802260。CKY 選中的非 NULL 片語，合計相對 NULL 多得 26.297826 分，因此把相對分數和記為 G(T)，完整標籤指派的 log 機率記為 J(T)：</p>\n\\[\n\\begin{aligned}\nC_\\varnothing&=\\sum_{i&lt;j}\\log p(\\varnothing\\mid i,j,x),\\\\\nG(T)&=\\sum_{(i,j,\\ell)\\in T}q(i,j,\\ell),\\\\\nJ(T)&=C_\\varnothing+G(T)\\\\\n&=-37.802260+26.297826\\\\\n&=-11.504434.\n\\end{aligned}\n\\]\n<p>這裡的 \\(J(T)\\) 是各 span 分類機率乘積的 log。第一項對同一句所有候選樹固定，所以 chart 最大化後面的相對分數，就得到這個乘積模型中分數最高的合法標籤指派。</p>\n<p>local 不受樹限制，得到 −9.658149，比 CKY 高；它同時選入了交叉片段。程式對四個選例分別用完整 log probabilities 與「NULL 基準＋相對分數」重算，最大浮點差是 \\(3.55\\times10^{-15}\\)。</p>\n<p>實算：<a href=\"experiments/output/constituency-parsing-2020/score-decomposition.json\">四句的逐項分解</a>；<a href=\"experiments/constituency_parsing2020.py\">probability_decomposition</a>。</p>"
+    },
+    {
+      "id": "predict-the-lecture-sentence",
+      "title": "把課堂那五個字丟進保存的模型",
+      "html": "<p>Notebook 第 15 個程式格重新載入 <code>final-weights.pt</code>，輸入課堂句子。這次詞表裡 <em>deep</em>、<em>powerful</em> 都映到 UNK，實際輸出是：</p><pre tabindex=\"0\"><code>(S deep learning (VP is very powerful))</code></pre><p>模型只選了 <code>[0,5) S</code> 與 <code>[2,5) VP</code>，總相對分數 4.290716。課堂手工指定的樹還有 <code>[0,2) NP</code> 與 <code>[3,5) ADJP</code>；小模型漏了這兩段。</p>\n<p>前面的 13 步動作示範，是從指定 gold 樹產生正確動作；這裡則是由真實 Treebank 訓練出的分數決定邊界。兩個結果放在一起，你可以直接看到「如何表示一棵樹」與「模型如何學到這棵樹」各自需要的資料。</p>\n<pre tabindex=\"0\"><code>model, data = lab.load_model(&#x27;final&#x27;)\nrow = {&#x27;tokens&#x27;: &#x27;deep learning is very powerful&#x27;.split()}\nwith torch.no_grad():\n    logits = model([row], data[&#x27;vocab&#x27;])[0].numpy()\nanswer = lab.chart_decode(logits, row[&#x27;tokens&#x27;], data[&#x27;labels&#x27;])\nprint(answer[&#x27;tree&#x27;])</code></pre><p>實跑位置：<a href=\"notebooks/20261114-constituency-parsing2020.ipynb\">Notebook 第 15 個程式格</a>。</p>"
+    },
+    {
+      "id": "try-four-hundred",
+      "title": "把更新次數改成 400，再沿同幾句看變化",
+      "html": "<p>下一次先固定資料與模型，只改更新次數。在 Notebook 第一個程式格 <code>from experiments import constituency_parsing2020 as lab</code>之後，把原本的 <code>lab.TRAIN_UPDATES = 600</code> 改為 400；輸出改存另一個目錄，方便和本文 600 次結果並排。</p>\n<pre tabindex=\"0\"><code>lab.TRAIN_UPDATES = 400\nlab.OUT = root / &#x27;experiments/output/constituency-parsing-2020-400&#x27;\nlab.FIG = root / &#x27;assets/diagrams/constituency-parsing-2020-400&#x27;\nlab.OUT.mkdir(parents=True, exist_ok=True)\nlab.FIG.mkdir(parents=True, exist_ok=True)</code></pre><p>接著從資料格一路執行到最後。第 11 個程式格會從固定初始種子重新訓練 400 次；第 13 個程式格會列出這次按相同規則挑出的好壞句。若要直接比較本文句子，在 <code>data['test']</code> 與 <code>final-test-predictions.json</code> 取索引 10、15、23、42。</p>\n<p>讀結果時先記下 TP／FP／FN，再看三件具體變化：問句的 SBARQ 是否出現、索引 15 的三個錯誤 NP 是否仍被刪除、索引 23 的兩個正確 NP 是否保住。這樣一次改動就能接到可讀的句子差異。</p>\n<p>這個 400 次設定也已實際重跑：開發 CKY F1 為 43.3208%，與原流程第 400 次紀錄一致；測試 CKY F1 是 44.2249%，TP 291、預測 463 個片語。可用 <a href=\"experiments/output/constituency-parsing-2020-400/results.json\">400 次完整輸出</a> 對照。原 600 次流程的來源：<a href=\"experiments/output/constituency-parsing-2020/training-history.json\">600 次流程中的第 400 次紀錄</a>。</p>"
+    },
+    {
+      "id": "unsupervised-bridge",
+      "title": "如果只有句子、沒有人工樹，從哪裡開始？",
+      "html": "<p>影片最後問：有沒有機會直接從文字學出樹？前面三條路使用人工解析樹提供 span、動作或括號序列；拿掉這份標註後，就要替潛在樹另外安排學習訊號，例如用它預測或重建文字。</p>\n<p>這個問題可以接著放進結構式自編碼器與潛在語法的脈絡。可以沿 <a href=\"#/lesson/autoencoder-anomaly\">Autoencoder 講義中的 structured-code 段落</a>，看離散結構如何接進學習目標。回到本篇時，你已經有一套能表示、執行與評分樹的方法，接下來要改的是「正確結構由哪個目標挑出來」。</p>\n<figure><img src=\"assets/frames/pHQ2lcDgoFs/frame-002310.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Unsupervised Parsing 投影片提出沒有標註資料能否找到樹，顯示 YES 與後續參考影片\"><figcaption>影片最後把監督式解析接到潛在結構學習；本篇的實驗與評分仍使用前面明列的 Treebank 標註。 <a href=\"https://www.youtube.com/watch?v=pHQ2lcDgoFs&amp;t=2310s\">原片 38:30</a></figcaption></figure><p>來源：<a href=\"sources/pdf/dlhlp2020-parsingc-v2.pdf#page=23\">官方投影片第 23 頁</a>。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "五字例子的 [3,5) 指到哪一段？",
+      "options": [
+        "learning is",
+        "is very",
+        "整句五個字",
+        "very powerful"
+      ],
+      "answer": 3,
+      "explanation": "左邊界含入、右邊界不含入；位置 3、4 分別是 very、powerful。"
+    },
+    {
+      "question": "VP [2,5) 和 ADJP [3,5) 是什麼關係？",
+      "options": [
+        "兩段相同，所以只能保留一個標籤",
+        "ADJP 被 VP 包含，能形成父子節點",
+        "兩段完全分離",
+        "兩段交叉，必須刪除一段"
+      ],
+      "answer": 1,
+      "explanation": "[2,5) 完整包含 [3,5)，是合法的套疊。交叉需要 i<k<j<l。"
+    },
+    {
+      "question": "本篇把 S → VP 的同邊界單一子節點鏈怎麼交給分類器？",
+      "options": [
+        "替兩個標籤任意移動邊界",
+        "把 VP 永久刪除",
+        "合成 S+VP 一個類別，輸出時再展開",
+        "把 S 當成單字輸入"
+      ],
+      "answer": 2,
+      "explanation": "單一 span 選一個原子鏈標籤，使邊界打分保持簡單；重建樹時展開鏈。"
+    },
+    {
+      "question": "五個字有多少個長度至少二的連續片段？",
+      "options": [
+        "14",
+        "15",
+        "10",
+        "5"
+      ],
+      "answer": 2,
+      "explanation": "5×4÷2=10；包含五個單字片段時才是 15。14 是忽略標籤的二元樹數。"
+    },
+    {
+      "question": "哪兩段構成交叉衝突？",
+      "options": [
+        "[0,3) 與 [2,5)",
+        "[0,2) 與 [2,5)",
+        "[0,5) 與 [2,5)",
+        "[2,5) 與 [3,5)"
+      ],
+      "answer": 0,
+      "explanation": "0<2<3<5，兩段交叉但彼此不包含。其餘選項是包含或相鄰。"
+    },
+    {
+      "question": "課堂 I am good 中，先合併 am good 的樹為何拿到 1.7？",
+      "options": [
+        "將兩棵樹的機率正規化後相加",
+        "0.8 乘上 0.9 再取 log",
+        "0.8 的子片段加上 0.9 的整句節點",
+        "把 0.8 除以 0.9"
+      ],
+      "answer": 2,
+      "explanation": "課堂採用加總的樹分數，0.8+0.9=1.7。"
+    },
+    {
+      "question": "CKY 的 V(i,j) 保存什麼？",
+      "options": [
+        "從頭到現在的所有 RNN 狀態",
+        "覆蓋 [i,j) 的最佳子樹總分",
+        "整個訓練集的 loss",
+        "只有目前 span 的分類機率"
+      ],
+      "answer": 1,
+      "explanation": "V 包含此 span 自己的分數及左右子樹分數；c(i,j) 才只表示目前 span 的局部分數。"
+    },
+    {
+      "question": "CKY 填表從短片段走到長片段的原因是什麼？",
+      "options": [
+        "這樣可以省略句子根節點",
+        "必須先把所有候選樹存入記憶體",
+        "左右子區間的最佳分數要先算好",
+        "長片段的標籤數一定比較少"
+      ],
+      "answer": 2,
+      "explanation": "V(i,j) 使用 V(i,k) 與 V(k,j)，兩者都比原區間短。"
+    },
+    {
+      "question": "四字例子的最佳樹是哪一棵？",
+      "options": [
+        "(((a b) c) d)，4 分",
+        "(a ((b c) d))，14 分",
+        "((a b) (c d))，8 分",
+        "(a (b (c d)))，11 分"
+      ],
+      "answer": 1,
+      "explanation": "它同時保留 [1,3) 與 [1,4)，各 7 分；根與單字分數為零。"
+    },
+    {
+      "question": "四字例子裡 V(1,4) 的 14 分怎麼組成？",
+      "options": [
+        "目前 [1,4) 的 7 加上 [1,3) 子樹的 7",
+        "只取各候選分數的平均",
+        "兩個 4 分子樹加上 6 分根",
+        "目前片段的 7 乘以兩個孩子"
+      ],
+      "answer": 0,
+      "explanation": "在 k=3 切開，左邊 [1,3) 為 7，右邊單字 d 為 0，加上目前 span 的 7。"
+    },
+    {
+      "question": "Span classifier 先使用完整句子的 BERT／BiLSTM 表示，有什麼作用？",
+      "options": [
+        "用前後文協助判斷指定邊界的片語標籤",
+        "強制每個單字只出現一次 attention",
+        "把 N² 個片段變成只有 N 個",
+        "直接替所有候選樹保證同一個答案"
+      ],
+      "answer": 0,
+      "explanation": "整句編碼提供上下文；候選邊界仍需各自打分，再由解碼器組合。"
+    },
+    {
+      "question": "本篇 NULL 類別在輸出樹時如何處理？",
+      "options": [
+        "把所有非 NULL 標籤也一起刪掉",
+        "移除該中間節點，把孩子接到上層",
+        "把整句刪除",
+        "輸出一個名叫 NULL 的英文單字"
+      ],
+      "answer": 1,
+      "explanation": "NULL 讓二元骨架能表達多子節點樹，扁平化後只留下真正的片語節點。"
+    },
+    {
+      "question": "四字例子的局部切分規則為何選 ab／cd？",
+      "options": [
+        "它把每個 span 分數都取平方",
+        "它禁止在第一個字後切開",
+        "它只比較左右孩子自身分數，4+4 大於 0+7",
+        "它已經算到 bcd 子樹的完整 14 分"
+      ],
+      "answer": 2,
+      "explanation": "這個局部規則忽略 bcd 內的 bc 還能再得 7 分；CKY 會算入後代。"
+    },
+    {
+      "question": "只用 (i,j) 保存子問題，適合哪種打分條件？",
+      "options": [
+        "下一步分數任意依賴完整動作歷史",
+        "同一 span 的分數對所有候選樹固定，總分可加",
+        "每次回溯都隨機改寫分數",
+        "同邊界的子樹都必須有不同不可合併狀態"
+      ],
+      "answer": 1,
+      "explanation": "固定的 span potentials 讓最佳子樹能被不同父區間共用。上下文可以先編進固定分數。"
+    },
+    {
+      "question": "hinge 小例中錯樹 14、正解 8、margin 2，loss 是多少？",
+      "options": [
+        "6",
+        "8",
+        "24",
+        "2"
+      ],
+      "answer": 1,
+      "explanation": "max(0,14+2−8)=8。margin 數的是錯樹多選的兩段。"
+    },
+    {
+      "question": "直接對 span 分數做學習率 0.25 的一步更新，正解獨有片段如何變化？",
+      "options": [
+        "每段乘以 0.25",
+        "每段增加 0.25",
+        "每段減少 0.25",
+        "因為不在錯樹中所以都不動"
+      ],
+      "answer": 1,
+      "explanation": "正解獨有 span 的 loss 梯度是 −1，gradient descent 使分數增加 0.25。"
+    },
+    {
+      "question": "為何 log p(label)−log p(NULL) 可以直接用 logits 相減？",
+      "options": [
+        "兩者屬同一個 softmax，log 正規化項相消",
+        "NULL 的機率永遠等於一",
+        "所有樹包含一樣多的片語",
+        "所有 logits 原本都已經是機率"
+      ],
+      "answer": 0,
+      "explanation": "兩個 log probabilities 都減去相同的 logsumexp，差值恰為 z_label−z_NULL。"
+    },
+    {
+      "question": "CREATE(NP) 的直接效果是什麼？",
+      "options": [
+        "把整棵句子送出",
+        "立刻消耗兩個字",
+        "把尚未完成的 NP 開啟標記放進 stack",
+        "把 NP 字樣加到輸入 buffer"
+      ],
+      "answer": 2,
+      "explanation": "CREATE 決定片語類型，SHIFT 才逐字讀取 buffer。"
+    },
+    {
+      "question": "完成 deep learning 的 REDUCE 後，stack 上的 NP 算幾項？",
+      "options": [
+        "三項，NP 與兩字分開永久保存",
+        "兩項，因為有兩個字",
+        "零項，子樹已被丟棄",
+        "一項，內含整棵 NP 子樹"
+      ],
+      "answer": 3,
+      "explanation": "REDUCE 將標籤及孩子收成一棵子樹，後續可當成一個孩子。"
+    },
+    {
+      "question": "五字、四個片語的課堂樹，先序動作一共幾步？",
+      "options": [
+        "13",
+        "5",
+        "9",
+        "14"
+      ],
+      "answer": 0,
+      "explanation": "五次 SHIFT，加四次 CREATE 和四次 REDUCE，共 13。in-order 小例額外有 FINISH，合計 14。"
+    },
+    {
+      "question": "buffer 空了、ADJP／VP／S 還開著，此時怎麼完成樹？",
+      "options": [
+        "再 CREATE 三個 S",
+        "連做三次 REDUCE，從內到外關閉",
+        "再 SHIFT 三次",
+        "把空 buffer 直接當成完整樹"
+      ],
+      "answer": 1,
+      "explanation": "先關 ADJP，再把它接進 VP，最後關 S。完整樹留在 stack。"
+    },
+    {
+      "question": "只有 (S 與 (NP 開啟標記、沒有孩子時，REDUCE 機率如何處理？",
+      "options": [
+        "合法 softmax 中設為 0",
+        "保留最高 logit 所以必選",
+        "把 NP 標記當作孩子立刻關閉",
+        "平均分配到所有三類動作"
+      ],
+      "answer": 0,
+      "explanation": "REDUCE 要有至少一個完成的孩子。此例 mask 後 SHIFT 機率升到約 0.41825。"
+    },
+    {
+      "question": "合法 SHIFT 機率 0.4182465，正解為 SHIFT 時，它的 logit 梯度約多少？",
+      "options": [
+        "+0.4182465",
+        "−0.5817535",
+        "−0.8716843",
+        "0"
+      ],
+      "answer": 1,
+      "explanation": "cross entropy 對正解 logit 的梯度 p−1；0.4182465−1=−0.5817535。"
+    },
+    {
+      "question": "生成式 RNNG 中，哪個動作取代讀入字的 SHIFT？",
+      "options": [
+        "NULL，刪除整句",
+        "GEN(word)，由模型產生下一個字",
+        "CKY，填入所有 chart 格子",
+        "FINISH，每一步都關閉根"
+      ],
+      "answer": 1,
+      "explanation": "生成式模型聯合建模文字與樹，GEN 選字；條件式版本則從已知 buffer 取字。"
+    },
+    {
+      "question": "先序走訪遇到一個片語節點時，先輸出什麼？",
+      "options": [
+        "下一句的第一個字",
+        "該片語的開啟標記，例如 (NP",
+        "它的所有右括號",
+        "整個句子的 EOS"
+      ],
+      "answer": 1,
+      "explanation": "先序先到父節點，再依序走孩子，最後輸出關閉標記。"
+    },
+    {
+      "question": "Vinyals 的 XX 在輸出序列中負責什麼？",
+      "options": [
+        "代表模型不知道何時結束",
+        "標示所有 span 都是錯誤",
+        "把詞性統一成占位符，輸入字可依序放回葉節點",
+        "只用來表示根節點"
+      ],
+      "answer": 2,
+      "explanation": "原文將 POS 統一為 XX，目標序列集中表達樹結構。"
+    },
+    {
+      "question": "原論文的 )NP 與課堂一般右括號有何差異？",
+      "options": [
+        "它強制下一個片語必須是 NP",
+        "右括號同時帶著被關閉片語的標籤",
+        "它會多讀入一個字",
+        "它代表開啟 VP"
+      ],
+      "answer": 1,
+      "explanation": "原論文使用 labelled closing brackets；本文保留兩種序列供比較。"
+    },
+    {
+      "question": "Vinyals 的 25／1700 與 14／1700 malformed 統計分別對應什麼？",
+      "options": [
+        "CPU 與 GPU 的數值誤差",
+        "WSJ-only 與完整 high-confidence 訓練資料的開發集結果",
+        "兩次同模型測試的隨機種子差異",
+        "先序與 in-order 的動作數"
+      ],
+      "answer": 1,
+      "explanation": "原文把兩種訓練資料量分開報告，分別約 1.5% 與 0.8%。"
+    },
+    {
+      "question": "in-order 的 PROJECT(NP) 何時執行？",
+      "options": [
+        "整句 FINISH 之後執行",
+        "所有孩子都完成後才第一次看標籤",
+        "讀入任何字之前一定執行",
+        "第一個孩子完成後，宣告它的父片語是 NP"
+      ],
+      "answer": 3,
+      "explanation": "in-order 先看到左側第一個孩子，再決定父標籤，後續右側孩子繼續加入。"
+    },
+    {
+      "question": "本篇 in-order 例子的 FINISH 做了什麼？",
+      "options": [
+        "再開啟一個 S",
+        "再讀入一個 UNK",
+        "取出完整根節點並結束，trace 最後 stack 為空",
+        "把根標籤改為 NULL"
+      ],
+      "answer": 2,
+      "explanation": "實作依原文的動作敘述，把根移到輸出並結束解析。"
+    },
+    {
+      "question": "Liu 同框架 greedy 比較中的 in-order F1 是多少？",
+      "options": [
+        "92.4",
+        "94.2",
+        "91.8",
+        "88.3"
+      ],
+      "answer": 2,
+      "explanation": "91.8 是 greedy in-order；94.2 是含額外資料的半監督 reranking 設定。"
+    },
+    {
+      "question": "本篇先依什麼分出 train／dev／test？",
+      "options": [
+        "先用全部句子建詞表再分",
+        "MRG 檔案範圍",
+        "把每個 span 隨機打散後切分",
+        "模型預測是否正確"
+      ],
+      "answer": 1,
+      "explanation": "先按檔案分組，再清理、篩長度與等距選句；詞表只由選出的訓練組建立。"
+    },
+    {
+      "question": "清理 NP-SBJ 後，本篇保留哪個標籤？",
+      "options": [
+        "NULL",
+        "SBJ",
+        "NP+SBJ",
+        "NP"
+      ],
+      "answer": 3,
+      "explanation": "功能後綴在第一個連字號或等號後去除；unary chain 才使用 + 串接。"
+    },
+    {
+      "question": "測試組有未見過的 FRAG+ADJP，評分如何處理？",
+      "options": [
+        "保留在 gold 集合與召回率分母",
+        "把整句移到訓練組",
+        "從 gold 刪除讓分數變高",
+        "把它偷偷加到已訓練的分類 head"
+      ],
+      "answer": 0,
+      "explanation": "標籤表由訓練組建立；未見鏈仍是測試正解的一部分，會成為未命中的 gold。"
+    },
+    {
+      "question": "長度 15 的句子，模型輸出 37 類 logits 的形狀是多少？",
+      "options": [
+        "15 × 37",
+        "105 × 37",
+        "120 × 37",
+        "37 × 37"
+      ],
+      "answer": 2,
+      "explanation": "本篇含所有非空 span，15×16÷2=120。"
+    },
+    {
+      "question": "圖左每 100 更新記錄的 loss 是哪個量？",
+      "options": [
+        "第 1 到目前所有更新的累計 loss",
+        "記錄當下抽到的 8 句之 per-sentence span mean CE，再做 batch mean",
+        "所有 480 句重新跑完一次的平均 loss",
+        "整個測試組所有樹的平均 F1"
+      ],
+      "answer": 1,
+      "explanation": "程式保存當下 batch 的 loss；開發組 F1 則另外完整評估 80 句。"
+    },
+    {
+      "question": "本篇比較 local 和 CKY 時，哪一項是共用的？",
+      "options": [
+        "不同的詞表與標籤表",
+        "同一份保存的 span logits",
+        "兩份不同的測試切分",
+        "兩種方法各自重新訓練的權重"
+      ],
+      "answer": 1,
+      "explanation": "forward 結果固定，只有解碼規則不同，因此能追到結構限制改了哪些選擇。"
+    },
+    {
+      "question": "測試 CKY 的 TP=325、預測=520、gold=853，F1 約多少？",
+      "options": [
+        "47.3416%",
+        "62.5000%",
+        "70.1512%",
+        "38.1008%"
+      ],
+      "answer": 0,
+      "explanation": "F1=650/(520+853)=0.4734159；62.5% 是 precision，38.1008% 是 recall。"
+    },
+    {
+      "question": "整體 F1 小幅上升時，TP 與 FP 的實際變化是什麼？",
+      "options": [
+        "TP 多 9、FP 少 2",
+        "TP 完全不變、FP 少 11",
+        "TP 少 2、FP 少 9",
+        "TP 與 FP 都變成零"
+      ],
+      "answer": 2,
+      "explanation": "local TP327/FP204；CKY TP325/FP195。片語總數減少11，其中兩個原本正確。"
+    },
+    {
+      "question": "索引 10 的 A successor was n’t named 為什麼是完整命中？",
+      "options": [
+        "只因輸出括號平衡",
+        "只因句子沒有任何 UNK",
+        "只因根節點是 S",
+        "四個 gold labeled spans 全部被選中，且沒有多選"
+      ],
+      "answer": 3,
+      "explanation": "此句有一個 UNK successor，但四個邊界與標籤全對，因此 P、R、F1 都為1。"
+    },
+    {
+      "question": "索引 42 的問句根邊界正確，仍沒有 TP，原因是什麼？",
+      "options": [
+        "因為評分只看句子的第一個字",
+        "因為所有字都是 UNK",
+        "因為 F1 不計任何根節點",
+        "模型根標籤 S 與 gold SBARQ 不同，其他片語也未完全匹配"
+      ],
+      "answer": 3,
+      "explanation": "本篇 TP 需邊界與 chain_label 三項完全相同；該句三個預測 span 都未命中。"
+    },
+    {
+      "question": "索引 15 從 16 個預測減到 13 個，TP 保持 7、gold 12，F1 變多少？",
+      "options": [
+        "0.25",
+        "0.70",
+        "0.56",
+        "0.50"
+      ],
+      "answer": 2,
+      "explanation": "2×7/(13+12)=14/25=0.56。三個被移除的 NP 全是多選。"
+    },
+    {
+      "question": "索引 23 的 F1 下降，直接原因是什麼？",
+      "options": [
+        "CKY 把所有片語改成 NULL",
+        "模型被重新訓練成另一份權重",
+        "移除三段時，同時移除了兩個 gold NP",
+        "程式把 gold 從16個改成零"
+      ],
+      "answer": 2,
+      "explanation": "TP 從6變4、FP從13變12，gold維持16，因此F1由12/35降為8/32。"
+    },
+    {
+      "question": "根節點規則在本篇實作中要求什麼？",
+      "options": [
+        "必須非 NULL，標籤由模型選",
+        "所有句子一律強制 NP",
+        "所有句子一律強制 S",
+        "根節點不參與評分"
+      ],
+      "answer": 0,
+      "explanation": "chart_decode 只排除根的 NULL；財務片段選成 S 是分數結果。"
+    },
+    {
+      "question": "索引 15 的 NULL 基準 −37.802260，加上 chart 相對分數 26.297826，得到什麼？",
+      "options": [
+        "完整 span 標籤指派的 log 機率 −11.504434",
+        "樹的 F1 26.297826%",
+        "gold 片語數 12",
+        "所有合法樹的正規化常數"
+      ],
+      "answer": 0,
+      "explanation": "先選全部 NULL，再為選中的非 NULL 標籤補上 log 機率差額，兩種計算相符。"
+    },
+    {
+      "question": "保存模型對課堂五字句實際選出了哪兩個片語？",
+      "options": [
+        "五個單字全都標為 NP",
+        "只選 [0,5) NULL",
+        "[0,2) NP 與 [3,5) ADJP",
+        "[0,5) S 與 [2,5) VP"
+      ],
+      "answer": 3,
+      "explanation": "重載模型的輸出是 (S deep learning (VP is very powerful))；NP與ADJP兩段未被選中。"
+    },
+    {
+      "question": "要做本文指定的 400 次跟做，應在哪裡改設定？",
+      "options": [
+        "Notebook 第一個程式格把 lab.TRAIN_UPDATES 改為400，再一路執行",
+        "只重新顯示最後一張圖片",
+        "只改已印出的圖標題",
+        "只把 results.json 的600改成400"
+      ],
+      "answer": 0,
+      "explanation": "第11個程式格會依這個值從固定種子重訓；輸出改存 -400 目錄可與600次並排。"
+    },
+    {
+      "question": "若要讓樹從未標註文字中學出來，最需要改哪一部分？",
+      "options": [
+        "刪掉所有合法性條件",
+        "把所有 NP 改名為 VP",
+        "只把輸入順序隨機打散",
+        "提供能選擇潛在結構的學習目標，例如文字預測或重建"
+      ],
+      "answer": 3,
+      "explanation": "樹的表示與執行方法仍可沿用，學習訊號要由人工樹標註改成其他目標。"
+    }
+  ],
+  "related": [
+    "structured-prediction-2016",
+    "transformer-generation",
+    "autoencoder-anomaly"
+  ],
+  "sources": [
+    {
+      "id": "pHQ2lcDgoFs",
+      "title": "[DLHLP 2020] Deep Learning for Constituency Parsing",
+      "year": 2020,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=pHQ2lcDgoFs",
+      "read": "全片 38:34.565，82 段 medium ASR 完整補轉並核讀；52 張候選原幀全數逐張原尺寸檢視。"
+    },
+    {
+      "id": "dlhlp2020-spring",
+      "title": "DLHLP 2020：官方課程目錄",
+      "year": 2020,
+      "kind": "course",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/dlhlp/2020-spring.php",
+      "read": "核對同列 Constituency Parsing、Dependency Parsing 與 MultiBERT；本篇涵蓋 Constituency 主片。"
+    },
+    {
+      "id": "dlhlp2020-parsingc-v2",
+      "title": "Constituency Parsing：官方投影片",
+      "year": 2020,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/DLHLP20/ParsingC%20(v2).pdf",
+      "pdf": "sources/pdf/dlhlp2020-parsingc-v2.pdf",
+      "read": "24 頁 PDF、24 頁 PPTX 及 8 頁 meaningful notes 全文核讀；notes 依 slide relationship 對應。"
+    },
+    {
+      "id": "constituency2020-stern2017",
+      "title": "A Minimal Span-Based Neural Constituency Parser",
+      "year": 2017,
+      "kind": "paper",
+      "url": "https://aclanthology.org/P17-1076/",
+      "pdf": "sources/papers/constituency2020-stern2017.pdf",
+      "read": "10 頁全文，含表示、chart／top-down、margin、各擴充、實驗條件與引用。"
+    },
+    {
+      "id": "constituency2020-dyer2016",
+      "title": "Recurrent Neural Network Grammars",
+      "year": 2016,
+      "kind": "paper",
+      "url": "https://aclanthology.org/N16-1024/",
+      "pdf": "sources/papers/constituency2020-dyer2016.pdf",
+      "read": "11 頁全文，含合法動作、stack LSTM、生成／條件模型、取樣、reranking 與語言模型結果。"
+    },
+    {
+      "id": "constituency2020-vinyals2015",
+      "title": "Grammar as a Foreign Language",
+      "year": 2015,
+      "kind": "paper",
+      "url": "https://proceedings.neurips.cc/paper/2015/file/277281aada22045c03945dcb2ca6f2ec-Paper.pdf",
+      "pdf": "sources/papers/constituency2020-vinyals2015.pdf",
+      "read": "9 頁全文；核對 XX、labelled close、attention、兩種訓練量、beam 與 malformed output 條件。"
+    },
+    {
+      "id": "constituency2020-liu2017",
+      "title": "In-Order Transition-based Constituent Parsing",
+      "year": 2017,
+      "kind": "paper",
+      "url": "https://aclanthology.org/Q17-1029/",
+      "pdf": "sources/papers/constituency2020-liu2017.pdf",
+      "read": "12 頁全文，含 PROJECT／REDUCE／FINISH、composition、相同實驗框架下的比較及 reranking。"
+    },
+    {
+      "id": "nltk-treebank",
+      "title": "NLTK Treebank corpus sample",
+      "year": 2026,
+      "kind": "data",
+      "url": "https://www.nltk.org/howto/corpus",
+      "read": "取得官方 nltk_data 的 treebank.zip；逐檔讀取 199 個 combined MRG，共 3,914 句原始解析樹，依檔案切分後選取 480／80／80 句。"
+    }
+  ]
+}

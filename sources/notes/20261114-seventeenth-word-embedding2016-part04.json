@@ -1,0 +1,166 @@
+{
+  "sections": [
+    {
+      "id": "neighbor-diagnostic",
+      "title": "鄰居有多像，先把「在哪裡找」說清楚",
+      "html": "<p>拿到向量後，最容易做的事是查鄰居。常用的 cosine 是兩個向量夾角的餘弦：方向越接近，分數越接近 1。計算前會除掉各自長度，因此一個向量整體放大兩倍，cosine 仍相同。</p><div class=\"math\">\\[\\operatorname{cos}(e_i,e_j)=\\frac{e_i^\\top e_j}{\\|e_i\\|_2\\|e_j\\|_2}.\\]</div><p>先看一個範圍很明確的檢查：只在 12 個主題詞內搜尋，每個詞排除自己，從其餘 11 詞找最近 3 詞；12 × 3 共 36 個位置，計算其中有多少詞和查詢詞屬同一類。四種方法、三個 seeds，訓練後這個比例都是 1。類別名稱只用在這一步計分，訓練時讀的是詞與上下文。</p><figure><a href=\"assets/figures/word-embedding-2016/05-neighbor-diagnostic.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/figures/word-embedding-2016/05-neighbor-diagnostic.png\" width=\"1001\" height=\"617\" alt=\"四種模型各三個 seeds，灰色初始同類鄰居比例經訓練後上升到藍色的 1。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>在這 72 句人工語料裡，同類四詞共用相同句型；圖中每個點是一個 seed，指標只在 12 個主題詞內找最近 3 詞。（<a href=\"experiments/word_embedding2016.py\" target=\"_blank\" rel=\"noopener\">計算程式</a>；<a href=\"experiments/output/word-embedding-2016/results.json\" target=\"_blank\" rel=\"noopener\">實際結果</a>）</figcaption></figure><p>把搜尋範圍打開到全部 48 詞，問題就更有趣。下表列出 seed 17 查「貓」的前 5 名；CBOW、Skip-gram、SGNS 用輸入表 E，GloVe 用 E + U。前面三名都落在同類詞，後面卻會出現「乘客」「甜」等詞。這讓我們看見：小語料給各詞的預測限制不同，語料以外的直覺關係也還沒被寫進資料。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"we-cat-neighbors\"><table><caption id=\"we-cat-neighbors\">全詞表 48 詞查「貓」，排除自身，cosine 四捨五入至小數 4 位</caption><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">依分數排列的前 5 名</th></tr></thead><tbody><tr><th scope=\"row\">CBOW</th><td>倉鼠 1.0000；狗 1.0000；兔子 1.0000；乘客 0.5376；新鮮 0.3889</td></tr><tr><th scope=\"row\">Skip-gram</th><td>狗 1.0000；兔子 1.0000；倉鼠 1.0000；喜歡 0.4514；飼料 0.3897</td></tr><tr><th scope=\"row\">SGNS</th><td>狗 0.9969；倉鼠 0.9958；兔子 0.9956；飼料 0.6979；飼養 0.6516</td></tr><tr><th scope=\"row\">GloVe</th><td>狗 1.0000；兔子 1.0000；倉鼠 1.0000；甜 0.6549；觀察 0.5936</td></tr></tbody></table></div><p>因此，這份結果最適合用來回答「共同上下文能否把這 12 詞分成三群」。若要用在搜尋或分類，接著就用實際查詢詞、候選集合與保留資料評估；把這三項寫清楚，分數才知道要替哪個用途負責。</p>"
+    },
+    {
+      "id": "cosine-matrix",
+      "title": "把 12 個詞一起排開，會看見哪些群聚",
+      "html": "<p>單看「貓」的前幾名，容易漏掉其他詞的關係。熱圖把 12 × 12 個 cosine 一次排開；每一列是查詢詞，每一欄是候選詞。對角線是自己對自己，所以等於 1；對稱的兩格也相同，因為 cosine 不分查詢方向。</p><figure><a href=\"assets/figures/word-embedding-2016/03-cosine-matrices.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/figures/word-embedding-2016/03-cosine-matrices.png\" width=\"1221\" height=\"1087\" alt=\"四種模型以 8 維向量算出的 12 詞 cosine 熱圖；同類詞形成三塊高相似度方塊，各模型群與群之間的相似度不同。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這裡直接計算 8 維向量的 cosine，四張圖共用 −1 到 1 的色階。GloVe 使用 E + U，其餘使用 E。（<a href=\"experiments/word_embedding2016.py\" target=\"_blank\" rel=\"noopener\">計算程式</a>；<a href=\"experiments/output/word-embedding-2016/results.json\" target=\"_blank\" rel=\"noopener\">實際結果</a>）</figcaption></figure><p>沿著左上到右下，可以找到動物、水果、交通工具三塊。這三塊來自我們在語料中安排的同類句型：四種動物輪流站在同樣的位置，模型會收到非常接近的預測要求。群與群之間的顏色則隨方法改變，因為完整 softmax、負採樣與加權共現擬合各有自己的目標。</p><p>讀圖時，先問一句具體問題，例如「動物群內彼此是否比動物對交通工具更接近？」再找對應色塊。這樣就能把視覺結論接回可計算的 cosine，而不是只憑散點圖看起來有三團。</p><p>真正要使用向量時，也可以列出任兩群的平均 cosine、同群最小值，或直接測下游任務。這些值沿用原本的 8 維向量，保留了投影前的資訊。</p>"
+    },
+    {
+      "id": "pca-projection",
+      "title": "畫成兩維以後，先看點，再看投影留下多少資訊",
+      "html": "<p>人的眼睛很難直接看 8 維向量，所以這裡替每個模型各做一次 PCA。先取 12 個主題詞用來檢索的向量，記成 V_core：GloVe 使用 E + U，其餘使用 E。扣掉每一維的平均，再用 SVD 找出變化最大的兩個方向。每個點的位置，就是原向量在這兩個方向上的座標。</p><div class=\"math\">\\[\\begin{aligned}X&amp;=V_{\\mathrm{core}}-\\mathbf{1}\\bar v^\\top,\\\\X&amp;=L\\Sigma R^\\top,\\\\Z&amp;=XR_{[:,1:2]}.\\end{aligned}\\]</div><figure><a href=\"assets/figures/word-embedding-2016/04-learned-projection.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/figures/word-embedding-2016/04-learned-projection.png\" width=\"1411\" height=\"1023\" alt=\"四個模型各自的 PCA 二維投影；藍色動物、紅色水果、綠色交通工具，每個詞用引線連到對應的點。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每種模型都從自己的 8 維向量重新求 PCA。圖上的逐詞引線保留點與詞的對應；同類點接近，是這份人工語料讓四詞共用六種句型的結果。（<a href=\"experiments/word_embedding2016.py\" target=\"_blank\" rel=\"noopener\">計算程式</a>；<a href=\"experiments/output/word-embedding-2016/results.json\" target=\"_blank\" rel=\"noopener\">實際結果</a>）</figcaption></figure><p>完整 softmax 與 GloVe 的同類點幾乎疊在一起；SGNS 的同類點有小幅分散。前兩主成分保留的變異，SGNS 約為 99.2%，其他三組四捨五入到小數一位為 100.0%。這與這份語料的設計相呼應：12 個詞主要圍繞三種上下文分布變化。</p><p>四張圖的 PC1、PC2 是分別求得的，方向、尺度和正負號各自決定。讀同一張圖中的相對位置最直接；跨模型比較時，上一節的共同 cosine 色階和相同候選集合的鄰居指標更方便。要查某個詞在原始 8 維空間的鄰居，就回到原向量計算。</p>"
+    },
+    {
+      "id": "coordinate-invariance",
+      "title": "預測一模一樣，向量的座標還能換",
+      "html": "<p>現在做個很有用的實驗：把訓練好的輸入詞向量改一套座標，輸出詞向量也配合改動。模型打分用 EUᵀ；只要兩邊的轉換互相抵銷，每個候選詞的分數都能保持原值。</p><div class=\"math\">\\[\\begin{aligned}E'&amp;=EA,\\qquad U'=UA^{-T},\\\\E'U'^\\top&amp;=EAA^{-1}U^\\top\\\\&amp;=EU^\\top.\\end{aligned}\\]</div><p>A 是任何可逆矩陣。若 A 是正交轉換，內積、長度與 cosine 都保持相同；若 A 把不同軸放大成不同倍數，E 裡的夾角會改變，U 則以反方向縮放補回打分。這也解釋了為什麼詞向量的某個維度不會天然附帶固定中文名稱。</p><figure><a href=\"assets/figures/word-embedding-2016/08-coordinate-invariance.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/figures/word-embedding-2016/08-coordinate-invariance.png\" width=\"1270\" height=\"556\" alt=\"Skip-gram seed 17 的輸入向量在各軸縮放前後，12 個主題詞的 cosine 色塊改變；右側色條共用 −1 到 1。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>使用已訓練的 Skip-gram 向量，把 E 與 U 成對轉換。熱圖顯示 12 詞，全部 48 詞的 logits 與 cosine 差異則由程式直接計算。（<a href=\"experiments/word_embedding2016.py\" target=\"_blank\" rel=\"noopener\">計算程式</a>；<a href=\"experiments/output/word-embedding-2016/results.json\" target=\"_blank\" rel=\"noopener\">實際結果</a>）</figcaption></figure><p>這次使用對角縮放 A = diag(2, 0.5, 1.5, 0.75, 1.2, 0.8, 1.8, 0.6)。全部 48 × 48 個 logits 的最大差約 7.1 × 10⁻¹⁵，而 E 的兩兩 cosine 最大變化約 0.8126。正交轉換那組，logits 最大差約 2.1 × 10⁻¹⁴，cosine 最大差約 5.6 × 10⁻¹⁶。</p><p>所以，若最後的工作是用 cosine 找鄰居，就把鄰居表現納入實際選擇。語言預測的訓練目標約束了兩張詞表如何一起工作，而你拿哪張表、怎麼正規化、用哪種相似度，會決定檢索的行為。</p>"
+    },
+    {
+      "id": "relations-in-space",
+      "title": "除了誰跟誰像，還能看「從誰走到誰」",
+      "html": "<p>前面看的是相似度，現在改看位移。原片左圖把國家和首都成對連起來，右圖把動詞原形、過去式、過去分詞連成小圖形。若很多同類關係的箭頭方向接近，就能用向量差來描述這種關係。</p><figure><a href=\"assets/frames/X7PH3NuYW0Q/frame-001866.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/X7PH3NuYW0Q/frame-001866.webp\" width=\"960\" height=\"720\" alt=\"原片左圖連接國家與首都，如 Spain–Madrid、Italy–Rome；右圖呈現動詞原形、過去式與過去分詞的對應。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先沿著同一種關係讀箭頭：國家到首都，或動詞形式之間的轉換。右圖包括 fall、fell、fallen 等組合。（<a href=\"https://www.youtube.com/watch?v=X7PH3NuYW0Q&amp;t=1866s\" target=\"_blank\" rel=\"noopener\">原片 31:06</a>）</figcaption></figure><p>例如，國家詞向量指向首都詞向量的位移是 e_capital − e_country。若 Italy → Rome 和 Germany → Berlin 的位移相近，模型就捕捉到這組語料裡一種可重用的關係。向量差把兩個詞一起拿來看，因此比單查 Rome 的近鄰多了一份關係資訊。</p><p>這裡的圖呈現原課引用的詞向量結果；前面 72 句的教學語料只包含三組中文主題詞。接下來的國家首都手算會另外列出座標，方便我們把計算方向一步步寫清楚。</p>"
+    },
+    {
+      "id": "hierarchy-offsets",
+      "title": "圖上的每個點，這回代表一組上下位關係",
+      "html": "<p>看到下一張散點圖，先讀清楚點的定義。這裡一個點代表一組「下位詞 → 上位詞」的向量差，例如某種動物指向動物類、某種職業指向職業類。它把一對詞壓成一個關係向量，接著觀察哪些關係向量聚在一起。</p><figure><a href=\"assets/frames/X7PH3NuYW0Q/frame-001918.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/X7PH3NuYW0Q/frame-001918.webp\" width=\"960\" height=\"720\" alt=\"Fu 等人研究的上下位詞關係向量投影，左側多為動物相關詞對，右側多為職業相關詞對；各點是詞對的位移。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>點的原始表示是 y − x：x 為下位詞、y 為上位詞。圖在分析關係向量的群聚，來源為 Fu 等人 2014，Figure 2。（<a href=\"https://www.youtube.com/watch?v=X7PH3NuYW0Q&amp;t=1918s\" target=\"_blank\" rel=\"noopener\">原片 31:58</a>）</figcaption></figure><p>Fu 等人的做法先使用詞向量，再從已知的 is-a 詞對學轉換。把 x 記為下位詞向量、y 記為上位詞向量，希望學到 Φx ≈ y；由於不同類型的詞對有不同模式，論文再把關係分群，替不同群學不同的轉換。已知上下位詞對提供了有方向的訓練訊號。</p><div class=\"math\">\\[\\begin{aligned}&amp;\\min_{\\Phi}\\sum_{(x,y)\\in\\mathcal P}\\|\\Phi x-y\\|_2^2,\\\\&amp;x:\\text{下位詞},\\qquad y:\\text{上位詞}.\\end{aligned}\\]</div><p>這個方向很重要。「貓是一種動物」和「動物是一種貓」會給不同的判斷；cosine 本身交換兩詞仍相同，所以要做有方向的上下位判斷，就把轉換方向、已知詞對和判定方式一起放進方法。</p><p>延伸：<a href=\"https://aclanthology.org/P14-1113.pdf\" target=\"_blank\" rel=\"noopener\">Fu et al., 2014：Learning Semantic Hierarchies via Word Embeddings，Figure 2 與分段線性轉換</a>。</p>"
+    },
+    {
+      "id": "relation-equations",
+      "title": "把箭頭寫成等式，就能查減法有沒有寫反",
+      "html": "<p>原片接著把三種關係排成等式：形容詞原級到比較級、國家到首都，以及一組性別相關詞對。讀法都一樣：左右兩側用相同方向的向量差，檢查它們是否接近。</p><figure><a href=\"assets/frames/X7PH3NuYW0Q/frame-001959.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/X7PH3NuYW0Q/frame-001959.webp\" width=\"960\" height=\"720\" alt=\"原片列出 hotter−hot≈bigger−big、Rome−Italy≈Berlin−Germany、king−queen≈uncle−aunt 三個關係式。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>逐式檢查減法方向：hot 到 hotter、Italy 到 Rome，以及 queen 到 king，都要在另一組詞對中使用相同方向。（<a href=\"https://www.youtube.com/watch?v=X7PH3NuYW0Q&amp;t=1959s\" target=\"_blank\" rel=\"noopener\">原片 32:39</a>）</figcaption></figure><div class=\"math\">\\[e_{\\mathrm{hotter}}-e_{\\mathrm{hot}}\\approx e_{\\mathrm{bigger}}-e_{\\mathrm{big}}.\\]</div><p>第一式說的是：把 hot 移到 hotter 所需的位移，與把 big 移到 bigger 所需的位移接近。這個寫法讓我們把「比較級」變成一個可估計的方向。若手邊有很多形容詞對，還可以把各對的位移平均，觀察它們的分散程度，再拿保留詞對測試。</p><p>實際比較時，詞表、訓練語料、詞形處理和評分規則都要一致。若其中一個詞根本沒有向量，先處理缺詞；若關係箭頭差很多，就回頭看這種關係在語料裡是否真的有穩定的使用規律。</p>"
+    },
+    {
+      "id": "analogy-query",
+      "title": "Rome 對 Italy，像 Berlin 對誰？",
+      "html": "<p>這題可以從剛才的關係式直接移項。Rome − Italy ≈ Berlin − Germany，把 Germany 放到左邊，就得到 Berlin − Rome + Italy。也可以口頭讀成：站在 Berlin，套用 Rome → Italy 的位移。</p><figure><a href=\"assets/frames/X7PH3NuYW0Q/frame-001998.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/X7PH3NuYW0Q/frame-001998.webp\" width=\"960\" height=\"720\" alt=\"原片提出 Rome:Italy=Berlin:?，並寫出 Berlin−Rome+Italy，目標是 Germany。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這題使用的是「首都 → 國家」方向：先從 Rome 走到 Italy，再把同一段位移接在 Berlin 後面。（<a href=\"https://www.youtube.com/watch?v=X7PH3NuYW0Q&amp;t=1998s\" target=\"_blank\" rel=\"noopener\">原片 33:18</a>）</figcaption></figure><div class=\"math\">\\[\\begin{aligned}q&amp;=e_{\\mathrm{Berlin}}-e_{\\mathrm{Rome}}+e_{\\mathrm{Italy}},\\\\C&amp;=V\\setminus\\{\\mathrm{Rome,Italy,Berlin}\\},\\\\\\hat w&amp;=\\arg\\max_{w\\in C}\\operatorname{cos}(e_w,q).\\end{aligned}\\]</div><p>query 通常不會剛好等於某個詞的向量，所以還要做一次搜尋。這裡用 cosine，把題目已提供的三個詞從候選集合移除，再選分數最高的詞。若要比較不同模型的類比表現，就沿用同一套題目、候選排除規則與評分方式。</p><p>常見的小失誤是把 Italy − Rome 寫成 Rome − Italy；那就成了國家走向首都，整段箭頭反向。遇到類比題，先用文字說出起點和終點，再寫終點減起點，通常就能自己查出問題。</p>"
+    },
+    {
+      "id": "analogy-by-hand",
+      "title": "用七個手設座標，把整題真的算完",
+      "html": "<p>下面的座標是為了練習運算手動設定的。每一個數字都列出來，方便你用紙筆或 Notebook 重算。紅色箭頭從首都指向國家，因此兩支箭頭都往左。</p><figure><a href=\"assets/figures/word-embedding-2016/11-analogy-arithmetic.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/figures/word-embedding-2016/11-analogy-arithmetic.png\" width=\"900\" height=\"645\" alt=\"手設二維座標中，Rome(2,3) 指向 Italy(1,3)，Berlin(2,1) 指向 Germany(1,1)，兩個位移都是 (−1,0)。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這是手設的計算例子。查詢向量 Berlin − Rome + Italy = (1,1)，接著比較保留候選的 cosine。（<a href=\"experiments/word_embedding2016.py\" target=\"_blank\" rel=\"noopener\">計算程式</a>；<a href=\"experiments/output/word-embedding-2016/results.json\" target=\"_blank\" rel=\"noopener\">實際結果</a>）</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"we-manual-analogy\"><table><caption id=\"we-manual-analogy\">完整手算座標與候選範圍</caption><thead><tr><th scope=\"col\">詞</th><th scope=\"col\">座標</th><th scope=\"col\">角色</th></tr></thead><tbody><tr><th scope=\"row\">Rome</th><td>(2, 3)</td><td>題目提供，搜尋時排除</td></tr><tr><th scope=\"row\">Italy</th><td>(1, 3)</td><td>題目提供，搜尋時排除</td></tr><tr><th scope=\"row\">Berlin</th><td>(2, 1)</td><td>題目提供，搜尋時排除</td></tr><tr><th scope=\"row\">Germany</th><td>(1, 1)</td><td>候選</td></tr><tr><th scope=\"row\">France</th><td>(1, 2.5)</td><td>候選</td></tr><tr><th scope=\"row\">Tokyo</th><td>(4, 2)</td><td>候選</td></tr><tr><th scope=\"row\">Japan</th><td>(3, 2)</td><td>候選</td></tr></tbody></table></div><div class=\"math\">\\[q=(2,1)-(2,3)+(1,3)=(1,1).\\]</div><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"we-manual-scores\"><table><caption id=\"we-manual-scores\">候選與 q 的 cosine</caption><thead><tr><th scope=\"col\">候選</th><th scope=\"col\">cosine</th></tr></thead><tbody><tr><th scope=\"row\">Germany</th><td>1.000000</td></tr><tr><th scope=\"row\">France</th><td>0.919145</td></tr><tr><th scope=\"row\">Tokyo</th><td>0.948683</td></tr><tr><th scope=\"row\">Japan</th><td>0.980581</td></tr></tbody></table></div><p>Germany 的方向與 q 完全相同，分數為 1；Japan 約 0.980581，Tokyo 約 0.948683，France 約 0.919145。用這組資料，答案就是 Germany。把 Italy 的座標改掉後重算，就能親眼看到關係位移怎麼改變排序。</p>"
+    },
+    {
+      "id": "ptt-demo-context",
+      "title": "把示範接回資料：模型讀過什麼，鄰居就從那裡長出來",
+      "html": "<p>原課接著介紹 PTT 語料的示範模型。這張畫面列出模型、專案、助教與資料蒐集的參與者：模型由陳仰德提供，專案包含陳仰德、林資偉，助教是劉元銘，PTT 資料由葉青峰蒐集。這也點出一件實用的事：詞向量的語意來自實際文字裡的用法。</p><figure><a href=\"assets/frames/X7PH3NuYW0Q/frame-002018.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/X7PH3NuYW0Q/frame-002018.webp\" width=\"960\" height=\"720\" alt=\"原片 Demo 頁列出模型提供者陳仰德、專案參與者陳仰德與林資偉、助教劉元銘，以及 PTT 語料蒐集者葉青峰。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原課示範模型使用 PTT 文字；這張畫面交代模型與資料來源。（<a href=\"https://www.youtube.com/watch?v=X7PH3NuYW0Q&amp;t=2018s\" target=\"_blank\" rel=\"noopener\">原片 33:38</a>）</figcaption></figure><p>若你的語料主要是論壇討論，人物名稱、流行語與常見回覆句型會進入上下文；若語料換成交通公告，站名、班次和路線的關係就會更密集。選模型時，可以先列出自己常查的 20 個詞，逐一看是否在詞表、斷詞是否符合預期，以及前幾名鄰居是否對實際用途有幫助。</p><p>本講義用已保存的 48 詞結果接上這個查詢流程。下面讀的是這次真的訓練出的 SGNS seed 17：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"讀取本講義 SGNS 的貓字最近鄰\"><code>import json\nfrom pathlib import Path\nr = json.loads(Path(&quot;experiments/output/word-embedding-2016/results.json&quot;).read_text(encoding=&quot;utf-8&quot;))\nfor hit in r[&quot;models&quot;][&quot;sgns-17&quot;][&quot;final&quot;][&quot;full_vocabulary_neighbors&quot;][&quot;貓&quot;]:\n    print(hit[&quot;word&quot;], round(hit[&quot;cosine&quot;], 6))</code></pre><p>輸出依序是狗 0.996936、倉鼠 0.995846、兔子 0.995620、飼料 0.697943、飼養 0.651581。接著改查「火車」，再去原始句子找造成這些鄰居的上下文，就能把查詢結果與語料對上。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "最近鄰同類比例為 1，這裡實際計算的範圍是什麼？",
+      "options": [
+        "12 個主題詞各從全詞表其餘 47 詞找 3 詞，再數同類比例",
+        "12 個主題詞各從其餘 11 詞找最近 3 詞，再數 36 個位置的同類比例",
+        "把 72 句全部分對類的比例",
+        "每個詞對所有 47 詞的 cosine 都等於 1"
+      ],
+      "answer": 1,
+      "explanation": "每個主題詞只在另外 11 個主題詞中找最近 3 詞，共 36 個鄰居位置。全部 48 詞的查詢另列在表中，因此候選集合與計分方式都有具體範圍。"
+    },
+    {
+      "question": "熱圖中 cosine(i,j) 與 cosine(j,i) 相同，最直接的原因是什麼？",
+      "options": [
+        "兩個詞在語料中一定出現一樣多次",
+        "內積與兩個向量長度的乘積，交換 i、j 後數值相同",
+        "所有輸入與輸出詞表都被強制設成同一份",
+        "兩個詞一定屬於相同主題"
+      ],
+      "answer": 1,
+      "explanation": "cosine 的分子 e_iᵀe_j 與分母 ‖e_i‖‖e_j‖ 都對交換 i、j 對稱。詞頻、主題與 E/U 是否共享，並不是這個對稱性的來源。"
+    },
+    {
+      "question": "這四張 PCA 圖分別計算座標，跨模型比較時最合適的做法是什麼？",
+      "options": [
+        "用各圖左上角的詞直接比較誰比較有語意",
+        "只要兩圖都保留 100.0%，兩模型每一維就完全相同",
+        "把四張圖的 PC1 視為共同的動物程度軸",
+        "採相同候選集合算最近鄰，或比較原 8 維向量的 cosine"
+      ],
+      "answer": 3,
+      "explanation": "各模型的 PCA 基底是獨立求出的；相同候選集合、相同計分規則與原空間 cosine，讓比較有共同定義。圖上 100.0% 是顯示精度下的保留變異比例。"
+    },
+    {
+      "question": "採 E′=EA、U′=UA⁻ᵀ，而且 A 對各軸做不同倍數的縮放，會出現哪個結果？",
+      "options": [
+        "全部 logits 與 E 的 cosine 都必然改變",
+        "全部 logits 保持相同，E 的 cosine 可能改變",
+        "E 的 cosine 保持相同，全部 logits 必然改變",
+        "只有 E 和 U 原本相同時，logits 才能保持相同"
+      ],
+      "answer": 1,
+      "explanation": "E′U′ᵀ 裡的 A 與 A⁻¹ 會抵銷；不同軸的縮放則會改變 E 的角度。正交轉換才同時保留內積、長度與 cosine。"
+    },
+    {
+      "question": "要表示「國家 → 首都」的位移，哪個式子方向正確？",
+      "options": [
+        "e_country + e_capital",
+        "e_capital − e_country",
+        "e_country − e_capital",
+        "cos(e_country,e_capital) × e_country"
+      ],
+      "answer": 1,
+      "explanation": "位移寫成終點減起點，所以國家到首都是 e_capital − e_country。交換減法順序，箭頭方向就反過來。"
+    },
+    {
+      "question": "原片這張 Fu 等人的散點圖，一個點的原始表示是什麼？",
+      "options": [
+        "一組下位詞到上位詞的位移 y − x",
+        "單一下位詞向量 x 的降維座標",
+        "單一上位詞向量 y 的降維座標",
+        "同一詞對兩向量的平均 (x+y)/2"
+      ],
+      "answer": 0,
+      "explanation": "圖中的單位是詞對關係：下位詞向量 x 與上位詞向量 y 的差 y − x。分群之後，再為不同關係群學合適的轉換。"
+    },
+    {
+      "question": "想把 hot → hotter 的位移搬到 big，查詢向量應該怎麼寫？",
+      "options": [
+        "e_big + e_hot − e_hotter",
+        "e_hotter + e_hot − e_big",
+        "e_big + e_hotter − e_hot",
+        "e_big − e_hotter − e_hot"
+      ],
+      "answer": 2,
+      "explanation": "hot → hotter 的位移是 e_hotter − e_hot，把它加在 big 上就得到 e_big + e_hotter − e_hot，接著在詞表找接近這個 query 的詞。"
+    },
+    {
+      "question": "Rome:Italy=Berlin:? 使用本節規則時，哪個流程完整而且方向正確？",
+      "options": [
+        "q=Berlin−Rome+Italy，排除題目三詞後以 cosine 找候選詞",
+        "q=Berlin−Italy+Rome，只搜尋題目三詞",
+        "q=Berlin+Rome+Italy，以向量長度最大者為答案",
+        "只查 Berlin 的最近鄰，因為 Rome 和 Italy 不參與搜尋"
+      ],
+      "answer": 0,
+      "explanation": "Rome 到 Italy 的位移是 Italy−Rome，加到 Berlin 上得到 query。候選再排除 Rome、Italy、Berlin，以相同 cosine 規則搜尋。"
+    },
+    {
+      "question": "依這組手設座標，query=(1,1)，哪個候選的 cosine 最高？",
+      "options": [
+        "France，因為第二個座標較大",
+        "Germany，因為它與 query 方向相同",
+        "Japan，因為兩個座標都大於 query",
+        "Tokyo，因為向量長度最長"
+      ],
+      "answer": 1,
+      "explanation": "Germany=(1,1)，與 query 完全同向，cosine=1。cosine 取決於方向；向量長度較長或某個座標較大，都不是直接的排序規則。"
+    },
+    {
+      "question": "準備把詞向量用在自己的論壇搜尋，最有資訊量的起手檢查是哪個？",
+      "options": [
+        "只比較每個模型向量維度誰最大",
+        "先把所有詞向量正規化，就省略詞表覆蓋與斷詞檢查",
+        "先讓每個詞的長度都等於詞頻，再直接當搜尋排名",
+        "列出實際查詢詞，檢查詞表覆蓋、斷詞與全詞表最近鄰"
+      ],
+      "answer": 3,
+      "explanation": "實際查詢詞能同時暴露缺詞、斷詞差異與上下文是否合用。把鄰居追回訓練語料，會更容易決定要換語料、調整斷詞，或更改檢索方式。"
+    }
+  ]
+}

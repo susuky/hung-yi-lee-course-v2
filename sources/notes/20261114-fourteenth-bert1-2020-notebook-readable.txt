@@ -1,0 +1,490 @@
+
+CELL 1 markdown
+# 同一個 BERT，五種微調方式
+
+這份 Notebook 用真實英文影評片段比較 frozen、layer mix、adapter、完整微調與隨機初始化。每條路線都從自己的初始權重開始，實際跑完 320 次更新。資料是 GLUE SST-2 的 512 筆原 train 子集與全部 872 筆原 dev；原 dev 在本實驗作為保留評估資料。
+
+每 80 次更新記錄訓練和保留資料的表現，最後保存固定第 320 次權重。資料、初值、批次順序、最後權重與逐句機率都會寫入 experiments/output/bert-introduction-finetuning-2020/；九張圖寫入 assets/diagrams/bert-introduction-finetuning-2020/。
+
+CELL 2 markdown
+## 1. 載入本機模型與實驗程式
+Google 的兩層 BERT 使用 128 維向量與兩個 attention heads。本實驗省略原 pooler，使用最後一層原始 CLS 向量；各路徑的 dropout 都設為 0，學習率固定 0.0003。
+
+CELL 3 code
+from pathlib import Path
+import sys,json,math
+root=Path.cwd()
+if not (root/'experiments').exists():root=root.parent
+sys.path.insert(0,str(root/'experiments'))
+import numpy as np
+import torch
+from PIL import Image
+from IPython.display import display,HTML
+import html
+def as_table(rows,columns=None):
+    if isinstance(rows,dict):
+        columns=columns or list(rows)
+        rows=[dict(zip(columns,values)) for values in zip(*(rows[c] for c in columns))]
+    rows=list(rows)
+    if columns is None:columns=list(dict.fromkeys(k for row in rows for k in row))
+    def fmt(v):return html.escape(json.dumps(v,ensure_ascii=False) if isinstance(v,(dict,list)) else str(v))
+    head='<tr>'+''.join('<th>'+fmt(k)+'</th>' for k in columns)+'</tr>'
+    body=''.join('<tr>'+''.join('<td>'+fmt(row.get(k,''))+'</td>' for k in columns)+'</tr>' for row in rows)
+    return HTML('<table>'+head+body+'</table>')
+import bert_introduction_finetuning2020 as lab
+import bert_introduction_finetuning2020_analysis as analysis
+import bert_introduction_finetuning2020_figures as figures
+lab.STEPS=320
+print(lab.training_settings())
+
+OUTPUT
+C:\Users\hpisj\learn_cs\李弘毅class\.qa\torch-env\Lib\site-packages\tqdm\auto.py:21: TqdmWarning: IProgress not found. Please update jupyter and ipywidgets. See https://ipywidgets.readthedocs.io/en/stable/user_install.html
+  from .autonotebook import tqdm as notebook_tqdm
+
+OUTPUT
+{'seed': 20261114, 'torch': '2.15.0+cpu', 'transformers': '4.57.3', 'numpy': '2.5.4', 'python': '3.12.14', 'threads': 4, 'steps': 320, 'batch_size': 16, 'max_length': 64, 'learning_rate': 0.0003, 'optimizer': 'AdamW, weight_decay=0.01, grad clip=1', 'dropout': 0.0, 'adapter_width': 16, 'model': 'google/bert_uncased_L-2_H-128_A-2', 'pooling': 'raw CLS; original pooler omitted', 'modes': ['frozen', 'weighted', 'adapter', 'full', 'random'], 'checkpoint_rule': 'fixed final update 320; metrics observed at 0, every 80 updates and final; no selection by heldout'}
+
+
+CELL 4 markdown
+## 2. 固定資料，查看片段長度
+先排除與 dev 完全相同的文字，再對 train 去除後續重複文字，最後每類抽 256 筆。比對使用 strip 與 lower。本次沒有 train/dev 完全文字重疊；train 有 371 筆後續重複文字。
+
+CELL 5 code
+tensors,plan=lab.prepare_data()
+dataset=json.loads((lab.OUT/'dataset.json').read_text(encoding='utf-8'))
+print({k:dataset[k] for k in ['train_source_count','heldout_source_count','eligible_unique_train','exact_dev_texts_excluded','later_duplicate_train_texts_excluded']})
+display(as_table([{'split':k,**{x:y for x,y in v.items() if x!='original_token_lengths'}} for k,v in dataset['lengths'].items()]))
+print('Batch plan:',plan.shape,'examples seen per route:',plan.size)
+
+OUTPUT
+{'train_source_count': 67349, 'heldout_source_count': 872, 'eligible_unique_train': 66978, 'exact_dev_texts_excluded': 0, 'later_duplicate_train_texts_excluded': 371}
+
+OUTPUT
+<IPython.core.display.HTML object>
+OUTPUT
+Batch plan: (320, 16) examples seen per route: 5120
+
+
+CELL 6 markdown
+## 3. WordPiece、padding 與遮罩
+最長輸入設 64，包含 CLS 和 SEP。本次選出的 train 與全部 dev 最長都是 55 tokens，所以截斷筆數都是 0。attention_mask 的 0 會把補齊位置排除在可讀的 key 之外。
+
+CELL 7 code
+tok=lab.tokenizer()
+example=tensors['train']['input_ids'][0]
+display(as_table({'token':tok.convert_ids_to_tokens(example.tolist())[:24],
+    'id':example.tolist()[:24],'attention_mask':tensors['train']['attention_mask'][0].tolist()[:24],
+    'segment':tensors['train']['token_type_ids'][0].tolist()[:24]}))
+print('Text:',dataset['records']['train'][0]['text'])
+print('Label:',dataset['records']['train'][0]['label'])
+
+OUTPUT
+<IPython.core.display.HTML object>
+OUTPUT
+Text: seem to have been picked not for their acting chops , but for their looks and appeal to the pre-teen crowd .
+Label: 0
+
+
+CELL 8 markdown
+## 4. 實際數參數
+所有路線的分類層相同：128×2+2=258 個參數。Layer mix 多兩個 logits；adapter 在每層的 attention 與 feed-forward 輸出各加一個瓶頸，並更新這四處原有 LayerNorm 與分類層。
+
+CELL 9 code
+parameter_rows=[]
+for mode in lab.MODES:
+    model=lab.FineTuneModel(mode)
+    parameter_rows.append({'mode':mode,'all_parameters':sum(p.numel() for p in model.parameters()),
+       'trainable_parameters':sum(p.numel() for p in model.parameters() if p.requires_grad)})
+display(as_table(parameter_rows))
+print('One adapter:',2*128*16+128+16)
+print('Four adapters + four LayerNorms + head:',4*(2*128*16+128+16)+4*2*128+258)
+
+OUTPUT
+<IPython.core.display.HTML object>
+OUTPUT
+One adapter: 4240
+Four adapters + four LayerNorms + head: 18242
+
+
+CELL 10 markdown
+## 5. 凍結表示可以先存下來
+Frozen 和 layer mix 的 BERT 權重完全相同，且都不更新。將兩層 CLS 向量先算一次，後面的分類訓練可直接讀取這些特徵。
+
+CELL 11 code
+base=lab.FineTuneModel('frozen').eval()
+caches=lab.cache_features(base,tensors)
+print({split:tuple(x.shape) for split,x in caches.items()})
+routes=[]
+settings=lab.training_settings()
+lab.dump(lab.OUT/'settings.json',settings)
+
+OUTPUT
+{'train': (512, 2, 128), 'heldout': (872, 2, 128)}
+
+
+CELL 12 markdown
+## 6. Frozen：只更新分類層
+這一格真正執行設定的所有更新，記錄 0、80、160、240、320 的結果。
+
+CELL 13 code
+routes.append(lab.train_mode('frozen',tensors,plan,caches))
+display(as_table([{'step':r['step'],'train_nll':r['train']['nll'],'heldout_correct':r['heldout']['correct']} for r in routes[-1]['history']]))
+
+OUTPUT
+frozen 0 train 0.503906 heldout 0.510321
+
+OUTPUT
+frozen 80 train 0.634766 heldout 0.622706
+
+OUTPUT
+frozen
+OUTPUT
+ 160 train 0.697266 heldout 0.655963
+
+OUTPUT
+frozen
+OUTPUT
+ 240 train 0.716797 heldout 0.682339
+
+OUTPUT
+frozen
+OUTPUT
+ 320 train 0.724609 heldout 0.686927
+
+OUTPUT
+<IPython.core.display.HTML object>
+
+CELL 14 markdown
+## 7. Layer mix：讓任務挑兩層的比例
+兩個可學 logits 經 softmax 後加權兩層 CLS，再進同一個分類層。這個小實驗使用兩個 encoder 層，沒有加入原始 embedding 層與額外縮放係數。
+
+CELL 15 code
+routes.append(lab.train_mode('weighted',tensors,plan,caches))
+print('Final layer weights:',routes[-1]['layer_weights'])
+
+OUTPUT
+weighted 0 train 0.5 heldout 0.508027
+
+OUTPUT
+weighted 80 train 0.646484 heldout 0.62844
+
+OUTPUT
+weighted 160 train 0.691406 heldout 0.666284
+
+OUTPUT
+weighted 240 train 0.724609 heldout 0.683486
+
+OUTPUT
+weighted 320 train 0.720703 heldout 0.693807
+
+OUTPUT
+Final layer weights:
+OUTPUT
+ [0.4754859209060669, 0.5245140790939331]
+
+
+CELL 16 markdown
+## 8. Adapter：梯度穿過凍結的運算
+下投影 128→16，經 GELU，再上投影 16→128，加回原表示。四個 adapter 與四處 LayerNorm 都更新；attention 和 feed-forward 原有矩陣保持固定。
+
+CELL 17 code
+routes.append(lab.train_mode('adapter',tensors,plan,caches))
+display(as_table([{'group':k,**v} for k,v in routes[-1]['groups'].items()]))
+
+OUTPUT
+adapter 0 train 0.503906 heldout 0.510321
+
+OUTPUT
+adapter 80 train 0.675781 heldout 0.634174
+
+OUTPUT
+adapter 160 train 0.746094 heldout 0.716743
+
+OUTPUT
+adapter 240 train 0.763672 heldout 0.68578
+
+OUTPUT
+adapter 320 train 0.773438 heldout 0.700688
+
+OUTPUT
+<IPython.core.display.HTML object>
+
+CELL 18 markdown
+## 9. 完整微調：從預訓練權重繼續
+全部 4,369,666 個參數都更新，分類層的初值仍與前面相同。
+
+CELL 19 code
+routes.append(lab.train_mode('full',tensors,plan,caches))
+display(as_table([{'step':r['step'],'train_correct':r['train']['correct'],'heldout_correct':r['heldout']['correct'],'heldout_nll':r['heldout']['nll']} for r in routes[-1]['history']]))
+
+OUTPUT
+full 0 train 0.503906 heldout 0.510321
+
+OUTPUT
+full 80 train 0.962891 heldout 0.707569
+
+OUTPUT
+full 160 train 1.0 heldout 0.728211
+
+OUTPUT
+full 240 train 1.0 heldout 0.731651
+
+OUTPUT
+full 320 train 1.0 heldout 0.728211
+
+OUTPUT
+<IPython.core.display.HTML object>
+
+CELL 20 markdown
+## 10. 隨機初始化：維持同一架構與更新預算
+這一條重新初始化 BERT，使用相同分類層初值、批次順序與 320 次更新。
+
+CELL 21 code
+routes.append(lab.train_mode('random',tensors,plan,caches))
+lab.dump(lab.OUT/'training.json',{'settings':settings,'routes':routes})
+display(as_table([{'mode':r['mode'],'updates':r['optimizer_updates'],'train_correct':r['scores']['train']['correct'],'heldout_correct':r['scores']['heldout']['correct'],'heldout_nll':r['scores']['heldout']['nll']} for r in routes]))
+
+OUTPUT
+random 0 train 0.5 heldout 0.509174
+
+OUTPUT
+random 80 train 0.802734 heldout 0.512615
+
+OUTPUT
+random 160 train 0.992188 heldout 0.620413
+
+OUTPUT
+random 240 train 1.0 heldout 0.637615
+
+OUTPUT
+random 320 train 1.0 heldout 0.659404
+
+OUTPUT
+<IPython.core.display.HTML object>
+
+CELL 22 markdown
+## 11. 沿著實際梯度找更新範圍
+使用每條路線的初始模型與同一批 8 筆訓練資料，保存每個參數的 requires_grad、梯度是否存在、範數與最大絕對值。
+
+CELL 23 code
+mechanisms=analysis.mechanisms()
+rows=[]
+for route in mechanisms['gradient_routes']:
+    for p in route['parameters']:
+        if p['name'] in ['bert.embeddings.word_embeddings.weight','bert.encoder.layer.0.attention.self.query.weight','bert.encoder.layer.0.attention.output.adapter_down.weight','head.weight','layer_logits']:
+            rows.append({'mode':route['mode'],**p})
+display(as_table(rows))
+
+OUTPUT
+<IPython.core.display.HTML object>
+
+CELL 24 markdown
+## 12. 凍結權重，仍能傳回 adapter 梯度
+令輸出為 4×v×3×2，目標 5，損失為平方差的一半。v=0.5 時輸出 12、損失 24.5，對 v 的導數為 168。若把整段運算放在 no_grad 中，這條導數路徑就被切掉。
+
+CELL 25 code
+print(mechanisms['scalar_frozen_chain'])
+print('Manual gradient:',(12-5)*(4*3*2))
+
+OUTPUT
+{'x': 2, 'frozen_first_weight': 3, 'adapter_scale': 0.5, 'frozen_last_weight': 4, 'target': 5, 'output': 12.0, 'loss': 24.5, 'adapter_gradient': 168.0, 'output_requires_grad_after_no_grad': False}
+Manual gradient: 168
+
+
+CELL 26 markdown
+## 13. 四個 bank，從同一個查表向量出發
+四句的 bank 都在索引 2。先看查表與加位置後的向量，再看兩層 encoder 如何隨句子改變。
+
+CELL 27 code
+context=analysis.contextual_features()
+display(as_table({'sentence':context['texts'],'bank_position_0based':context['bank_positions_0based']}))
+for stage,cos in zip(context['stages'],context['cosine_matrices']):
+    print(stage);display(as_table([{str(j):round(v,4) for j,v in enumerate(row)} for row in cos]))
+print('Paired input:',context['pair_example'])
+
+OUTPUT
+<IPython.core.display.HTML object>
+OUTPUT
+word lookup
+
+OUTPUT
+<IPython.core.display.HTML object>
+OUTPUT
+embedding + position + segment + LayerNorm
+
+OUTPUT
+<IPython.core.display.HTML object>
+OUTPUT
+encoder layer 1
+
+OUTPUT
+<IPython.core.display.HTML object>
+OUTPUT
+encoder layer 2
+
+OUTPUT
+<IPython.core.display.HTML object>
+OUTPUT
+Paired input: {'texts': ['The movie is good.', 'It is not boring.'], 'tokens': ['[CLS]', 'the', 'movie', 'is', 'good', '.', '[SEP]', 'it', 'is', 'not', 'boring', '.', '[SEP]'], 'input_ids': [101, 1996, 3185, 2003, 2204, 1012, 102, 2009, 2003, 2025, 11771, 1012, 102], 'token_type_ids': [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1], 'attention_mask': [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]}
+
+
+CELL 28 markdown
+## 14. 起點最高在 3，終點最高在 1
+把所有合法起終點組合列出，選出機率乘積最大的範圍。這裡的分布是教學小例，與前面影評模型的輸出分開。
+
+CELL 29 code
+span=mechanisms['span_decoding']
+display(as_table([{'start':i+1,**{'end'+str(j+1):v for j,v in enumerate(row)}} for i,row in enumerate(span['joint'])]))
+print('Independent:',span['independent_1based'],'Valid:',span['valid_best_1based'])
+print('Gold span NLL:',span['gold_nll'])
+print('Task head dimensions:',mechanisms['head_shapes'])
+
+OUTPUT
+<IPython.core.display.HTML object>
+OUTPUT
+Independent: [3, 1] Valid: [2, 2]
+Gold span NLL: 2.4361164856185686
+Task head dimensions: {'classification': {'hidden': 128, 'output_size': 2, 'bias': True, 'parameters': 258, 'example_output_shape': [2, 2]}, 'token_tagging': {'hidden': 128, 'output_size': 5, 'bias': True, 'parameters': 645, 'example_output_shape': [2, 8, 5]}, 'qa_start_end': {'hidden': 128, 'output_size': 2, 'bias': False, 'parameters': 256, 'example_output_shape': [2, 8, 2]}, 'generation': {'hidden': 128, 'output_size': 30522, 'bias': True, 'parameters': 3937338, 'example_output_shape': [2, 8, 30522]}}
+
+
+CELL 30 markdown
+## 15. 生成下一個 token，限制可讀的欄位
+前四個位置是輸入段，輸出位置只看輸入與已出現的輸出。矩陣的列是 query，欄是 key；1 表示可讀。若以 SEP 位置預測第一個輸出，移除遮罩會讀到尚未生成的 y1、y2。
+
+CELL 31 code
+mask=mechanisms['prefix_mask']
+display(as_table([{'query':mask['tokens'][i],**dict(zip(mask['tokens'],row))} for i,row in enumerate(mask['allowed'])]))
+print('SEP reads future-target mass:',mask['separator_future_mass_full'],'→',mask['separator_future_mass_prefix'])
+
+OUTPUT
+<IPython.core.display.HTML object>
+OUTPUT
+SEP reads future-target mass: 0.36716540111092544 → 0.0
+
+
+CELL 32 markdown
+## 16. 載回固定權重，重新算全部 872 筆
+逐句機率寫成 CSV；另保留兩個完整模型的配對勝負。完整微調只答對的句子有 159 筆，隨機模型只答對的有 99 筆，淨差 60。
+
+CELL 33 code
+evaluation=analysis.evaluation()
+display(as_table([{'mode':k,**v} for k,v in evaluation['heldout_scores'].items()]))
+print(evaluation['full_random_paired_outcomes'])
+display(as_table([{'mode':k,**v} for k,v in evaluation['fixed_endpoint_best_observed'].items()]))
+
+OUTPUT
+<IPython.core.display.HTML object>
+OUTPUT
+{'both_correct': 476, 'only_full_correct': 159, 'only_random_correct': 99, 'both_wrong': 138}
+
+OUTPUT
+<IPython.core.display.HTML object>
+
+CELL 34 markdown
+## 17. 高信心錯誤，與把某層退回起點
+先讀模型最有把握卻答錯的原句，再查看保留最後分類層、只還原一組 BERT 權重的結果。每次還原都從完整最終模型獨立開始。
+
+CELL 35 code
+error=evaluation['highest_confidence_full_errors'][0]
+print('Original dev index:',error['heldout_index'],'Reference:',error['label'])
+print(error['text'])
+display(as_table(error['routes'],columns=['mode','prediction','p_negative','p_positive','nll']))
+display(as_table([{'restored_group':r['group'],**r['scores']} for r in evaluation['rollback']]))
+
+OUTPUT
+Original dev index: 575 Reference: 0
+( director ) o'fallon manages to put some lovely pictures up on the big screen , but his skill at telling a story -- he also contributed to the screenplay -- falls short .
+
+OUTPUT
+<IPython.core.display.HTML object>
+OUTPUT
+<IPython.core.display.HTML object>
+
+CELL 36 markdown
+## 18. 沿初值到終值走一條線
+只插值 encoder 參數，分類層固定在最後權重。alpha=0 是原 encoder 搭配最後分類層；alpha=1 是完整訓練終點。兩條路線各有自己的更新方向，使用前 64 筆 train 與前 128 筆 dev 計算這張切面。
+
+CELL 37 code
+interpolation=analysis.interpolation()
+display(as_table([{'mode':r['mode'],'alpha':r['alpha'],'train_nll':r['scores']['train_64']['nll'],'heldout_nll':r['scores']['heldout_128']['nll'],'heldout_correct':r['scores']['heldout_128']['correct']} for r in interpolation['rows']]))
+
+OUTPUT
+<IPython.core.display.HTML object>
+
+CELL 38 markdown
+## 19. 保存整合結果與重畫九張圖
+
+CELL 39 code
+result={'training':json.loads((lab.OUT/'training.json').read_text(encoding='utf-8')),
+        'mechanisms':mechanisms,'contextual_features':context,'evaluation':evaluation,'interpolation':interpolation}
+lab.dump(lab.OUT/'results.json',result)
+figures.main()
+print('Results:',lab.OUT/'results.json')
+print('Figures:',lab.FIG)
+
+OUTPUT
+Created 9 figures from saved results.
+Results: C:\Users\hpisj\learn_cs\李弘毅class\experiments\output\bert-introduction-finetuning-2020\results.json
+Figures: C:\Users\hpisj\learn_cs\李弘毅class\assets\diagrams\bert-introduction-finetuning-2020
+
+
+CELL 40 markdown
+## 20. 參數、語境與訓練曲線
+
+CELL 41 code
+for name in ['01-five-routes','02-bank-context','03-training-curves']:
+    display(Image.open(lab.FIG/(name+'.png')))
+
+OUTPUT
+<PIL.PngImagePlugin.PngImageFile image mode=RGBA size=1938x770>
+OUTPUT
+<PIL.PngImagePlugin.PngImageFile image mode=RGBA size=1934x615>
+OUTPUT
+<PIL.PngImagePlugin.PngImageFile image mode=RGBA size=1938x722>
+
+CELL 42 markdown
+## 21. 錯在哪裡，梯度走哪裡，答案範圍怎麼選
+
+CELL 43 code
+for name in ['04-confusions','05-gradient-routes','06-valid-span']:
+    display(Image.open(lab.FIG/(name+'.png')))
+
+OUTPUT
+<PIL.PngImagePlugin.PngImageFile image mode=RGBA size=1778x1128>
+OUTPUT
+<PIL.PngImagePlugin.PngImageFile image mode=RGBA size=1615x914>
+OUTPUT
+<PIL.PngImagePlugin.PngImageFile image mode=RGBA size=1590x706>
+
+CELL 44 markdown
+## 22. 生成遮罩、層混合與參數切面
+
+CELL 45 code
+for name in ['07-prefix-mask','08-layer-mix-storage','09-encoder-interpolation']:
+    display(Image.open(lab.FIG/(name+'.png')))
+
+OUTPUT
+<PIL.PngImagePlugin.PngImageFile image mode=RGBA size=1794x786>
+OUTPUT
+<PIL.PngImagePlugin.PngImageFile image mode=RGBA size=1746x722>
+OUTPUT
+<PIL.PngImagePlugin.PngImageFile image mode=RGBA size=1906x738>
+
+CELL 46 markdown
+## 自己改一次
+
+在第一個程式格 import lab 後，把 lab.STEPS 改成 160，並把 lab.OUT 與 lab.FIG 設成名字末尾帶 -160 的兩個目錄。由資料格開始重跑，比較 adapter 和完整微調的正確筆數與平均 NLL。固定終點的改動會同時影響五條路線。
+
+## 來源與環境
+
+- [2020 主課](https://www.youtube.com/watch?v=1_gRK9EIQpc)
+- [官方 Train(v8) 投影片](../sources/pdf/dlhlp2020-bert-train-v8.pdf)
+- [BERT 原論文](../sources/pdf/self-supervised-bert.pdf)
+- [Houlsby adapters](../sources/papers/aacl2022-houlsby-adapter.pdf)
+- [ELMo](../sources/papers/bert1-elmo2018.pdf)
+- [Google 小型 BERT 的研究](../sources/papers/bert1-turc2019-v2.pdf)
+- [Stanford Sentiment Treebank](../sources/papers/bert1-sst2013.pdf)
+- [Hao 等人的初始化研究](../sources/pdf/self-supervised-pretraining-initialization.pdf)
+- [UniLM 注意力遮罩](../sources/papers/bert2-unilm2019-v3.pdf)
+
+實跑環境為 PyTorch 2.15.0+cpu、Transformers 4.57.3、NumPy 2.5.4；完整版本與設定保存在 settings.json。模型與資料都從本機已下載來源讀取。

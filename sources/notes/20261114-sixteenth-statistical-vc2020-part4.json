@@ -1,0 +1,294 @@
+{
+  "sections": [
+    {
+      "id": "dilated-causal-convolution",
+      "title": "用 dilation 擴大能讀到的過去",
+      "html": "<p>若每層都只讀相鄰兩個位置，要看很久以前就得疊很多層。Dilated convolution 把讀取間距逐層拉大：1、2、4，讓少量層數接到更遠的過去。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-059.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-059.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"三層 causal convolution 以 dilation 1、2、4 連接過去位置，上方輸出可以接到八個連續輸入位置。\"></a><figcaption>每層多讀一個更遠的分支，三層合起來覆蓋最近八個位置。（原投影片第 59 頁）</figcaption></figure><div class=\"math-display\">\\[R=1+(2-1)(1+2+4)=8\\]</div><p>這裡的 R 是「可用輸入中的位置數」。訓練資料把輸入序列右移，讓目前的分類目標落在這些已知樣本之後。檢查因果性時，要把卷積方向與輸入／目標的位移一起看。</p>"
+    },
+    {
+      "id": "gates-and-skip",
+      "title": "每一層把什麼送到下一層？",
+      "html": "<p>WaveNet 的一個 block 同時產生兩條訊號：一條經 tanh 提供內容，另一條經 sigmoid 控制通過多少。兩條逐元素相乘，再分成 residual 與 skip 路徑。</p><div class=\"math-display\">\\[\\begin{aligned}a&amp;=W_f*x+V_f*h,\\\\b&amp;=W_g*x+V_g*h,\\\\z&amp;=\\tanh(a)\\odot\\sigma(b).\\end{aligned}\\]</div><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-060.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-060.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"WaveNet block 中有 dilated convolution、tanh 與 sigmoid 相乘、residual 相加，以及送往輸出端的 skip connection；聲學條件由旁邊加入。\"></a><figcaption>條件 h 同時影響內容與 gate；residual 維持層間傳遞，skip 把不同深度的訊息送到輸出。（原投影片第 60 頁）</figcaption></figure><p>逐樣本輸出最後變成 256 類分數。這裡的 h 可以是目前附近的頻譜與 F0；它改變的是條件分布，波形歷史仍由 causal 路徑提供。</p>"
+    },
+    {
+      "id": "training-and-generation",
+      "title": "訓練能平行，生成要接回剛才的結果",
+      "html": "<p>訓練時，整段真實波形都已知，所以每個時間點可以同時用真實的過去預測下一個符號。目標是所有時間點的交叉熵總和。</p><div class=\"math-display\">\\[\\mathcal L=-\\sum_n\\log p_\\theta(x_n\\mid x_{n-L:n-1},h)\\]</div><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-061.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-061.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"上半以整句負 log likelihood 表示訓練，下半從目前分布隨機抽樣，再用已生成的過去繼續下一步。\"></a><figcaption>訓練讀真實歷史；生成讀已經產生的歷史，兩者的資料流不同。（原投影片第 61 頁）</figcaption></figure><p>生成時先得到一個 256 類分布，抽出一個符號、解碼成振幅，再回到下一步。原 hands-on 的 decode 預設用 sampling；改用 argmax 時，每一步會挑最大類別，生成行為也會跟著改變。</p>"
+    },
+    {
+      "id": "conditioning-rates",
+      "title": "5 ms 的特徵，如何跟 16 kHz 波形對齊？",
+      "html": "<p>聲學條件的時間間隔通常比波形粗。每 5 ms 一框相當於每秒 200 框；16 kHz 波形則每秒有 16,000 個樣本，兩者相差 80 倍。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-062.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-062.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"低時間解析度的頻譜條件先上採樣，再逐樣本送入 WaveNet；右側列出不同波形模型的 MOS 比較。\"></a><figcaption>特徵上採樣把每框條件展開到波形時間軸，這是條件聲碼器的重要接點。（原投影片第 62 頁）</figcaption></figure><p>作者 mini recipe 使用 28 維條件：有聲／無聲標記 1 維、連續 F0 1 維、25 維 mel-cepstrum，以及 1 維非週期資訊。設定 mcep_dim=24 指最高階數，因此包含 c₀ 時共有 25 個係數。</p><p>這組 16 kHz、80 倍上採樣是 WaveNet hands-on 的設定；前面的 GMM 實驗則在 22,050 Hz、hop 110 上運作。沿檔案重跑時，各自的取樣率和 hop 都保存在 config。</p>"
+    },
+    {
+      "id": "three-waveform-routes",
+      "title": "三種波形方法，控制點各在哪裡？",
+      "html": "<figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-063.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-063.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"表格並列參數式、拼接式與 WaveNet，從生成方式、時間結構、隨機變化及控制特性比較。\"></a><figcaption>沿每一列比較，可以看出各方法把波形細節放在哪個環節處理。（原投影片第 63 頁）</figcaption></figure><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"三種波形生成的工作分配\"><table><caption>三種波形生成的工作分配</caption><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">主要控制點</th><th scope=\"col\">細節來源</th></tr></thead><tbody><tr><td>參數式</td><td>F0、包絡、激勵與濾波器</td><td>指定的訊號模型及其參數</td></tr><tr><td>拼接式</td><td>片段選擇、時間調整與接點</td><td>資料庫中的原錄音片段</td></tr><tr><td>WaveNet</td><td>條件特徵與下一樣本分布</td><td>由訓練資料學到的自回歸關係</td></tr></tbody></table></div><p>這篇已經實跑參數式與直接波形修改，WaveNet 則用作者原模型做前向與梯度檢查。把控制點擺清楚後，就能判斷一個新方法究竟改了特徵映射、波形生成，還是兩者的銜接。</p>"
+    },
+    {
+      "id": "noise-shaping",
+      "title": "量化誤差也有頻率分布",
+      "html": "<p>量化把連續振幅擠到有限刻度，差值形成誤差訊號。若直接量化波形，誤差可能出現在原聲音能量很低的頻帶；noise shaping 則透過前後濾波，重新分配誤差的頻率位置。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-064.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-064.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"左圖將語音包絡與量化噪音放在同一頻率軸，右側以 perceptual noise shaping 調整噪音形狀。\"></a><figcaption>關心的是誤差落在哪個頻帶，以及它相對於語音能量的位置。（原投影片第 64 頁）</figcaption></figure><p>設 residual 經量化後增加誤差 q，合成濾波器是 H，輸出的誤差就是 Hq。頻域上，誤差功率約由 |H|² 乘上 residual 量化誤差的功率頻譜。這個關係可以直接用數值訊號核對。</p><div class=\"math-display\">\\[S_{\\mathrm{error,out}}(\\omega)=|H(e^{j\\omega})|^2S_q(\\omega)\\]</div>"
+    },
+    {
+      "id": "noise-numerics",
+      "title": "誤差變大，也可能是重新集中到某個頻帶",
+      "html": "<p>Notebook 用一個係數 0.9 的 AR 濾波器與 0.01 的均勻量化間距，比較直接量化波形，以及量化 residual 後再合成。</p><figure><a href=\"assets/diagrams/statistical-voice-conversion-2019/09-noise-shaping.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/statistical-voice-conversion-2019/09-noise-shaping.png\" width=\"1635\" height=\"650\" loading=\"lazy\" decoding=\"async\" alt=\"左圖比較直接量化誤差、經合成濾波的誤差與理論頻譜，右圖列出低頻與高頻誤差功率倍率。\"></a><figcaption>理論線由 residual 誤差頻譜乘上濾波器增益得到；兩個頻帶的變化方向不同。</figcaption></figure><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"固定訊號的量化比較\"><table><caption>固定訊號的量化比較</caption><thead><tr><th scope=\"col\">指標</th><th scope=\"col\">實際結果</th></tr></thead><tbody><tr><td>直接量化波形 MSE</td><td>8.32774×10⁻⁶</td></tr><tr><td>量化 residual 再合成 MSE</td><td>4.33801×10⁻⁵</td></tr><tr><td>0–500 Hz 誤差功率比</td><td>33.2432</td></tr><tr><td>4–8 kHz 誤差功率比</td><td>0.35623</td></tr></tbody></table></div><p>這個濾波器增強低頻，因此總 MSE 上升，低頻誤差增加，而高頻誤差下降。讀 noise shaping 的結果時，先看誤差頻譜的移動，再依語音遮蔽與聽覺評估判斷設定是否合適。</p>"
+    },
+    {
+      "id": "noise-shaping-recipe",
+      "title": "作者的 WaveNet 訓練先做反濾波",
+      "html": "<p>原 hands-on 先平均訓練資料的 mel-cepstrum，把平均係數乘 0.5，並把 c₀ 設為零，建立固定的 noise-shaping 濾波器。訓練波形先經 inverse filtering，WaveNet 學這份處理後的訊號；生成後再通過對應的合成濾波器。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-065.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-065.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"上方先由訓練頻譜估 noise-shaping filter，下方訓練前做 inverse filtering、生成後再做 synthesis filtering。\"></a><figcaption>前處理與後處理成對使用，讓神經網路在調整過的訊號座標中學分布。（原投影片第 65 頁）</figcaption></figure><p>本篇保留原 recipe 的 Stage 3 和 Stage 6 程式供對照。前一節的 AR 小例是用來驗算濾波與誤差頻譜關係；作者的實際濾波器則來自訓練語音的平均頻譜。</p>"
+    },
+    {
+      "id": "wavenet-for-vc",
+      "title": "把轉換後的特徵交給 WaveNet",
+      "html": "<p>一個直接的組合是：GMM 產生目標頻譜和 F0，目標說話者的 WaveNet 再根據這些條件合成波形。這讓特徵映射與波形模型可以各自設計。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-066.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-066.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"左側從來源語音產生轉換特徵，右側由這些特徵條件化 WaveNet，訓練端另列目標自然特徵與波形。\"></a><figcaption>轉換特徵是推論時的輸入條件；WaveNet 的訓練條件也要沿同一條資料流檢查。（原投影片第 66 頁）</figcaption></figure><p>關鍵在於訓練和使用時的條件分布。真實目標頻譜通常比 GMM 平滑後的頻譜更有起伏。若 WaveNet 只用自然目標特徵學習，使用時卻收到轉換特徵，兩邊的條件會有落差。</p><p>來源：<a href=\"sources/papers/statvc2019-wavenet-vc2017.pdf#page=2\" target=\"_blank\" rel=\"noopener\">Kobayashi et al. 2017 §3.1：GMM 與條件 WaveNet 的銜接</a>。</p>"
+    },
+    {
+      "id": "aligned-converted-conditions",
+      "title": "把「像轉換結果」的條件對齊真實波形",
+      "html": "<p>2017 論文從來源／目標聯合 GMM 直接構造 intra-speaker GMM，再用它把目標特徵映成平滑後的目標特徵。這份條件保留原目標的時間長度，同時帶有轉換造成的平滑性。</p><p>這個設計同時處理兩件很具體的事：條件要像實際轉換結果，時間又要對上訓練波形。若拿來源→目標的特徵直接配另一段目標錄音，兩人的時間差就會進入訓練配對。</p><div class=\"math-display\">\\[\\Sigma_{YXY}=\\Sigma_{YX}\\Sigma_{XX}^{-1}\\Sigma_{XY}\\]</div><p>在每個高斯分量內，上式是目標與平滑目標的交叉共變異數。其實驗使用 CMU ARCTIC，訓練 1,028 句、評估 104 句，並另外測試以差分濾波補正 WaveNet 輸出包絡。這些是原論文的設定；本篇 20／5 的 GMM 子集另外保留自己的結果。</p><p>來源：<a href=\"sources/papers/statvc2019-wavenet-vc2017.pdf#page=3\" target=\"_blank\" rel=\"noopener\">Kobayashi et al. 2017 §3.2、式 (4)–(5) 與 §4.1：平滑模型及實驗設定</a>。</p>"
+    },
+    {
+      "id": "cycle-rnn-conditions",
+      "title": "循環轉換也能製造合適的訓練條件",
+      "html": "<p>原 tutorial 再把這個想法畫成 CycleRNN：目標特徵 Y 先轉到來源，再回到目標，得到 Y→X→Y 的循環特徵。WaveNet 使用循環特徵作條件，對應的答案仍是原本目標波形。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-067.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-067.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"左側與中央畫出 Y→X→Y 的循環 RNN 路徑，右側以循環後特徵搭配原始目標波形訓練 WaveNet。\"></a><figcaption>循環的用途是準備轉換風格的條件，並保留與目標波形的時間配對。（原投影片第 67 頁）</figcaption></figure><p>這和前面的 CycleVAE 有共同的往返概念，但這一節關心的是聲碼器訓練資料。閱讀整個系統時，可以沿著「哪一份特徵配哪一段波形」逐條走，通常比只看模型名稱更容易找到資料落差。</p>"
+    },
+    {
+      "id": "pitch-dependent-dilation",
+      "title": "QPNet 讓 dilation 跟著基頻走",
+      "html": "<p>固定 dilation 以樣本數量測時間。對低音來說，同樣長度可能只涵蓋很少週期；對高音則可以跨很多週期。QPNet 讓一部分 dilation 隨 F0 改變，把讀取位置和週期尺度連起來。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-068.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-068.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"左側比較固定延遲與隨 F0 改變的讀取位置，右側組合固定與 adaptive dilated convolution 的網路。\"></a><figcaption>週期越長，adaptive 路徑讀得越遠；固定路徑仍處理局部細節。（原投影片第 68 頁）</figcaption></figure><div class=\"math-display\">\\[E_t=\\left\\lceil\\frac{F_s}{aF_0(t)}\\right\\rceil\\]</div><p>本篇沿原論文使用 a=8、Fₛ=22,050。F0 為 50、100、200、500 Hz 時，整數延遲是 56、28、14、6。實作對沒有檢出基頻的位置使用連續 F0 條件，讓延遲有定義。</p><p>來源：<a href=\"sources/papers/statvc2019-qpnet.pdf#page=2\" target=\"_blank\" rel=\"noopener\">Wu et al. 2019 §3、式 (5)：pitch-dependent dilation</a>。</p>"
+    },
+    {
+      "id": "receptive-field-comparison",
+      "title": "感受野要連同 F0 條件一起讀",
+      "html": "<p>在固定 F0 的計算下，本篇 QPNet 結構的感受野是 46+15E。前一節四個 F0 對應 886、466、256、136 個樣本。當 F0 隨時間變化，實際依賴路徑也會跟著改變。</p><figure><a href=\"assets/diagrams/statistical-voice-conversion-2019/10-neural-receptive-fields.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/statistical-voice-conversion-2019/10-neural-receptive-fields.png\" width=\"1801\" height=\"623\" loading=\"lazy\" decoding=\"async\" alt=\"左圖列出三層 dilation 的可達延遲，中圖比較不同 F0 下 QPNet 與 compact WaveNet 的感受野，右圖比較原 hands-on 屬性與實測連線數。\"></a><figcaption>左、中圖由連線規則直接計算；右圖則實際沿作者模型的梯度追查輸入支援範圍。</figcaption></figure><p>原 QPNet 論文以自然聲學特徵條件化聲碼器，另外把 F0 乘 0.5 或 1.5。其自然度 MOS 中，未改 F0 時 full WaveNet／QPNet 約為 4.2／4.0；F0 減半的條件約為 3.2／3.4。這組比較測的是聲碼器對音高條件的反應。</p><p>來源：<a href=\"sources/papers/statvc2019-qpnet.pdf#page=3\" target=\"_blank\" rel=\"noopener\">QPNet Table 1：固定與 adaptive block 設定</a>。</p><p>來源：<a href=\"sources/papers/statvc2019-qpnet.pdf#page=4\" target=\"_blank\" rel=\"noopener\">QPNet §4.3、Figure 3：音高改變的聽覺評估</a>。</p>"
+    },
+    {
+      "id": "original-wavenet-probe",
+      "title": "真的載入作者模型，查一次因果連線",
+      "html": "<p>作者 mini recipe 用 32 句訓練、4 句評估，設定 residual channels=32、skip channels=16、dilation 1／2／4／8／16、256 類輸出與 28 維聲學條件。原 recipe 以 500 步 checkpoint 接續到 1,000 次更新。</p><p>本篇實際載入這份原模型，固定初始化後保存 59,121 個參數，做前向與梯度探針。改動輸入索引 160 之後的值，索引 159 以前的 logits 最大改變為 0；反向追查 output 159，會連到 input 127…159，共 33 個位置。</p><p>模型的 receptive_field 屬性回報 32；實際圖多了前處理的 kernel-2 卷積，因此量到 33。這個例子讓你把設定欄位和真正的計算圖對在一起。</p><p>μ-law 解碼也有可見的實作選擇：原碼先算 (code−0.5)/255×2−1。因此 code 128 對到零，code 0 約為 −1.02207，code 255 約為 0.97840。這些值原樣保存在 original-wavenet-mechanism.json。</p>"
+    },
+    {
+      "id": "dsp-checks",
+      "title": "把 DSP 的遞迴和直接公式對起來",
+      "html": "<p>這次 Windows 環境使用 NumPy／Numba 移植 SPTK 的核心遞迴。為了讓這些低層數字可讀，Notebook 保留三種直接檢查：α=0 的頻率變換、係數往返轉換，以及固定係數的 MLSA 頻率響應。</p><figure><a href=\"assets/diagrams/statistical-voice-conversion-2019/11-lp-mlsa-check.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/statistical-voice-conversion-2019/11-lp-mlsa-check.png\" width=\"1506\" height=\"636\" loading=\"lazy\" decoding=\"async\" alt=\"左圖是三樣本 AR(1) 的共變異數矩陣，右圖比較理想倒頻譜傳遞函數與 Padé-4 MLSA 的振幅響應。\"></a><figcaption>左圖把逐步機率接回聯合高斯；右圖把遞迴濾波器接回頻域公式。</figcaption></figure><p>保存的自有檢查中，係數往返最大誤差約 6.94×10⁻¹⁸；固定濾波器的 MLSA 與理想指數響應相對差約 1.93×10⁻⁵。獨立重算另外換用直接頻域公式，也得到約 2.73×10⁻⁵ 的相對誤差。</p><p>功率校正的脈衝截斷固定為 256，原 Sprocket 使用 1,024。28 個真實音框的最大能量差約 0.11%，這個設定會影響 c₀ 的微小尺度；GMM 的 c₁…c₃₄、MCD 和已保存模型沿同一份固定輸出閱讀。</p>"
+    },
+    {
+      "id": "saved-files",
+      "title": "每個數字可以回到哪個檔案？",
+      "html": "<div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"主要檔案與用途\"><table><caption>主要檔案與用途</caption><thead><tr><th scope=\"col\">檔案</th><th scope=\"col\">內容</th></tr></thead><tbody><tr><td><a href=\"experiments/output/statistical-voice-conversion-2019/dataset.json\" target=\"_blank\" rel=\"noopener\">dataset.json</a></td><td>50 個錄音的路徑、特徵設定與切分</td></tr><tr><td><a href=\"experiments/output/statistical-voice-conversion-2019/results.json\" target=\"_blank\" rel=\"noopener\">results.json</a></td><td>五句逐方法與平均 MCD、GV</td></tr><tr><td><a href=\"experiments/output/statistical-voice-conversion-2019/training-trace.json\" target=\"_blank\" rel=\"noopener\">training-trace.json</a></td><td>兩輪配對數與每次 EM 的 log density</td></tr><tr><td>gmm-1.npz／gmm-2.npz</td><td>權重、兩側均值、變異數與交叉項</td></tr><tr><td>predictions/30001.npz…30005.npz</td><td>條件後驗、MLPG、GV 與 F0 等固定輸出</td></tr><tr><td><a href=\"experiments/output/statistical-voice-conversion-2019/mechanisms.json\" target=\"_blank\" rel=\"noopener\">mechanisms.json</a></td><td>高斯、MLPG、GV、LP、DIFF、noise shaping 與跟做數字</td></tr><tr><td><a href=\"experiments/output/statistical-voice-conversion-2019/generalized-diff-core.json\" target=\"_blank\" rel=\"noopener\">generalized-diff-core.json</a></td><td>WSOLA、residual、RMS、F0 與三種 GV 強度</td></tr><tr><td><a href=\"experiments/output/statistical-voice-conversion-2019/original-wavenet-mechanism.json\" target=\"_blank\" rel=\"noopener\">original-wavenet-mechanism.json</a></td><td>原模型前向、因果性、33 個輸入位置與 μ-law 行為</td></tr></tbody></table></div><p>作者的兩份 hands-on 也保留在 <a href=\"sources/repos/interspeech19-tutorial/notebooks/sprocket/sprocket.ipynb\" target=\"_blank\" rel=\"noopener\">原 Sprocket Notebook</a> 與 <a href=\"sources/repos/interspeech19-tutorial/notebooks/wavenet_vocoder/wavenet_vocoder.ipynb\" target=\"_blank\" rel=\"noopener\">原 WaveNet Notebook</a>。先沿本篇的小例掌握資料流，再回原 notebook 的訓練 stages，就能知道每個指令在準備什麼。</p>"
+    },
+    {
+      "id": "run-the-notebook",
+      "title": "跟著 Notebook 跑，先從固定模型開始",
+      "html": "<p>已執行 Notebook 有 47 格，其中 23 格程式。它會讀取保存的第二輪 GMM，重新計算五句 MMSE、MLPG、半強度 GV，以及條件高斯、線性方程和 DSP 小例。固定模型的五句重算與保存結果最大差為 0。</p><p>原 2×100 次 EM 訓練已在本次製作中實際完成，紀錄放在 run.json。想從資料開始重跑，依序執行特徵、主實驗與機制；後兩支程式分別產生 generalized core 與圖表。</p><pre tabindex=\"0\"><code>.qa/statvc-env/Scripts/python.exe experiments/statistical_voice_conversion2019_features.py\n.qa/statvc-env/Scripts/python.exe experiments/statistical_voice_conversion2019.py\n.qa/statvc-env/Scripts/python.exe experiments/statistical_voice_conversion2019_mechanisms.py\n.qa/statvc-env/Scripts/python.exe experiments/statistical_voice_conversion2019_generalized.py\n.qa/statvc-env/Scripts/python.exe experiments/statistical_voice_conversion2019_figures.py</code></pre><p>這些命令會更新本篇對應的輸出檔。先想比較哪一項設定，再重跑影響到的階段：改 GMM 分量數需要重訓；改 GV 強度可以直接沿保存模型的輸出計算。環境套件與精確版本另列在本篇的 requirements 檔。</p>"
+    },
+    {
+      "id": "change-one-knob",
+      "title": "最後跟做：把 GV 強度設成 0.25",
+      "html": "<p>先看已經實跑的 α=0.5：五句 MCD 約 6.92495，GV ratio 約 0.50749，落在原 MLPG 與完整 GV 之間。30001 的半強度 WORLD 音檔也一併保留。</p><figure><audio controls preload=\"metadata\" src=\"assets/audio/statistical-voice-conversion-2019/30001-mlpg-gv-half.wav\" aria-label=\"WORLD：固定 GMM 的 GV 0.5\"></audio><figcaption>WORLD：固定 GMM 的 GV 0.5。由同一份 MLPG 輸出做半強度後處理，長 7.70748 秒。</figcaption></figure><p>接著開 Notebook 第 10 個程式格，把 ALPHA=0.5 改成 0.25，重跑那一格。它會以保存的五句 MLPG 輸出重新計算變異數比例，並列出每句與等權平均。預設 0.5 才會另外對照已保存的半強度陣列。</p><p>先用振幅倍率 β=(1−α)+α√(vT/vC) 預測方向，再看結果。若把 α 改小，句內起伏會朝原 MLPG 靠近；每句最後的比例還會取決於該句原本的變化量。把你預測的方向、實際數字與聽到的片段放在一起，就是這篇從條件密度走到波形的最後一步。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "kernel size=2，三層 dilation 為 1、2、4，對可用輸入的感受野有幾個位置？",
+      "options": [
+        "8。",
+        "7。",
+        "6。",
+        "4。"
+      ],
+      "answer": 0,
+      "explanation": "感受野包含目前可用輸入的位置 1，再加各層新增延遲 1+2+4，共 8。"
+    },
+    {
+      "question": "WaveNet 的 gated activation 主要做什麼運算？",
+      "options": [
+        "將 tanh 的內容與 sigmoid 的 gate 逐元素相乘。",
+        "把兩條路徑取最大值後丟掉符號。",
+        "將每個樣本獨立排序。",
+        "把所有 skip connection 固定設為零。"
+      ],
+      "answer": 0,
+      "explanation": "tanh 產生帶正負的內容，sigmoid 提供 0 到 1 的通過比例。"
+    },
+    {
+      "question": "自回歸 WaveNet 在生成時，下一步的波形歷史主要來自哪裡？",
+      "options": [
+        "模型剛才已產生的樣本。",
+        "整段尚未生成的真實答案。",
+        "任意另一句的未來波形。",
+        "只有一個固定的說話者編號。"
+      ],
+      "answer": 0,
+      "explanation": "生成要把已產生的樣本接回去；訓練的 teacher forcing 則可以使用真實歷史。"
+    },
+    {
+      "question": "每秒 200 框的條件，要對齊 16,000 Hz 波形，時間解析度相差幾倍？",
+      "options": [
+        "80 倍。",
+        "40 倍。",
+        "200 倍。",
+        "256 倍。"
+      ],
+      "answer": 0,
+      "explanation": "16,000/200=80；這就是原 mini recipe 的上採樣倍率。"
+    },
+    {
+      "question": "若方法保留 GMM 特徵轉換，將 WORLD 改成條件 WaveNet，主要替換了哪一段？",
+      "options": [
+        "從聲學特徵產生波形的部分。",
+        "來源與目標句子的資料切分。",
+        "DTW 的所有合法移動規則。",
+        "說話者身分的定義。"
+      ],
+      "answer": 0,
+      "explanation": "GMM 仍預測聲學特徵，新的聲碼器負責把這些條件變成波形。"
+    },
+    {
+      "question": "若 residual 的量化誤差為 q，後面通過線性合成濾波器 H，輸出誤差是什麼？",
+      "options": [
+        "Hq。",
+        "q/H²。",
+        "與 H 完全無關的固定常數。",
+        "一定變為零。"
+      ],
+      "answer": 0,
+      "explanation": "同一個線性濾波器也會作用在誤差上，因此頻域功率乘上 |H|²。"
+    },
+    {
+      "question": "本篇 noise-shaping 小例的高頻誤差功率比約 0.356，表示什麼？",
+      "options": [
+        "4–8 kHz 的誤差功率約為直接量化的 35.6%。",
+        "總波形 MSE 必定下降到 35.6%。",
+        "所有頻帶的誤差都減少 64.4%。",
+        "輸出取樣率變成原來的 35.6%。"
+      ],
+      "answer": 0,
+      "explanation": "這個比例限定在指定高頻帶；同一例的低頻功率與整體 MSE 都增加。"
+    },
+    {
+      "question": "作者 noise-shaping recipe 在 WaveNet 生成之後做什麼？",
+      "options": [
+        "通過與前處理對應的合成濾波器。",
+        "再次把輸出當成訓練標籤更新 GMM。",
+        "把每句的時間長度都設為一秒。",
+        "刪掉所有有聲音框。"
+      ],
+      "answer": 0,
+      "explanation": "訓練前 inverse filtering，生成後 synthesis filtering，兩者使用相應的固定頻譜設定。"
+    },
+    {
+      "question": "用自然目標特徵訓練 WaveNet，轉換時改給 GMM 特徵，最需要追查哪一項？",
+      "options": [
+        "訓練條件與使用條件的分布差異。",
+        "GMM 和 WaveNet 的檔名是否一樣長。",
+        "目標錄音是否採用相同句子編號排序。",
+        "所有輸出是否選 argmax。"
+      ],
+      "answer": 0,
+      "explanation": "轉換特徵的平滑程度與誤差分布可能不同，WaveNet 會在新的條件上生成。"
+    },
+    {
+      "question": "為何要讓平滑後條件仍與真實目標波形時間對齊？",
+      "options": [
+        "訓練每個波形樣本時，條件應描述同一個發音時刻。",
+        "讓所有語音都具有同一個固定 F0。",
+        "讓 WaveNet 不需要任何過去樣本。",
+        "讓 GMM mixture 權重全部相同。"
+      ],
+      "answer": 0,
+      "explanation": "條件和波形若來自不同發音位置，模型會收到錯配的監督訊號。"
+    },
+    {
+      "question": "這張 CycleRNN 圖中，WaveNet 的波形訓練答案是哪一份？",
+      "options": [
+        "原始目標說話者波形。",
+        "任意來源說話者的下一句錄音。",
+        "循環模型的 hidden state。",
+        "把目標頻譜直接當成一維波形。"
+      ],
+      "answer": 0,
+      "explanation": "循環產生聲學條件；原目標波形提供逐樣本的訓練目標。"
+    },
+    {
+      "question": "Fₛ=22,050、a=8、F0=100 Hz，QPNet 的整數延遲 ceil(Fₛ/(aF0)) 是多少？",
+      "options": [
+        "28。",
+        "27。",
+        "221。",
+        "8。"
+      ],
+      "answer": 0,
+      "explanation": "22,050/(8×100)=27.5625，向上取整為 28。"
+    },
+    {
+      "question": "本篇 QPNet 固定 F0 的感受野公式為 46+15E，E=28 時是多少？",
+      "options": [
+        "466 個樣本。",
+        "420 個樣本。",
+        "474 個樣本。",
+        "3070 個樣本。"
+      ],
+      "answer": 0,
+      "explanation": "46+15×28=466；3070 是另一路 full WaveNet 的設定。"
+    },
+    {
+      "question": "作者模型的屬性回報感受野 32，但 output 159 實測連到 input 127…159 共 33 個位置，差在哪裡？",
+      "options": [
+        "實際計算圖還有一層 kernel-2 前處理卷積。",
+        "輸出用了未來 33 個樣本。",
+        "每個輸入被重複存成兩個說話者。",
+        "反向傳播把零梯度位置都算成非零。"
+      ],
+      "answer": 0,
+      "explanation": "前處理卷積額外增加一個可達輸入位置；保存的非零梯度支援範圍是 127 到 159。"
+    },
+    {
+      "question": "固定係數 MLSA 檢查主要比較哪兩個量？",
+      "options": [
+        "遞迴濾波器響應與理想倒頻譜傳遞函數。",
+        "兩個不同說話者的主觀相似度。",
+        "訓練與評估句子的文字長度。",
+        "GMM 的第一輪和第二輪檔名。"
+      ],
+      "answer": 0,
+      "explanation": "這個小例把實作遞迴的頻率響應對回直接公式，便於定位係數或符號問題。"
+    },
+    {
+      "question": "若要查第二輪 GMM 每一步更新的平均 log density，應先開哪個檔案？",
+      "options": [
+        "training-trace.json。",
+        "原始目標 WAV。",
+        "generalized-diff-core.json。",
+        "原投影片第 55 頁。"
+      ],
+      "answer": 0,
+      "explanation": "training-trace 保留每輪初始化、EM 更新與配對統計；results 則集中評估輸出。"
+    },
+    {
+      "question": "想只比較固定 GMM 下的 GV 強度，最直接需要重跑哪一部分？",
+      "options": [
+        "GV 後處理與相應評估。",
+        "重新下載所有錄音。",
+        "重新取得平行句文字。",
+        "重新訓練 WaveNet 1,000 次。"
+      ],
+      "answer": 0,
+      "explanation": "GV 強度作用在既有轉換軌跡上；本篇的半強度跟做已使用同一個保存 GMM。"
+    },
+    {
+      "question": "固定 vT/vC=4，將 α 從 0.5 改成 0.25，振幅倍率 β 會如何變化？",
+      "options": [
+        "從 1.5 變為 1.25。",
+        "從 1.5 變為 0.5。",
+        "從 2 變為 1。",
+        "維持 1.5。"
+      ],
+      "answer": 0,
+      "explanation": "β=(1−α)+2α=1+α，因此 0.5→0.25 對應 1.5→1.25。"
+    }
+  ]
+}

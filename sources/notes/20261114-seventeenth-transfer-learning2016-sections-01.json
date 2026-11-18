@@ -1,0 +1,135 @@
+{
+  "sections": [
+    {
+      "id": "a-model-meets-new-data",
+      "title": "同一個分類器，換一批資料就從 98% 掉到 51%",
+      "html": "<p>假設你已經有一個分得很準的模型。原本兩類資料分別落在左下、右上，模型學到一條斜斜的分界；新資料的第二個座標卻整體往上移了 4。類別的意思沒變，資料在模型眼中的位置變了。直接沿用原模型，來源測試正確率是 98.34%，目標測試只剩 51.07%。</p><figure><a href=\"assets/experiments/transfer-learning-2016/01-data-shift.webp\"><img src=\"assets/experiments/transfer-learning-2016/01-data-shift.webp\" width=\"1556\" height=\"744\" loading=\"eager\" fetchpriority=\"high\" decoding=\"async\" alt=\"來源兩類分布與往上平移的目標資料，菱形標出 16 筆有標籤的目標樣本\"></a><figcaption>藍色、橘色的相對位置仍相似，整體卻向上移了一段。右圖菱形是稍後可供微調的 16 筆；DANN 路線只使用另一批沒有揭露類別的目標輸入。</figcaption></figure><p>這篇先在同一批平移資料上比較兩種接手方式：拿 16 筆新標籤調整舊模型，或拿沒有類別標籤的新資料調整特徵。接著換成八類屬性資料，用新類的描述辨認訓練時未出現的組合。原課的微調、多任務、Progressive、DANN、zero-shot 與 self-taught learning，都可以放回這幾個具體問題裡。</p><p class=\"source-note\">來源：<a href=\"experiments/output/transfer-learning-2016/config.json\">本篇實驗設定</a>；<a href=\"experiments/output/transfer-learning-2016/classification-results.json\">實際分類結果</a>。</p>"
+    },
+    {
+      "id": "source-target-domain-task",
+      "title": "先寫下舊資料和新資料各在做什麼",
+      "html": "<p>Source 是拿來借力的來源，target 是現在真正想做好的目標。兩邊可能長得不同，也可能要回答不同的問題。寫清楚輸入 x、答案 y，以及你想預測的關係，會比先挑一個方法名更有用。</p><figure><a href=\"assets/frames/qD6iD4TFsdQ/frame-000060.webp\"><img src=\"assets/frames/qD6iD4TFsdQ/frame-000060.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"來源圖片為大象與老虎，目標圖片為貓與狗\"></a><figcaption>來源曾學過動物輪廓與紋理，新任務可以接著利用這些表示，再學貓和狗的分類。 <a href=\"https://www.youtube.com/watch?v=qD6iD4TFsdQ&amp;t=60s\">原片 01:00</a></figcaption></figure><p>例如，從辨識大象、老虎轉到貓、狗，輸出的類別換了；從真實貓狗照片轉到卡通圖，貓狗的標籤可以保留，影像的畫風卻改了。前者要安排新的答案空間，後者要處理資料分布的改變。這兩種變化也可能同時發生。</p><figure><a href=\"assets/frames/qD6iD4TFsdQ/frame-000085.webp\"><img src=\"assets/frames/qD6iD4TFsdQ/frame-000085.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"真實動物照片與高飛、招財貓等卡通造型並列\"></a><figcaption>卡通保留了一些能認出動物的線索，也改掉許多攝影影像的紋理。轉移時，要找出哪些特徵值得繼續使用。 <a href=\"https://www.youtube.com/watch?v=qD6iD4TFsdQ&amp;t=85s\">原片 01:25</a></figcaption></figure><p>後文把「資料的樣子與分布」稱為 domain，把「輸入要對到什麼答案」稱為 task。這是用來拆問題的兩個角度；實際方法仍要依手上有多少標籤、哪些部分能共享來選。</p>"
+    },
+    {
+      "id": "why-extra-data",
+      "title": "缺的是新標籤，手上可能仍有很多可用資料",
+      "html": "<p>新任務最常卡住的地方，是帶答案的資料太少。課堂舉臺語語音與醫療影像：你可能已經有大量別種語言的語音，或一般物件照片，新的目標卻只有少量標註。把既有資料學到的表示接過來，新標籤就能集中用在目標任務的差異。</p><figure><a href=\"assets/frames/qD6iD4TFsdQ/frame-000150.webp\"><img src=\"assets/frames/qD6iD4TFsdQ/frame-000150.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"投影片以臺語辨識與醫療影像說明目標資料取得的困難\"></a><figcaption>先盤點能取得的來源資料，再看它和目標共享哪些結構：聲學模式、邊緣紋理，或更高層的語意。 <a href=\"https://www.youtube.com/watch?v=qD6iD4TFsdQ&amp;t=150s\">原片 02:30</a></figcaption></figure><p>這也解釋了為什麼「多蒐集任何資料」還不夠具體。若新任務需要辨認筆畫，沒有標籤的手寫數字可能提供筆畫表示；若要分辨新的動物種類，類別名稱與屬性描述可能成為對接資訊。後半篇會把這些連結逐一寫出來。</p>"
+    },
+    {
+      "id": "what-labels-are-available",
+      "title": "用標籤的位置，決定接下來能學什麼",
+      "html": "<p>把資料分成來源、目標，再各問一次「有沒有類別標籤」，就能讀懂課堂這張總圖。它列的是本講採用的典型設定：同一個方法家族也可以延伸到其他標籤配置。</p><figure><a href=\"assets/frames/qD6iD4TFsdQ/frame-004290.webp\"><img src=\"assets/frames/qD6iD4TFsdQ/frame-004290.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"來源與目標資料是否有標籤的四格表，列出微調、多任務、DANN、零樣本與自學表示\"></a><figcaption>左上從有標籤的舊任務接到有標籤的新任務；左下利用新資料的分布或新類的描述；右上先從無標籤來源學表示。 <a href=\"https://www.youtube.com/watch?v=qD6iD4TFsdQ&amp;t=4290s\">原片 71:30</a></figcaption></figure><table><thead><tr><th>手上的資料</th><th>本篇接法</th><th>新資訊進到哪裡</th></tr></thead><tbody><tr><td>來源與目標都有標籤</td><td>Fine-tuning、multitask</td><td>目標 loss 直接指出哪些答案要修正</td></tr><tr><td>來源有標籤；目標只有輸入</td><td>Domain-adversarial training</td><td>用來源／目標身分訓練 domain classifier</td></tr><tr><td>舊類有圖片標籤；新類有描述</td><td>Zero-shot learning</td><td>把新類的屬性或詞向量放進候選答案</td></tr><tr><td>來源無標籤；目標有少量標籤</td><td>Self-taught learning</td><td>先學表示，再訓練目標分類器</td></tr></tbody></table><p>半監督學習也會混用有標籤與無標籤資料；當它們直接來自同一個目標問題時，重點是如何利用未標註樣本。這一講把注意力放在跨任務、跨分布或跨類別的借力。右下角的 self-taught clustering 在原課作為延伸方向列出，這裡沿用它的定位。</p>"
+    },
+    {
+      "id": "pretrain-then-adapt",
+      "title": "微調：用舊參數作為新任務的起點",
+      "html": "<p>先用來源資料訓練出參數 θ₀，再把 θ₀ 複製過來，用目標資料繼續更新，這就是本講的 fine-tuning。來源訓練通常比較大，目標更新則把模型帶向新的使用情境。</p><figure><a href=\"assets/frames/qD6iD4TFsdQ/frame-000735.webp\"><img src=\"assets/frames/qD6iD4TFsdQ/frame-000735.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"投影片以來源大量資料與目標少量資料說明 fine-tuning，並列出語者調適\"></a><figcaption>來源訓練提供起點，目標標籤提供更新方向。說話者換了，但辨識的語音單位相同時，便可以從既有語音模型接手。 <a href=\"https://www.youtube.com/watch?v=qD6iD4TFsdQ&amp;t=735s\">原片 12:15</a></figcaption></figure>\\[\\theta_0=\\operatorname{Train}(D_s)\\]\\[\\theta\\leftarrow\\theta-\\eta\\nabla_\\theta L_t(\\theta)\\]<p>這裡有兩個可以分開決定的選擇：哪些層沿用舊參數、哪些層允許更新。若目標輸出的類別數換了，先接上符合新答案空間的輸出層；若輸出標籤相同，就能保留原本的輸出格式，再決定要調整到哪一層。</p>"
+    },
+    {
+      "id": "freeze-or-finetune",
+      "title": "複製參數之後，凍結哪一段",
+      "html": "<p>假設網路由特徵抽取器 F 和輸出頭 H 組成，預測是 H(F(x))。只訓練 H，意思是讓新資料使用同一套特徵，再學新的讀法；連 F 一起更新，則允許特徵本身改變。兩種做法都以來源參數起跑，更新的自由度不同。</p><figure><a href=\"assets/frames/qD6iD4TFsdQ/frame-000930.webp\"><img src=\"assets/frames/qD6iD4TFsdQ/frame-000930.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"來源網路複製部分層到目標網路，分別標出保持固定與重新學習\"></a><figcaption>圖中的右側資料桶沿用了 Source data 字樣；講者在這一段更正為 target data。右邊的訓練目標是新資料。 <a href=\"https://www.youtube.com/watch?v=qD6iD4TFsdQ&amp;t=930s\">原片 15:30</a></figcaption></figure><table><thead><tr><th>做法</th><th>會更新的部分</th><th>你給模型的自由度</th></tr></thead><tbody><tr><td>凍結特徵、只調輸出頭</td><td>H</td><td>重新分割既有特徵空間</td></tr><tr><td>複製部分層，其他層從頭學</td><td>保留層之外的部分</td><td>讓較後面的表示重新接合</td></tr><tr><td>整個模型微調</td><td>F 與 H</td><td>連輸入的表示方式也能改</td></tr></tbody></table><p>本篇 5 參數的小模型會直接做這個對照：凍結 F 時只更新 2 個參數；全部微調時更新 5 個。稍後的決策邊界會顯示，這些自由度如何改變新資料上的分界。</p><p class=\"source-note\">來源：<a href=\"experiments/transfer_learning2016.py\">Model 與 train_adaptations</a>。</p>"
+    },
+    {
+      "id": "which-layers-transfer",
+      "title": "看任務改了哪一端，再挑要沿用的層",
+      "html": "<p>影像分類常把前面的邊緣、顏色與紋理特徵留下，後面的分類換成新類別。課堂對語音的例子則是：同一批語音單位，換了說話者或錄音條件，需要調整較靠近輸入的聲學處理，較後面的辨識關係可能仍有用。</p><figure><a href=\"assets/frames/qD6iD4TFsdQ/frame-001095.webp\"><img src=\"assets/frames/qD6iD4TFsdQ/frame-001095.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"影像任務保留前段層，語音例子保留較後段層的對照\"></a><figcaption>先找出變化發生在輸入端還是答案端，這張圖才有具體的使用方式。 <a href=\"https://www.youtube.com/watch?v=qD6iD4TFsdQ&amp;t=1095s\">原片 18:15</a></figcaption></figure><p>等一下的跨語言語音辨識會出現另一種接法：共享較前面的 hidden layers，為各語言接不同的輸出頭。原因是語言換了，輸出的聲學狀態集合也跟著換。讀到「語音要保留後層」時，把它連回原例的同標籤語者調適；面對跨語言的新標籤，便重新安排輸出頭。</p><p class=\"source-note\">來源：<a href=\"sources/papers/transfer2016-huang2013.pdf#page=2\">Huang 等人 2013，第 2–3 頁</a>。</p>"
+    },
+    {
+      "id": "yosinski-controlled-comparison",
+      "title": "把網路切開重接，哪一層最容易接壞",
+      "html": "<p>Yosinski 等人的實驗先把 ImageNet 類別分成 A、B，分別訓練 baseA、baseB。接著保留前 n 層、重新初始化後面的層，全部用 B 的資料訓練後段。這樣能逐層問：把哪一段當成現成零件時，表現會改多少？</p><figure><a href=\"assets/frames/qD6iD4TFsdQ/frame-001230.webp\"><img src=\"assets/frames/qD6iD4TFsdQ/frame-001230.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"複製不同深度的層後固定不動，目標任務正確率隨切點變化\"></a><figcaption>橫軸是保留到第幾層。藍色從 B 接回 B，紅色從 A 轉到 B；兩組都重新訓練上方的層，因此能比較切開原本配合的層與跨任務轉移的影響。 <a href=\"https://www.youtube.com/watch?v=qD6iD4TFsdQ&amp;t=1230s\">原片 20:30</a></figcaption></figure><table><thead><tr><th>記號</th><th>前 n 層從哪裡來</th><th>前 n 層會再更新嗎</th></tr></thead><tbody><tr><td>BnB</td><td>已訓練好的 B 網路</td><td>不會；後段重新學 B</td></tr><tr><td>AnB</td><td>已訓練好的 A 網路</td><td>不會；後段重新學 B</td></tr><tr><td>BnB⁺、AnB⁺</td><td>分別來自 B、A</td><td>會；和後段一起微調</td></tr></tbody></table><p>這個對照最有意思的是 BnB：資料任務仍是 B，切開再接也會掉分。原本相鄰層已經學會彼此配合，固定前段後，新後段未必容易重新找到同樣的配合方式。論文把這個現象稱為 fragile co-adaptation。</p><p class=\"source-note\">來源：<a href=\"sources/papers/transfer2016-yosinski2014-v1.pdf#page=4\">Yosinski 等人 2014，第 4–6 頁</a>。</p>"
+    }
+  ],
+  "assets": [
+    {
+      "kind": "computed_plot",
+      "path": "assets/experiments/transfer-learning-2016/01-data-shift.webp",
+      "width": 1556,
+      "height": 744,
+      "alt": "來源兩類分布與往上平移的目標資料，菱形標出 16 筆有標籤的目標樣本",
+      "caption": "藍色、橘色的相對位置仍相似，整體卻向上移了一段。右圖菱形是稍後可供微調的 16 筆；DANN 路線只使用另一批沒有揭露類別的目標輸入。",
+      "native_reviewed": true
+    },
+    {
+      "kind": "video_frame",
+      "seconds": 60,
+      "path": "assets/frames/qD6iD4TFsdQ/frame-000060.webp",
+      "width": 960,
+      "height": 720,
+      "alt": "來源圖片為大象與老虎，目標圖片為貓與狗",
+      "caption": "來源曾學過動物輪廓與紋理，新任務可以接著利用這些表示，再學貓和狗的分類。",
+      "native_reviewed": true
+    },
+    {
+      "kind": "video_frame",
+      "seconds": 85,
+      "path": "assets/frames/qD6iD4TFsdQ/frame-000085.webp",
+      "width": 960,
+      "height": 720,
+      "alt": "真實動物照片與高飛、招財貓等卡通造型並列",
+      "caption": "卡通保留了一些能認出動物的線索，也改掉許多攝影影像的紋理。轉移時，要找出哪些特徵值得繼續使用。",
+      "native_reviewed": true
+    },
+    {
+      "kind": "video_frame",
+      "seconds": 150,
+      "path": "assets/frames/qD6iD4TFsdQ/frame-000150.webp",
+      "width": 960,
+      "height": 720,
+      "alt": "投影片以臺語辨識與醫療影像說明目標資料取得的困難",
+      "caption": "先盤點能取得的來源資料，再看它和目標共享哪些結構：聲學模式、邊緣紋理，或更高層的語意。",
+      "native_reviewed": true
+    },
+    {
+      "kind": "video_frame",
+      "seconds": 4290,
+      "path": "assets/frames/qD6iD4TFsdQ/frame-004290.webp",
+      "width": 960,
+      "height": 720,
+      "alt": "來源與目標資料是否有標籤的四格表，列出微調、多任務、DANN、零樣本與自學表示",
+      "caption": "左上從有標籤的舊任務接到有標籤的新任務；左下利用新資料的分布或新類的描述；右上先從無標籤來源學表示。",
+      "native_reviewed": true
+    },
+    {
+      "kind": "video_frame",
+      "seconds": 735,
+      "path": "assets/frames/qD6iD4TFsdQ/frame-000735.webp",
+      "width": 960,
+      "height": 720,
+      "alt": "投影片以來源大量資料與目標少量資料說明 fine-tuning，並列出語者調適",
+      "caption": "來源訓練提供起點，目標標籤提供更新方向。說話者換了，但辨識的語音單位相同時，便可以從既有語音模型接手。",
+      "native_reviewed": true
+    },
+    {
+      "kind": "video_frame",
+      "seconds": 930,
+      "path": "assets/frames/qD6iD4TFsdQ/frame-000930.webp",
+      "width": 960,
+      "height": 720,
+      "alt": "來源網路複製部分層到目標網路，分別標出保持固定與重新學習",
+      "caption": "圖中的右側資料桶沿用了 Source data 字樣；講者在這一段更正為 target data。右邊的訓練目標是新資料。",
+      "native_reviewed": true
+    },
+    {
+      "kind": "video_frame",
+      "seconds": 1095,
+      "path": "assets/frames/qD6iD4TFsdQ/frame-001095.webp",
+      "width": 960,
+      "height": 720,
+      "alt": "影像任務保留前段層，語音例子保留較後段層的對照",
+      "caption": "先找出變化發生在輸入端還是答案端，這張圖才有具體的使用方式。",
+      "native_reviewed": true
+    },
+    {
+      "kind": "video_frame",
+      "seconds": 1230,
+      "path": "assets/frames/qD6iD4TFsdQ/frame-001230.webp",
+      "width": 960,
+      "height": 720,
+      "alt": "複製不同深度的層後固定不動，目標任務正確率隨切點變化",
+      "caption": "橫軸是保留到第幾層。藍色從 B 接回 B，紅色從 A 轉到 B；兩組都重新訓練上方的層，因此能比較切開原本配合的層與跨任務轉移的影響。",
+      "native_reviewed": true
+    }
+  ]
+}

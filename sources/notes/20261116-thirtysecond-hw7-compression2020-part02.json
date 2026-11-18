@@ -1,0 +1,42 @@
+[
+  {
+    "id": "ordinary-kernel",
+    "title": "普通卷積的一個輸出，讀了哪些輸入？",
+    "html": "<p>先取一個小例子：12 個輸入通道，產生 6 個輸出通道，kernel 是 3×3。每個輸出通道都讀完整的 12×3×3 區域，所以權重數是</p>\\[P_{\\mathrm{ordinary}}=12\\cdot6\\cdot3\\cdot3=648.\\]<p>再替 6 個輸出通道各加一個 bias，總共 654 個數。若輸出空間是 \\(H\\times W\\)，同一組 648 個權重會在每個位置重用，卷積 MAC 就是 \\(648HW\\)。</p><p>這個計數方式也適用於實際 StudentNet：先確定輸出尺寸、groups 與 kernel，再把每個輸出讀取的元素數乘上輸出元素數。</p><figure><a href=\"assets/computed/hw7-compression2020/02-convolution-count.png\"><img alt=\"普通卷積、DW加PW、三組group卷積的權重和bias數量依序為648加6、180加18、216加6。\" decoding=\"async\" height=\"658\" loading=\"lazy\" src=\"assets/computed/hw7-compression2020/02-convolution-count.png\" width=\"1458\"/></a><figcaption>每個長條把權重與 bias 分開列。DW＋PW 有兩層，所以 bias 也有兩批。</figcaption></figure>"
+  },
+  {
+    "id": "depthwise-pointwise",
+    "title": "DW 先看附近，PW 再混合通道",
+    "html": "<p>depthwise 讓每個輸入通道各自使用一張 3×3 kernel，因此先花 \\(12\\cdot9=108\\) 個權重。pointwise 再把同一個位置的 12 個數混成 6 個數，花 \\(12\\cdot6=72\\) 個權重。合計 \\(108+72=180\\)，是普通卷積的 \\(180/648=27.78\\%\\)。</p>\\[\\begin{aligned}P_{\\mathrm{DW+PW}}&amp;=k^2C_{\\mathrm{in}}+C_{\\mathrm{in}}C_{\\mathrm{out}},\\\\\n\\frac{P_{\\mathrm{DW+PW}}}{P_{\\mathrm{ordinary}}}\n&amp;=\\frac{1}{C_{\\mathrm{out}}}+\\frac{1}{k^2}.\n\\end{aligned}\\]<p>DW 與 PW 之間採線性運算時，每個輸入通道提供一種空間濾波模式，PW 決定它送到各輸出的比例。作業模型在兩層中間加入 BN／ReLU6，則要沿著「先轉換，再混合」的非線性流程理解。</p><a href=\"sources/assignments/ml2020-hw7/original-1.ipynb\">原始 Colab 1</a>；<a href=\"sources/papers/hw7compression2020-penetrating-fog-v2.pdf#page=4\">Penetrating the Fog，Figure 1</a>"
+  },
+  {
+    "id": "groups",
+    "title": "group convolution：一組只看一部分通道",
+    "html": "<p>把 12 個輸入通道分成 3 組，每組有 4 個；6 個輸出也分成 3 組，每組產生 2 個。每個輸出只讀所屬組的 4 個通道，因此權重數是 \\(3\\times4\\times2\\times9=216\\)。</p>\\[P_{\\mathrm{group}}=\\frac{k^2C_{\\mathrm{in}}C_{\\mathrm{out}}}{g}.\\]<p>套用時要讓輸入與輸出通道數都能被 \\(g\\) 整除。原作業 Q4 要求的 group 設定放在普通卷積與 depthwise 之間；本篇實際訓練採 \\(g=2\\)，後三層的輸入與輸出通道都大於 2。</p><figure><a href=\"assets/official/hw7-compression2020/group-convolution.png\"><img alt=\"12個輸入通道分成三組，每組四個；六個輸出分成三組，每組兩個，各組只連到自己的輸入。\" decoding=\"async\" height=\"356\" loading=\"lazy\" src=\"assets/official/hw7-compression2020/group-convolution.png\" width=\"668\"/></a><figcaption>沿同一組的線看進去，每個輸出需要四張 3×3 kernel。圖來自原始 Architecture Colab。</figcaption></figure>"
+  },
+  {
+    "id": "channel-shuffle",
+    "title": "換個排列，下一層就能讀到另一組",
+    "html": "<p>若連續兩層都沿用同樣分組，某些輸入與輸出之間一直沒有路徑。channel shuffle 把第一層的輸出重新排列，讓下一層的一組接到來自不同舊組的通道。</p><p>下面實算用 12 個通道：第一層 3 組、第二層 4 組。不排列時，12×12 的輸入／輸出關係裡有 72 對能接通；依 <code>[0,4,8,1,5,9,2,6,10,3,7,11]</code> 排列後，144 對都有路徑。深色格表示「存在一條依賴路徑」，可以直接從矩陣乘法的非零位置算出。</p><figure><a href=\"assets/computed/hw7-compression2020/08-channel-reachability.png\"><img alt=\"兩張12乘12關係矩陣比較未shuffle的72個可達位置與shuffle後144個可達位置。\" decoding=\"async\" height=\"818\" loading=\"lazy\" src=\"assets/computed/hw7-compression2020/08-channel-reachability.png\" width=\"1618\"/></a><figcaption>把 groups 與排列都寫成 0／1 矩陣，就能逐格確認哪個輸出接觸哪些輸入。</figcaption></figure><figure><a href=\"assets/papers/hw7-compression2020/fog-figure1.webp\"><img alt=\"原論文Figure 1以綠線畫空間依賴、藍線畫通道依賴，並列普通、DW加PW及含group與permute的結構。\" decoding=\"async\" height=\"604\" loading=\"lazy\" src=\"assets/papers/hw7-compression2020/fog-figure1.webp\" width=\"1648\"/></a><figcaption>原圖的綠線追空間位置，藍線追通道；本篇上一張矩陣把藍線的可達關係直接算出。<a href=\"sources/papers/hw7compression2020-penetrating-fog-v2.pdf#page=4\">原論文 Figure 1</a></figcaption></figure>"
+  },
+  {
+    "id": "width-slice",
+    "title": "width_mult 到底乘了哪四個數？",
+    "html": "<p>原始程式先建立八個 bandwidth，再只改索引 3、4、5、6：</p><pre tabindex=\"0\"><code>bandwidth = [16, 32, 64, 128, 256, 256, 256, 256]\nfor i in range(3, 7):\n    bandwidth[i] = int(bandwidth[i] * width_mult)</code></pre><p>因此 <code>width_mult=.1</code> 得到 <code>[16,32,64,12,25,25,25,256]</code>。最前面三個寬度固定，最後一層仍輸出 256 個通道，classifier 也仍是 256→11。整數截斷會讓小倍率的通道數呈階梯狀。</p><p>這個局部縮寬設計保留了前段與分類器的固定成本。把倍率減半時，可以先列出八個新數字，再看哪些卷積的輸入、輸出同時縮小，哪些只縮一邊。</p><a href=\"sources/assignments/ml2020-hw7/original-1.ipynb\">原始 Colab 1</a>"
+  },
+  {
+    "id": "width-parameter-formula",
+    "title": "把整個學生的參數寫成一條式子",
+    "html": "<p>令四個會變的寬度為 \\(c_3,c_4,c_5,c_6\\)。把卷積權重、bias 與 BN 的 \\(\\gamma,\\beta\\) 一起相加，得到</p>\\[\\begin{aligned}\nP={}&amp;7563+77c_3+c_3c_4+13c_4\\\\\n&amp;+c_4c_5+13c_5+c_5c_6+269c_6.\n\\end{aligned}\\]<p>例如倍率 .1 時，代入 \\(12,25,25,25\\)，總數是 <strong>17,412</strong>；倍率 .5 時是 <strong>91,211</strong>。固定項 7,563，加上只縮一邊的項，說明了小倍率時曲線為什麼漸漸變平。</p><figure><a href=\"assets/computed/hw7-compression2020/03-width-cost.png\"><img alt=\"width_mult對參數與MAC的兩條曲線；倍率0.1有橘色虛線，接近零倍率時兩種成本仍有固定部分。\" decoding=\"async\" height=\"658\" loading=\"lazy\" src=\"assets/computed/hw7-compression2020/03-width-cost.png\" width=\"1778\"/></a><figcaption>倍率 .1 把參數減到原來約 6.78%，卷積／線性 MAC 則保留約 44.13%。</figcaption></figure><a href=\"experiments/output/hw7-compression-2020/mechanisms/small-mechanisms.json\">逐個寬度的實算</a>"
+  },
+  {
+    "id": "same-parameters",
+    "title": "相同參數預算，要調的是整個架構",
+    "html": "<p>Q4 要把普通卷積、DW／PW、group convolution 放在相近參數量下比較。本篇把三種模型都做成四個 block：普通卷積 stem，加上三個指定算子；每個完整算子後面接 BN、ReLU6、max pooling，最後 GAP 與 11 類線性層。</p><p>DW／PW 比較組在 DW 與 PW 之間採線性連接，完整組合之後才做 BN／ReLU6。三個模型調到約 17,400 個參數，和倍率 .1 的剪枝學生靠近：</p><div class=\"table-wrap table-scroll\" tabindex=\"0\"><table><thead><tr><th>模型</th><th>四段通道數</th><th>參數</th><th>MAC</th></tr></thead><tbody><tr><td>普通</td><td>8, 16, 32, 37</td><td>17,329</td><td>62,816,663</td></tr><tr><td>DW＋PW</td><td>23, 46, 92, 89</td><td>17,449</td><td>89,686,995</td></tr><tr><td>group=2</td><td>10, 20, 40, 64</td><td>17,407</td><td>58,983,104</td></tr><tr><td>原學生剪到 .1</td><td>16,32,64,12,25,25,25,256</td><td>17,412</td><td>52,242,432</td></tr></tbody></table></div><p>DW／PW 每條連接比較省，於是相同參數預算能放入更寬的通道；這次調寬後，它的 MAC 反而最高。參數表與運算表一起看，才能知道預算花到哪裡。</p><a href=\"experiments/output/hw7-compression-2020/followup-protocol.json\">Q4 的完整模型設定</a>"
+  },
+  {
+    "id": "report-q4-design",
+    "title": "把 Q4 變成一個能回答的比較",
+    "html": "<p>三種架構都用同一份 550 張訓練照片、相同中心裁切與同一個 seed 產生的四輪排列。batch size 32，每輪有 18 次更新，四輪共 72 次。三個 seed 各跑一次，選模都看 220 張 dev，最後再到 550 張 held-out 計算正確張數。</p><p>這個短預算會直接顯示「在這批圖片與 72 次更新裡，哪個模型先學會哪些分類」。若要延長訓練，沿用同一組分組與選模方式，再讓三條曲線共同向右延伸，結果就能接在目前表格後面。</p><figure><a href=\"assets/frames/hw7-compression2020/t536000.webp\"><img alt=\"報告第3與第4題要求剪枝曲線，以及普通CNN、DW-PW和group convolution的比較。\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/hw7-compression2020/t536000.webp\" width=\"1280\"/></a><figcaption>原片 Q4 口頭要求三個模型接近 1 MB；保存 PDF 寫相近參數量。本篇把參數、MAC 與真正檔案 bytes 各自列出。<a href=\"https://www.youtube.com/watch?v=Y-a3CZI-wrM&amp;t=536s\">原片 8:56</a></figcaption></figure><a href=\"sources/pdf/ml2020-hw7-slides.pdf#page=13\">保存投影片 p.13</a>"
+  }
+]

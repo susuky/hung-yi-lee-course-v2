@@ -1,0 +1,42 @@
+[
+  {
+    "id": "soft-targets",
+    "title": "老師除了答案，還給了哪些線索？",
+    "html": "<p>一張照片的正確標籤只告訴學生「第幾類」。老師的 11 個 logits 還描述了它把哪些類別看得比較接近：第一名之外，第二、第三名的相對大小也會進入蒸餾目標。</p><p>原始 Colab 同時使用兩個目標。一半看真實答案的 cross entropy；另一半讓學生的溫度化機率靠近老師。學生仍用自己的小架構做推論，老師主要出現在訓練時產生目標的那一步。</p><figure><a href=\"assets/frames/hw7-compression2020/t192000.webp\"><img alt=\"Knowledge Distillation 投影片以老師和學生模型說明從較大模型的輸出訓練小模型。\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/hw7-compression2020/t192000.webp\" width=\"1280\"/></a><figcaption>從原始硬標籤出發，再把老師對其他類別的相對判斷加入訓練。<a href=\"https://www.youtube.com/watch?v=Y-a3CZI-wrM&amp;t=192s\">原片 3:12</a></figcaption></figure><a href=\"sources/assignments/ml2020-hw7/original-2.ipynb\">原始 Colab 2</a>"
+  },
+  {
+    "id": "temperature-probability",
+    "title": "溫度把小機率攤開",
+    "html": "<p>老師 logits 記為 \\(a\\)，學生 logits 記為 \\(z\\)。給定溫度 \\(T\\)，兩組機率是</p>\\[\nq_i^{(T)}=\\frac{e^{a_i/T}}{\\sum_j e^{a_j/T}},\n\\qquad\np_i^{(T)}=\\frac{e^{z_i/T}}{\\sum_j e^{z_j/T}}.\n\\]<p>拿老師 \\((3,1,-2)\\)、學生 \\((1.5,.2,-.5)\\) 試算：\\(T=1\\) 時老師很偏向第一類；提高到 5、20 之後，三個類別的機率逐漸攤平。圖的下排另外畫出兩種 loss 對 logits 的梯度，因為機率看起來變平時，外面的 \\(T^2\\) 也在改變梯度尺度。</p><figure><a href=\"assets/computed/hw7-compression2020/04-kd-temperature.png\"><img alt=\"上排比較T為1、5、20的老師與學生三類機率；下排畫hard CE與乘T平方KL的梯度貢獻。\" decoding=\"async\" height=\"978\" loading=\"lazy\" src=\"assets/computed/hw7-compression2020/04-kd-temperature.png\" width=\"1938\"/></a><figcaption>三個小圖共用同一組 logits 與真實類別 0；α=.5。機率與梯度分開看，能追到溫度影響的每一項。</figcaption></figure>"
+  },
+  {
+    "id": "kd-gradient",
+    "title": "為什麼程式在 KL 外面乘 T²？",
+    "html": "<p>對學生 logits 微分時，除以 \\(T\\) 的 softmax 會帶出一個 \\(1/T\\)。老師的機率固定，所以</p>\\[\\begin{aligned}\n\\frac{\\partial\\,\\mathrm{KL}(q^{(T)}\\|p^{(T)})}{\\partial z_i}\n&amp;=\\frac{p_i^{(T)}-q_i^{(T)}}{T},\\\\\n\\frac{\\partial\\,T^2\\mathrm{KL}}{\\partial z_i}\n&amp;=T\\bigl(p_i^{(T)}-q_i^{(T)}\\bigr).\n\\end{aligned}\\]<p>這是任意正溫度下的精確式。高溫時，老師與學生的機率差本身又約縮成 \\(1/T\\)，因此乘 \\(T^2\\) 可以讓 soft loss 的梯度維持可比較的量級。把每個樣本的 logits 各自減去類別平均後，高溫近似也能接到中心化 logits 的平方誤差。</p><p>這裡 \\(\\alpha=.5\\)，完整梯度就是 \\(\\frac12(p^{(1)}-\\mathrm{onehot}(y))+\\frac12T(p^{(T)}-q^{(T)})\\)。三個溫度的手算式與 autograd 差值都低於 \\(4\\times10^{-16}\\)。</p><a href=\"sources/papers/ml2023-hw13-distillation-1503.02531.pdf#page=3\">Distillation 原論文 p.3</a>；<a href=\"experiments/output/hw7-compression-2020/mechanisms/small-mechanisms.json\">本篇梯度實算</a>"
+  },
+  {
+    "id": "batchmean",
+    "title": "batchmean 究竟除以什麼？",
+    "html": "<p>原始程式把學生的 log probability 傳給 <code>kl_div</code>，把老師的 probability 當 target，並用 <code>reduction='batchmean'</code>。若 batch 有 \\(B\\) 張、每張有 11 類，計算是</p>\\[\nL_{\\mathrm{soft}}\n=\\frac{T^2}{B}\\sum_{b=1}^{B}\\sum_{i=1}^{11}\nq_{bi}^{(T)}\\log\\frac{q_{bi}^{(T)}}{p_{bi}^{(T)}}.\n\\]<p>這裡先把每張圖片的 11 類 KL 加總，再對圖片取平均。若改成對全部 \\(B\\times11\\) 個元素平均，同一批數字就會再縮小 11 倍，\\(\\alpha=.5\\) 的實際權重也跟著改變。</p><pre tabindex=\"0\"><code>hard = cross_entropy(student_logits, labels)\nsoft = kl_div(\n    log_softmax(student_logits / T, dim=1),\n    softmax(teacher_logits / T, dim=1),\n    reduction='batchmean'\n) * T * T\nloss = 0.5 * hard + 0.5 * soft</code></pre><a href=\"sources/assignments/ml2020-hw7/original-2.ipynb\">原始 Colab 2</a>"
+  },
+  {
+    "id": "teacher-eval",
+    "title": "老師在 eval 模式，學生照常更新",
+    "html": "<p>老師先切到 <code>eval()</code>，並在 <code>no_grad()</code> 裡計算 logits。這樣老師的 BN 使用已保存的 running statistics，參數也不會進入學生的反向傳播。學生則在 <code>train()</code> 模式，用當批統計做 BN，讓梯度更新自己的權重。</p><p>本篇的短實驗把原始學生升格成老師：它有 256,779 個參數，先對固定 550 張訓練圖片各產生一份 logits，再交給 17,412 參數的小學生。固定中心裁切讓這份預算有限的比較可以直接重用同一批老師輸出。</p><p>原作業 Q2 另列兩位 ResNet18 老師：從頭訓練 80.09%，ImageNet 預訓練再微調 88.41%，參數皆 11,182,155。這兩個數字依原投影片列示；本篇新實驗的老師身份與實測分數則列在各表格旁。</p><figure><a href=\"assets/official/hw7-compression2020/page-012.webp\"><img alt=\"保存投影片報告題第2題列出兩個ResNet18老師，以及學生從頭訓練或蒸餾的比較。\" decoding=\"async\" height=\"608\" loading=\"lazy\" src=\"assets/official/hw7-compression2020/page-012.webp\" width=\"1080\"/></a><figcaption>Q2 指定的兩位老師與本篇可以取得的原始 StudentNet 分開列名，做結果表時就能清楚對上。<a href=\"sources/pdf/ml2020-hw7-slides.pdf#page=12\">保存投影片 p.12</a></figcaption></figure><a href=\"experiments/output/hw7-compression-2020/teacher-training-logits.npz\">本篇固定老師 logits</a>"
+  },
+  {
+    "id": "two-kd-questions",
+    "title": "兩種比較：移植權重，或只接收老師輸出",
+    "html": "<p>我們保留兩個互補的問題。第一個把同一個大學生剪成相同的 17,412 參數起點，一路只用真實標籤微調，另一路加上 KD；這能直接讀出額外 soft target 在同一個起點上造成的變化。</p><p>第二個更貼近報告 Q1：一路從大模型搬移選中的通道，再用 CE 微調；另一路建立相同寬度、隨機初始化的小學生，由同一個大模型蒸餾。兩路的參數量、照片、排列、72 次更新與 dev 選模方式相同，來源都是這位原始學生。</p><p>讀結果時，先看 550 張 held-out 答對幾張，再看真實標籤 CE。第一名類別有沒有選對，以及正確類別得到多少機率，都會留下各自的訊息。</p><a href=\"experiments/hw7_compression2020_followup.py\">共同起點 CE／KD 比較</a>；<a href=\"experiments/hw7_compression2020_q1.py\">Q1 的隨機初始化蒸餾</a>"
+  },
+  {
+    "id": "bn-gamma",
+    "title": "剪枝為什麼會看 BN 的 gamma？",
+    "html": "<p>BatchNorm 先把某個通道標準化，再用可學習的縮放與平移調整：</p>\\[\nu=\\gamma\\frac{x-\\mu}{\\sqrt{\\sigma^2+\\varepsilon}}+\\beta.\n\\]<p>當 \\(|\\gamma|\\) 很小，輸入變化傳到這個通道輸出的幅度也比較小。Network Slimming 因此在訓練時對 \\(\\gamma\\) 加上 L1 項，讓一部分縮放係數靠近零，再把對應通道移除。</p><p>作業程式直接拿已有模型的 \\(\\gamma\\) 排序。下面是原始學生八個 BN 的實際分布；這份 checkpoint 的所有 \\(\\gamma\\) 都是正數，因此 signed 與 absolute 排名在這個起點相同。</p><figure><a href=\"assets/official/hw7-compression2020/bn-formula.png\"><img alt=\"原始Colab列出BatchNorm標準化、gamma縮放與beta平移的公式。\" decoding=\"async\" height=\"426\" loading=\"lazy\" src=\"assets/official/hw7-compression2020/bn-formula.png\" width=\"1082\"/></a><figcaption>gamma 控制標準化後變化的幅度，beta 決定平移。</figcaption></figure><figure><a href=\"assets/computed/hw7-compression2020/05-original-gamma.png\"><img alt=\"原始學生八層BN的gamma箱形圖，全部觀察值都在零以上，並標出各層通道數。\" decoding=\"async\" height=\"658\" loading=\"lazy\" src=\"assets/computed/hw7-compression2020/05-original-gamma.png\" width=\"1778\"/></a><figcaption>先看實際 checkpoint 的分布，再解釋這次排序為何相同。</figcaption></figure><a href=\"sources/papers/ta2020-pruning-1708.06519.pdf#page=4\">Network Slimming 的稀疏目標</a>"
+  },
+  {
+    "id": "gamma-sign-beta",
+    "title": "負 gamma 和 beta，會讓直覺漏掉什麼？",
+    "html": "<p>若 \\(\\gamma=(-2,.1,.5)\\)，按帶符號值由大到小會先選 .5；按絕對值則先選 −2。負號會翻轉方向，絕對值 2 仍然可以產生很大的反應。這就是原始作業的 signed 排序，和論文 magnitude 排序在一般情況下的差別。</p><p>再試 \\(\\gamma=0,\\beta=2\\)：經過 ReLU6，輸出會固定為 2。這個通道的輸入變化消失了，但下一個 pointwise 還會收到一個常數。物理刪除通道時，後續微調要處理的也包含這種變化。</p><figure><a href=\"assets/computed/hw7-compression2020/11-gamma-and-beta.png\"><img alt=\"左圖畫gamma為負2、0.1、0.5時的ReLU6反應；右圖顯示gamma為零、beta為2時固定輸出2。\" decoding=\"async\" height=\"658\" loading=\"lazy\" src=\"assets/computed/hw7-compression2020/11-gamma-and-beta.png\" width=\"1778\"/></a><figcaption>先用三條反應曲線辨認縮放大小，再看固定平移留下的常數。</figcaption></figure><a href=\"sources/assignments/ml2020-hw7/original-3.ipynb\">原始 Colab 3</a>"
+  }
+]

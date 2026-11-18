@@ -1,0 +1,42 @@
+[
+  {
+    "id": "rbf-similarity",
+    "title": "先問兩個 latent 有多像",
+    "html": "<p>原 Colab 的 Kernel PCA 採 RBF kernel。兩張圖的 latent 越接近，kernel 值越接近 1；距離越遠，值越接近 0。它先把所有圖片的兩兩關係整理成一個 N×N 矩陣 K。</p><p>\\[K_{ij}=\\exp\\!\\left(-\\gamma\\|z_i-z_j\\|_2^2\\right).\\]</p><p>本篇原版 4,096 維 latent 使用 γ＝1／4096；小版 1,024 維使用 γ＝1／1024，與未指定 gamma 時依維度取得的設定一致。縮放某個通道會改變距離，因此也會改變 K。這正是後面「重建相同、分群改變」實驗會用到的地方。</p><p>先用六個二維點練習，其中前兩點是 (−2,0)、(−1,1)，平方距離為 2。取 γ＝0.5，兩點的 kernel 值便是 exp(−1)＝0.367879；自己與自己的值是 1。所有六點與矩陣已放在 <a href=\"experiments/output/unsupervised-hw9-2020/mechanisms/small.npz\">小例陣列</a>。</p>"
+  },
+  {
+    "id": "center-the-kernel",
+    "title": "Kernel PCA 也要扣平均，只是平均藏在 K 裡",
+    "html": "<p>普通 PCA 先扣掉資料平均。Kernel PCA 在特徵空間做同樣的事，可以直接對 kernel 矩陣運算，不用把那個特徵空間展開。設 H 為中心化矩陣，就有 Kc＝HKH。</p><p>\\[\\begin{aligned}H&=I-\\frac1N\\mathbf1\\mathbf1^\\top,\\\\K_c&=HKH.\\end{aligned}\\]</p><p>右乘 H 扣掉每一列的平均，左乘 H 再處理另一個軸。把它展開，就是原值減列平均、減行平均，再加回全矩陣平均。中心化後每列和每行的總和都為 0；六點實算的最大列總和誤差約 1.11×10⁻¹⁶。</p><figure><a href=\"assets/experiments/unsupervised-hw9-2020/05-kernel-centering.png\"><img src=\"assets/experiments/unsupervised-hw9-2020/05-kernel-centering.png\" width=\"1513\" height=\"449\" alt=\"左圖是六點 RBF kernel，中圖是中心化矩陣 H，右圖是 HKH。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>中心化後出現負數很正常：此時格子表示扣掉特徵平均後的內積。右圖的行列總和接近 0。</figcaption></figure><p>原推導可讀 <a href=\"sources/papers/hw9-kpca1998.pdf\">Schölkopf、Smola、Müller 的 Kernel PCA 論文</a>。</p>"
+  },
+  {
+    "id": "kernel-coordinates",
+    "title": "特徵向量乘 √λ，才是訓練點的座標",
+    "html": "<p>求解 Kc 的特徵分解，依特徵值由大到小排列，並保留 λⱼ&gt;0 的成分。若特徵向量 uⱼ 的長度為 1，訓練點在第 j 個方向的座標就是 √λⱼuⱼ。</p><p>\\[\\begin{aligned}K_cu_j&=\\lambda_j u_j,\\qquad \\lambda_j>0,\\\\a_j&=\\frac{u_j}{\\sqrt{\\lambda_j}},\\\\Z_{\\cdot j}&=K_ca_j=\\sqrt{\\lambda_j}\\,u_j.\\end{aligned}\\]</p><p>六點小例的前兩個特徵值約 1.413949、0.982044。第一點的兩個特徵向量分量約 −0.345444、−0.691830，乘上對應的平方根後得到 (−0.410766,−0.685591)。</p><p>中心化矩陣至少有一個零方向。本例最後一個數值特徵值約 −2.22×10⁻¹⁶，反映浮點計算中的零；投影時使用保留的正特徵值。原作業保留 200 個成分，小例為了畫圖只保留兩個。</p>"
+  },
+  {
+    "id": "kernel-new-images",
+    "title": "新圖片要沿用同一份中心化與特徵方向",
+    "html": "<p>對新點 z，先算它與所有訓練點的 kernel 列 k。這一列要使用訓練時的 K 平均來中心化，再投影到同一組特徵方向。若對新資料重做 fit，就會得到另一組座標系。</p><p>\\[\\begin{aligned}k_{c,i}(z)&=k_i(z)\\\\&\\quad-\\frac1N\\sum_\\ell k_\\ell(z)\\\\&\\quad-\\frac1N\\sum_\\ell K_{\\ell i}\\\\&\\quad+\\frac1{N^2}\\sum_{\\ell,m}K_{\\ell m},\\\\z'_j&=k_c(z)^\\top\\frac{u_j}{\\sqrt{\\lambda_j}}.\\end{aligned}\\]</p><figure><a href=\"assets/experiments/unsupervised-hw9-2020/06-kernel-new-points.png\"><img src=\"assets/experiments/unsupervised-hw9-2020/06-kernel-new-points.png\" width=\"1233\" height=\"477\" alt=\"左側顯示六個原點與兩個新點，右側顯示它們在同一組 Kernel PCA 方向上的座標。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>新點 (0.5,0.5) 投影到約 (0.115388,0.158612)；(−1.5,0.2) 投影到約 (−0.471397,−0.562844)。兩個新點沿用原六點的平均與特徵方向。</figcaption></figure><p>這個公式也說明後面兩種實驗的設定：原 Colab 對 train、validation 各自 fit；本篇另做一條 train-fit PCA 路線，把同一個線性映射套到 validation。</p>"
+  },
+  {
+    "id": "tsne-high-dimension",
+    "title": "t-SNE 先把「誰靠近誰」變成機率",
+    "html": "<p>t-SNE 接收的是前段的表示。對每個點 i，它把到其他點的距離轉成條件機率 pⱼ|ᵢ，自己與自己的機率設為 0。σᵢ 控制這個點看多遠：較小時集中在很近的鄰居，較大時分給較多點。</p><p>\\[\\begin{aligned}p_{j\\mid i}&=\\frac{\\exp(-\\|z_i-z_j\\|^2/(2\\sigma_i^2))}{\\sum_{k\\ne i}\\exp(-\\|z_i-z_k\\|^2/(2\\sigma_i^2))},\\\\p_{i\\mid i}&=0,\\qquad\np_{ij}=\\frac{p_{j\\mid i}+p_{i\\mid j}}{2N}.\\end{aligned}\\]</p><p>perplexity 透過這列機率的熵來決定 σᵢ。可把它理解成有效鄰居數的尺度；設定 30 時，演算法會對每個點調整局部距離尺度。</p><p>\\[\\operatorname{Perp}(P_i)=2^{-\\sum_jp_{j\\mid i}\\log_2p_{j\\mid i}}.\\]</p><p>四點小例中，點 0 與 1 相近、點 2 與 3 相近。對稱化後 p₀₁約 0.192729、p₂₃約 0.192665，而跨組多數約 0.02–0.03。</p>"
+  },
+  {
+    "id": "tsne-low-dimension",
+    "title": "二維配置用長尾機率，把兩種鄰近關係接起來",
+    "html": "<p>低維位置用 y 表示。t-SNE 把二維距離放進 Student-t 的長尾形式，再對所有不同點的配對正規化；同一點的 qᵢᵢ設為 0。接著最小化 P 與 Q 的 KL divergence。</p><p>\\[\\begin{aligned}a_{ij}&=(1+\\|y_i-y_j\\|^2)^{-1},\\\\q_{ij}&=\\frac{a_{ij}}{\\sum_{k\\ne\\ell}a_{k\\ell}},\\quad i\\ne j,\\\\q_{ii}&=0,\\\\C&=\\sum_{i\\ne j}p_{ij}\\log\\frac{p_{ij}}{q_{ij}}.\\end{aligned}\\]</p><figure><a href=\"assets/experiments/unsupervised-hw9-2020/07-tsne-probabilities.png\"><img src=\"assets/experiments/unsupervised-hw9-2020/07-tsne-probabilities.png\" width=\"1513\" height=\"449\" alt=\"三個 4×4 矩陣依次是條件鄰居機率、對稱 P，以及初始低維 Q，對角線全為 0。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>P 已清楚偏向 0–1 與 2–3 兩對鄰居；初始 Q 還比較平均。接下來的梯度會移動二維點，縮小這個差距。</figcaption></figure><p>KL 使用 P 當權重，所以高維近鄰若在低維被拉得太遠，會付出較大的代價。完整定義與梯度見 <a href=\"sources/papers/ml2023-hw11-tsne2008.pdf#page=4\">t-SNE 原論文的機率與目標式</a>。</p>"
+  },
+  {
+    "id": "tsne-gradient",
+    "title": "吸引、排斥與四點的實際移動",
+    "html": "<p>對稱 P、Q 的目標梯度為</p><p>\\[\\frac{\\partial C}{\\partial y_i}=4\\sum_{j\\ne i}(p_{ij}-q_{ij})\\frac{y_i-y_j}{1+\\|y_i-y_j\\|^2}.\\]</p><p>如果 pᵢⱼ比 qᵢⱼ大，梯度下降會增加這對點的吸引；反過來則推開。因為每一對點的作用方向相反，所有點的梯度總和在精確運算下為 0；浮點小例約 1.39×10⁻¹⁷。</p><figure><a href=\"assets/experiments/unsupervised-hw9-2020/08-tsne-updates.png\"><img src=\"assets/experiments/unsupervised-hw9-2020/08-tsne-updates.png\" width=\"1233\" height=\"477\" alt=\"左側畫出四點從初始位置到最終位置的移動，右側畫出 40 次更新的 KL。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>四點以目標的負梯度更新 40 次，KL 從 0.337055 降到 0.00166751。中央差分與解析梯度的最大差約 1.66×10⁻¹⁰。</figcaption></figure><p>小例直接使用 C 的解析梯度，以 y←y−η∇C 更新。原論文 Algorithm 1 的印刷加號與所列目標梯度需按下降方向解讀；這裡可用一個小步前後的 C，直接確認方向。</p><p>每個停點的座標與 KL 都已保存，Notebook 可以改步長後重做這個四點例子。</p>"
+  },
+  {
+    "id": "tsne-settings",
+    "title": "同一份 latent，為什麼重新畫會變",
+    "html": "<p>二維座標本身是要最佳化的參數。改初始隨機位置，後續的吸引與排斥路徑就會不同。本篇原流程固定 perplexity＝30、early exaggeration＝12、learning rate＝200、random initialization、最多 1,000 次迭代，Barnes–Hut angle＝0.5。</p><div class=\"table-wrap table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原流程的後段設定\"><table><caption>原流程的後段設定</caption><thead><tr><th scope=\"col\">設定</th><th scope=\"col\">本篇值</th><th scope=\"col\">直接影響</th></tr></thead><tbody><tr><td>Kernel PCA</td><td>RBF、200 成分、γ＝1／latent 維度</td><td>送入 t-SNE 的距離</td></tr><tr><td>perplexity</td><td>30</td><td>局部鄰居機率</td></tr><tr><td>初始化</td><td>random</td><td>二維起始位置</td></tr><tr><td>t-SNE seed</td><td>主曲線固定 0；後段換十個 seed</td><td>同一 latent 的配置變異</td></tr><tr><td>MiniBatchKMeans</td><td>2 群、batch 100、n_init 3、seed 0</td><td>二維配置上的群中心</td></tr></tbody></table></div><p>固定權重後換十個 t-SNE seed，寬版 lr＝10⁻⁴ 的分數落在 70.6%–78.6%。後面會把十個點、平均與樣本標準差一起畫出來。若只看某一次漂亮的散點圖，容易漏掉這個實際變動範圍。</p><p>參數名稱與行為可對照 <a href=\"https://scikit-learn.org/stable/modules/generated/sklearn.manifold.TSNE.html\">scikit-learn TSNE 文件</a>；本篇固定它們，是為了讓後段比較只改指定的一項。</p>"
+  }
+]

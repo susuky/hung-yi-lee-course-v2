@@ -1,0 +1,813 @@
+{
+  "id": "asr-language-modeling-2020",
+  "title": "語言模型怎麼幫語音辨識：從 N-gram 算到三種 Fusion",
+  "topic": "語音與語言",
+  "summary": "把一句話的機率算完，再用九句語料比較固定視窗與RNN；從beam裁切、hidden座標與48參數融合切片，看懂Shallow、Deep與Cold Fusion。",
+  "level": "進階",
+  "minutes": 105,
+  "prerequisites": [
+    "rnn",
+    "seq2seq-training-decoding"
+  ],
+  "routes": [
+    "speech",
+    "foundations",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "dymfkWtVUdo",
+      "title": "[DLHLP 2020] Speech Recognition (7/7) - Language Modeling",
+      "url": "https://www.youtube.com/watch?v=dymfkWtVUdo",
+      "year": 2020,
+      "kind": "video",
+      "transcript": "sources/transcripts/dymfkWtVUdo.local-asr-medium.json",
+      "read": "完整原音訊 medium CUDA 轉錄96段，00:00.08–45:13.55逐段全文閱讀；原片45:14.2269。47張候選以六張接觸表檢視，採36張並逐張960×720原尺寸核對。"
+    },
+    {
+      "id": "dlhlp2020-asr3",
+      "title": "Language Modeling for Speech Recognition — 官方 ASR3",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/DLHLP20/ASR3.pdf",
+      "year": 2020,
+      "kind": "slides",
+      "pdf": "sources/pdf/dlhlp2020-asr3.pdf",
+      "read": "24頁全部文字、公式與原片畫面對照；第21頁換LM說法另對照Sriram2018 §3與§4.5。"
+    },
+    {
+      "id": "asr-lm2020-bengio2003",
+      "title": "A Neural Probabilistic Language Model",
+      "url": "https://www.jmlr.org/papers/volume3/bengio03a/bengio03a.pdf",
+      "year": 2003,
+      "kind": "paper",
+      "pdf": "sources/papers/asr-lm2020-bengio2003.pdf",
+      "read": "第3–6頁全文；另讀第8–10頁CPU平行訓練相關段落。"
+    },
+    {
+      "id": "asr-lm2020-mikolov2010",
+      "title": "Recurrent neural network based language model",
+      "url": "https://www.isca-archive.org/interspeech_2010/mikolov10_interspeech.pdf",
+      "year": 2010,
+      "kind": "paper",
+      "pdf": "sources/papers/asr-lm2020-mikolov2010.pdf",
+      "read": "第1–2頁全文，核對循環狀態、softmax與下一詞cross-entropy。"
+    },
+    {
+      "id": "asr-lm2020-kannan2018",
+      "title": "An Analysis of Incorporating an External Language Model into a Sequence-to-Sequence Model",
+      "url": "https://arxiv.org/abs/1712.01996",
+      "year": 2018,
+      "kind": "paper",
+      "pdf": "sources/papers/asr-lm2020-kannan2018.pdf",
+      "read": "第1–4頁全文；核對逐步shallow fusion、n-best裁切、12,500小時資料與token單位。"
+    },
+    {
+      "id": "asr-lm2020-gulcehre2015",
+      "title": "On Using Monolingual Corpora in Neural Machine Translation",
+      "url": "https://arxiv.org/abs/1503.03535",
+      "year": 2015,
+      "kind": "paper",
+      "pdf": "sources/papers/asr-lm2020-gulcehre2015.pdf",
+      "read": "第3–4頁全文，核對deep fusion、新輸出參數與scalar LM gate。"
+    },
+    {
+      "id": "asr-lm2020-sriram2018",
+      "title": "Cold Fusion: Training Seq2Seq Models Together with Language Models",
+      "url": "https://www.isca-archive.org/interspeech_2018/sriram18_interspeech.pdf",
+      "year": 2018,
+      "kind": "paper",
+      "pdf": "sources/papers/asr-lm2020-sriram2018.pdf",
+      "read": "5頁全文，核對固定LM、logits減最大值、細粒度gate、可替換LM接口與僅微調融合層的實驗。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "city-or-code",
+      "title": "聽到「我喜歡 chéng shì」，要寫城市還是程式？",
+      "html": "<p>假設你正在聊寫程式，辨識結果卻寫成「我喜歡城市」。聲音給了幾個相近的答案，談話領域則提供另一條線索：這個場合常出現哪些詞、它們通常怎麼接在一起？語言模型（Language Model，LM）把這條線索寫成機率。</p><figure><a href=\"assets/frames/dymfkWtVUdo/frame-000050.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-000050.webp\" alt=\"語言模型把 token 序列 Y 對應到 P(Y)\" width=\"960\" height=\"720\" loading=\"eager\"></a><figcaption>先抓住這一行：LM 的輸入是一串 token，工作是替這串文字給出機率。後面的 N-gram、NN 與 RNN，都在處理這個工作。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=50s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 00:50</a></figcaption></figure><p>本篇先把「整句機率」拆成幾次可以手算的預測，再看 LM 如何加入語音辨識。最後用同一組小模型追三種 fusion 的分數與梯度：哪一步讀聲音、哪一步讀前文、哪一組權重真的在更新。</p>"
+    },
+    {
+      "id": "hmm-bayes",
+      "title": "HMM 把「像這段聲音」與「像一句話」相乘",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-000113.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-000113.webp\" alt=\"HMM 使用 P(X|Y)P(Y)，LAS 直接使用 P(Y|X)\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>X 是聲音特徵序列，Y 是候選文字。圖中的兩個式子，訓練時要估計的機率方向不同。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=113s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 01:53</a></figcaption></figure><p>先看上半部。給定候選文字 Y，聲學模型估計這樣的文字產生目前聲音 X 的可能性；LM 則估計 Y 本身出現的機率。用貝氏公式把兩項接起來：</p><div class=\"math-block\">\\[\\begin{aligned}P(Y\\mid X)&=\\frac{P(X\\mid Y)P(Y)}{P(X)},\\\\Y^\\ast&=\\arg\\max_Y P(X\\mid Y)P(Y).\\end{aligned}\\]</div><p>同一段 X 下，所有候選的分母 P(X) 相同，排序時便可省略。想像兩個同音詞的聲學分數相近，P(Y) 的差距就會影響最後選字。</p>"
+    },
+    {
+      "id": "las-score",
+      "title": "LAS 已經看過前文，外接 LM 又加了什麼？",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-000178.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-000178.webp\" alt=\"LAS 的 P(Y|X) 旁新增 P(Y)\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>下方多出的 P(Y)，來自另一個可用大量純文字訓練的模型。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=178s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 02:58</a></figcaption></figure><p>LAS 是 Listen、Attend、Spell：encoder 讀聲音，attention 選出目前需要的聲音資訊，decoder 依聲音與已產生的文字預測下一個 token。它的 decoder 在配對資料中，也會學到詞與詞的關係。</p><p>外接 LM 後，我們用一個可調的分數來排序候選。λ 決定外部文字經驗參與多少；λ=0 時只看原本的 LAS：</p><div class=\"math-block\">\\[\\begin{aligned}S(Y)&=\\log P_{\\rm LAS}(Y\\mid X)\\\\&\\quad+\\lambda\\log P_{\\rm LM}(Y),\\\\Y^\\ast&=\\arg\\max_Y S(Y).\\end{aligned}\\]</div><p>這個目標可以直接累加 log 分數。後面會算到，兩組機率相乘後的總和可能是 0.38；用來選最高分時，重點是候選之間的相對大小。</p>"
+    },
+    {
+      "id": "paired-and-text",
+      "title": "一段錄音要配逐字稿，一段文字可以直接拿來練",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-000265.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-000265.webp\" alt=\"LAS 與 LM 下面分別標示需要配對資料及容易蒐集\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>藍色箭頭指出資料來源：左邊要聲音和對應文字，右邊只要文字。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=265s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 04:25</a></figcaption></figure><p>訓練語音到文字的對應，需要知道錄音中的人說了什麼。每多一段資料，就得處理錄音品質、切句與轉寫。訓練下一詞預測時，一段既有文字就能切出許多輸入與答案：讀到前幾個詞，下一個詞就是目標。</p><p>因此，外接 LM 帶進來的是另一份訓練經驗，例如領域用語、專有名詞和常見接法。原課也把這個想法延伸到翻譯與摘要：只要最後要輸出文字，就能思考如何利用額外文字資料。</p>"
+    },
+    {
+      "id": "data-scale",
+      "title": "12,500 小時的逐字稿，換成詞數有多少？",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-000402.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-000402.webp\" alt=\"12,500 小時乘以每分鐘130詞，約為一億詞\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>原課用每分鐘 130 詞估算轉寫語料的量級。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=402s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 06:42</a></figcaption></figure><div class=\"math-block\">\\[12{,}500\\times60\\times130=97{,}500{,}000\\]</div><p>這是課中對 2018 年 Google Voice Search 訓練資料做的量級估算。原論文記載約 12,500 小時、1,500 萬句；上面的 9,750 萬詞則來自老師採用的語速假設。<a href=\"sources/papers/asr-lm2020-kannan2018.pdf#page=3\" target=\"_blank\" rel=\"noopener noreferrer\">看原論文 §4.2</a>。</p><figure><a href=\"assets/frames/dymfkWtVUdo/frame-000555.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-000555.webp\" alt=\"原課把約一億詞的轉寫語料，與BERT使用的三十億詞以上文字資料並列\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>BERT 在這裡用來展示純文字語料的規模。後面的解碼例子使用左至右的下一詞機率。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=555s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 09:15</a></figcaption></figure><p>沿著課中的兩個數字算，30 億除以 9,750 萬，約是 31 倍。這說明了為什麼一個已經能辨識聲音的模型，仍有動機再讀一份文字語料。</p>"
+    },
+    {
+      "id": "tokens-and-eos",
+      "title": "先決定一格算什麼，再決定句子何時結束",
+      "html": "<p>Token 是模型一次預測的單位。它可以是一個字、一個詞，或更小的片段。固定這個單位後，詞彙表才有明確的欄位；「第 3 格」在所有模型中也才有相同意義。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-token-units\"><table><caption id=\"lm-token-units\">同一段文字，可以用不同單位拆開</caption><thead><tr><th scope=\"col\">單位</th><th scope=\"col\">例子</th><th scope=\"col\">會影響什麼</th></tr></thead><tbody><tr><th scope=\"row\">中文字</th><td>我／喜／歡／程／式</td><td>步數較多，單格詞彙表較小</td></tr><tr><th scope=\"row\">詞</th><td>我／喜歡／程式</td><td>每一步包含較多文字</td></tr><tr><th scope=\"row\">語素或子詞</th><td>walk／ed</td><td>可把詞拆成較小的可重用片段</td></tr></tbody></table></div><p>跟做例用 &lt;bos&gt; 表示句首，&lt;eos&gt; 表示結束。若要算某段前綴出現的機率，就乘到那段的最後一詞；若要算「完整句子在這裡結束」的機率，再乘上 EOS。</p><div class=\"math-block\">\\[\\begin{aligned}Y&amp;=(\\text{the},\\text{dog},\\text{jumped},{\\rm EOS}),\\\\P(Y)&amp;=P(\\text{the}\\mid{\\rm BOS})\\\\&amp;\\quad\\cdot P(\\text{dog}\\mid\\text{the})\\\\&amp;\\quad\\cdot P(\\text{jumped}\\mid\\text{dog})\\\\&amp;\\quad\\cdot P({\\rm EOS}\\mid\\text{jumped}).\\end{aligned}\\]</div>"
+    },
+    {
+      "id": "chain-and-ngram",
+      "title": "整句沒出現過，也能拆成幾次下一詞預測",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-000600.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-000600.webp\" alt=\"N-gram 把一串詞的機率寫成相鄰條件機率的乘積\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>這一頁先示範 bigram：每一步只留下前一個 token。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=600s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 10:00</a></figcaption></figure><p>機率的鏈式法則會保留整段前文；N-gram 再把前文縮成最近 N−1 個 token。Bigram 看前一格，trigram 看前兩格：</p><div class=\"math-block\">\\[\\begin{aligned}P(Y)&=\\prod_{t=1}^{T}P(y_t\\mid y_{&lt;t}),\\\\P_{\\rm bigram}(Y)&=\\prod_{t=1}^{T}P(y_t\\mid y_{t-1}),\\\\P_{\\rm trigram}(Y)&=\\prod_{t=1}^{T}P(y_t\\mid y_{t-2},y_{t-1}).\\end{aligned}\\]</div><p>句首用 BOS 補齊。假設文字真的只受最近那幾個 token 影響，這種縮短就符合資料規律；更遠的資訊會影響答案時，模型需要能把它帶進來的表示。</p>"
+    },
+    {
+      "id": "wreck-a-nice-beach",
+      "title": "把 wreck a nice beach 一格一格算完",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-000686.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-000686.webp\" alt=\"wreck a nice beach 的機率被拆成四個 bigram 相乘\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>原課用這串容易與 recognize speech 聽混的文字，說明完整候選如何取得 LM 分數。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=686s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 11:26</a></figcaption></figure><p>先給一組手算用的條件機率：wreck 接在 BOS 後是 0.1，a 接 wreck 是 0.2，nice 接 a 是 0.4，beach 接 nice 是 0.5。四個相乘得到 0.004。</p><div class=\"math-block\">\\[0.1\\times0.2\\times0.4\\times0.5=0.004\\]</div><p>若 beach 後接 EOS 的機率是 0.6，完整句子的機率就變成 0.0024。每一項都在回答「已經走到這個前綴，下一格選中目前這個詞的機率有多少」。換成神經網路後，這條乘法鏈還會留著。</p>"
+    },
+    {
+      "id": "count-ratio",
+      "title": "P(beach | nice) 的分母，要數多少次 nice？",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-000731.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-000731.webp\" alt=\"P(beach|nice) 等於 nice beach 次數除以 nice 次數\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>分子只數 nice 後面接 beach 的情況；分母數 nice 後面的所有下一詞選擇。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=731s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 12:11</a></figcaption></figure><p>假設 nice 後面共有 20 次下一詞事件，其中 3 次接 beach，5 次接 day，其餘 12 次接別的 token。那麼 P(beach | nice)=3/20=0.15。</p><div class=\"math-block\">\\[P(w\\mid h)=\\frac{C(h,w)}{\\sum_{u\\in V}C(h,u)}\\]</div><p>把 EOS 也列入候選，句尾的 nice 同樣會貢獻一次轉移。這樣同一個 history 的整列機率加起來就等於 1。若改用 trigram，h 就換成「前兩個詞」，數法照樣成立。</p>"
+    },
+    {
+      "id": "zero-count",
+      "title": "狗只跑過、貓只跳過，新的接法會掉到零",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-000812.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-000812.webp\" alt=\"訓練例子只有 The dog ran 與 The cat jumped，另兩種接法機率為零\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>這張圖把稀疏問題縮成兩句話。N 增大後，需要各自估計的 history 變多，少見組合也更多。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=812s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 13:32</a></figcaption></figure><p>如果資料只出現過圖中的兩種接法，直接數 trigram，就會把 P(jumped | the,dog) 與 P(ran | the,cat) 設成零。整句乘法只要遇到一個零，最後分數就變成零。</p><p>這裡要調整的是估計方式：把部分機率分給尚未出現的接法。下一步先做一個容易手算的平滑，再看向量表示怎麼讓相關的詞共享資訊。</p>"
+    },
+    {
+      "id": "add-alpha",
+      "title": "每格先補半次，整列重新分配",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-000864.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-000864.webp\" alt=\"原課將兩個零改成小機率，稱為 language model smoothing\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>畫面的 0.0001 表示要替未見組合留機會。跟做例用加 α 的方式，把整列的分母一起算清楚。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=864s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 14:24</a></figcaption></figure><p>接下來的程式把原課另一張計數表展成 15 句。每句前面是 the，後面是 EOS；中間的兩個詞與次數如下。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-small-corpus\"><table><caption id=\"lm-small-corpus\">15 句跟做語料</caption><thead><tr><th scope=\"col\">主詞＋動詞</th><th scope=\"col\">次數</th></tr></thead><tbody><tr><th scope=\"row\">dog ran</th><td>2</td></tr><tr><th scope=\"row\">cat ran</th><td>3</td></tr><tr><th scope=\"row\">cat jumped</th><td>2</td></tr><tr><th scope=\"row\">child ran</th><td>1</td></tr><tr><th scope=\"row\">child jumped</th><td>1</td></tr><tr><th scope=\"row\">child cried</th><td>3</td></tr><tr><th scope=\"row\">child laughed</th><td>3</td></tr></tbody></table></div><p>輸出詞彙表有 9 個 token：the、dog、cat、child、ran、jumped、cried、laughed、EOS。令 α=0.5，公式是：</p><div class=\"math-block\">\\[P_\\alpha(w\\mid h)=\\frac{C(h,w)+\\alpha}{C(h)+\\alpha |V|}\\]</div><p>dog 後面共 2 次事件。ran 拿到 (2+0.5)/(2+9×0.5)=0.384615；jumped 等八個未見的候選，各拿到 0.5/6.5=0.076923。總和是 0.384615+8×0.076923=1。</p><figure><a href=\"assets/diagrams/asr-language-modeling-2020/01-bigram-smoothing.png\"><img src=\"assets/diagrams/asr-language-modeling-2020/01-bigram-smoothing.png\" alt=\"dog後面原本只有ran有機率，加半次後其他八個token各得到約0.0769\" width=\"1177\" height=\"842\" loading=\"lazy\"></a><figcaption>藍色是原始計數比率，橘色是加 α=0.5 後的整列分布。這份語料很小，補上的總次數 4.5 已經大於原有的 2，分布會被明顯攤平。</figcaption></figure>"
+    },
+    {
+      "id": "whole-sentence-probability",
+      "title": "四次預測相乘，得到 0.003658",
+      "html": "<p>現在算完整的 the dog jumped EOS。每一列使用自己的 history 次數；不要把整份語料的 15 句當成所有位置共同的分母。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-four-factors\"><table><caption id=\"lm-four-factors\">加 α=0.5，輸出詞彙表大小 9</caption><thead><tr><th scope=\"col\">要預測的 token</th><th scope=\"col\">條件</th><th scope=\"col\">計算</th><th scope=\"col\">機率</th></tr></thead><tbody><tr><th scope=\"row\">the</th><td>BOS</td><td>15.5 / 19.5</td><td>0.794872</td></tr><tr><th scope=\"row\">dog</th><td>the</td><td>2.5 / 19.5</td><td>0.128205</td></tr><tr><th scope=\"row\">jumped</th><td>dog</td><td>0.5 / 6.5</td><td>0.076923</td></tr><tr><th scope=\"row\">EOS</th><td>jumped</td><td>3.5 / 7.5</td><td>0.466667</td></tr></tbody></table></div><div class=\"math-block\">\\[\\begin{aligned}P(Y)&=0.0036581871,\\\\-\\log P(Y)&=5.6107876,\\\\{\\rm PPL}(Y)&=\\exp(5.6107876/4)\\\\&=4.0661512.\\end{aligned}\\]</div><p>Perplexity（困惑度）把每格正確答案的負 log 機率取平均，再轉回較直覺的倍數尺度。比較模型時，把文字、斷詞方式、EOS 與平均分母固定，數值才有共同基準。</p><p>程式同時保存四個因子、每列機率總和與句子 log 分數。你把 α 改小後，可以直接追到是哪一個因子讓整句上升或下降。</p>"
+    },
+    {
+      "id": "recommendation-bridge",
+      "title": "喜歡同一部動畫的人，能替空白評分提供線索",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-000923.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-000923.webp\" alt=\"五位使用者對四部動畫的部分評分，B的第二部評分空白\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>A、B、C 都給第一部 5 分；A、C 也給第二部 5 分。先看這些共同紀錄。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=923s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 15:23</a></figcaption></figure><figure><a href=\"assets/frames/dymfkWtVUdo/frame-000970.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-000970.webp\" alt=\"矩陣分解在B的空白評分位置填上5的問號\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>原課把 B 的第二個格子標成 5?，引出利用共享特徵推估未觀測值的想法。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=970s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 16:10</a></figcaption></figure><p>B 還沒評第二部，但 A、C 的偏好提供了線索：第一部與第二部可能共享某些吸引同類觀眾的特徵。矩陣分解把「使用者喜歡什麼」與「作品有什麼」各寫成一個向量，再用內積估計評分。</p><p>搬到文字時，把使用者換成 history，把作品換成下一個 token。現在空白格的問題就變成：這個詞後面接另一個詞，資料裡還沒看過時，要給多少分？</p>"
+    },
+    {
+      "id": "count-matrix",
+      "title": "把 history 放在欄，下一個詞放在列",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-001020.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-001020.webp\" alt=\"四個動詞與三個主詞形成計數表，cat jumped為2而dog jumped為0\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>讀一格的方法固定：先選上方的 history，再選左方的下一詞。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=1020s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 17:00</a></figcaption></figure><p>這就是前面 15 句語料所用的原始表。cat 這欄有 ran 三次、jumped 兩次；child 這欄則有 ran 一次、jumped 一次、cried 三次、laughed 三次。</p><p>每一欄都描述「已經讀到這個詞，接下來可能接什麼」。如果逐格獨立記錄，dog jumped 的零與 cat jumped 的二之間沒有共同參數；改成向量後，它們會共用 jumped 的那一個向量。</p>"
+    },
+    {
+      "id": "two-word-vectors",
+      "title": "一個詞當前文、當下一詞，各有一個角色",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-001120.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-001120.webp\" alt=\"上方主詞標示h向量，左側動詞標示v向量，格子對應n_ij\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>綠色 h 代表 history；橘色 v 代表正在評分的下一詞。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=1120s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 18:40</a></figcaption></figure><p>令 history 的向量是 h，下一詞的向量是 v。一格分數就由兩者內積算出：</p><div class=\"math-block\">\\[\\widehat n_{ij}=v_i^\\top h_j\\]</div><p>同一個 history 要對很多下一詞評分，所以 h 會重複使用；同一個候選詞也可能接在很多 history 後面，所以 v 也會重複使用。一次更新可以同時影響好幾格，這就是共享表示產生泛化的入口。</p><p>完整字表有 V 個詞、向量維度 d 時，兩組向量各有 Vd 個參數。拿 V=10,000、d=100 來算，合計 200 萬；逐對保存一張 V×V 表則是 1 億格。</p>"
+    },
+    {
+      "id": "fit-rank-two",
+      "title": "讓 14 個參數一起照顧原表的 12 格",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-001207.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-001207.webp\" alt=\"以內積接近觀測次數，平方差加總形成訓練目標\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>原投影片使用平方差總和；跟做程式除以 12，改記平均平方誤差。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=1207s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 20:07</a></figcaption></figure><div class=\"math-block\">\\[L=\\frac1{12}\\sum_{i=1}^{4}\\sum_{j=1}^{3}\\left(v_i^\\top h_j-n_{ij}\\right)^2\\]</div><p>跟做例使用三個 history、四個下一詞，每個向量兩維，共 14 個參數。原表中的零也進入 loss。Adam 更新 1,500 次後，MSE 是 0.0823583；用 SVD 直接算出的最佳 rank-2 誤差也是這個值。</p><figure><a href=\"assets/diagrams/asr-language-modeling-2020/02-factorized-counts.png\"><img src=\"assets/diagrams/asr-language-modeling-2020/02-factorized-counts.png\" alt=\"上方原始12格計數，下方rank2擬合分數，dog jumped從0變成約0.787\" width=\"492\" height=\"1227\" loading=\"lazy\"></a><figcaption>rank-2 讓各格一起受到向量限制。dog ran 從 2 變成 1.609，dog jumped 則得到 0.787；整張表的平方誤差一起決定這個取捨。</figcaption></figure><p>這一步的輸出是擬合次數的實數分數，圖中也會出現 −0.070。要讓輸出成為總和等於 1 的機率分布，可以再接 softmax，並改用下一詞的 cross-entropy 來訓練。</p>"
+    },
+    {
+      "id": "neighbor-sharing",
+      "title": "dog jumped 的 0.787，是怎麼從向量算出來的？",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-001313.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-001313.webp\" alt=\"若dog與cat的history向量相近，jumped與它們的內積也會接近\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>這張圖說明共享向量如何把 cat jumped 的觀察帶到 dog jumped。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=1313s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 21:53</a></figcaption></figure><p>實跑後，dog 的 h 約為 (0.6740, 0.7365)，jumped 的 v 約為 (0.8725, 0.2704)。所以這格分數可以直接重算：</p><div class=\"math-block\">\\[\\begin{aligned}\\widehat n_{\\rm jumped,dog}&=0.8725\\times0.6740\\\\&\\quad+0.2704\\times0.7365\\\\&\\approx0.7873.\\end{aligned}\\]</div><p>jumped 的同一組 v 也要照顧 cat 與 child；dog 的同一組 h 也要照顧 ran、cried、laughed。原課說的自動平滑，就來自這種連動：相近的 history 向量，對同一個候選詞通常會得到相近分數。</p><p>想觀察它是否真的用了共享資訊，可以改掉原表的 cat jumped 次數，再重跑，看 dog jumped 是否跟著移動。</p>"
+    },
+    {
+      "id": "one-hot-lookup",
+      "title": "One-hot 乘第一層，剛好挑出 dog 的向量",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-001530.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-001530.webp\" alt=\"輸入cat為0、dog為1，線性第一層取出dog向量，再由下一層產生各詞分數\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>這張示意另外用 ran=3、sit=2 作為訓練目標，重點是把查表與內積畫成神經網路。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=1530s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 25:30</a></figcaption></figure><p>假設 H 的每一列依序放 dog、cat、child 的向量。輸入 dog 的 one-hot [1,0,0]，乘上 H，結果就等於第一列：</p><div class=\"math-block\">\\[[1,0,0]H=h_{\\rm dog}^{\\top}\\]</div><p>下一層再與候選詞的向量相乘，得到各詞的分數。於是「查一個向量、做一組內積」就能畫成兩層線性運算。再加上非線性、更多前文與 softmax，就接到下一段的神經語言模型。</p>"
+    },
+    {
+      "id": "next-token-targets",
+      "title": "一句「潮水退了就知道誰」，可以切出好幾題",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-001638.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-001638.webp\" alt=\"輸入潮水與退了，神經網路的訓練目標是下一詞就\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>模型每次讀前兩個詞，再用真正的下一詞當答案。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=1638s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 27:18</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-window-targets\"><table><caption id=\"lm-window-targets\">把前文視窗往右移</caption><thead><tr><th scope=\"col\">輸入</th><th scope=\"col\">目標</th></tr></thead><tbody><tr><th scope=\"row\">潮水／退了</th><td>就</td></tr><tr><th scope=\"row\">退了／就</th><td>知道</td></tr><tr><th scope=\"row\">就／知道</th><td>誰</td></tr></tbody></table></div><p>文字本身就提供了訓練答案。每次 forward 會對整個詞彙表輸出分布，訓練則提高正確下一詞的機率。視窗裡的詞換了，向量也跟著換；網路權重在所有位置共用。</p><p>這裡給模型的前文來自原句。等它真的生成文字時，下一步會讀到自己剛選的 token。<a href=\"#/lesson/seq2seq-training-decoding\">Seq2seq 訓練與解碼篇</a>有完整的 teacher forcing 與搜尋例子。</p>"
+    },
+    {
+      "id": "bengio-shared-embedding",
+      "title": "同一個詞出現在不同位置，查的都是同一張 C",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-001788.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-001788.webp\" alt=\"Bengio2003架構圖以共享矩陣C查出各位置詞向量，再經tanh與softmax\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>紫色虛線標出 shared parameters：不同位置查同一張 C。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=1788s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 29:48</a></figcaption></figure><p>這張 2003 年論文圖已經把詞向量與下一詞預測器一起訓練。先從 C 查出最近幾個詞的向量，把它們接起來；隱藏層混合這些資訊，最後對每個候選詞給一個分數。</p><div class=\"math-block\">\\[\\begin{aligned}x_t&=[C(y_{t-k});\\ldots;C(y_{t-1})],\\\\h_t&=\\tanh(W_hx_t+b_h),\\\\z_t&=W_oh_t+b_o.\\end{aligned}\\]</div><p>訓練誤差會一路傳回 C，所以詞向量也會移動。實作時，embedding lookup 就是在做圖中的查表；固定前文長度的 FFN 例子正是沿這條路做。<a href=\"sources/papers/asr-lm2020-bengio2003.pdf#page=5\" target=\"_blank\" rel=\"noopener noreferrer\">原論文第 5–6 頁</a>。</p>"
+    },
+    {
+      "id": "softmax-and-chain",
+      "title": "NN 換掉了估機率的方法，整句仍逐格相乘",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-001740.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-001740.webp\" alt=\"四次神經網路預測分別給wreck、a、nice、beach的機率\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>四個框使用同一組網路參數，換的是已經看到的前文。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=1740s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 29:00</a></figcaption></figure><p>把某一格的候選縮成三個，假設原始分數是 z=(1,0,−1)。Softmax 將它們轉成約 (0.6652,0.2447,0.0900)：</p><div class=\"math-block\">\\[p_i=\\frac{e^{z_i}}{\\sum_j e^{z_j}},\\qquad L=-\\log p_{\\rm target}\\]</div><p>若正確答案在第二格，這次 loss 是 −log(0.2447)≈1.4076。整句的負 log 機率，就是把每個正確 token 的這項 loss 加起來；要算每格平均，再除以有效預測位置數。</p><p>因此，前面手算的 bigram 乘法鏈可以保留，只把每一項換成 NN 產生的機率。EOS 也照同樣方式預測，句子就有明確的結束事件。</p>"
+    },
+    {
+      "id": "recurrent-history",
+      "title": "前文越來越長時，把讀過的資訊放進 h",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-001933.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-001933.webp\" alt=\"RNN依序讀w1到wt，將最後狀態ht用來預測下一詞\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>黑色 f 在每一步重用；h 沿時間向右傳，再接到詞彙輸出層。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=1933s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 32:13</a></figcaption></figure><p>固定視窗要看更多詞，就得把更多向量接到輸入。RNN 改成每讀一個 token，就更新一份狀態 h；下一詞的預測同時用到目前 token 與前面留下來的狀態。</p><div class=\"math-block\">\\[\\begin{aligned}h_t&=f(h_{t-1},C(y_t)),\\\\P(y_{t+1}\\mid y_{\\le t})&={\\rm softmax}(W_oh_t+b_o).\\end{aligned}\\]</div><p>序列增加一步，重用的是同一個 f，參數數量保持相同。訓練時展開整段序列，梯度沿這些共用運算傳回去。下一個例子把「遠一點的前文」做成可以直接看見的差別。</p><p><a href=\"sources/papers/asr-lm2020-mikolov2010.pdf#page=2\" target=\"_blank\" rel=\"noopener noreferrer\">Mikolov 2010 第 2 頁</a>寫出循環狀態與下一詞 softmax；本篇實驗用 tanh 的小型 Elman RNN。</p>"
+    },
+    {
+      "id": "nine-sentence-training",
+      "title": "同樣九句話，兩個模型各練 600 次",
+      "html": "<p>這份人造語料刻意讓動詞由句首決定：dog 對 run、cat 對 jump、child 對 cry。每種主詞再各配 gate、park、pond 三個地點，總共九句。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-nine-patterns\"><table><caption id=\"lm-nine-patterns\">每列將 place 換成三個地點</caption><thead><tr><th scope=\"col\">句型</th><th scope=\"col\">動詞答案</th></tr></thead><tbody><tr><th scope=\"row\">dog near the [place] will …</th><td>run</td></tr><tr><th scope=\"row\">cat near the [place] will …</th><td>jump</td></tr><tr><th scope=\"row\">child near the [place] will …</th><td>cry</td></tr></tbody></table></div><p>每句六個詞，加 EOS 共七個目標；九句共有 63 個訓練位置。FFN 只看前兩詞，RNN 從 BOS 一路讀。兩者的詞向量都是 8 維、隱藏層都是 16 維。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-neural-results\"><table><caption id=\"lm-neural-results\">這九句訓練語料上的實跑結果</caption><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">參數</th><th scope=\"col\">平均 NLL</th><th scope=\"col\">Perplexity</th></tr></thead><tbody><tr><th scope=\"row\">固定兩詞 FFN</th><td>605</td><td>0.471076</td><td>1.601717</td></tr><tr><th scope=\"row\">RNN</th><td>749</td><td>0.314344</td><td>1.369361</td></tr></tbody></table></div><figure><a href=\"assets/diagrams/asr-language-modeling-2020/03-neural-lm-training.png\"><img src=\"assets/diagrams/asr-language-modeling-2020/03-neural-lm-training.png\" alt=\"同樣600次全批次更新，FFN停在約0.471，RNN降至約0.314\" width=\"1193\" height=\"811\" loading=\"lazy\"></a><figcaption>每 20 次更新記錄一次 loss，兩條虛線是這份語料可推導的最低平均 NLL。資料、權重與每次記錄都保存在實驗檔。</figcaption></figure>"
+    },
+    {
+      "id": "history-probe",
+      "title": "最後兩詞都一樣，FFN 得把三種答案攤開",
+      "html": "<figure><a href=\"assets/diagrams/asr-language-modeling-2020/04-history-probe.png\"><img src=\"assets/diagrams/asr-language-modeling-2020/04-history-probe.png\" alt=\"dog cat child三種前文下，固定視窗都約三分之一，RNN分別選run jump cry\" width=\"1129\" height=\"1307\" loading=\"lazy\"></a><figcaption>每張小圖把三個地點的機率取平均。藍色 FFN 看到的末兩詞在三種主詞間完全相同；橘色 RNN 仍保有句首資訊。</figcaption></figure><p>讀到 dog near the gate will 時，FFN 只拿到 gate、will。cat 與 child 的對應句，也給它相同的輸入，卻要求不同動詞；等量資料下，三個答案各分到約 1/3。RNN 的狀態會隨主詞改變，九個動詞探針全部選對。</p><p>這兩條訓練曲線的終點也能算。句首三種主詞各占 1/3，地點三選一；FFN 到動詞時再多一次三選一。每句七個位置，所以：</p><div class=\"math-block\">\\[\\begin{aligned}L_{\\rm FFN,min}&=\\frac{3\\log3}{7}\\approx0.470834,\\\\L_{\\rm RNN,min}&=\\frac{2\\log3}{7}\\approx0.313889.\\end{aligned}\\]</div><p>把主詞移到動詞前兩格，再重跑同一個 FFN，便能直接觀察輸入資訊改變後的結果。這個操作比只增加 hidden size 更容易看清楚：模型當下究竟讀到了哪些線索。</p>"
+    },
+    {
+      "id": "rnn-training-choices",
+      "title": "記憶怎麼用，也受訓練方式影響",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-001981.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-001981.webp\" alt=\"原課展示帶外部記憶的RNN架構，並提醒LSTM配合適當訓練與正規化也能有好結果\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>圖中包含讀取、定址與更新記憶的多個操作；老師在這裡用它說明架構探索的方向。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=1981s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 33:01</a></figcaption></figure><p>原課接著提到另一條研究路線：把 optimization 與 regularization 做好，常用的 LSTM 也能取得好的語言模型結果。閱讀這段時，可以把注意力放在實驗怎麼比較：資料量、前文長度、參數數量與訓練方法各自改了什麼。</p><p>剛才的小實驗固定語料與訓練次數，只改模型讀前文的方式。若要往長句延伸，可以逐步拉長主詞與動詞之間的距離，再觀察動詞機率與梯度。LSTM 的閘門與長序列梯度已有<a href=\"#/lesson/rnn\">獨立圖文講解</a>。</p>"
+    },
+    {
+      "id": "fusion-map",
+      "title": "三種 Fusion，先看接在哪裡、何時開始一起學",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-002040.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-002040.webp\" alt=\"表格以輸出或隱藏層、訓練前或後，分類shallow deep cold fusion\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>橫向看接合位置，縱向看 LAS 訓練前後。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=2040s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 34:00</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-fusion-overview\"><table><caption id=\"lm-fusion-overview\">先把三種做法放在同一張圖上</caption><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">接進來的資訊</th><th scope=\"col\">訓練時機</th></tr></thead><tbody><tr><th scope=\"row\">Shallow Fusion</th><td>兩邊的輸出 log 機率</td><td>各自訓練後，解碼時加分數</td></tr><tr><th scope=\"row\">Deep Fusion</th><td>既有模型的隱藏表示</td><td>各自訓練後，再學融合層</td></tr><tr><th scope=\"row\">Cold Fusion</th><td>固定 LM 提供的特徵</td><td>LAS 從開始訓練就接著 LM</td></tr></tbody></table></div><p>Shallow 的關鍵是搜尋分數；Deep 的關鍵是多了一個要學的融合函數；Cold 則讓語音模型一開始就學習使用外部 LM。接下來逐一把圖上的箭頭換成數字。</p>"
+    },
+    {
+      "id": "shallow-inputs",
+      "title": "兩邊先各交一份下一詞分布",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-002104.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-002104.webp\" alt=\"訓練好的LM與LAS各輸出一個詞彙表大小的向量\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>上方 LM 讀文字前綴，下方 LAS 還會讀目前需要的聲音資訊。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=2104s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 35:04</a></figcaption></figure><p>先讓 LAS 與 LM 各自訓練。解碼時，對同一段已輸出的文字，兩邊各給下一個 token 的 log 機率；token 對齊後，就能把對應欄位加起來。</p><div class=\"math-block\">\\[\\begin{aligned}s_t(w)&=\\log p_{\\rm LAS}(w\\mid X,y_{&lt;t})\\\\&\\quad+\\lambda\\log p_{\\rm LM}(w\\mid y_{&lt;t}).\\end{aligned}\\]</div><p>原圖上方用 &lt;EOS&gt; 作為初始輸入標記；本篇程式將開頭與結尾分名為 BOS、EOS。你在程式中需要固定的是：兩個模型在第 1 步都從約定的句首狀態出發。</p>"
+    },
+    {
+      "id": "lambda-switch",
+      "title": "λ 超過 0.1073，程式就超過城市",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-002148.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-002148.webp\" alt=\"兩份log機率相加，LM前乘上lambda，再從融合分數選下一詞\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>紫色方塊就是分數相加的位置，λ 是驗證資料上要選的權重。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=2148s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 35:48</a></figcaption></figure><p>先用三個完整候選練一次加分。表中的 LAS 與 LM 機率是這個算例直接指定的數值，三句長度相同。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-candidate-scores\"><table><caption id=\"lm-candidate-scores\">程式領域 LM；λ=0.5</caption><thead><tr><th scope=\"col\">候選</th><th scope=\"col\">LAS</th><th scope=\"col\">LM</th><th scope=\"col\">融合 log 分數</th></tr></thead><tbody><tr><th scope=\"row\">我 喜歡 城市</th><td>0.5</td><td>0.1</td><td>−1.844440</td></tr><tr><th scope=\"row\">我 喜歡 程式</th><td>0.4</td><td>0.8</td><td>−1.027863</td></tr><tr><th scope=\"row\">我 喜歡 橙子</th><td>0.1</td><td>0.1</td><td>−3.453878</td></tr></tbody></table></div><p>LAS 原本把城市排第一；加上程式領域 LM 後，程式的分數最高。兩者何時交換排名，可以令分數相等再解 λ：</p><div class=\"math-block\">\\[\\begin{aligned}\\log0.5+\\lambda\\log0.1&=\\log0.4+\\lambda\\log0.8,\\\\\\lambda&=\\frac{\\log(0.5/0.4)}{\\log(0.8/0.1)}\\\\&\\approx0.107309.\\end{aligned}\\]</div><figure><a href=\"assets/diagrams/asr-language-modeling-2020/05-shallow-fusion-weight.png\"><img src=\"assets/diagrams/asr-language-modeling-2020/05-shallow-fusion-weight.png\" alt=\"三個候選隨lambda改變的log分數，城市與程式在約0.1073相交\" width=\"1177\" height=\"827\" loading=\"lazy\"></a><figcaption>所有曲線都向下，因為 log 機率為負；要看的是哪條較高。程式的 LM 機率較大，隨 λ 增加時下降得較慢。</figcaption></figure>"
+    },
+    {
+      "id": "domain-and-error",
+      "title": "換成飲食領域，最高分又換了一句",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-domain-choice\"><table><caption id=\"lm-domain-choice\">同一組 LAS 機率，λ 都設為 1</caption><thead><tr><th scope=\"col\">LM 領域</th><th scope=\"col\">城市／程式／橙子機率</th><th scope=\"col\">最高分候選</th></tr></thead><tbody><tr><th scope=\"row\">一般文字</th><td>0.65／0.10／0.25</td><td>我 喜歡 城市</td></tr><tr><th scope=\"row\">程式討論</th><td>0.10／0.80／0.10</td><td>我 喜歡 程式</td></tr><tr><th scope=\"row\">飲食討論</th><td>0.15／0.05／0.80</td><td>我 喜歡 橙子</td></tr></tbody></table></div><p>課堂用城市與程式說明 domain：兩者讀音相同，談話場合會改變用詞偏好。表中的橙子另設了較低的 LAS 機率，讓你看見領域權重增加後，低分候選也可能往前移。</p><p>若這一題指定的逐字稿是「我／喜歡／程式」，選成城市就是三個詞中替換一個，WER=1/3。若改用字計算，「程、式」各錯一字，這五個字的 CER=2/5。</p><p>實際選 λ 時，用目標領域的驗證錄音跑完整解碼，再比較 WER 或 CER。若常用詞被改成另一領域的詞，沿著 LM 語料與 λ 的分數貢獻查，就能定位是哪條線索拉動了答案。</p>"
+    },
+    {
+      "id": "shared-prefix",
+      "title": "選出 c 之後，兩個模型都要讀同一個 c",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-002173.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-002173.webp\" alt=\"第一步選出的c，同時回送上方LM與下方LAS，再產生第二步分布\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>右半部是下一步。兩條分支都沿著相同的輸出前綴前進。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=2173s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 36:13</a></figcaption></figure><p>第一步選到 c，第二步的 LM 就要讀 c，LAS decoder 也要讀 c，並從聲音取得下一步需要的資訊。每一步再產生兩份分布、加上 log 分數，直到輸出 EOS。</p><p>用 beam search 時，同時保留多條前綴，每條都有自己的累積分數與模型狀態。把某條前綴延伸成一個新 token，就為那條路增加一筆 LAS 分數與一筆 LM 分數。</p><div class=\"math-block\">\\[\\begin{aligned}S(y_{\\le t})&=S(y_{&lt;t})\\\\&\\quad+\\log p_{\\rm LAS}(y_t\\mid X,y_{&lt;t})\\\\&\\quad+\\lambda\\log p_{\\rm LM}(y_t\\mid y_{&lt;t}).\\end{aligned}\\]</div>"
+    },
+    {
+      "id": "beam-before-pruning",
+      "title": "先裁成一條路，再補 LM，候選會剩下誰？",
+      "html": "<p>用兩輪、四個完整序列來看。第一輪 LAS 給 A=0.6、B=0.4，LM 給 A=0.1、B=0.9。若 λ=1，第一輪融合乘積就變成 A=0.06、B=0.36。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-beam-paths\"><table><caption id=\"lm-beam-paths\">四條完整路徑；EOS 機率都設為 1</caption><thead><tr><th scope=\"col\">路徑</th><th scope=\"col\">LAS</th><th scope=\"col\">LM</th><th scope=\"col\">乘積分數</th></tr></thead><tbody><tr><th scope=\"row\">Ax</th><td>0.54</td><td>0.05</td><td>0.0270</td></tr><tr><th scope=\"row\">Ay</th><td>0.06</td><td>0.05</td><td>0.0030</td></tr><tr><th scope=\"row\">Bx</th><td>0.04</td><td>0.09</td><td>0.0036</td></tr><tr><th scope=\"row\">By</th><td>0.36</td><td>0.81</td><td>0.2916</td></tr></tbody></table></div><figure><a href=\"assets/diagrams/asr-language-modeling-2020/06-beam-search.png\"><img src=\"assets/diagrams/asr-language-modeling-2020/06-beam-search.png\" alt=\"只看ASR時Ax最高，加入LM後By最高\" width=\"1144\" height=\"1099\" loading=\"lazy\"></a><figcaption>上圖與下圖使用同一批四條路徑。下圖的乘積分數，可直接用表中的兩欄相乘重算。</figcaption></figure><p>只看 LAS、beam width=1：第一輪留 A，第二輪留下 Ax；最後的重排名單只有 Ax。若每一輪裁切前就加入 LM，第一輪留 B，第二輪得到 By。若先用 LAS 保留兩條完整候選，名單是 Ax、By，之後重排也能選到 By。</p><p>要讓 LM 參與前綴去留，就在 beam 裁切前加它的分數。<a href=\"sources/papers/asr-lm2020-kannan2018.pdf#page=2\" target=\"_blank\" rel=\"noopener noreferrer\">Kannan 2018 §2.2</a>也直接討論這個搜尋時機。</p>"
+    },
+    {
+      "id": "local-normalization",
+      "title": "每一步再做一次 softmax，會改到跨前綴的排名",
+      "html": "<p>將所有完整候選一起除以同一個常數，最高分保持原樣。但若每個前綴各自把融合分數正規化，會出現不同的分母：這個例子的根節點是 0.42，A 後面是 0.5，B 後面是 0.82。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-renormalization\"><table><caption id=\"lm-renormalization\">用剛才的兩條路徑重算</caption><thead><tr><th scope=\"col\">路徑</th><th scope=\"col\">原乘積分數</th><th scope=\"col\">逐前綴正規化後</th></tr></thead><tbody><tr><th scope=\"row\">Ay</th><td>0.0030</td><td>0.0030 / (0.42×0.5) = 0.014286</td></tr><tr><th scope=\"row\">Bx</th><td>0.0036</td><td>0.0036 / (0.42×0.82) = 0.010453</td></tr></tbody></table></div><p>原分數把 Bx 排在 Ay 前面；各自除過前綴分母後，順序交換。寫 shallow fusion 的 beam search 時，直接累加兩邊的 log 機率，才會沿著前面定義的 S(Y) 搜尋。若你想採用逐步正規化的新分布，就要連同這些 history 相關分母一起理解它的目標。</p>"
+    },
+    {
+      "id": "deep-hidden",
+      "title": "Deep Fusion 把兩份隱藏表示交給另一個網路",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-002214.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-002214.webp\" alt=\"左邊在輸出端加分數，右邊從LM與LAS隱藏層拉線到新Network\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>灰色方塊接到的是中間表示，輸出機率由這個新網路決定。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=2214s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 36:54</a></figcaption></figure><p>Shallow 只需要兩個已訓練模型各自的分數。Deep Fusion 則把 LAS 的狀態 s 與 LM 的狀態 h 拉出來，一起交給融合網路 F。它可以學到哪種特徵組合對目前的下一詞有幫助。</p><div class=\"math-block\">\\[\\begin{aligned}u_t&=[s_t;h_t^{\\rm LM}],\\\\P(y_t\\mid X,y_{&lt;t})&={\\rm softmax}(F_\\phi(u_t)).\\end{aligned}\\]</div><p>分號表示把向量接起來。若 s 有 4 維、h 有 3 維，融合網路會拿到 7 維輸入；原本各維代表什麼，是兩個模型各自訓練形成的。</p>"
+    },
+    {
+      "id": "deep-training",
+      "title": "灰色方塊的參數，要用配對資料學出來",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-002244.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-002244.webp\" alt=\"Deep Fusion的Network標示Need to be trained\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>新增的融合層需要知道正確輸出，才能學會怎麼使用兩邊的表示。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=2244s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 37:24</a></figcaption></figure><p>先把 LAS 與 LM 各自訓練好，再用聲音—文字配對資料訓練融合輸出。Gulcehre 2015 的做法在這個階段固定原模型，只調整新增的輸出參數。</p><p>原論文還用一個 sigmoid gate 控制 LM 的訊號大小。把 LM 向量乘上 g；g 接近 0 時送進去的 LM 訊號較弱，接近 1 時保留較多：</p><div class=\"math-block\">\\[\\begin{aligned}g_t&=\\sigma(v_g^\\top h_t^{\\rm LM}+b_g),\\\\\\widetilde h_t^{\\rm LM}&=g_t h_t^{\\rm LM}.\\end{aligned}\\]</div><p>例如 h=(1,2)、g=0.3，送進融合層的就是 (0.3,0.6)。Gate 的參數也由下一詞 loss 學習。<a href=\"sources/papers/asr-lm2020-gulcehre2015.pdf#page=4\" target=\"_blank\" rel=\"noopener noreferrer\">看原論文 §4.2 與 §4.2.1</a>。</p>"
+    },
+    {
+      "id": "hidden-basis",
+      "title": "LM 預測完全相同，hidden 座標也能長得不同",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-002280.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-002280.webp\" alt=\"更換LM時，原圖在Deep Fusion的融合網路旁標上Re-train\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>如果融合網路已經學會解讀某一套 hidden 座標，換模型就會改變它讀到的表示。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=2280s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 38:00</a></figcaption></figure><p>用一個旋轉例子看得最清楚。舊狀態 h=(1,2)，新狀態改成 Rh=(−2,1)；同時把 LM 輸出矩陣從 W 改成 WRᵀ，最後的 logits 保持一致：</p><div class=\"math-block\">\\[(WR^\\top)(Rh)=Wh\\qquad(R^\\top R=I)\\]</div><figure><a href=\"assets/diagrams/asr-language-modeling-2020/07-lm-interface.png\"><img src=\"assets/diagrams/asr-language-modeling-2020/07-lm-interface.png\" alt=\"hidden向量旋轉後，配合輸出矩陣反向調整，三個token的機率完全相同\" width=\"1081\" height=\"1163\" loading=\"lazy\"></a><figcaption>上圖的向量座標改變；下圖兩組 token 機率重合。實驗直接保存 R、W 與前後 logits。</figcaption></figure><p>但若某個融合層原本用 [1,−2] 讀 h，舊值是 1−4=−3，新值卻是 −2−2=−4。這個小例子說明：換進來的 LM 可以維持相同預測功能，卻改變原融合層收到的特徵座標。</p>"
+    },
+    {
+      "id": "logit-interface",
+      "title": "把接口移到 token 分數，每一格就有固定意義",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-002406.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-002406.webp\" alt=\"LM的連線從hidden移到softmax之前、大小為V的token分數向量\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>現在第一格對應哪個 token，由詞彙表決定。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=2406s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 40:06</a></figcaption></figure><p>若融合層收到的是「城市、程式、橙子」三個分數，每個欄位都有可對齊的意義。另一個 LM 只要按相同 token 順序交分數，就能使用這個接口。</p><p>原論文還處理了 logits 的整體位移。z=(0,2.5,−0.4) 與 z+7 的 softmax 相同；送進融合層之前，先各自減去最大值，都會得到 (−2.5,0,−2.9)。</p><div class=\"math-block\">\\[\\widetilde z_i=z_i-\\max_j z_j\\]</div><p>這一步讓相同分布的整體加常數版本落到同一組輸入。溫度縮放則會改變分布的尖銳程度，換域後可用驗證資料觀察融合輸出的變化。<a href=\"sources/papers/asr-lm2020-sriram2018.pdf#page=2\" target=\"_blank\" rel=\"noopener noreferrer\">原論文式 (1) 與其後說明</a>。</p>"
+    },
+    {
+      "id": "token-order-and-ngram",
+      "title": "新 LM 的第二格，得和舊 LM 的第二格指同一個 token",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-002456.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-002456.webp\" alt=\"使用詞彙分數接口後，原課標示Can swap LM\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>這個接口把欄位語意固定在詞彙表，實作時再對齊兩邊的 token。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=2456s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 40:56</a></figcaption></figure><p>假設原順序是 [城市,程式,橙子]，新 LM 卻輸出 [程式,城市,橙子]。向量長度都是 3，照位置直接接入時，前兩格的意義會交換。先按照共同詞彙表重新排列，再送進融合層。</p><p>Token 的切分也要一致：一邊的一個詞，若在另一邊拆成兩個子詞，就需要明確的對應與累積規則。使用同一個 tokenizer 與相同的特殊 token，通常最容易把這個接口固定下來。</p><p>平滑後的 N-gram 也能替每個候選提供條件機率。取 log，再減去最大值後，就能做同樣的輸入處理；因此提供這個接口的 LM 可以有不同內部結構。詞彙表很大時，V 維分數的搬運與投影成本也要一起計入。</p>"
+    },
+    {
+      "id": "cold-from-start",
+      "title": "Cold Fusion 讓 LAS 從第一步就學著使用 LM",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-002566.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-002566.webp\" alt=\"LM已訓練好，LAS標示from scratch，融合Network需要訓練\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>改變的是訓練開始的時機：LM 先準備好，LAS 與融合層一起開始學。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=2566s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 42:46</a></figcaption></figure><p>Cold Fusion 先固定一個已訓練好的 LM，再訓練語音模型與融合層。語音模型每次看到訓練資料時，旁邊都有 LM 提供文字線索；它可以把容量用在聲音與輸出文字的對應上。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-cold-training\"><table><caption id=\"lm-cold-training\">一次 Cold Fusion 訓練更新</caption><thead><tr><th scope=\"col\">部分</th><th scope=\"col\">起點</th><th scope=\"col\">這一階段是否更新</th></tr></thead><tbody><tr><th scope=\"row\">LM</th><td>已用文字訓練</td><td>固定</td></tr><tr><th scope=\"row\">LAS</th><td>從初始參數開始</td><td>更新</td></tr><tr><th scope=\"row\">融合投影、gate、輸出層</th><td>從初始參數開始</td><td>更新</td></tr></tbody></table></div><p>把圖與 Deep Fusion 對照：Deep 是先讓 LAS 單獨學會任務，再接上 LM；Cold 則從 LAS 開始訓練時就接著 LM。接線圖可以相似，訓練過程已經改變。</p>"
+    },
+    {
+      "id": "training-budget",
+      "title": "把文字線索先準備好，語音訓練就能分工",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-002598.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-002598.webp\" alt=\"固定LM與從頭訓練的LAS接在一起，原課標示LAS收斂較快\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>Cold Fusion 的訓練過程中，語音模型持續拿得到已學好的文字特徵。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=2598s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 43:18</a></figcaption></figure><p>LAS 訓練要同時學聲音表示、對齊與輸出文字。若 LM 已經能提供常見接法，語音模型在訓練時就能學會使用這些線索，把聲音端的資訊接到正確輸出。</p><p>老師在這一段也談到 HW1 的計算預算：作業採用單一說話者等簡化，希望能在 Colab 約一個半小時內完成。這段話把模型設計拉回實作現場：資料規模、輸出單位與訓練成本會一起決定能跑的版本。</p><p>官方作業入口：<a href=\"https://www.youtube.com/watch?v=VWSihdQTTmg\" target=\"_blank\" rel=\"noopener noreferrer\">HW1 說明影片</a>、<a href=\"https://docs.google.com/presentation/d/1C2a1_V91EHjy3sgxy3rKWqU6hCIOOsbMWuOhYCZW5jQ/edit\" target=\"_blank\" rel=\"noopener noreferrer\">HW1 投影片</a>。</p>"
+    },
+    {
+      "id": "cold-forward",
+      "title": "兩個 gate，各自控制一個 LM 特徵",
+      "html": "<p>把 Cold Fusion 的機制縮成一個 48 參數切片。這裡用 9 個固定參數產生指定的 LM logits；task、投影、gate 與輸出層則各有 6、8、10、15 個參數。第一筆 task 輸入是 (0.8,−0.4)，文字分數輸入是 (1,0)。</p><div class=\"math-block\">\\[\\begin{aligned}h^{\\rm LM}&=A\\widetilde z+b_A,\\\\g&=\\sigma(B[s;h^{\\rm LM}]+b_B),\\\\u&=[s;g\\odot h^{\\rm LM}],\\\\p&={\\rm softmax}(Cu+b_C).\\end{aligned}\\]</div><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-cold-forward-values\"><table><caption id=\"lm-cold-forward-values\">第一筆資料實際通過各層的結果</caption><thead><tr><th scope=\"col\">步驟</th><th scope=\"col\">數值</th></tr></thead><tbody><tr><th scope=\"row\">task state s</th><td>(0.74, −0.45)</td></tr><tr><th scope=\"row\">原 LM logits</th><td>(1.2, −0.4, 0.3)</td></tr><tr><th scope=\"row\">減去最大值</th><td>(0, −1.6, −0.9)</td></tr><tr><th scope=\"row\">投影 hᴸᴹ</th><td>(0.01, −1.08)</td></tr><tr><th scope=\"row\">兩個 gate</th><td>(0.447198, 0.549091)</td></tr><tr><th scope=\"row\">gate × LM 特徵</th><td>(0.004472, −0.593019)</td></tr><tr><th scope=\"row\">最後三個 token 機率</th><td>(0.625813, 0.179672, 0.194514)</td></tr></tbody></table></div><p>第一個 gate 讓 0.01 變成約 0.00447；第二個 gate 讓 −1.08 變成約 −0.593。把這兩格與 task state 接起來，再經輸出層。若正確答案是第一格，這筆 loss 就是 −log(0.625813)=0.468703。</p><details><summary>展開這一筆的所有係數</summary><pre tabindex=\"0\" aria-label=\"融合切片的線性層係數\"><code>每層都是 output = W @ input + b\n\nLM W = [[ 1.2, -0.8],\n        [-0.4,  0.5],\n        [ 0.3,  1.7]]\nLM b = [0, 0, 0]\n\ntask W = [[ 0.7, -0.2],\n          [-0.1,  0.8]]\ntask b = [0.1, -0.05]\n\nA = [[ 0.3, -0.2, 0.4],\n     [-0.1,  0.5, 0.2]]\nb_A = [0.05, -0.1]\n\nB = [[ 0.2, -0.1, 0.3,  0.1],\n     [-0.2,  0.4, 0.1, -0.3]]\nb_B = [-0.3, 0.2]\n\nC = [[ 0.5, -0.4,  0.3, -0.2],\n     [-0.2,  0.1,  0.5,  0.4],\n     [ 0.1,  0.3, -0.4,  0.6]]\nb_C = [0.1, -0.05, 0.02]</code></pre></details><p>Notebook 另用 NumPy 把這組 forward 從頭算一次，再對照 PyTorch 輸出。你只改一個 gate 係數，就能沿著表格追到最終機率。</p>"
+    },
+    {
+      "id": "fusion-gradient",
+      "title": "一次更新後，哪組權重真的動了？",
+      "html": "<p>為了看清楚凍結設定，兩個排程使用同一組初始數字與相同融合切片，只改可更新的參數。Deep 排程固定 task 與 LM；Cold 排程固定 LM，同時更新 task 與融合層。兩筆資料的平均 cross-entropy 從 0.686518 開始，SGD 學習率都設為 0.1。</p><figure><a href=\"assets/diagrams/asr-language-modeling-2020/08-fusion-gradients.png\"><img src=\"assets/diagrams/asr-language-modeling-2020/08-fusion-gradients.png\" alt=\"兩個排程的LM變化皆為0，Cold另更新task，融合三組參數都有變化\" width=\"1224\" height=\"811\" loading=\"lazy\"></a><figcaption>縱軸是這一次 SGD 更新前後，整組參數差的 L2 長度。零表示該組參數保持原樣。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-fusion-deltas\"><table><caption id=\"lm-fusion-deltas\">實際參數變化量</caption><thead><tr><th scope=\"col\">參數組</th><th scope=\"col\">Deep 排程</th><th scope=\"col\">Cold 排程</th></tr></thead><tbody><tr><th scope=\"row\">固定 LM（9 個）</th><td>0</td><td>0</td></tr><tr><th scope=\"row\">task（6 個）</th><td>0</td><td>0.023667</td></tr><tr><th scope=\"row\">projection（8 個）</th><td>0.032714</td><td>0.032714</td></tr><tr><th scope=\"row\">gate（10 個）</th><td>0.006750</td><td>0.006750</td></tr><tr><th scope=\"row\">readout（15 個）</th><td>0.056019</td><td>0.056019</td></tr></tbody></table></div><p>兩邊在更新前的 forward 相同，因此融合層收到相同梯度；Cold 額外讓梯度更新 task 的 6 個參數。更新後平均 loss 分別變成 0.644961 與 0.639229。</p><p>固定 LM 時，投影層仍能學習如何使用它的輸出。實作上要固定的是 LM 的參數；投影、gate 與 readout 保留梯度，才能適應目前的語音任務。</p>"
+    },
+    {
+      "id": "cold-domain-transfer",
+      "title": "換 LM 時，先看 token 接口與要調整的參數",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-002643.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-002643.webp\" alt=\"原課Cold Fusion頁面寫出換LM後重新訓練LAS的說法\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>這一頁的重訓說法，下面依原論文的接口設計與轉移實驗展開成具體操作。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=2643s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 44:03</a></figcaption></figure><p>Sriram 2018 §3 使用 token logits 的投影接口，並明確提出推論時可換入其他 LM，包括 n-gram。操作時，先對齊 tokenizer、詞彙順序、特殊 token 與分數處理，再把新分數送進投影層。</p><p>論文 §4.5 的領域轉移實驗則保留同一個涵蓋兩個領域的 LM，只微調融合機制。以 0.6% 的目標領域標註資料微調時，目標域 WER 由 27.50% 降到 23.13%；這一列的變動發生在融合參數。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-domain-actions\"><table><caption id=\"lm-domain-actions\">依你手上的模型選操作</caption><thead><tr><th scope=\"col\">目前接口／資料</th><th scope=\"col\">要做的事</th></tr></thead><tbody><tr><th scope=\"row\">融合層讀舊 LM 的 hidden</th><td>對齊新的表示，或重新學融合映射</td></tr><tr><th scope=\"row\">融合層讀對齊後的 token logits</th><td>接入新 LM 分數，再用目標域資料評估與調整</td></tr><tr><th scope=\"row\">已有少量目標域配對資料</th><td>可固定 LM 與語音模型，微調融合層</td></tr></tbody></table></div><p><a href=\"sources/papers/asr-lm2020-sriram2018.pdf#page=2\" target=\"_blank\" rel=\"noopener noreferrer\">原論文 §3</a>；<a href=\"sources/papers/asr-lm2020-sriram2018.pdf#page=4\" target=\"_blank\" rel=\"noopener noreferrer\">§4.5 與 Table 4</a>。換域時，依目前的接口與可取得的目標資料，選擇要對齊與要更新的部分。</p>"
+    },
+    {
+      "id": "choose-fusion",
+      "title": "把三張接線圖，換成三種實作入口",
+      "html": "<figure><a href=\"assets/frames/dymfkWtVUdo/frame-002704.webp\"><img src=\"assets/frames/dymfkWtVUdo/frame-002704.webp\" alt=\"結尾再次列出shallow deep cold的接合位置與時機\" width=\"960\" height=\"720\" loading=\"lazy\"></a><figcaption>回頭看這張表時，已經能把每一格對應到分數、特徵與更新排程。 <a href=\"https://www.youtube.com/watch?v=dymfkWtVUdo&amp;t=2704s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 45:04</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-fusion-actions\"><table><caption id=\"lm-fusion-actions\">手上有什麼，就從哪裡開始</caption><thead><tr><th scope=\"col\">起點</th><th scope=\"col\">做法</th><th scope=\"col\">主要要觀察</th></tr></thead><tbody><tr><th scope=\"row\">已有 LAS 與 LM，各自可輸出機率</th><td>Shallow：每輪 beam 裁切前加 log 分數</td><td>λ、候選保留、EOS、詞彙對齊</td></tr><tr><th scope=\"row\">已有 LAS 與 LM，能取中間表示</th><td>Deep：加上融合層並用配對資料訓練</td><td>接入的表示、gate、凍結範圍</td></tr><tr><th scope=\"row\">準備從頭訓練語音模型，已有 LM</th><td>Cold：固定 LM，從開始就一起訓練 task 與融合層</td><td>task 與融合層梯度、LM 接口、目標域表現</td></tr></tbody></table></div><p>同一個 LM 可以有很好的下一詞機率，實際接進辨識時，搜尋位置、詞彙順序與訓練排程還會決定文字線索怎麼被用上。現在你可以直接沿著分數與梯度追這條路。</p>"
+    },
+    {
+      "id": "run-and-change",
+      "title": "先重跑，再只改一個會影響答案的數字",
+      "html": "<p><a href=\"notebooks/20261114-asr-language-modeling2020.ipynb\" target=\"_blank\" rel=\"noopener noreferrer\">開啟完整 Notebook</a>，依序執行 17 個程式格。它會產生本文八張圖，並保留兩個小型 LM 的權重。也可以直接閱讀 <a href=\"experiments/asr_language_modeling_2020.py\" target=\"_blank\" rel=\"noopener noreferrer\">實驗程式</a> 或 <a href=\"experiments/output/asr-language-modeling-2020/results.json\" target=\"_blank\" rel=\"noopener noreferrer\">完整數值</a>。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"lm-change-experiments\"><table><caption id=\"lm-change-experiments\">每次改一件事，先預測哪個結果會動</caption><thead><tr><th scope=\"col\">要練的機制</th><th scope=\"col\">修改</th><th scope=\"col\">觀察</th></tr></thead><tbody><tr><th scope=\"row\">加 α 平滑</th><td>把 α=0.5 改成 0.1</td><td>dog jumped 與 dog ran 各分到多少機率</td></tr><tr><th scope=\"row\">共享詞向量</th><td>改原表 cat jumped 的次數</td><td>dog jumped 的內積分數</td></tr><tr><th scope=\"row\">前文長度</th><td>把主詞移到動詞前兩格</td><td>FFN 的動詞機率與最低 NLL</td></tr><tr><th scope=\"row\">Shallow Fusion</th><td>改 λ 或 LM 領域分布</td><td>候選交叉點與最後文字</td></tr><tr><th scope=\"row\">Beam search</th><td>保留 1 條改成 2 條</td><td>哪些前綴能留到重排</td></tr><tr><th scope=\"row\">LM 接口</th><td>交換兩個 token 欄位再排列回來</td><td>融合層收到的每格意義</td></tr><tr><th scope=\"row\">Cold 訓練</th><td>切換 task 參數的 requires_grad</td><td>一次更新後哪組權重改變</td></tr></tbody></table></div><p>想把下一詞分布真正接進序列生成，可接著讀 <a href=\"#/lesson/seq2seq-training-decoding\">Seq2seq 訓練與解碼</a>；想看另一種加入外部文字經驗的方式，則可讀 <a href=\"#/lesson/knn-language-model-2023\" target=\"_blank\" rel=\"noopener noreferrer\">kNN-LM</a>。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "P_LM(Y) 主要替哪件事給分？",
+      "options": [
+        "每個聲音 frame 的時間",
+        "麥克風的錄音音量",
+        "目前的網路傳輸速度",
+        "文字序列 Y 的出現機率"
+      ],
+      "answer": 3,
+      "explanation": "LM 沿文字前綴估計下一詞，累積成文字序列的機率。聲音 X 由語音模型那條路提供。"
+    },
+    {
+      "question": "HMM 比較同一段聲音 X 的候選時，為何能省略 P(X)？",
+      "options": [
+        "它只在句首出現",
+        "P(X) 一定等於 1",
+        "因為取 log 後會變成零",
+        "所有候選共用相同分母"
+      ],
+      "answer": 3,
+      "explanation": "固定 X 時，P(X) 不隨候選 Y 改變，除以同一正數會保留排序。"
+    },
+    {
+      "question": "Shallow fusion 的 λ 設為 0，排序依哪一項？",
+      "options": [
+        "LAS 的 log P(Y|X)",
+        "兩個模型各占一半",
+        "只有 LM",
+        "候選的字數"
+      ],
+      "answer": 0,
+      "explanation": "λ log P_LM 的貢獻變成零，剩下 LAS 分數。"
+    },
+    {
+      "question": "12,500×60×130 的結果是多少？",
+      "options": [
+        "975,000,000",
+        "97,500,000",
+        "975,000",
+        "9,750,000"
+      ],
+      "answer": 1,
+      "explanation": "這是原課以每分鐘130詞估算的詞數，約為一億。"
+    },
+    {
+      "question": "要算『the dog jumped 在這裡結束』的機率，最後要乘哪一項？",
+      "options": [
+        "P(EOS|jumped)",
+        "P(dog|EOS)",
+        "P(BOS|the)",
+        "句子的字元數"
+      ],
+      "answer": 0,
+      "explanation": "EOS 表示此處結束；只算前綴時可以乘到 jumped，算完整結束事件時再乘 EOS。"
+    },
+    {
+      "question": "Trigram 預測下一詞時，使用幾個前文 token？",
+      "options": [
+        "3個",
+        "整段前文",
+        "1個",
+        "2個"
+      ],
+      "answer": 3,
+      "explanation": "N-gram 的 N 包含目前要預測的詞，因此 trigram 使用最近兩個前文詞。"
+    },
+    {
+      "question": "手算例的前四個機率乘積是 0.004，EOS 機率是 0.6；完整句子機率是多少？",
+      "options": [
+        "0.024",
+        "0.604",
+        "0.0024",
+        "0.0064"
+      ],
+      "answer": 2,
+      "explanation": "0.004×0.6=0.0024。"
+    },
+    {
+      "question": "nice 後面共有20次轉移，其中3次接 beach；MLE 的 P(beach|nice) 是多少？",
+      "options": [
+        "0.15",
+        "20/3",
+        "3",
+        "0.85"
+      ],
+      "answer": 0,
+      "explanation": "同一個 history 的分母包含所有下一詞事件，這裡是3/20。"
+    },
+    {
+      "question": "整句乘法有一項是0，最後的機率是多少？",
+      "options": [
+        "取決於EOS",
+        "0",
+        "所有非零項的平均",
+        "0.5"
+      ],
+      "answer": 1,
+      "explanation": "乘法鏈遇到零時整句機率變成零，平滑便是在估計時重新分配機率。"
+    },
+    {
+      "question": "dog 後面共2次事件，V=9、α=0.5；加α分母是多少？",
+      "options": [
+        "2.5",
+        "15",
+        "9.5",
+        "6.5"
+      ],
+      "answer": 3,
+      "explanation": "分母為C(dog)+αV=2+0.5×9=6.5。"
+    },
+    {
+      "question": "同一個加α例中，未見的 dog jumped 拿到多少機率？",
+      "options": [
+        "0.5",
+        "0.076923",
+        "0",
+        "0.384615"
+      ],
+      "answer": 1,
+      "explanation": "分子是0+0.5，除以6.5得到0.076923。"
+    },
+    {
+      "question": "同一個加α例中，觀察兩次的 dog ran 拿到多少機率？",
+      "options": [
+        "0.384615",
+        "1",
+        "0.5",
+        "0.076923"
+      ],
+      "answer": 0,
+      "explanation": "(2+0.5)/(2+9×0.5)=2.5/6.5。"
+    },
+    {
+      "question": "jumped 後面3次都接 EOS，使用同樣平滑後 P(EOS|jumped) 是多少？",
+      "options": [
+        "1",
+        "0.5/6.5",
+        "3.5/7.5",
+        "3/15"
+      ],
+      "answer": 2,
+      "explanation": "history為jumped時總次數是3，因此分子3.5、分母3+4.5=7.5。"
+    },
+    {
+      "question": "the、dog、jumped、EOS 的總 NLL 是5.6107876；算本句 perplexity 時除以多少？",
+      "options": [
+        "4",
+        "3",
+        "15",
+        "9"
+      ],
+      "answer": 0,
+      "explanation": "四個 token 都是預測目標，含EOS共四個位置。"
+    },
+    {
+      "question": "三個 history、四個下一詞，各用兩維向量，共有幾個向量參數？",
+      "options": [
+        "7",
+        "12",
+        "24",
+        "14"
+      ],
+      "answer": 3,
+      "explanation": "3×2+4×2=14；每格分數由這些共用向量的內積形成。"
+    },
+    {
+      "question": "將內積得到的實數分數轉成一列正值且總和1的機率，可接哪個操作？",
+      "options": [
+        "每格加1",
+        "排序",
+        "取絕對值",
+        "Softmax"
+      ],
+      "answer": 3,
+      "explanation": "Softmax以exp把分數轉為正值，再除以同列總和。"
+    },
+    {
+      "question": "[1,0,0] 乘上每列放一個詞向量的 H，會得到什麼？",
+      "options": [
+        "H的第一列",
+        "H第一欄",
+        "長度為3的全1向量",
+        "H全部列平均"
+      ],
+      "answer": 0,
+      "explanation": "one-hot只有第一個係數為1，其他列的貢獻為0。"
+    },
+    {
+      "question": "Bengio 圖中的 C，在不同前文位置如何使用？",
+      "options": [
+        "C的值固定不訓練",
+        "C只在測試時使用",
+        "每個位置各有一張獨立C",
+        "同一個詞在各位置都查共享C"
+      ],
+      "answer": 3,
+      "explanation": "共享的embedding表在不同位置反覆使用，訓練誤差也會更新它。"
+    },
+    {
+      "question": "Softmax 輸入 z=(1,0,−1)，正確答案是第二格，loss約為多少？",
+      "options": [
+        "1.4076",
+        "0.4076",
+        "−1.4076",
+        "0.2447"
+      ],
+      "answer": 0,
+      "explanation": "第二格機率約0.2447，cross-entropy是−log(0.2447)≈1.4076。"
+    },
+    {
+      "question": "九句人造語料每句六詞加EOS，共有幾個預測目標？",
+      "options": [
+        "54",
+        "60",
+        "72",
+        "63"
+      ],
+      "answer": 3,
+      "explanation": "每句七個目標，9×7=63。"
+    },
+    {
+      "question": "FFN看到三種主詞的相同末兩詞，卻有三種等量動詞答案，最適合怎麼分配？",
+      "options": [
+        "從聲音取回主詞",
+        "三種各約1/3",
+        "永遠給run機率1",
+        "只提高hidden size就能辨識主詞"
+      ],
+      "answer": 1,
+      "explanation": "輸入完全相同而標籤等量，這個條件下的最佳分布是各1/3。"
+    },
+    {
+      "question": "RNN例子的平均NLL下限為何還有2log(3)/7？",
+      "options": [
+        "RNN只能記兩個詞",
+        "句首主詞與地點各有一次三選一",
+        "因為有兩個hidden layer",
+        "EOS永遠有兩種"
+      ],
+      "answer": 1,
+      "explanation": "主詞三種等量，地點也三種等量；這兩個位置各貢獻log3，其餘可由前文決定。"
+    },
+    {
+      "question": "固定視窗FFN在這九句的NLL下限是哪一個？",
+      "options": [
+        "log(3)/7",
+        "0",
+        "7log(3)/3",
+        "3log(3)/7"
+      ],
+      "answer": 3,
+      "explanation": "除了句首與地點，動詞位置也因相同視窗而三選一，合計三次log3。"
+    },
+    {
+      "question": "要拿兩個LM的perplexity比較，最先固定哪些設定？",
+      "options": [
+        "GPU型號",
+        "畫圖顏色",
+        "訓練程式檔名",
+        "測試文字、token單位與EOS計數"
+      ],
+      "answer": 3,
+      "explanation": "平均的事件必須一致，token切法與是否含EOS會改變分母及每格機率。"
+    },
+    {
+      "question": "城市與程式在給定候選表中，何時交換最高排名？",
+      "options": [
+        "只要λ大於10",
+        "λ約0.1073",
+        "λ約1.073",
+        "λ恆為0"
+      ],
+      "answer": 1,
+      "explanation": "解log0.5+λlog0.1=log0.4+λlog0.8，得到0.107309。"
+    },
+    {
+      "question": "分數是−1.844、−1.028、−3.454，應選哪個？",
+      "options": [
+        "−1.844",
+        "−1.028",
+        "−3.454",
+        "三者相同"
+      ],
+      "answer": 1,
+      "explanation": "argmax選數值最大的−1.028；負值較接近零表示在這個目標下較高分。"
+    },
+    {
+      "question": "飲食LM的λ=1例子中，橙子乘積0.08、城市0.075；哪句最高？",
+      "options": [
+        "城市",
+        "程式",
+        "兩者同分",
+        "橙子"
+      ],
+      "answer": 3,
+      "explanation": "比較乘積即可：0.08大於0.075。"
+    },
+    {
+      "question": "逐字稿是『我／喜歡／程式』，輸出『我／喜歡／城市』，詞級WER是多少？",
+      "options": [
+        "2/3",
+        "2/5",
+        "1/5",
+        "1/3"
+      ],
+      "answer": 3,
+      "explanation": "以指定三個詞切分，城市替換程式一次，所以是一個替換除以三詞。"
+    },
+    {
+      "question": "第一步選到c後，下一步哪些分支要讀這個c？",
+      "options": [
+        "兩邊都從BOS重來",
+        "只有LM",
+        "只有encoder",
+        "LAS decoder與LM都要讀"
+      ],
+      "answer": 3,
+      "explanation": "兩個分支要對同一條輸出前綴提供分數。"
+    },
+    {
+      "question": "兩輪算例只用LAS、beam width=1，最後留下哪條？",
+      "options": [
+        "Bx",
+        "Ax",
+        "By",
+        "Ay"
+      ],
+      "answer": 1,
+      "explanation": "第一輪0.6的A勝過0.4的B，第二輪A後面x的0.9最高。"
+    },
+    {
+      "question": "同一算例每輪先融合、λ=1、beam width=1，最後留下哪條？",
+      "options": [
+        "By",
+        "Ay",
+        "Ax",
+        "Bx"
+      ],
+      "answer": 0,
+      "explanation": "第一輪B的融合乘積0.36高於A的0.06，接著B後面y的乘積0.81最高。"
+    },
+    {
+      "question": "先用LAS保留兩條完整候選，再用LM重排，結果是哪條？",
+      "options": [
+        "By",
+        "Ax",
+        "Ay",
+        "Bx"
+      ],
+      "answer": 0,
+      "explanation": "LAS的前兩條是Ax和By；融合後By的0.2916高於Ax的0.027。"
+    },
+    {
+      "question": "為何每個history各自正規化融合分數，可能改變完整路徑排名？",
+      "options": [
+        "因為EOS被刪掉",
+        "因為log一定改變排名",
+        "因為beam width自動加倍",
+        "每條路會除到不同的history分母"
+      ],
+      "answer": 3,
+      "explanation": "例中A與B後面的分母分別0.5、0.82，Ay與Bx的相對順序因此交換。"
+    },
+    {
+      "question": "Deep Fusion 圖中新增的灰色Network，從哪裡學會正確輸出？",
+      "options": [
+        "隨機固定權重即可",
+        "把兩個模型檔案接在一起",
+        "只數候選長度",
+        "用配對資料的下一詞目標訓練"
+      ],
+      "answer": 3,
+      "explanation": "融合參數要從任務的訓練目標取得梯度，學會如何使用兩份表示。"
+    },
+    {
+      "question": "Gulcehre2015在所述deep融合訓練階段，更新哪部分？",
+      "options": [
+        "只有輸入文字",
+        "新增輸出與融合相關參數",
+        "全部LM與NMT參數",
+        "只有詞彙順序"
+      ],
+      "answer": 1,
+      "explanation": "原模型固定，訓練參數集中在新增的輸出／融合機制。"
+    },
+    {
+      "question": "h改成Rh、W改成WRᵀ，R為正交矩陣，LM輸出logits如何變化？",
+      "options": [
+        "全部變0",
+        "全部加1",
+        "保持Wh",
+        "全部乘2"
+      ],
+      "answer": 2,
+      "explanation": "(WRᵀ)(Rh)=W(RᵀR)h=Wh。"
+    },
+    {
+      "question": "固定融合權重[1,−2]，讀h=(1,2)與Rh=(−2,1)，分別得到多少？",
+      "options": [
+        "−4與−4",
+        "−3與−4",
+        "−3與−3",
+        "3與4"
+      ],
+      "answer": 1,
+      "explanation": "前者1−4=−3；後者−2−2=−4。"
+    },
+    {
+      "question": "LM logits每格都加7，再各自減最大值，結果如何？",
+      "options": [
+        "每格都多7",
+        "得到相同的置中分數",
+        "詞彙順序會交換",
+        "每格都變成0"
+      ],
+      "answer": 1,
+      "explanation": "同一常數也加在最大值上，相減後會消掉。"
+    },
+    {
+      "question": "新LM輸出順序為[程式,城市,橙子]，舊接口是[城市,程式,橙子]，應先做什麼？",
+      "options": [
+        "直接照位置接入",
+        "按token名稱重新排列欄位",
+        "把所有值平均",
+        "刪掉最高分"
+      ],
+      "answer": 1,
+      "explanation": "欄位須對應相同token；這裡先交換前兩格。"
+    },
+    {
+      "question": "Cold Fusion最初開始訓練LAS時，LM處於什麼狀態？",
+      "options": [
+        "已預訓練並固定",
+        "尚未定義詞彙表",
+        "每步清空",
+        "與LAS同時隨機初始化"
+      ],
+      "answer": 0,
+      "explanation": "Cold排程讓語音模型從開始就能使用既有LM提供的文字特徵。"
+    },
+    {
+      "question": "48參數切片中，第一筆hᴸᴹ=(0.01,−1.08)、gate約(0.4472,0.5491)，第二個乘積約多少？",
+      "options": [
+        "−0.5491",
+        "0.5930",
+        "−1.6291",
+        "−0.5930"
+      ],
+      "answer": 3,
+      "explanation": "−1.08×0.5491約為−0.5930。"
+    },
+    {
+      "question": "兩種更新排程中，哪一組參數的變化都為0？",
+      "options": [
+        "readout",
+        "gate",
+        "投影",
+        "固定LM的9個參數"
+      ],
+      "answer": 3,
+      "explanation": "兩個排程都固定LM；Deep另固定task，Cold則更新task。"
+    },
+    {
+      "question": "同一初始切片的一步更新，為何兩邊的融合參數變化相同？",
+      "options": [
+        "因為兩個loss都等於0",
+        "因為所有參數只用一個值",
+        "因為融合參數沒有梯度",
+        "更新前forward相同，融合層得到相同梯度"
+      ],
+      "answer": 3,
+      "explanation": "改的是task是否可更新；更新前兩邊的計算與融合層梯度相同。"
+    },
+    {
+      "question": "Sriram2018的Table4領域微調實驗，哪部分被微調？",
+      "options": [
+        "整個LM與所有聲音encoder",
+        "每輪替換LM",
+        "重新建立詞彙表",
+        "融合機制；保留同一個LM"
+      ],
+      "answer": 3,
+      "explanation": "§4.5使用同一個涵蓋兩域的LM，只微調融合機制。"
+    }
+  ],
+  "related": [
+    "speech-model-evolution",
+    "attention-applications",
+    "knn-language-model-2023",
+    "pretrained-language-models-analysis-aacl2022"
+  ],
+  "keywords": [
+    "ASR",
+    "language modeling",
+    "N-gram",
+    "smoothing",
+    "matrix factorization",
+    "NNLM",
+    "RNNLM",
+    "LAS",
+    "Shallow Fusion",
+    "Deep Fusion",
+    "Cold Fusion",
+    "beam search",
+    "perplexity"
+  ],
+  "updated": "2026-11-14"
+}

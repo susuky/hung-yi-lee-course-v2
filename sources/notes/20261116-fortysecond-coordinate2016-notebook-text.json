@@ -1,0 +1,403 @@
+[
+  {
+    "cell": 0,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "# 換一組基底，重新讀同一個向量\n## 座標系統與曲線的實作講義\n從 \\((8,4)\\) 出發，依序做向量重建、座標求解、不同基底之間的轉換，再把斜橢圓與雙曲線寫成較簡單的方程。每個矩陣都用欄向量排列基底。\n\n按「Run All」可得到整份結果。下一格集中列出可修改的種子、基底、向量與角度。<code>SEED</code> 同時決定十二組新題的三個基底與係數；課堂原例保持固定。修改自訂向量、基底或角度後，先執行參數格，再執行對應的運算格，最後執行「保存自訂結果」下方的格子。更換 <code>SEED</code> 後從最上方重新執行全部格子。\n\n需要 Python、NumPy、SymPy、Matplotlib、Pillow 與 Jupyter。",
+    "text_outputs": []
+  },
+  {
+    "cell": 1,
+    "cell_type": "code",
+    "execution_count": 1,
+    "source": "from pathlib import Path\nimport json\nimport numpy as np\nimport sympy as sp\nfrom IPython.display import display, Image as IPImage\nROOT = Path.cwd()\nSEED = 73\nNB_OUT = ROOT / \"experiments/output/coordinate-system-2016\" / f\"notebook-seed{SEED}\"\nNB_OUT.mkdir(parents=True, exist_ok=True)\n\n# 欄向量是基底；分數用字串保留精確值。\nMY_U = [13, 20, 27]\nMY_B = [[1, -1], [1, 1]]\nMY_D = [[2, 0], [\"1/2\", \"1/2\"]]\nMY_COORD = [6, -2]\nCONIC = \"hyperbola\"            # 改為 \"ellipse\" 可讀旋轉橢圓\nANGLE_DEGREES = 30             # ellipse 可先試 0、30、45；hyperbola 試 0、30、75\nCUSTOM_B = [[2, 1], [1, 1]]\nCUSTOM_V = [5, 2]\nprint(\"新題種子：\", SEED, \"\\n輸出目錄：\", NB_OUT)",
+    "text_outputs": [
+      "新題種子： 73 \n輸出目錄： C:\\Users\\hpisj\\learn_cs\\李弘毅class\\experiments\\output\\coordinate-system-2016\\notebook-seed73\n"
+    ]
+  },
+  {
+    "cell": 2,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 先保留精確答案，再產生作圖用的數字\n整數、分數與根號由 SymPy 保存。例子中的 \\(1/2\\) 先寫成精確分數；曲線上的大量取樣點再轉成 float64。結果檔同時保留精確字串、矩陣形狀及每一步列運算，因此可以從圖回到實際算式。\n\n下一格包含完整計算程式：矩陣組合、列運算、旋轉與十二組新題都在本 Notebook 裡。",
+    "text_outputs": []
+  },
+  {
+    "cell": 3,
+    "cell_type": "code",
+    "execution_count": 2,
+    "source": "\"\"\"Exact coordinate maps and source conics for Coordinate System (2016).\nRun: python experiments/coordinate_system2016.py --out ... --seed 42\nAll algebra is exact SymPy rational/radical arithmetic. Curve samples use float64.\n\"\"\"\nfrom __future__ import annotations\nimport argparse, itertools, json, math, platform\nfrom datetime import datetime, timezone\nfrom pathlib import Path\nimport numpy as np\nimport sympy as sp\n\nclass Saved:\n    def __init__(self):\n        self.arrays = {}\n        self.exact = {}\n        self.schema = {}\n    def put(self, key, value, exact=True, description=\"\"):\n        if exact:\n            value = sp.Matrix(value) if not isinstance(value, sp.MatrixBase) else value\n            self.exact[key] = [[str(sp.simplify(x)) for x in row] for row in value.tolist()]\n            arr = np.array(value.evalf(17).tolist(), dtype=np.float64)\n        else:\n            arr = np.asarray(value)\n        self.arrays[key] = arr\n        self.schema[key] = {\"shape\":list(arr.shape),\"dtype\":str(arr.dtype),\n                            \"exact\":exact,\"description\":description}\n        return value if exact else arr\n\ndef serial(M):\n    return [[str(sp.simplify(x)) for x in row] for row in sp.Matrix(M).tolist()]\n\ndef rref_trace(A, pivot_columns=None):\n    M=sp.Matrix(A); E=sp.eye(M.rows); steps=[]; row=0\n    stop=M.cols if pivot_columns is None else pivot_columns\n    for col in range(stop):\n        piv=next((r for r in range(row,M.rows) if M[r,col]!=0),None)\n        if piv is None: continue\n        if piv!=row:\n            U=sp.eye(M.rows); U.row_swap(piv,row)\n            M=U*M; E=U*E\n            steps.append({\"operation\":\"swap\",\"rows\":[row,piv],\"elementary\":serial(U),\"state\":serial(M),\"accumulated\":serial(E)})\n        if M[row,col]!=1:\n            factor=1/M[row,col]; U=sp.eye(M.rows); U[row,row]=factor\n            M=U*M; E=U*E\n            steps.append({\"operation\":\"scale\",\"row\":row,\"factor\":str(factor),\"elementary\":serial(U),\"state\":serial(M),\"accumulated\":serial(E)})\n        for r in range(M.rows):\n            if r==row or M[r,col]==0: continue\n            factor=-M[r,col]; U=sp.eye(M.rows); U[r,row]=factor\n            M=U*M; E=U*E\n            steps.append({\"operation\":\"add\",\"target\":r,\"source\":row,\"factor\":str(factor),\"elementary\":serial(U),\"state\":serial(M),\"accumulated\":serial(E)})\n        row+=1\n        if row==M.rows: break\n    return M,E,steps\n\ndef rotation(angle):\n    a=sp.pi*sp.Rational(angle,180)\n    return sp.Matrix([[sp.cos(a),-sp.sin(a)],[sp.sin(a),sp.cos(a)]])\n\ndef random_basis(rng,n):\n    while True:\n        M=sp.Matrix(rng.integers(-3,4,size=(n,n)).tolist())\n        if M.det()!=0: return M\n\ndef run(out, seed=42):\n    out=Path(out); out.mkdir(parents=True,exist_ok=True)\n    s=Saved(); results={\"seed\":seed,\"training_updates\":0,\"exact_arrays\":s.exact,\"array_schema\":s.schema}\n    E=sp.eye(2)\n    B=sp.Matrix([[1,-1],[1,1]])\n    S=sp.Matrix([[2,0],[sp.Rational(1,2),sp.Rational(1,2)]])\n    H=sp.Matrix([[1,1],[0,1]])\n    v=sp.Matrix([8,4]); cb=B.inv()*v\n    for name,M in [(\"standard_basis\",E),(\"lecture_B2\",B),(\"lecture_B2_inverse\",B.inv()),\n                   (\"lecture_v84\",v),(\"lecture_v84_B_coordinates\",cb),\n                   (\"lecture_v84_reconstruction\",B*cb),\n                   (\"lecture_skew_S\",S),(\"lecture_skew_inverse\",S.inv()),\n                   (\"lecture_same_tuple\",sp.Matrix([2,3])),\n                   (\"lecture_standard_point\",E*sp.Matrix([2,3])),\n                   (\"lecture_skew_point\",S*sp.Matrix([2,3])),\n                   (\"appendix_H\",H),(\"appendix_H_inverse\",H.inv()),\n                   (\"appendix_point\",sp.Matrix([2,1])),\n                   (\"appendix_coordinates\",H.inv()*sp.Matrix([2,1]))]:\n        s.put(name,M)\n    perm=sp.Matrix([[0,1],[1,0]])\n    s.put(\"ordered_swap\",perm)\n    s.put(\"ordered_basis\",B*perm)\n    s.put(\"ordered_coordinates\",perm.T*cb)\n    s.put(\"ordered_reconstruction\",B*perm*perm.T*cb)\n    c=sp.Matrix([2,3]); d=sp.Matrix([-1,2]); G=S.T*S\n    for name,M in [(\"metric_c\",c),(\"metric_d\",d),(\"metric_Sc\",S*c),(\"metric_Sd\",S*d),\n                   (\"metric_Gram\",G),(\"metric_B2_Gram\",B.T*B)]:\n        s.put(name,M)\n    s.put(\"metric_table\",sp.Matrix([[c.dot(c), (S*c).dot(S*c), (c.T*G*c)[0]],\n                                    [d.dot(d), (S*d).dot(S*d), (d.T*G*d)[0]],\n                                    [c.dot(d), (S*c).dot(S*d), (c.T*G*d)[0]]]),\n          description=\"Rows c length squared, d length squared, c/d dot product; columns coordinate Euclidean, physical Euclidean, Gram.\")\n    B3=sp.Matrix([[1,1,1],[1,-1,2],[1,1,2]])\n    c3=sp.Matrix([3,6,-2]); v3=B3*c3; target=sp.Matrix([1,-4,4])\n    for name,M in [(\"lecture_B3\",B3),(\"lecture_B3_inverse\",B3.inv()),(\"lecture_c3\",c3),\n                   (\"lecture_B3_forward\",v3),(\"lecture_B3_target\",target),\n                   (\"lecture_B3_target_coordinates\",B3.inv()*target),\n                   (\"lecture_B3_column_coordinates\",B3.inv()*B3)]:\n        s.put(name,M)\n    initial=B3.row_join(sp.eye(3)).row_join(target)\n    R,P,steps=rref_trace(initial,3)\n    s.put(\"inverse_trace_initial\",initial); s.put(\"inverse_trace_final\",R); s.put(\"inverse_trace_P\",P)\n    for i,step in enumerate(steps):\n        s.put(f\"inverse_trace_state_{i:02d}\",sp.Matrix(step[\"state\"]))\n        s.put(f\"inverse_trace_elementary_{i:02d}\",sp.Matrix(step[\"elementary\"]))\n    results[\"inverse_trace\"]={\"initial\":serial(initial),\"steps\":steps,\"final\":serial(R),\"row_operations\":len(steps)}\n\n    C=sp.Matrix([[1,4,7],[2,5,8],[3,6,9]]); z=sp.Matrix([1,-2,1]); u=C*c3\n    K=C[:,:2]; J=sp.Matrix([[1,1],[0,1]]); L=K*J\n    ts=list(range(-3,4)); coeff=sp.Matrix.hstack(*(c3+t*z for t in ts))\n    kc=sp.Matrix([5,2]); lc=J.inv()*kc; outside=u+z\n    for name,M in [(\"dependent_C\",C),(\"dependent_C_rref\",C.rref()[0]),(\"dependent_null\",z),\n                   (\"dependent_target\",u),(\"dependent_t_values\",sp.Matrix([ts])),\n                   (\"dependent_coefficients\",coeff),(\"dependent_outputs\",C*coeff),\n                   (\"plane_K\",K),(\"plane_K_coordinates\",kc),(\"plane_L\",L),\n                   (\"plane_L_coordinates\",lc),(\"plane_transition_J\",J),(\"plane_outside\",outside),\n                   (\"plane_left_normal\",z),(\"plane_augmented_outside\",K.row_join(outside))]:\n        s.put(name,M)\n    results[\"dependent_source\"]={\"rank_C\":int(C.rank()),\"rank_K\":int(K.rank()),\n        \"nullity_C\":C.cols-C.rank(),\"inside_residual\":str((z.T*u)[0]),\n        \"outside_normal_dot\":str((z.T*outside)[0]),\"outside_augmented_rank\":int(K.row_join(outside).rank()),\n        \"coefficient_family\":\"(3+t,6-2t,-2+t)\",\"unique_K_coordinates\":[\"5\",\"2\"]}\n\n    P_SB=S.inv()*B; P_HS=H.inv()*S; P_HB=H.inv()*B\n    grid=sp.Matrix(list(itertools.product(range(-2,3),repeat=2))).T\n    for name,M in [(\"transition_P_S_from_B\",P_SB),(\"transition_P_B_from_S\",P_SB.inv()),\n                   (\"transition_P_H_from_S\",P_HS),(\"transition_P_H_from_B\",P_HB),\n                   (\"transition_composed\",P_HS*P_SB),(\"transition_cB\",cb),\n                   (\"transition_cS\",P_SB*cb),(\"transition_cH\",P_HB*cb),\n                   (\"transition_wrong_order\",B*S.inv()),(\"transition_wrong_coordinates\",B*S.inv()*cb),\n                   (\"transition_correct_world\",S*P_SB*cb),\n                   (\"transition_wrong_world\",S*B*S.inv()*cb),\n                   (\"transition_grid_cB\",grid),(\"transition_grid_world\",B*grid),\n                   (\"transition_grid_cS\",P_SB*grid),(\"transition_grid_cH\",P_HB*grid)]:\n        s.put(name,M)\n    s.put(\"direction_same_input\",v)\n    s.put(\"direction_B_times_input\",B*v)\n    s.put(\"direction_inverse_times_input\",B.inv()*v)\n    s.put(\"linearity_coefficients\",sp.Matrix([[2,-3]]))\n    x=sp.Matrix([2,-1]); y=sp.Matrix([-1,4])\n    s.put(\"linearity_xy\",sp.Matrix.hstack(x,y))\n    s.put(\"linearity_both_sides\",sp.Matrix.hstack(B*(2*x-3*y),2*(B*x)-3*(B*y)))\n\n    R45=rotation(45); D=sp.diag(sp.Rational(1,9),sp.Rational(1,4))\n    Q=sp.simplify(R45*D*R45.T); Qwrong=sp.simplify(R45.T*D*R45)\n    R30=rotation(30); Qh=sp.Matrix([[-sp.sqrt(3),1],[1,sp.sqrt(3)]])\n    R75=rotation(75)\n    for name,M in [(\"rotation_45\",R45),(\"rotation_30\",R30),(\"rotation_75\",R75),\n                   (\"ellipse_local_Q\",D),(\"ellipse_world_Q\",Q),\n                   (\"ellipse_wrong_direction_Q\",Qwrong),\n                   (\"ellipse_correct_recovered_Q\",sp.simplify(R45.T*Q*R45)),\n                   (\"hyperbola_world_Q\",Qh),(\"hyperbola_product_Q\",sp.simplify(R30.T*Qh*R30)),\n                   (\"hyperbola_principal_Q\",sp.simplify(R75.T*Qh*R75)),\n                   (\"rotation_active_v\",sp.simplify(R45*v)),\n                   (\"rotation_passive_coordinates\",sp.simplify(R45.T*v)),\n                   (\"rotation_orthogonality\",sp.simplify(R45.T*R45))]:\n        s.put(name,M)\n    ellipse_local_cardinal=sp.Matrix([[3,0,-3,0],[0,2,0,-2]])\n    ec=sp.simplify(R45*ellipse_local_cardinal)\n    s.put(\"ellipse_cardinal_local\",ellipse_local_cardinal); s.put(\"ellipse_cardinal_world\",ec)\n    s.put(\"ellipse_cardinal_correct_values\",sp.Matrix([[(ec[:,i].T*Q*ec[:,i])[0].simplify() for i in range(4)]]))\n    s.put(\"ellipse_cardinal_wrong_values\",sp.Matrix([[(ec[:,i].T*Qwrong*ec[:,i])[0].simplify() for i in range(4)]]))\n    hc=sp.Matrix([[1,3,-1,-3],[3,1,-3,-1]])\n    hw=sp.simplify(R30*hc)\n    s.put(\"hyperbola_exact_local\",hc); s.put(\"hyperbola_exact_world\",hw)\n    s.put(\"hyperbola_exact_principal\",sp.simplify(R75.T*hw))\n    s.put(\"hyperbola_exact_values\",sp.Matrix([[(hw[:,i].T*Qh*hw[:,i])[0].simplify() for i in range(4)]]))\n    X,Y=sp.symbols(\"X Y\",real=True)\n    xy=R30*sp.Matrix([X,Y])\n    contributions=sp.Matrix([sp.expand(-sp.sqrt(3)*xy[0]**2),sp.expand(2*xy[0]*xy[1]),sp.expand(sp.sqrt(3)*xy[1]**2)])\n    coeffs=sp.Matrix([[sp.expand(term).coeff(X,2).coeff(Y,0),sp.expand(term).coeff(X,1).coeff(Y,1),sp.expand(term).coeff(Y,2).coeff(X,0)] for term in contributions])\n    s.put(\"hyperbola_substitution_coefficients\",coeffs,\n          description=\"Rows original -sqrt(3)x^2, 2xy, sqrt(3)y^2; columns X^2,XY,Y^2.\")\n    results[\"conic_exact\"]={\"ellipse_expanded\":\"13*x**2-10*x*y+13*y**2=72\",\n        \"hyperbola_original\":\"-sqrt(3)*x**2+2*x*y+sqrt(3)*y**2=12\",\n        \"hyperbola_product\":\"X*Y=3\",\"hyperbola_principal\":\"U**2-V**2=6\",\n        \"hyperbola_substitution_terms\":[str(x) for x in contributions],\n        \"hyperbola_substitution_sum\":str(sp.expand(sum(contributions))),\n        \"ellipse_transform_identity\":sp.simplify(R45.T*Q*R45-D)==sp.zeros(2),\n        \"hyperbola_transform_identity\":sp.simplify(R30.T*Qh*R30-sp.Matrix([[0,2],[2,0]]))==sp.zeros(2)}\n    th=np.linspace(0,2*np.pi,361)\n    local=np.vstack([3*np.cos(th),2*np.sin(th)])\n    r45=np.array(R45.evalf().tolist(),float); q=np.array(Q,float); qw=np.array(Qwrong,float)\n    world=r45@local; recovered=r45.T@world\n    for name,a in [(\"ellipse_theta\",th),(\"ellipse_local_samples\",local),(\"ellipse_world_samples\",world),\n                   (\"ellipse_recovered_samples\",recovered),\n                   (\"ellipse_world_values\",np.einsum(\"ij,ij->j\",world,q@world)),\n                   (\"ellipse_wrong_values\",np.einsum(\"ij,ij->j\",world,qw@world))]:\n        s.put(name,a,False)\n    tt=np.r_[-np.geomspace(10,.3,180),np.geomspace(.3,10,180)]\n    hl=np.vstack([tt,3/tt]); r30=np.array(R30.evalf().tolist(),float)\n    r75=np.array(R75.evalf().tolist(),float); qh=np.array(Qh.evalf().tolist(),float)\n    wh=r30@hl; principal=r75.T@wh\n    for name,a in [(\"hyperbola_parameters\",tt),(\"hyperbola_local_samples\",hl),\n                   (\"hyperbola_world_samples\",wh),(\"hyperbola_principal_samples\",principal),\n                   (\"hyperbola_world_values\",np.einsum(\"ij,ij->j\",wh,qh@wh)),\n                   (\"hyperbola_principal_values\",2*(principal[0]**2-principal[1]**2))]:\n        s.put(name,a,False)\n    angles=np.linspace(0,90,181); sweep_e=[]; sweep_h=[]\n    for angle in angles:\n        a=np.deg2rad(angle); rr=np.array([[np.cos(a),-np.sin(a)],[np.sin(a),np.cos(a)]])\n        qe=rr.T@q@rr; qhh=rr.T@qh@rr\n        sweep_e.append([qe[0,0],2*qe[0,1],qe[1,1]])\n        sweep_h.append([qhh[0,0],2*qhh[0,1],qhh[1,1]])\n    s.put(\"angle_sweep_degrees\",angles,False)\n    s.put(\"ellipse_angle_coefficients\",sweep_e,False)\n    s.put(\"hyperbola_angle_coefficients\",sweep_h,False)\n    results[\"sample_diagnostics\"]={\n        \"ellipse_count\":len(th),\"hyperbola_count\":len(tt),\n        \"ellipse_max_equation_residual\":float(np.max(np.abs(s.arrays[\"ellipse_world_values\"]-1))),\n        \"ellipse_max_roundtrip_residual\":float(np.max(np.abs(local-recovered))),\n        \"hyperbola_max_equation_residual\":float(np.max(np.abs(s.arrays[\"hyperbola_world_values\"]-12))),\n        \"hyperbola_max_principal_residual\":float(np.max(np.abs(s.arrays[\"hyperbola_principal_values\"]-12)))}\n\n    rng=np.random.default_rng(seed); fresh=[]; nops=len(steps)\n    for case,n in enumerate([2,3,4]*4):\n        BB=random_basis(rng,n); DD=random_basis(rng,n); FF=random_basis(rng,n)\n        cc=sp.Matrix(rng.integers(-4,5,size=(n,1)).tolist())\n        vv=BB*cc; dc=DD.inv()*vv; fc=FF.inv()*vv\n        pdb=DD.inv()*BB; pfd=FF.inv()*DD; pfb=FF.inv()*BB\n        rr,ee,ops=rref_trace(BB.row_join(vv),n); nops+=len(ops)\n        values={\"B\":BB,\"D\":DD,\"F\":FF,\"cB\":cc,\"world\":vv,\"cD\":dc,\"cF\":fc,\n                \"P_D_from_B\":pdb,\"P_F_from_D\":pfd,\"P_F_from_B\":pfb,\n                \"composition\":pfd*pdb,\"roundtrip_B\":BB.inv()*DD*dc,\n                \"B_Gram\":BB.T*BB,\"rref_augmented\":rr,\"elimination_E\":ee,\n                \"physical_and_Gram_norm2\":sp.Matrix([[vv.dot(vv),(cc.T*BB.T*BB*cc)[0]]])}\n        for suffix,value in values.items(): s.put(f\"fresh_{case:02d}_{suffix}\",value)\n        fresh.append({\"case\":case,\"dimension\":n,\"det_B\":str(BB.det()),\"det_D\":str(DD.det()),\"det_F\":str(FF.det()),\n                      \"initial_augmented\":serial(BB.row_join(vv)),\"row_operations\":ops,\n                      \"coordinates\":serial(cc),\"composition_exact\":pfd*pdb==pfb,\n                      \"roundtrip_exact\":BB.inv()*DD*dc==cc})\n    results[\"fresh_cases\"]=fresh\n    results[\"counts\"]={\"arrays\":len(s.arrays),\"saved_values\":sum(a.size for a in s.arrays.values()),\n                       \"exact_arrays\":len(s.exact),\"fresh_cases\":len(fresh),\"row_operations\":nops,\n                       \"training_updates\":0}\n    results[\"protocol\"]={\"seed\":seed,\"algebra\":\"SymPy exact rational and radical arithmetic\",\n        \"sample_arithmetic\":\"NumPy float64\",\"coordinate_convention\":\"column vectors; B columns are ordered physical basis vectors\",\n        \"transition\":\"P_target_from_source = target_basis.inv() * source_basis\",\n        \"conic_substitution\":\"world = basis * local; local_Q = basis.T * world_Q * basis\",\n        \"source_C\":\"rank-2 spanning family; three coefficients are nonunique\",\n        \"fresh_generator\":\"12 cases dimensions 2,3,4 repeated four times; independent integer invertible B,D,F, entries -3..3; coordinate entries -4..4\",\n        \"versions\":{\"python\":platform.python_version(),\"numpy\":np.__version__,\"sympy\":sp.__version__},\n        \"completed_at\":datetime.now(timezone.utc).isoformat()}\n    np.savez_compressed(out/\"arrays.npz\",**s.arrays)\n    (out/\"results.json\").write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding=\"utf-8\")\n    (out/\"protocol.json\").write_text(json.dumps(results[\"protocol\"],ensure_ascii=False,indent=2),encoding=\"utf-8\")\n    print(json.dumps({\"out\":str(out),**results[\"counts\"],\"diagnostics\":results[\"sample_diagnostics\"]},ensure_ascii=False),flush=True)\n    return results",
+    "text_outputs": []
+  },
+  {
+    "cell": 4,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 執行這一份種子的全部計算\n課堂原例與三種維度的新題會一起計算。新題的維度依序為 \\(2,3,4\\)，重複四輪；每題各有三個獨立生成的可逆基底矩陣 \\(B,D,F\\)。\n\n精確檢查包含 \\(B[v]_B=v\\)、\\(D^{-1}B[v]_B=[v]_D\\)，以及轉換的合成。列運算紀錄採程式的零起算索引，表格與題目則使用第一列、第二列。",
+    "text_outputs": []
+  },
+  {
+    "cell": 5,
+    "cell_type": "code",
+    "execution_count": 3,
+    "source": "fresh = run(NB_OUT, SEED)\narrays = np.load(NB_OUT / \"arrays.npz\")\ndef exact(key):\n    return sp.Matrix(fresh[\"exact_arrays\"][key])\ncustom = Saved()\ncustom_details = {\"seed\": SEED, \"controls\": {\n    \"MY_U\": MY_U, \"MY_B\": MY_B, \"MY_D\": MY_D, \"MY_COORD\": MY_COORD,\n    \"CONIC\": CONIC, \"ANGLE_DEGREES\": ANGLE_DEGREES,\n    \"CUSTOM_B\": CUSTOM_B, \"CUSTOM_V\": CUSTOM_V}}\nprint(fresh[\"counts\"])\nprint(\"十二組新題的精確重建：\", all(x[\"roundtrip_exact\"] for x in fresh[\"fresh_cases\"]))\nprint(\"十二組轉換合成：\", all(x[\"composition_exact\"] for x in fresh[\"fresh_cases\"]))",
+    "text_outputs": [
+      "{\"out\": \"C:\\\\Users\\\\hpisj\\\\learn_cs\\\\李弘毅class\\\\experiments\\\\output\\\\coordinate-system-2016\\\\notebook-seed73\", \"arrays\": 314, \"saved_values\": 9976, \"exact_arrays\": 299, \"fresh_cases\": 12, \"row_operations\": 113, \"training_updates\": 0, \"diagnostics\": {\"ellipse_count\": 361, \"hyperbola_count\": 360, \"ellipse_max_equation_residual\": 6.661338147750939e-16, \"ellipse_max_roundtrip_residual\": 8.881784197001252e-16, \"hyperbola_max_equation_residual\": 4.263256414560601e-14, \"hyperbola_max_principal_residual\": 5.684341886080802e-14}}\n",
+      "{'arrays': 314, 'saved_values': 9976, 'exact_arrays': 299, 'fresh_cases': 12, 'row_operations': 113, 'training_updates': 0}\n十二組新題的精確重建： True\n十二組轉換合成： True\n"
+    ]
+  },
+  {
+    "cell": 6,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 圖形使用剛算好的陣列\n下格是完整繪圖程式。色彩固定：第一個方向為藍色，第二個方向為橘色，指定向量多用紅色。矩陣表直接取保存數值。向量圖的兩個軸採相同比例，方便比較角度與長度。",
+    "text_outputs": []
+  },
+  {
+    "cell": 7,
+    "cell_type": "code",
+    "execution_count": 4,
+    "source": "\"\"\"Plot fixed Coordinate System2016 results; no calculation or training rerun.\"\"\"\nfrom pathlib import Path\nfrom fractions import Fraction\nimport argparse,json\nimport numpy as np\nimport sympy as sp\nimport matplotlib\nmatplotlib.use(\"Agg\")\nimport matplotlib.pyplot as plt\nfrom matplotlib.font_manager import FontProperties\nfrom matplotlib.colors import ListedColormap\nfrom PIL import Image\nfont_paths=[Path(r\"C:\\Windows\\Fonts\\msjh.ttc\"),Path(\"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc\")]\nfont_path=next((p for p in font_paths if p.exists()),None)\nFONT=FontProperties(fname=str(font_path)) if font_path else FontProperties(family=\"DejaVu Sans\")\nplt.rcParams.update({\"font.family\":[FONT.get_name(),\"DejaVu Sans\"],\"font.size\":12,\"axes.titlesize\":15,\"axes.labelsize\":12,\"axes.unicode_minus\":False,\"figure.facecolor\":\"white\",\"savefig.facecolor\":\"white\",\"mathtext.fontset\":\"dejavusans\"})\nBLUE=\"#2867b2\";ORANGE=\"#d77019\";GREEN=\"#18765c\";RED=\"#b83842\";PURPLE=\"#7750a0\";GRAY=\"#66788b\"\ndef fmt(x):\n    f=Fraction(float(x)).limit_denominator(1000)\n    return str(f) if abs(float(f)-float(x))<1e-10 else f\"{float(x):.3g}\"\ndef tup(v):return \"(\"+\", \".join(fmt(x) for x in np.asarray(v).ravel())+\")\"\ndef clean(a,equal=False):\n    a.spines[[\"top\",\"right\"]].set_visible(False);a.axhline(0,color=\"#aeb9c5\",lw=.8);a.axvline(0,color=\"#aeb9c5\",lw=.8);a.grid(alpha=.16)\n    if equal:a.set_aspect(\"equal\",adjustable=\"box\")\ndef arrow(a,v,col,label=\"\",start=(0,0),offset=(6,7)):\n    start=np.asarray(start,float);v=np.asarray(v,float)\n    a.annotate(\"\",xy=start+v,xytext=start,arrowprops={\"arrowstyle\":\"->\",\"color\":col,\"lw\":2.5},zorder=4)\n    a.scatter(*(start+v),s=23,color=col,zorder=5)\n    if label:a.annotate(label,start+v,xytext=offset,textcoords=\"offset points\",color=col,fontsize=12)\ndef grid(a,B,n=5):\n    for k in range(-n,n+1):\n        for j in (0,1):\n            x=np.array([k,-n] if j==0 else [-n,k]);y=np.array([k,n] if j==0 else [n,k]);p=B@x;q=B@y\n            a.plot([p[0],q[0]],[p[1],q[1]],color=BLUE if j==0 else ORANGE,alpha=.15,lw=.8)\ndef mat(a,x,title=\"\",cols=None,rows=None,labels=None,fs=17):\n    x=np.asarray(x);m,n=x.shape\n    a.imshow(np.zeros((m,n)),cmap=ListedColormap([\"#f0f5fa\"]),vmin=0,vmax=1,aspect=\"auto\")\n    for i in range(m):\n        for j in range(n):a.text(j,i,labels[i][j] if labels else fmt(x[i,j]),ha=\"center\",va=\"center\",fontsize=fs,color=\"#19344b\")\n    a.set_xticks(range(n),cols if cols is not None else [str(j+1) for j in range(n)])\n    a.set_yticks(range(m),rows if rows is not None else [str(i+1) for i in range(m)])\n    a.tick_params(length=0,pad=7,top=True,labeltop=True,bottom=False,labelbottom=False)\n    a.set_xticks(np.arange(-.5,n,1),minor=True);a.set_yticks(np.arange(-.5,m,1),minor=True);a.grid(which=\"minor\",color=\"white\",lw=2);a.tick_params(which=\"minor\",length=0)\n    for q in a.spines.values():q.set_visible(False)\n    a.set_title(title,pad=31)\ndef branch(a,p,**kw):a.plot(*p[:,:180],**kw);a.plot(*p[:,180:],**kw)\ndef draw(source,outdir):\n    source=Path(source);out=Path(outdir);out.mkdir(parents=True,exist_ok=True)\n    z=np.load(source/\"arrays.npz\");r=json.loads((source/\"results.json\").read_text(encoding=\"utf-8\"));manifest=[]\n    def save(fig,key,alt,caption):\n        path=out/(key+\".png\");fig.savefig(path,dpi=140,bbox_inches=\"tight\");w,h=Image.open(path).size\n        manifest.append({\"key\":key,\"path\":path.resolve().relative_to(Path.cwd().resolve()).as_posix(),\"width\":w,\"height\":h,\"alt\":alt,\"caption\":caption,\"data_source\":source.resolve().relative_to(Path.cwd().resolve()).as_posix()});plt.close(fig)\n    B=z[\"lecture_B2\"];S=z[\"lecture_skew_S\"];H=z[\"appendix_H\"];v=z[\"lecture_v84\"].ravel()\n    fig,ax=plt.subplots(1,2,figsize=(11,5),constrained_layout=True)\n    for a,bb,c,title in zip(ax,[np.eye(2),B],[v,z[\"lecture_v84_B_coordinates\"].ravel()],[\"標準基底\",\"課堂基底 B\"]):\n        prefix=\"e\" if title==\"標準基底\" else \"b\"\n        grid(a,bb,9);arrow(a,bb[:,0],BLUE,\"$\"+prefix+\"_1$\",offset=(6,-16));arrow(a,bb[:,1],ORANGE,\"$\"+prefix+\"_2$\",offset=(-25,8));arrow(a,v,RED,\"v=(8,4)\",offset=(-66,12))\n        a.set(xlim=(-3,10),ylim=(-3,7),xlabel=\"x\",ylabel=\"y\",title=title+\"：座標 \"+tup(c));clean(a,True)\n    save(fig,\"01-one-vector-two-coordinates\",\"兩張格線圖的紅色向量皆為(8,4)，基底和座標標示不同。\",\"同一個 v 在標準基底下是 (8,4)，在 B 下是 (6,-2)。兩幅圖用相同的 x、y 範圍，紅色終點保持不變。\")\n    fig,ax=plt.subplots(1,2,figsize=(10,4.8),constrained_layout=True)\n    for a,bb,p,title in zip(ax,[np.eye(2),S],[z[\"lecture_standard_point\"],z[\"lecture_skew_point\"]],[\"標準基底：v=(2,3)\",\"斜基底：v=(4,5/2)\"]):\n        prefix=\"e\" if np.array_equal(bb,np.eye(2)) else \"s\"\n        grid(a,bb,6);arrow(a,bb[:,0],BLUE,\"$\"+prefix+\"_1$\",offset=(6,-18));arrow(a,bb[:,1],ORANGE,\"$\"+prefix+\"_2$\",offset=(-24,8));arrow(a,p.ravel(),RED,\"座標 (2,3)\",offset=(-60,12))\n        a.set(xlim=(-1,5),ylim=(-1,4.5),xlabel=\"x\",ylabel=\"y\",title=title);clean(a,True)\n    save(fig,\"02-one-tuple-two-vectors\",\"相同座標(2,3)在兩種格線上產生兩個不同的紅色終點。\",\"左邊組合標準基底，右邊組合 S 的兩欄。係數相同，物理向量分別為 (2,3) 和 (4,5/2)。\")\n    fig,a=plt.subplots(figsize=(8,5.2),constrained_layout=True);c=z[\"lecture_v84_B_coordinates\"].ravel();p=c[0]*B[:,0];q=c[1]*B[:,1]\n    arrow(a,p,BLUE,r\"$6b_1$\",offset=(-40,10));arrow(a,q,ORANGE,r\"$-2b_2$\",start=p,offset=(8,0));arrow(a,v,RED,\"v=(8,4)\",offset=(-80,-22));a.plot([0,q[0],v[0]],[0,q[1],v[1]],\"--\",color=GRAY,alpha=.5)\n    a.set(xlim=(-1,10),ylim=(-3,8),xlabel=\"x\",ylabel=\"y\",title=\"把兩個帶係數的向量首尾相接\");clean(a,True)\n    save(fig,\"03-reconstruct-by-components\",\"藍色6b1從原點出發，橘色負2b2從其終點接到紅色v。\",\"負係數把第二個基底向量反向。先走 6b₁ 再走 -2b₂，終點正是 (8,4)。\")\n    fig,ax=plt.subplots(1,3,figsize=(11,4),constrained_layout=True)\n    mat(ax[0],B,\"原欄順序 B\",cols=[\"b₁\",\"b₂\"]);mat(ax[1],z[\"ordered_basis\"],\"交換兩欄\",cols=[\"b₂\",\"b₁\"])\n    mat(ax[2],np.column_stack([z[\"lecture_v84_B_coordinates\"].ravel(),z[\"ordered_coordinates\"].ravel()]),\"座標同步交換\",cols=[\"原順序\",\"新順序\"],rows=[\"第1格\",\"第2格\"])\n    save(fig,\"04-order-is-part-of-basis\",\"原基底、交換欄位後的基底，以及同步交換的兩組座標並列。\",\"同一組方向的排列順序會決定座標分量順序。(6,-2) 隨欄交換改成 (-2,6)，兩者都重建原向量。\")\n    fig,ax=plt.subplots(1,3,figsize=(11,4.2),gridspec_kw={\"width_ratios\":[3,3,1.3]},constrained_layout=True)\n    mat(ax[0],z[\"lecture_B3\"],\"課堂三維基底\",cols=[\"b₁\",\"b₂\",\"b₃\"]);mat(ax[1],z[\"lecture_B3\"]*z[\"lecture_c3\"].ravel()[None,:],\"各欄乘上 3、6、-2\",cols=[\"3b₁\",\"6b₂\",\"-2b₃\"]);mat(ax[2],z[\"lecture_B3_forward\"],\"逐列相加\",cols=[\"v\"])\n    save(fig,\"05-three-dimensional-reconstruction\",\"基底矩陣、乘上係數後的三個欄，以及相加後的向量(7,-7,5)。\",\"每個輸出分量都是同一列的三項和。先看清欄向量與係數的對應，再用矩陣乘法簡寫。\")\n    fig,ax=plt.subplots(1,2,figsize=(11,4.8),constrained_layout=True);ts=z[\"dependent_t_values\"].ravel()\n    for j,col in enumerate([BLUE,ORANGE,GREEN]):\n        ax[0].plot(ts,z[\"dependent_coefficients\"][j],\"o-\",color=col,label=f\"係數 {j+1}\");ax[1].plot(ts,z[\"dependent_outputs\"][j],\"o-\",color=col,label=f\"分量 {j+1}\")\n    for a in ax:a.set_xlabel(\"t\");a.legend(loc=\"upper center\",bbox_to_anchor=(.5,-.17),ncol=3);clean(a)\n    ax[0].set_title(\"七組不同係數\");ax[1].set_title(\"七次都得到 (13,20,27)\")\n    save(fig,\"06-dependent-coefficient-family\",\"左圖三個係數隨t改變，右圖三個輸出分量皆為水平線。\",\"係數 (3+t,6-2t,-2+t) 的變化方向落在 Null(C)，所以乘上 C 後完全消失。\")\n    fig=plt.figure(figsize=(12,5.8));a=fig.add_subplot(121,projection=\"3d\");close=fig.add_subplot(122,projection=\"3d\")\n    K=z[\"plane_K\"];ss,tt=np.meshgrid(np.linspace(-1,7,8),np.linspace(-1,3,6));pp=K[:,0,None,None]*ss+K[:,1,None,None]*tt\n    a.plot_surface(*pp,color=BLUE,alpha=.14,edgecolor=\"#acc1d9\",linewidth=.4)\n    for j,col in enumerate([BLUE,ORANGE]):\n        vec=K[:,j];a.quiver(0,0,0,*vec,color=col,linewidth=2.5,arrow_length_ratio=.13);a.text(*(vec+np.array([0,0,-1 if j==0 else 1])),f\"k{j+1}\",color=col)\n    u=z[\"dependent_target\"].ravel();outside=z[\"plane_outside\"].ravel()\n    a.scatter(*u,color=GREEN,s=55);a.scatter(*outside,color=RED,s=40);a.plot(*np.column_stack([u,outside]),color=RED,lw=2)\n    a.text(*(u+np.array([-3,2,0])),\"u\",color=GREEN);a.text(*(outside+np.array([2,-2,1])),\"u+n\",color=RED)\n    a.set(xlabel=\"x\",ylabel=\"y\",zlabel=\"z\",title=\"兩個獨立方向生成平面\");a.view_init(20,-135)\n    xx,yy=np.meshgrid(np.linspace(11,17,31),np.linspace(16,23,36));zz=2*yy-xx;zz=np.where((zz>=24)&(zz<=31),zz,np.nan)\n    close.plot_surface(xx,yy,zz,color=BLUE,alpha=.14,edgecolor=\"#acc1d9\",linewidth=.4)\n    close.scatter(*u,color=GREEN,s=65);close.scatter(*outside,color=RED,s=65)\n    close.quiver(*u,*(outside-u),color=RED,linewidth=2.8,arrow_length_ratio=.17)\n    close.text(*(u+np.array([-1.6,1.2,-.4])),\"u=(13,20,27)\",color=GREEN,fontsize=11)\n    close.text(*(outside+np.array([.5,-.7,.7])),\"u+n=(14,18,28)\",color=RED,fontsize=11)\n    close.set(xlim=(11,17),ylim=(16,23),zlim=(24,31),xlabel=\"x\",ylabel=\"y\",zlabel=\"z\",title=\"放大 u 附近：紅箭頭垂直離開平面\");close.view_init(20,-135);close.set_box_aspect((1,1,1))\n    fig.tight_layout()\n    save(fig,\"07-plane-and-membership\",\"左圖兩個獨立方向生成半透明平面；右圖放大綠色u及垂直離開平面的紅色u+n。\",\"平面方程是 x-2y+z=0。右圖放大u附近，同一條紅色位移為n=(1,-2,1)。u的限制式值為0，u+n的值為6。\")\n    fig,ax=plt.subplots(1,3,figsize=(10.6,4.2),gridspec_kw={\"width_ratios\":[2,2,1.2]},constrained_layout=True)\n    mat(ax[0],z[\"plane_K\"],\"K：座標 (5,2)\",cols=[\"k₁\",\"k₂\"]);mat(ax[1],z[\"plane_L\"],\"L：座標 (3,2)\",cols=[\"ℓ₁\",\"ℓ₂\"]);mat(ax[2],z[\"dependent_target\"],\"相同的 u\",cols=[\"u\"])\n    save(fig,\"08-two-bases-of-the-plane\",\"兩個三乘二基底矩陣與同一個三分量向量並排。\",\"K 的前兩欄獨立，u=5k₁+2k₂。改用 L=(k₁,k₁+k₂)，同一向量的兩個座標變成 (3,2)。\")\n    n=len(r[\"inverse_trace\"][\"steps\"]);mid=max(0,n//2-1)\n    states=[z[\"inverse_trace_initial\"][:,[0,1,2,6]],z[f\"inverse_trace_state_{mid:02d}\"][:,[0,1,2,6]],z[\"inverse_trace_final\"][:,[0,1,2,6]]]\n    fig,ax=plt.subplots(1,3,figsize=(12,4.4),constrained_layout=True)\n    for a,state,title in zip(ax,states,[\"起點 [B | v]\",f\"第 {mid+1} 次列操作後\",\"終點 [I | 座標]\"]):mat(a,state,title,cols=[\"c₁\",\"c₂\",\"c₃\",\"右側\"],fs=16);a.axvline(2.5,color=ORANGE,lw=2)\n    save(fig,\"09-coordinate-solve-trace\",\"增廣矩陣的起點、中途與終點三個狀態，右側最後為負六、四、三。\",\"對整個增廣矩陣同步做列運算。這張圖抽出三個停點；保存資料與 Notebook 列出全部操作。\")\n    fig,ax=plt.subplots(1,3,figsize=(10.5,4.3),gridspec_kw={\"width_ratios\":[3,1,1]},constrained_layout=True)\n    mat(ax[0],z[\"lecture_B3_inverse\"],\"B⁻¹\");mat(ax[1],z[\"lecture_B3_target\"],\"乘 v\",cols=[\"v\"]);mat(ax[2],z[\"lecture_B3_target_coordinates\"],\"得到座標\",cols=[\"[v]B\"])\n    save(fig,\"10-inverse-finds-coordinates\",\"反矩陣與目標向量、求得的座標欄並排。\",\"B⁻¹(1,-4,4)ᵀ=(-6,4,3)ᵀ。把最後一欄乘回原 B，就回到中間的目標向量。\")\n    fig,ax=plt.subplots(1,3,figsize=(10,4),constrained_layout=True)\n    mat(ax[0],z[\"direction_same_input\"],\"相同數字輸入\",cols=[\"輸入\"]);mat(ax[1],z[\"direction_B_times_input\"],\"左乘 B\",cols=[\"結果\"]);mat(ax[2],z[\"direction_inverse_times_input\"],\"左乘 B⁻¹\",cols=[\"結果\"])\n    save(fig,\"11-two-directions\",\"輸入(8,4)分別左乘B及其反矩陣，輸出為(4,12)與(6,-2)。\",\"乘法方向由問題決定：把 (8,4) 當係數時，B 組成 (4,12)；把它當原向量時，B⁻¹求出座標 (6,-2)。\")\n    fig,ax=plt.subplots(1,2,figsize=(10.8,4.8),constrained_layout=True)\n    grid(ax[0],S,5);arrow(ax[0],B[:,0],BLUE,r\"$b_1$\");arrow(ax[0],B[:,1],ORANGE,r\"$b_2$\",offset=(-26,7));ax[0].set(xlim=(-3,3),ylim=(-1.5,3),xlabel=\"x\",ylabel=\"y\",title=\"用 S 的格線讀 B 的兩欄\");clean(ax[0],True)\n    mat(ax[1],z[\"transition_P_S_from_B\"],\"P(S←B) = S⁻¹B\",cols=[\"[b₁]S\",\"[b₂]S\"],rows=[\"第1座標\",\"第2座標\"])\n    save(fig,\"12-transition-columns\",\"左圖在斜格上畫出B兩個方向，右圖每欄是對應方向的S座標。\",\"轉換矩陣的第 i 欄，就是舊基底第 i 個向量在新基底下的座標。此例兩欄為 (1/2,3/2) 和 (-1/2,5/2)。\")\n    fig,ax=plt.subplots(1,3,figsize=(11,4.1),constrained_layout=True)\n    for a,key,title in zip(ax,[\"transition_P_H_from_S\",\"transition_P_S_from_B\",\"transition_P_H_from_B\"],[\"P(H←S)\",\"P(S←B)\",\"乘積 P(H←B)\"]):mat(a,z[key],title)\n    save(fig,\"13-three-basis-composition\",\"三個二乘二矩陣依序顯示S到H、B到S，以及它們的乘積B到H。\",\"實際先做 B→S，再做 S→H，所以矩陣順序是 P(H←S)P(S←B)。中間的 S 與 S⁻¹正好相消。\")\n    fig,ax=plt.subplots(1,2,figsize=(10.5,4.6),constrained_layout=True)\n    mat(ax[0],np.column_stack([z[\"transition_cS\"].ravel(),z[\"transition_wrong_coordinates\"].ravel()]),\"輸出係數\",cols=[\"S⁻¹B\",\"BS⁻¹\"],rows=[\"第1座標\",\"第2座標\"])\n    mat(ax[1],np.column_stack([z[\"transition_correct_world\"].ravel(),z[\"transition_wrong_world\"].ravel()]),\"都乘回 S 檢查\",cols=[\"正確順序\",\"交換順序\"],rows=[\"x\",\"y\"])\n    save(fig,\"14-check-the-product-order\",\"兩種乘法順序產生不同係數；右表把兩者乘回S後，只有正確順序重建(8,4)。\",\"S⁻¹B 把 (6,-2) 轉成 (4,4)，再乘 S 得 (8,4)。BS⁻¹的結果 (10,-4) 乘回 S 則是 (20,3)。\")\n    fig,ax=plt.subplots(1,2,figsize=(11.8,4.5),gridspec_kw={\"width_ratios\":[1.1,2.2]},constrained_layout=True)\n    mat(ax[0],z[\"metric_Gram\"],\"G = SᵀS\",fs=18);mat(ax[1],z[\"metric_table\"],\"同一個物理內積\",cols=[\"直接用座標\",\"物理向量\",\"用 Gram\"],rows=[\"c 長度²\",\"d 長度²\",\"c 與 d 內積\"],fs=17)\n    save(fig,\"15-the-gram-metric\",\"左表為斜基底的Gram矩陣，右表比較直接座標、物理向量與Gram三種計算。\",\"對 c=(2,3)、d=(-1,2)，直接 cᵀd=4；物理內積 (Sc)ᵀ(Sd)=-27/4，正好等於 cᵀGd。\")\n    fig,ax=plt.subplots(1,3,figsize=(10.5,4.1),constrained_layout=True)\n    for a,x,title in zip(ax,[z[\"metric_B2_Gram\"],z[\"rotation_orthogonality\"],z[\"metric_Gram\"]],[\"課堂 B：G=2I\",\"旋轉 R₄₅：G=I\",\"斜基底 S：有非零交叉項\"]):mat(a,x,title)\n    save(fig,\"16-orthogonal-and-orthonormal\",\"三個Gram矩陣分別為2I、I及非對角矩陣。\",\"B 的兩欄互相垂直、長度都是 √2；R₄₅再把長度正規化成1。用座標直接算物理長度，需要 G=I。\")\n    fig,ax=plt.subplots(1,2,figsize=(10.5,5),constrained_layout=True)\n    for a,key,title in zip(ax,[\"ellipse_local_samples\",\"ellipse_world_samples\"],[\"原橢圓：x²/9+y²/4=1\",\"旋轉45°：13x²-10xy+13y²=72\"]):\n        a.plot(*z[key],color=BLUE,lw=2.4);a.set(xlim=(-3.7,3.7),ylim=(-3.7,3.7),xlabel=\"x\",ylabel=\"y\",title=title);clean(a,True)\n    save(fig,\"17-rotate-the-ellipse\",\"同樣半軸長3與2的橢圓，左圖平行標準軸，右圖長軸朝45度。\",\"左圖的每個點先乘 R₄₅得到右圖。曲線上的361個保存點都滿足各自方程，右圖也保留相同半軸長。\")\n    fig,ax=plt.subplots(1,2,figsize=(10.6,5),constrained_layout=True)\n    for a,key,bb,title in zip(ax,[\"ellipse_world_samples\",\"ellipse_local_samples\"],[z[\"rotation_45\"],np.eye(2)],[\"固定曲線：以 x、y 表示\",\"同一批點：以 x′、y′ 表示\"]):\n        a.plot(*z[key],color=BLUE,lw=2.2)\n        for j,col in enumerate([ORANGE,GREEN]):\n            arrow(a,bb[:,j],col);a.text(.04,.94-j*.075,f\"方向 {j+1}\",transform=a.transAxes,color=col,fontsize=11)\n        pt=z[key][:,0];a.scatter(*pt,color=RED,s=45);a.annotate(\"同一個半軸端點\",pt,xytext=(.58,.93),textcoords=\"axes fraction\",ha=\"center\",color=RED,arrowprops={\"arrowstyle\":\"-\",\"color\":RED,\"lw\":.8});a.set(xlim=(-3.7,3.7),ylim=(-3.7,3.7),title=title);clean(a,True)\n    save(fig,\"18-read-the-same-ellipse-in-new-axes\",\"左圖在固定斜橢圓上畫新軸，右圖用新座標顯示同一批點。\",\"物理曲線固定時，座標由 R₄₅ᵀ乘上原座標向量取得。紅點從 (3/√2,3/√2) 改記為 (3,0)。\")\n    fig,ax=plt.subplots(1,2,figsize=(11.5,4.6),gridspec_kw={\"width_ratios\":[1.3,1]},constrained_layout=True);tt=z[\"ellipse_theta\"]\n    ax[0].plot(tt,z[\"ellipse_world_values\"],label=\"正確代入\",color=BLUE,lw=2.5);ax[0].plot(tt,z[\"ellipse_wrong_values\"],label=\"方向交換\",color=ORANGE,lw=2);ax[0].set_xticks([0,np.pi/2,np.pi,3*np.pi/2,2*np.pi],[\"0\",\"π/2\",\"π\",\"3π/2\",\"2π\"]);ax[0].set(xlabel=\"原橢圓參數 θ\",ylabel=\"方程左側\",title=\"把保存點代回方程\");ax[0].legend(loc=\"upper center\",bbox_to_anchor=(.5,-.22),ncol=2);clean(ax[0])\n    mat(ax[1],np.vstack([z[\"ellipse_cardinal_correct_values\"],z[\"ellipse_cardinal_wrong_values\"]]),\"四個半軸端點\",cols=[\"+長軸\",\"+短軸\",\"-長軸\",\"-短軸\"],rows=[\"正確\",\"方向交換\"],fs=15)\n    save(fig,\"19-test-the-ellipse-equation\",\"正確方程在所有取樣點的值為1，交換方向的方程值隨點改變；右表列四個端點。\",\"在長軸端點，交換方向的式子得到9/4；短軸端點得到4/9。逐點代回能直接指出轉換方向錯在哪裡。\")\n    fig,a=plt.subplots(figsize=(9.5,4.7),constrained_layout=True);vals=72*z[\"ellipse_angle_coefficients\"]\n    for j,label,col in zip(range(3),[\"X²係數\",\"XY係數\",\"Y²係數\"],[BLUE,PURPLE,ORANGE]):a.plot(z[\"angle_sweep_degrees\"],vals[:,j],label=label,color=col,lw=2)\n    a.axvline(45,color=GRAY,ls=\"--\");a.set_xticks([0,15,30,45,60,75,90]);a.set(xlabel=\"新基底轉角（度）\",ylabel=\"方程乘上72後的係數\",title=\"轉到45°時，交叉項消失\");a.legend(loc=\"upper center\",bbox_to_anchor=(.5,-.18),ncol=3);clean(a)\n    save(fig,\"20-ellipse-angle-sweep\",\"三條係數曲線隨新基底角度變化，45度時紫色交叉項穿過零。\",\"0°的三係數是(13,-10,13)，45°變成(8,0,18)。因此新座標式是8X²+18Y²=72。\")\n    fig,ax=plt.subplots(1,2,figsize=(11,5.2),constrained_layout=True)\n    for a,key,title in zip(ax,[\"hyperbola_world_samples\",\"hyperbola_local_samples\"],[\"原座標：含兩個平方項\",\"旋轉30°的新座標：XY=3\"]):branch(a,z[key],color=BLUE,lw=2);a.set(xlim=(-11,11),ylim=(-11,11),title=title);clean(a,True)\n    for j,col in enumerate([ORANGE,GREEN]):\n        p=z[\"rotation_30\"][:,j]*13;ax[0].plot([-p[0],p[0]],[-p[1],p[1]],\"--\",color=col,alpha=.7)\n    ax[0].set(xlabel=\"x\",ylabel=\"y\");ax[1].set(xlabel=\"X\",ylabel=\"Y\")\n    save(fig,\"21-hyperbola-and-asymptote-axes\",\"左圖雙曲線的兩條漸近線成為新軸，右圖兩分支沿座標軸漸近。\",\"課堂選30°讓兩個平方項消去，保留4XY=12。保存的正負兩分支共360點，代回原式均接近12。\")\n    coeff=r[\"exact_arrays\"][\"hyperbola_substitution_coefficients\"];labs=[[\"$\"+sp.latex(sp.sympify(x))+\"$\" for x in row] for row in coeff]+[[\"0\",\"4\",\"0\"]]\n    fig,a=plt.subplots(figsize=(9.5,5),constrained_layout=True);mat(a,np.vstack([z[\"hyperbola_substitution_coefficients\"],[0,4,0]]),\"展開三項後，把同類項相加\",cols=[\"X²\",\"XY\",\"Y²\"],rows=[\"-√3 x²\",\"2xy\",\"√3 y²\",\"合計\"],labels=labs,fs=19)\n    save(fig,\"22-hyperbola-cancellation\",\"三個原式項目展開後的係數表，最後一列為0、4、0。\",\"X²與Y²兩欄各自相消，XY欄為3/2+1+3/2=4，所以原方程簡化為4XY=12。\")\n    fig,ax=plt.subplots(1,2,figsize=(11,5),constrained_layout=True)\n    for a,key,title in zip(ax,[\"hyperbola_local_samples\",\"hyperbola_principal_samples\"],[\"沿漸近線：XY=3\",\"再轉45°：U²-V²=6\"]):branch(a,z[key],color=BLUE,lw=2);a.set(xlim=(-11,11),ylim=(-11,11),title=title);clean(a,True)\n    ax[0].set(xlabel=\"X\",ylabel=\"Y\");ax[1].set(xlabel=\"U\",ylabel=\"V\")\n    save(fig,\"23-two-simple-hyperbola-forms\",\"雙曲線在漸近線座標下寫成乘積，在再旋轉45度的座標下寫成平方差。\",\"U=(X+Y)/√2、V=(-X+Y)/√2，因此U²-V²=2XY=6。兩種簡化各自突出不同幾何方向。\")\n    fig,ax=plt.subplots(1,3,figsize=(12,4.6),constrained_layout=True)\n    for i,a in enumerate(ax):\n        n=r[\"fresh_cases\"][i][\"dimension\"];xx=np.arange(n)\n        for shift,suffix,col in [(-.24,\"cB\",BLUE),(0,\"cD\",ORANGE),(.24,\"cF\",GREEN)]:a.bar(xx+shift,z[f\"fresh_{i:02d}_{suffix}\"].ravel(),width=.24,label=suffix,color=col)\n        a.set_xticks(xx,[str(j+1) for j in range(n)]);a.set_xlabel(\"座標分量\");a.set_title(f\"新例 {i+1}：維度 {n}\");clean(a);a.legend(loc=\"upper center\",bbox_to_anchor=(.5,-.18),ncol=3)\n    save(fig,\"24-fresh-coordinate-systems\",\"三個新案例各比較同一向量在B、D、F下的座標分量。\",f\"種子{r['seed']}的12組新例都完整保存三個基底、座標與轉換矩陣；此圖顯示前3例。每組重建與轉換合成都在精確運算下相等。\")\n    fig,ax=plt.subplots(1,2,figsize=(10.3,4.8),constrained_layout=True)\n    grid(ax[0],H,4);arrow(ax[0],H[:,0],BLUE,r\"$h_1$\",offset=(4,-20));arrow(ax[0],H[:,1],ORANGE,r\"$h_2$\",start=H[:,0],offset=(10,0));arrow(ax[0],z[\"appendix_point\"].ravel(),RED,\"v=(2,1)\",offset=(-75,16));ax[0].set(xlim=(-.5,3),ylim=(-.7,2.5),title=\"附錄：兩個係數都是1\",xlabel=\"x\",ylabel=\"y\");clean(ax[0],True)\n    mat(ax[1],np.column_stack([z[\"appendix_H_inverse\"]@z[\"appendix_point\"],z[\"appendix_coordinates\"]]),\"H⁻¹v 與已知座標\",cols=[\"H⁻¹v\",\"座標\"],rows=[\"第1格\",\"第2格\"])\n    save(fig,\"25-appendix-shear-example\",\"左圖把兩個斜基底方向首尾接成(2,1)，右表兩種計算都得到(1,1)。\",\"官方附錄的H=[[1,1],[0,1]]是簡單剪切基底。v=h₁+h₂，所以座標(1,1)可由圖形與反矩陣同時讀出。\")\n    (out/\"manifest.json\").write_text(json.dumps({\"source\":source.as_posix(),\"seed\":r[\"seed\"],\"figures\":manifest},ensure_ascii=False,indent=2),encoding=\"utf-8\")\n    print(json.dumps({\"figures\":len(manifest),\"manifest\":(out/\"manifest.json\").as_posix()},ensure_ascii=False),flush=True)\n    return manifest\n\ndef show(key):\n    display(IPImage(filename=str(NB_OUT / \"figures\" / (key + \".png\"))))\ndef display_figure(fig, name):\n    path = NB_OUT / \"figures\" / (name + \".png\")\n    fig.savefig(path, dpi=140, bbox_inches=\"tight\")\n    plt.close(fig)\n    display(IPImage(filename=str(path)))",
+    "text_outputs": []
+  },
+  {
+    "cell": 8,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 同一個向量可以有兩組座標\n取 \\(B=[(1,1)^T\\;(-1,1)^T]\\)。向量 \\((8,4)^T\\) 等於\n\\[\n6(1,1)^T-2(-1,1)^T=(8,4)^T,\n\\]\n所以它的 \\(B\\) 座標是 \\((6,-2)^T\\)。\n\n反過來，把同一組係數 \\((2,3)^T\\) 放進標準基底與斜基底\n\\(S=\\begin{bmatrix}2&0\\\\1/2&1/2\\end{bmatrix}\\)，就得到不同向量。讀座標時，基底與係數必須一起看。",
+    "text_outputs": []
+  },
+  {
+    "cell": 9,
+    "cell_type": "code",
+    "execution_count": 5,
+    "source": "figure_manifest = draw(NB_OUT, NB_OUT / \"figures\")\nprint(\"B @ (6,-2) =\", exact(\"lecture_B2\") * sp.Matrix([6,-2]))\nprint(\"S @ (2,3) =\", exact(\"lecture_skew_S\") * sp.Matrix([2,3]))\nshow(\"01-one-vector-two-coordinates\")\nshow(\"02-one-tuple-two-vectors\")",
+    "text_outputs": [
+      "{\"figures\": 25, \"manifest\": \"C:/Users/hpisj/learn_cs/李弘毅class/experiments/output/coordinate-system-2016/notebook-seed73/figures/manifest.json\"}\n",
+      "B @ (6,-2) = Matrix([[8], [4]])\nS @ (2,3) = Matrix([[4], [5/2]])\n",
+      "<IPython.core.display.Image object>",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "cell": 10,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 基底的順序也決定座標順序\n把 \\(B\\) 的兩欄交換，第一個係數就改配第二個方向。若 \\(P\\) 是交換兩欄的矩陣，新基底為 \\(BP\\)，新座標為 \\(P^{-1}[v]_B\\)。此例 \\(P^{-1}=P^T=P\\)。",
+    "text_outputs": []
+  },
+  {
+    "cell": 11,
+    "cell_type": "code",
+    "execution_count": 6,
+    "source": "print(\"交換矩陣：\"); display(exact(\"ordered_swap\"))\nprint(\"原座標：\", tuple(exact(\"lecture_v84_B_coordinates\")))\nprint(\"交換後座標：\", tuple(exact(\"ordered_coordinates\")))\nprint(\"重建：\", tuple(exact(\"ordered_reconstruction\")))\nshow(\"04-order-is-part-of-basis\")",
+    "text_outputs": [
+      "交換矩陣：\n",
+      "Matrix([\n[0, 1],\n[1, 0]])",
+      "原座標： (6, -2)\n交換後座標： (-2, 6)\n重建： (8, 4)\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "cell": 12,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 三維例子：每一欄配一個係數\n課堂使用\n\\[\nB=\\begin{bmatrix}1&1&1\\\\1&-1&2\\\\1&1&2\\end{bmatrix},\\qquad\n[v]_B=\\begin{bmatrix}3\\\\6\\\\-2\\end{bmatrix}.\n\\]\n先把三個欄向量分別乘上 \\(3,6,-2\\)，再相加。三列的和就是向量的三個原座標。",
+    "text_outputs": []
+  },
+  {
+    "cell": 13,
+    "cell_type": "code",
+    "execution_count": 7,
+    "source": "B3 = exact(\"lecture_B3\")\nprint(\"det(B) =\", B3.det())\ndisplay(B3 * exact(\"lecture_c3\"))\nshow(\"05-three-dimensional-reconstruction\")",
+    "text_outputs": [
+      "det(B) = -2\n",
+      "Matrix([\n[ 7],\n[-7],\n[ 5]])",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "cell": 14,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 一個相乘例子，為什麼有整族係數？\n另一個課堂矩陣為\n\\[\nC=\\begin{bmatrix}1&4&7\\\\2&5&8\\\\3&6&9\\end{bmatrix}.\n\\]\n它的第三欄等於第二欄的兩倍減第一欄，秩為 \\(2\\)。因為\n\\(C(1,-2,1)^T=0\\)，所有\n\\[\n(3+t,\\;6-2t,\\;-2+t)^T\n\\]\n都組成 \\((13,20,27)^T\\)。先算這個完整解族，再選出兩個獨立方向，便能取得唯一的平面座標。",
+    "text_outputs": []
+  },
+  {
+    "cell": 15,
+    "cell_type": "code",
+    "execution_count": 8,
+    "source": "C = exact(\"dependent_C\")\nprint(\"rank(C) =\", C.rank(), \"；零空間基底 =\", C.nullspace())\nprint(\"七組係數：\"); display(exact(\"dependent_coefficients\"))\nprint(\"七組輸出：\"); display(exact(\"dependent_outputs\"))\nshow(\"06-dependent-coefficient-family\")",
+    "text_outputs": [
+      "rank(C) = 2 ；零空間基底 = [Matrix([\n[ 1],\n[-2],\n[ 1]])]\n七組係數：\n",
+      "Matrix([\n[ 0,  1,  2,  3,  4, 5, 6],\n[12, 10,  8,  6,  4, 2, 0],\n[-5, -4, -3, -2, -1, 0, 1]])",
+      "七組輸出：\n",
+      "Matrix([\n[13, 13, 13, 13, 13, 13, 13],\n[20, 20, 20, 20, 20, 20, 20],\n[27, 27, 27, 27, 27, 27, 27]])",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "cell": 16,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 平面中的座標只需要兩個數字\n令 \\(K\\) 為 \\(C\\) 的前兩欄。它生成的平面是 \\(x-2y+z=0\\)。預設向量 \\(u=(13,20,27)^T\\) 位於平面內，\\(K\\) 座標為 \\((5,2)^T\\)。\n\n修改並執行參數格的 <code>MY_U</code>，再執行下方運算格即可檢查成員資格。例如 \\((14,18,28)^T\\) 代入限制式得到 \\(6\\)，增廣矩陣的秩會增加。下圖保留課堂原目標，數字輸出則按目前 <code>MY_U</code> 計算。",
+    "text_outputs": []
+  },
+  {
+    "cell": 17,
+    "cell_type": "code",
+    "execution_count": 9,
+    "source": "custom_details[\"controls\"][\"MY_U\"] = json.loads(json.dumps(MY_U))\nfor saved in (custom.arrays, custom.exact, custom.schema):\n    for key in ['plane_coordinates']:\n        saved.pop(key, None)\nK = exact(\"plane_K\")\nmy_u = sp.Matrix(MY_U)\nnormal = sp.Matrix([1,-2,1])\nrankK, rankAug = K.rank(), K.row_join(my_u).rank()\nrr, ee, ops = rref_trace(K.row_join(my_u), K.cols)\nfor k,x in [(\"plane_K\",K),(\"plane_target\",my_u),(\"plane_augmented_rref\",rr),(\"plane_elimination_E\",ee)]:\n    custom.put(k,x)\ncustom_details[\"plane\"] = {\"normal_dot\":str(normal.dot(my_u)),\n    \"rank_K\":rankK,\"rank_augmented\":rankAug,\"operations\":ops}\nprint(\"限制式值 =\", normal.dot(my_u), \"；rank(K) =\", rankK, \"；rank([K|u]) =\", rankAug)\nif rankK == rankAug:\n    plane_c = K.gauss_jordan_solve(my_u)[0]\n    custom.put(\"plane_coordinates\",plane_c)\n    print(\"此向量的 K 座標：\");display(plane_c)\nelse:\n    print(\"此向量位於平面外。增廣矩陣的最後一列給出矛盾等式：\");display(rr)\nshow(\"08-two-bases-of-the-plane\")",
+    "text_outputs": [
+      "限制式值 =",
+      " 0 ；rank(K) = 2 ；rank([K|u]) = 2\n此向量的 K 座標：\n",
+      "Matrix([\n[5],\n[2]])",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "cell": 18,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 從向量求座標：解線性系統\n已知 \\(v=(1,-4,4)^T\\)，求 \\(B\\) 座標就是解 \\(Bc=v\\)。下一格逐步顯示同一串列運算對 \\([B\\mid I\\mid v]\\) 的作用：左塊化成 \\(I\\)，中塊成為 \\(B^{-1}\\)，右塊成為座標。",
+    "text_outputs": []
+  },
+  {
+    "cell": 19,
+    "cell_type": "code",
+    "execution_count": 10,
+    "source": "print(\"初始 [B | I | v]：\"); display(exact(\"inverse_trace_initial\"))\nfor i,step in enumerate(fresh[\"inverse_trace\"][\"steps\"],1):\n    operation={k:v for k,v in step.items() if k not in (\"state\",\"elementary\",\"accumulated\")}\n    print(\"步驟\",i,operation)\n    display(sp.Matrix(step[\"state\"]))\nprint(\"座標：\",tuple(exact(\"lecture_B3_target_coordinates\")))\nshow(\"09-coordinate-solve-trace\")",
+    "text_outputs": [
+      "初始 [B | I | v]：",
+      "\n",
+      "Matrix([\n[1,  1, 1, 1, 0, 0,  1],\n[1, -1, 2, 0, 1, 0, -4],\n[1,  1, 2, 0, 0, 1,  4]])",
+      "步驟 1 {'operation': 'add', 'target': 1, 'source': 0, 'factor': '-1'}\n",
+      "Matrix([\n[1,  1, 1,  1, 0, 0,  1],\n[0, -2, 1, -1, 1, 0, -5],\n[1,  1, 2,  0, 0, 1,  4]])",
+      "步驟 2 {'operation': 'add', 'target': 2, 'source': 0, 'factor': '-1'}\n",
+      "Matrix([\n[1,  1, 1,  1, 0, 0,  1],\n[0, -2, 1, -1, 1, 0, -5],\n[0,  0, 1, -1, 0, 1,  3]])",
+      "步驟 3 {'operation': 'scale', 'row': 1, 'factor': '-1/2'}\n",
+      "Matrix([\n[1, 1,    1,   1,    0, 0,   1],\n[0, 1, -1/2, 1/2, -1/2, 0, 5/2],\n[0, 0,    1,  -1,    0, 1,   3]])",
+      "步驟 4 {'operation': 'add', 'target': 0, 'source': 1, 'factor': '-1'}\n",
+      "Matrix([\n[1, 0,  3/2, 1/2,  1/2, 0, -3/2],\n[0, 1, -1/2, 1/2, -1/2, 0,  5/2],\n[0, 0,    1,  -1,    0, 1,    3]])",
+      "步驟 5 {'operation': 'add', 'target': 0, 'source': 2, 'factor': '-3/2'}\n",
+      "Matrix([\n[1, 0,    0,   2,  1/2, -3/2,  -6],\n[0, 1, -1/2, 1/2, -1/2,    0, 5/2],\n[0, 0,    1,  -1,    0,    1,   3]])",
+      "步驟 6 {'operation': 'add', 'target': 1, 'source': 2, 'factor': '1/2'}\n",
+      "Matrix([\n[1, 0, 0,  2,  1/2, -3/2, -6],\n[0, 1, 0,  0, -1/2,  1/2,  4],\n[0, 0, 1, -1,    0,    1,  3]])",
+      "座標： (-6, 4, 3)\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "cell": 20,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 直接由舊座標換成新座標\n若 \\(v=Bc=Dd\\)，左乘 \\(D^{-1}\\) 得\n\\[\nd=D^{-1}Bc.\n\\]\n所以轉換矩陣為 \\(P_{D\\leftarrow B}=D^{-1}B\\)。右邊的 \\(B\\) 先把舊座標組成向量，左邊的 \\(D^{-1}\\) 再讀出新座標。\n\n本格使用第一格的 <code>MY_B</code>、<code>MY_D</code>、<code>MY_COORD</code>，並按修改後的資料畫表。若某矩陣的欄相依，本格會列出 RREF 與主元欄位置。依主元位置回到原矩陣取欄，就能得到其欄空間的一組基底。",
+    "text_outputs": []
+  },
+  {
+    "cell": 21,
+    "cell_type": "code",
+    "execution_count": 11,
+    "source": "custom_details[\"controls\"].update(json.loads(json.dumps({\"MY_B\": MY_B, \"MY_D\": MY_D, \"MY_COORD\": MY_COORD})))\nfor saved in (custom.arrays, custom.exact, custom.schema):\n    for key in ['change_P', 'change_cD', 'change_reconstructed', 'change_wrong_P', 'change_wrong_c', 'change_wrong_world']:\n        saved.pop(key, None)\nmyB, myD, myc = sp.Matrix(MY_B), sp.Matrix(MY_D), sp.Matrix(MY_COORD)\ncustom.put(\"change_B\",myB);custom.put(\"change_D\",myD);custom.put(\"change_cB\",myc)\nmyv = myB*myc;custom.put(\"change_world\",myv)\ncustom_details[\"change\"]={\"det_B\":str(myB.det()),\"det_D\":str(myD.det())}\nif myB.det()!=0 and myD.det()!=0:\n    myP=myD.inv()*myB;myd=myP*myc;wrongP=myB*myD.inv();wrong=wrongP*myc\n    for k,x in [(\"change_P\",myP),(\"change_cD\",myd),(\"change_reconstructed\",myD*myd),\n                (\"change_wrong_P\",wrongP),(\"change_wrong_c\",wrong),(\"change_wrong_world\",myD*wrong)]:\n        custom.put(k,x)\n    print(\"重建是否相同：\",myD*myd==myv)\n    fig,ax=plt.subplots(1,3,figsize=(11,4),constrained_layout=True)\n    mat(ax[0],np.array(myP,float),\"P(D←B) = D⁻¹B\")\n    mat(ax[1],np.array(myc.row_join(myd),float),\"同一向量的兩組座標\",cols=[\"B座標\",\"D座標\"])\n    mat(ax[2],np.array(myv.row_join(myD*myd),float),\"由兩個基底重建\",cols=[\"B c\",\"D d\"])\n    display_figure(fig,\"notebook-custom-change\")\nelse:\n    print(\"目前欄向量相依，以下是兩矩陣的 RREF 與主元欄：\")\n    print(myB.rref());print(myD.rref())",
+    "text_outputs": [
+      "重建是否相同： True\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "cell": 22,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 三次轉換：先做的矩陣放右邊\n由 \\(B\\) 到 \\(S\\)，再到 \\(H\\)，有\n\\[\nP_{H\\leftarrow S}P_{S\\leftarrow B}\n=(H^{-1}S)(S^{-1}B)=H^{-1}B.\n\\]\n把中間的 \\(SS^{-1}\\) 消去，就能看清乘法順序。下一格使用課堂的固定三個基底，後面十二組新題會再次計算同一關係。",
+    "text_outputs": []
+  },
+  {
+    "cell": 23,
+    "cell_type": "code",
+    "execution_count": 12,
+    "source": "PHS=exact(\"transition_P_H_from_S\");PSB=exact(\"transition_P_S_from_B\")\nPHB=exact(\"transition_P_H_from_B\")\nprint(\"合成是否相等：\",PHS*PSB==PHB)\nprint(\"B座標 → S座標 → H座標：\")\ndisplay(exact(\"transition_cB\"),exact(\"transition_cS\"),exact(\"transition_cH\"))\nshow(\"13-three-basis-composition\")",
+    "text_outputs": [
+      "合成是否相等： True\nB座標 → S座標 → H座標：\n",
+      "Matrix([\n[ 6],\n[-2]])",
+      "Matrix([\n[4],\n[4]])",
+      "Matrix([\n[4],\n[4]])",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "cell": 24,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 斜座標的長度與內積\n對 \\(v=Sc,w=Sd\\)，原空間的內積為\n\\[\nv^Tw=c^T(S^TS)d.\n\\]\n矩陣 \\(G=S^TS\\) 稱為 Gram 矩陣。本例 \\(c=(2,3)^T,d=(-1,2)^T\\)，座標內積 \\(c^Td=4\\)，原向量內積卻是 \\(-27/4\\)。\\(G\\) 把基底的長度和夾角都帶進計算。",
+    "text_outputs": []
+  },
+  {
+    "cell": 25,
+    "cell_type": "code",
+    "execution_count": 13,
+    "source": "S=exact(\"lecture_skew_S\");c=exact(\"metric_c\");d=exact(\"metric_d\");G=S.T*S\nprint(\"c·d =\",c.dot(d))\nprint(\"(Sc)·(Sd) =\",(S*c).dot(S*d))\nprint(\"cᵀGd =\",(c.T*G*d)[0])\nshow(\"15-the-gram-metric\")",
+    "text_outputs": [
+      "c·d = 4\n(Sc)·(Sd) = -27/4\ncᵀGd = -27/4\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "cell": 26,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 主動旋轉圖形，與重新讀取固定圖形\n\\(R_{45}\\) 的兩欄是旋轉後的單位軸。從原橢圓點 \\(p\\) 生成新點時，用 \\(v=R_{45}p\\)；將固定的新點改記為新座標時，用 \\(p=R_{45}^Tv\\)。\n\n原橢圓為 \\(p_1^2/9+p_2^2/4=1\\)。旋轉後，原 \\(x,y\\) 座標的方程是\n\\(13x^2-10xy+13y^2=72\\)。",
+    "text_outputs": []
+  },
+  {
+    "cell": 27,
+    "cell_type": "code",
+    "execution_count": 14,
+    "source": "R45=exact(\"rotation_45\");D=exact(\"ellipse_local_Q\");Q=exact(\"ellipse_world_Q\")\ndisplay(R45,Q)\nprint(\"RᵀQR = D：\",sp.simplify(R45.T*Q*R45-D)==sp.zeros(2))\nprint(\"361點重建最大差：\",fresh[\"sample_diagnostics\"][\"ellipse_max_roundtrip_residual\"])\nshow(\"17-rotate-the-ellipse\")\nshow(\"18-read-the-same-ellipse-in-new-axes\")",
+    "text_outputs": [
+      "Matrix([\n[sqrt(2)/2, -sqrt(2)/2],\n[sqrt(2)/2,  sqrt(2)/2]])",
+      "Matrix([\n[13/72, -5/72],\n[-5/72, 13/72]])",
+      "RᵀQR = D： True\n361點重建最大差： 8.881784197001252e-16\n",
+      "<IPython.core.display.Image object>",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "cell": 28,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 用曲線上的點檢查方向\n正確代回 \\(v^TQv\\)，每個橢圓點都得到 \\(1\\)。若把 \\(RDR^T\\) 寫成 \\(R^TDR\\)，長軸端點會得到 \\(9/4\\)，短軸端點得到 \\(4/9\\)。這四個點已足夠指出方向不對，整條曲線則顯示誤差如何隨位置改變。",
+    "text_outputs": []
+  },
+  {
+    "cell": 29,
+    "cell_type": "code",
+    "execution_count": 15,
+    "source": "print(\"四個半軸端點的正確值：\");display(exact(\"ellipse_cardinal_correct_values\"))\nprint(\"方向交換後：\");display(exact(\"ellipse_cardinal_wrong_values\"))\nprint(\"全曲線正確式最大殘差：\",fresh[\"sample_diagnostics\"][\"ellipse_max_equation_residual\"])\nshow(\"19-test-the-ellipse-equation\")",
+    "text_outputs": [
+      "四個半軸端點的正確值：\n",
+      "Matrix([[1, 1, 1, 1]])",
+      "方向交換後：\n",
+      "Matrix([[9/4, 4/9, 9/4, 4/9]])",
+      "全曲線正確式最大殘差： 6.661338147750939e-16\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "cell": 30,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 雙曲線：逐項看見平方項相消\n原式\n\\[\n-\\sqrt3x^2+2xy+\\sqrt3y^2=12\n\\]\n使用 \\(30^\\circ\\) 基底，令\n\\[\nx=\\frac{\\sqrt3}{2}X-\\frac12Y,\\qquad\ny=\\frac12X+\\frac{\\sqrt3}{2}Y.\n\\]\n把三項分別展開，\\(X^2\\) 與 \\(Y^2\\) 的係數相消，交叉項係數相加成 \\(4\\)。",
+    "text_outputs": []
+  },
+  {
+    "cell": 31,
+    "cell_type": "code",
+    "execution_count": 16,
+    "source": "Qh=exact(\"hyperbola_world_Q\");R30=exact(\"rotation_30\")\ndisplay(Qh,sp.simplify(R30.T*Qh*R30))\nprint(\"三個項目：\")\nfor term in fresh[\"conic_exact\"][\"hyperbola_substitution_terms\"]:print(term)\nprint(\"合計：\",fresh[\"conic_exact\"][\"hyperbola_substitution_sum\"])\nshow(\"22-hyperbola-cancellation\")",
+    "text_outputs": [
+      "Matrix([\n[-sqrt(3),       1],\n[       1, sqrt(3)]])",
+      "Matrix([\n[0, 2],\n[2, 0]])",
+      "三個項目：\n-3*sqrt(3)*X**2/4 + 3*X*Y/2 - sqrt(3)*Y**2/4\nsqrt(3)*X**2/2 + X*Y - sqrt(3)*Y**2/2\nsqrt(3)*X**2/4 + 3*X*Y/2 + 3*sqrt(3)*Y**2/4\n合計： 4*X*Y\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "cell": 32,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 沿漸近線，或沿主軸\n轉 \\(30^\\circ\\) 後，方程是 \\(XY=3\\)。把這組軸再轉 \\(45^\\circ\\)，以\n\\[\nU=(X+Y)/\\sqrt2,\\qquad V=(-X+Y)/\\sqrt2\n\\]\n表示同一個點，就有 \\(U^2-V^2=2XY=6\\)。第一種座標沿漸近線，第二種座標沿雙曲線的主軸。",
+    "text_outputs": []
+  },
+  {
+    "cell": 33,
+    "cell_type": "code",
+    "execution_count": 17,
+    "source": "R75=exact(\"rotation_75\")\nprint(\"原座標轉75度後的二次型：\");display(sp.simplify(R75.T*Qh*R75))\nprint(\"兩種新座標之間的轉換：\");display(sp.simplify(R75.T*R30))\nshow(\"21-hyperbola-and-asymptote-axes\")\nshow(\"23-two-simple-hyperbola-forms\")",
+    "text_outputs": [
+      "原座標轉75度後的二次型：\n",
+      "Matrix([\n[2,  0],\n[0, -2]])",
+      "兩種新座標之間的轉換：\n",
+      "Matrix([\n[ sqrt(2)/2, sqrt(2)/2],\n[-sqrt(2)/2, sqrt(2)/2]])",
+      "<IPython.core.display.Image object>",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "cell": 34,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 自己選曲線與角度\n修改 <code>CONIC</code> 與 <code>ANGLE_DEGREES</code>。本格固定原座標中的曲線，重新計算新座標 \\(R^Tv\\) 與方程係數 \\(R^TQR\\)，兩幅圖也會隨設定更新。\n\n選橢圓時可比較 \\(0^\\circ,30^\\circ,45^\\circ\\)；選雙曲線時可比較 \\(0^\\circ,30^\\circ,75^\\circ\\)。觀察哪個角度消掉交叉項，哪個角度消掉兩個平方項。",
+    "text_outputs": []
+  },
+  {
+    "cell": 35,
+    "cell_type": "code",
+    "execution_count": 18,
+    "source": "custom_details[\"controls\"].update({\"CONIC\": CONIC, \"ANGLE_DEGREES\": ANGLE_DEGREES})\nqkey=\"ellipse_world_Q\" if CONIC==\"ellipse\" else \"hyperbola_world_Q\"\npkey=\"ellipse_world_samples\" if CONIC==\"ellipse\" else \"hyperbola_world_samples\"\nrhs=sp.Integer(1) if CONIC==\"ellipse\" else sp.Integer(12)\nmyQ=exact(qkey);myR=rotation(ANGLE_DEGREES);myQnew=sp.simplify(myR.T*myQ*myR)\nworld=arrays[pkey];local=np.array(myR.T.evalf(),float)@world\nfor k,x in [(\"conic_Q\",myQ),(\"conic_R\",myR),(\"conic_local_Q\",myQnew),(\"conic_rhs\",sp.Matrix([rhs]))]:\n    custom.put(k,x)\ncustom.put(\"conic_world_points\",world,False);custom.put(\"conic_local_points\",local,False)\nvalues=np.einsum(\"in,ij,jn->n\",local,np.array(myQnew.evalf(),float),local)\ncustom.put(\"conic_values\",values,False)\nprint(\"新座標二次型矩陣：\");display(myQnew)\nprint(\"X²、XY、Y²係數：\",(myQnew[0,0],2*myQnew[0,1],myQnew[1,1]))\nprint(\"所有點代回的最大殘差：\",float(np.max(np.abs(values-float(rhs)))))\ncustom_details[\"conic\"]={\"curve\":CONIC,\"angle_degrees\":ANGLE_DEGREES,\"rhs\":str(rhs),\n    \"max_residual\":float(np.max(np.abs(values-float(rhs))))}\nfig,ax=plt.subplots(1,2,figsize=(10,4.8),constrained_layout=True)\nfor a,pts,title in zip(ax,[world,local],[\"固定原曲線\",f\"新基底角度 {ANGLE_DEGREES}°\"]):\n    if CONIC==\"ellipse\":a.plot(*pts,color=BLUE,lw=2)\n    else:branch(a,pts,color=BLUE,lw=2)\n    limit=4 if CONIC==\"ellipse\" else 11\n    a.set(xlim=(-limit,limit),ylim=(-limit,limit),title=title)\n    clean(a,True)\nax[0].set(xlabel=\"x\",ylabel=\"y\");ax[1].set(xlabel=\"X\",ylabel=\"Y\")\ndisplay_figure(fig,\"notebook-custom-conic\")",
+    "text_outputs": [
+      "新座標二次型矩陣：\n",
+      "Matrix([\n[0, 2],\n[2, 0]])",
+      "X²、XY、Y²係數： (0, 4, 0)\n所有點代回的最大殘差： 3.730349362740526e-14\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "cell": 36,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 十二組新題：座標改變，重建結果相同\n本格列出種子生成的十二題。每題保存 \\(B,D,F\\)、同一個向量的三組座標，以及完整列運算。圖中前面三題的維度依序為 \\(2,3,4\\)；不同顏色是不同基底下的座標，分量可大可小。",
+    "text_outputs": []
+  },
+  {
+    "cell": 37,
+    "cell_type": "code",
+    "execution_count": 19,
+    "source": "for case in fresh[\"fresh_cases\"]:\n    i=case[\"case\"]\n    print(\"新例\",i+1,\"維度\",case[\"dimension\"],\n          \"det(B,D,F)=\",case[\"det_B\"],case[\"det_D\"],case[\"det_F\"],\n          \"列操作\",len(case[\"row_operations\"]),\n          \"重建/合成\",case[\"roundtrip_exact\"],case[\"composition_exact\"])\nshow(\"24-fresh-coordinate-systems\")",
+    "text_outputs": [
+      "新例 1 維度 2 det(B,D,F)= -2 -3 -3 列操作 3 重建/合成 True True\n新例 2 維度 3 det(B,D,F)= -10 12 15 列操作 7 重建/合成 True True\n新例 3 維度 4 det(B,D,F)= -48 -3 67 列操作 14 重建/合成 True True\n新例 4 維度 2 det(B,D,F)= 7 -5 -3 列操作 4 重建/合成 True True\n新例 5 維度 3 det(B,D,F)= -2 6 -3 列操作 9 重建/合成 True True\n新例 6 維度 4 det(B,D,F)= 10 -258 9 列操作 13 重建/合成 True True\n新例 7 維度 2 det(B,D,F)= -3 -15 3 列操作 4 重建/合成 True True\n新例 8 維度 3 det(B,D,F)= -10 -6 41 列操作 8 重建/合成 True True\n新例 9 維度 4 det(B,D,F)= 4 -77 -82 列操作 16 重建/合成 True True\n新例 10 維度 2 det(B,D,F)= -2 3 -5 列操作 4 重建/合成 True True\n新例 11 維度 3 det(B,D,F)= -39 -18 6 列操作 9 重建/合成 True True\n新例 12 維度 4 det(B,D,F)= 372 -6 -12 列操作 16 重建/合成 True True\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "cell": 38,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 自訂一題，完整追蹤每次列運算\n第一格的 <code>CUSTOM_B</code> 與 <code>CUSTOM_V</code> 預設為\n\\[\nB=\\begin{bmatrix}2&1\\\\1&1\\end{bmatrix},\\qquad v=(5,2)^T.\n\\]\n先解 \\(Bc=v\\)，再把座標乘回 \\(B\\)。若改成相依欄，增廣矩陣可以顯示多解或無解的情況；此時輸出會列出完整列運算與解集合。",
+    "text_outputs": []
+  },
+  {
+    "cell": 39,
+    "cell_type": "code",
+    "execution_count": 20,
+    "source": "custom_details[\"controls\"].update(json.loads(json.dumps({\"CUSTOM_B\": CUSTOM_B, \"CUSTOM_V\": CUSTOM_V})))\nfor saved in (custom.arrays, custom.exact, custom.schema):\n    for key in ['custom_coordinates', 'custom_reconstruction', 'custom_numpy_solution']:\n        saved.pop(key, None)\nA=sp.Matrix(CUSTOM_B);target=sp.Matrix(CUSTOM_V)\naug=A.row_join(target);rr,ee,ops=rref_trace(aug,A.cols)\nfor k,x in [(\"custom_basis\",A),(\"custom_target\",target),(\"custom_augmented\",aug),\n            (\"custom_rref\",rr),(\"custom_elimination_E\",ee)]:\n    custom.put(k,x)\ncustom_details[\"custom_system\"]={\"rank\":A.rank(),\"augmented_rank\":aug.rank(),\"operations\":ops}\ndisplay(aug,rr)\nprint(\"全部列操作：\")\nfor i,step in enumerate(ops,1):\n    print(i,{k:v for k,v in step.items() if k not in (\"state\",\"elementary\",\"accumulated\")})\nif A.rows==A.cols and A.det()!=0:\n    answer=A.inv()*target;custom.put(\"custom_coordinates\",answer)\n    custom.put(\"custom_reconstruction\",A*answer)\n    print(\"唯一座標：\",tuple(answer), \"重建：\",tuple(A*answer))\nelse:\n    print(\"解集合：\",sp.linsolve((A,target)))\nfig,ax=plt.subplots(1,2,figsize=(10,4),constrained_layout=True)\nmat(ax[0],np.array(aug,float),\"自訂 [B | v]\");ax[0].axvline(A.cols-.5,color=ORANGE,lw=2)\nmat(ax[1],np.array(rr,float),\"同步列運算後\");ax[1].axvline(A.cols-.5,color=ORANGE,lw=2)\ndisplay_figure(fig,\"notebook-custom-system\")",
+    "text_outputs": [
+      "Matrix([\n[2, 1, 5],\n[1, 1, 2]])",
+      "Matrix([\n[1, 0,  3],\n[0, 1, -1]])",
+      "全部列操作：\n1 {'operation': 'scale', 'row': 0, 'factor': '1/2'}\n2 {'operation': 'add', 'target': 1, 'source': 0, 'factor': '-1'}\n3 {'operation': 'scale', 'row': 1, 'factor': '2'}\n4 {'operation': 'add', 'target': 0, 'source': 1, 'factor': '-1/2'}\n唯一座標： (3, -1) 重建： (5, 2)\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "cell": 40,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 保存自訂結果，並用數值解法讀回\n在需要小數答案的程式中，可用 <code>np.linalg.solve(B,v)</code> 直接解方程。本格將它與剛才的精確答案並列，並保存這份 Notebook 的自訂輸入、答案、曲線取樣與列運算。\n\n<code>arrays.npz/results.json</code> 是整份種子實算；<code>notebook-custom.npz/notebook-custom.json</code> 收錄上面四個可修改例子。",
+    "text_outputs": []
+  },
+  {
+    "cell": 41,
+    "cell_type": "code",
+    "execution_count": 21,
+    "source": "if A.rows==A.cols and A.det()!=0:\n    numeric=np.linalg.solve(np.array(A,float),np.array(target,float))\n    custom.put(\"custom_numpy_solution\",numeric,False)\n    print(\"NumPy 解：\",numeric.ravel())\n    print(\"相對精確答案的最大絕對差：\",float(np.max(np.abs(numeric-np.array(answer,float)))))\nnp.savez_compressed(NB_OUT/\"notebook-custom.npz\",**custom.arrays)\ncustom_details[\"exact_arrays\"]=custom.exact\ncustom_details[\"array_schema\"]=custom.schema\ncustom_details[\"counts\"]={\"arrays\":len(custom.arrays),\"saved_values\":sum(a.size for a in custom.arrays.values()),\n                          \"exact_arrays\":len(custom.exact),\"training_updates\":0}\n(NB_OUT/\"notebook-custom.json\").write_text(json.dumps(custom_details,ensure_ascii=False,indent=2),encoding=\"utf-8\")\nsummary={\"seed\":SEED,\"main\":fresh[\"counts\"],\"custom\":custom_details[\"counts\"],\n         \"figures\":len(figure_manifest),\"output_dir\":str(NB_OUT),\"training_updates\":0}\n(NB_OUT/\"notebook-summary.json\").write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding=\"utf-8\")\nprint(json.dumps(summary,ensure_ascii=False,indent=2))",
+    "text_outputs": [
+      "NumPy 解： [ 3. -1.]\n相對精確答案的最大絕對差： 0.0\n{\n  \"seed\": 73,\n  \"main\": {\n    \"arrays\": 314,\n    \"saved_values\": 9976,\n    \"exact_arrays\": 299,\n    \"fresh_cases\": 12,\n    \"row_operations\": 113,\n    \"training_updates\": 0\n  },\n  \"custom\": {\n    \"arrays\": 30,\n    \"saved_values\": 1898,\n    \"exact_arrays\": 26,\n    \"training_updates\": 0\n  },\n  \"figures\": 25,\n  \"output_dir\": \"C:\\\\Users\\\\hpisj\\\\learn_cs\\\\李弘毅class\\\\experiments\\\\output\\\\coordinate-system-2016\\\\notebook-seed73\",\n  \"training_updates\": 0\n}\n"
+    ]
+  },
+  {
+    "cell": 42,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 可以接著做的六題\n1. 將 <code>MY_COORD</code> 改成 \\((1,0)\\) 與 \\((0,1)\\)。解答：兩個輸出分別是轉換矩陣的第一欄與第二欄，因為它們是舊基底向量的新座標。\n2. 將 <code>MY_U</code> 改成 \\((14,18,28)\\)。解答：限制式值為 \\(6\\)，增廣秩從 \\(2\\) 增至 \\(3\\)，所以它位於平面外。\n3. 在雙曲線例選 \\(75^\\circ\\)。解答：新二次型為 \\(\\operatorname{diag}(2,-2)\\)，方程 \\(2U^2-2V^2=12\\)。\n4. 在橢圓例選 \\(45^\\circ\\)。解答：新二次型為 \\(\\operatorname{diag}(1/9,1/4)\\)，交叉項消失。\n5. 將自訂基底改成 \\(\\begin{bmatrix}1&2\\\\2&4\\end{bmatrix}\\)。目標改成 \\((3,6)^T\\) 時，解為 \\((3-2t,t)^T\\)；改成 \\((3,7)^T\\) 時，增廣矩陣出現矛盾列。\n6. 將 <code>SEED</code> 換成另一個整數，從最上方重新執行。解答的數值隨新題改變，但每題的重建與轉換合成仍精確相等，輸出另存於對應的種子資料夾。\n\n## 原始教材\n[2016 線性代數課表](https://speech.ee.ntu.edu.tw/~hylee/la/2016-spring.php)；\n[Coordinate v3 PDF](https://speech.ee.ntu.edu.tw/~tlkagk/courses/LA_2016/Lecture/coordinate%20(v3).pdf)；\n[完整原錄影](https://speech.ee.ntu.edu.tw/~tlkagk/courses/LA_2016/Lecture/coordinate%20(v3).ecm.mp4/index.html)。\n\n原講義第12頁的 \\(C\\) 相乘例保留正確乘積，本文進一步算出其秩與完整係數族。三維、基底間轉換與曲線例的全部輸入及精確結果都能在前面各格找到。",
+    "text_outputs": []
+  }
+]

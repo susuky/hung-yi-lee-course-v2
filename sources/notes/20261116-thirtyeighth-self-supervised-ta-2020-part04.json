@@ -1,0 +1,57 @@
+[
+  {
+    "id": "colorization-predicts-a-distribution-over-color-bins",
+    "title": "先預測 313 種色彩的機率",
+    "html": "<p>Colorful Image Colorization 把 \\(ab\\) 平面切成間距為 10 的格子，保留色域內的 313 個中心。每個輸出像素不先決定單一顏色，而是輸出 313 個類別的機率。</p><p>真實色彩通常落在格點之間。原文找最近的五個色彩中心，用 \\(\\sigma=5\\) 的 Gaussian kernel 做 soft encoding，再把權重正規化成目標分布 \\(y_q\\)。這樣相近的色彩類別能一起分到目標權重。</p>\\[L_{\\mathrm{pixel}}=-v(y)\\sum_{q=1}^{313}y_q\\log p_q.\\]<p>\\(p_q\\) 是模型預測，\\(y_q\\) 是由原彩圖建立的目標，\\(v(y)\\) 是整個像素的類別平衡權重。313 格、五個鄰居和 loss 的定義見<a href=\"https://richzhang.github.io/colorization/resources/colorful_eccv2016.pdf#page=5\">原文第 5 頁</a>。</p>"
+  },
+  {
+    "id": "rare-colors-receive-more-training-weight",
+    "title": "常見的灰色很多，罕見色彩怎麼分到梯度？",
+    "html": "<p>自然影像的像素分布很不平均，低彩度區域占了大量位置。原文先估計色彩類別的經驗機率，平滑後與均勻分布混合，再取倒數，讓罕見色彩分到較大的訓練權重：</p>\\[\\begin{aligned}\\tilde w_q&=\\frac1{(1-\\lambda)\\tilde p_q+\\lambda/Q},\\\\ w_q&=\\frac{\\tilde w_q}{\\sum_j\\tilde p_j\\tilde w_j}.\\end{aligned}\\]<p>分母把期望權重調成 1；\\(\\lambda\\) 控制反頻率權重的強度。原文採 \\(\\lambda=0.5\\)。我們的三類小例直接給定 \\(\\tilde p=(0.8,0.15,0.05)\\)，算出權重約 \\((0.7695,1.8043,2.2750)\\)。</p><figure><a href=\"assets/experiments/self-supervised-ta-2020/10-color-rebalancing.png\"><img src=\"assets/experiments/self-supervised-ta-2020/10-color-rebalancing.png\" width=\"1878\" height=\"871\" alt=\"左圖是原先驗及與均勻分布各半的混合；右圖是混合機率反比再正規化的權重，稀有的第三個顏色權重約2.275。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先將顏色先驗與均勻分布各取一半，再對混合機率取反比並正規化。最少見的第三色得到約 2.275 的權重。</figcaption></figure><p>最少見的第三類比第一類收到更大的權重，但不像直接取 \\(1/p\\) 那麼極端。可以先手算 \\(\\sum_q\\tilde p_qw_q=1\\)，確認你使用的是同一種正規化。原方法見<a href=\"https://richzhang.github.io/colorization/resources/colorful_eccv2016.pdf#page=6\">第 6 頁</a>。</p>"
+  },
+  {
+    "id": "apply-one-pixel-weight-to-the-soft-target",
+    "title": "Soft target 的交叉熵，整個像素乘一次權重",
+    "html": "<p>原文用目標分布最大值所在的類別取得 \\(v(y)\\)。例如本次三類 soft target 是 \\(y=(0.1,0.2,0.7)\\)，第三類最大，因此用 \\(v(y)=w_3\\)。預測為 \\(p=(0.2,0.3,0.5)\\)，整格 loss 為：</p>\\[\\begin{aligned}q&=0.1\\log0.2+0.2\\log0.3\\\\ &\\quad+0.7\\log0.5,\\\\ L&=-w_3q\\approx2.017822.\\end{aligned}\\]<p>這是「每個像素選一個權重，再乘 soft-target cross entropy」。若把每一個類別項都各乘 \\(w_q\\)，就得到另一個目標，梯度比例也會改變。</p><p>對 logits 的導數在本例為 \\(w_3(p-y)\\)。第三類預測 0.5、目標 0.7，所以該 logit 的梯度為負；梯度下降會提高第三類分數。這個三類小題讓你可以直接對照<a href=\"https://richzhang.github.io/colorization/resources/colorful_eccv2016.pdf#page=6\">第 6 頁的像素權重定義</a>。</p>"
+  },
+  {
+    "id": "decode-the-color-distribution-with-a-temperature",
+    "title": "溫度決定顏色要多接近主要峰值",
+    "html": "<p>有了分布，顯示圖片時還需要一個 \\(ab\\) 向量。直接取機率平均可能落到不同色彩峰值的中間；只選最大類別又會忽略其他可能性。原文採 annealed mean：先以溫度 \\(T\\) 調整分布，再對色彩中心 \\(c_q\\) 求平均。</p>\\[\\begin{aligned}p_q^{(T)}&=\\frac{\\exp(\\log p_q/T)}{\\sum_j\\exp(\\log p_j/T)},\\\\ \\hat c&=\\sum_qp_q^{(T)}c_q.\\end{aligned}\\]<figure><a href=\"assets/experiments/self-supervised-ta-2020/09-color-temperature.png\"><img src=\"assets/experiments/self-supervised-ta-2020/09-color-temperature.png\" width=\"2033\" height=\"793\" alt=\"三個面板並列T為1、.38、.1時的顏色機率與平均ab座標；溫度下降時質量集中到第三個中心。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一個三色分布在溫度 1、0.38、0.1 下重新正規化。降低溫度後，質量集中到原本最可能的第三個顏色，平均 ab 座標也向它移動。</figcaption></figure><p>三個中心取 \\((-40,20),(0,0),(40,20)\\)，機率為 \\((0.2,0.3,0.5)\\)。\\(T=1\\) 時平均是 \\((12,14)\\)；\\(T=0.38\\) 時第三類機率約 0.7405，平均約 \\((26.96,16.14)\\)；\\(T=0.1\\) 時更接近第三個中心。</p><p>原文選用 \\(T=0.38\\)，設定與結果比較見<a href=\"https://richzhang.github.io/colorization/resources/colorful_eccv2016.pdf#page=6\">第 6–7 頁</a>。這個溫度用在把分布轉成顏色的步驟；前面的訓練類別權重則改變 loss，兩個控制旋鈕的位置可以直接在式子中找到。</p>"
+  },
+  {
+    "id": "choose-a-colorization-metric-for-the-question",
+    "title": "像原圖、顏色自然、特徵好用，各看哪一張表？",
+    "html": "<p>假設灰階汽車原本是紅色，模型上成另一種合理的藍色。以原圖色彩距離計分會扣分；請人判斷是否像真實彩圖，可能仍然通過。原文因此同時報告色彩誤差分布、類別平衡後的誤差、既有 VGG 分類器讀取上色圖的表現，以及人類真假判斷。</p><p><a href=\"https://richzhang.github.io/colorization/resources/colorful_eccv2016.pdf#page=9\">第 9 頁 Table 1</a>的實驗使用 10,000 張 ImageNet validation 影像。作者的完整模型在非平衡色彩誤差指標上未居首，在類別平衡指標和人類判斷上呈現另一種排序。這正好反映罕見色彩與大面積低彩度像素的取捨。</p><p>若你的目標是分類預訓練，接著看固定表示或微調後的下游表；若目標是替照片上色，就選能反映顏色自然度、內容一致性和輸出用途的評估方式。指標和使用情境配在一起，才能解讀模型改動帶來的效果。</p>"
+  },
+  {
+    "id": "jigsaw-starts-from-nine-separated-patches",
+    "title": "把一張圖切成九塊，再問原本怎麼排",
+    "html": "<p>Jigsaw 的答案由我們施加的排列決定。先從圖片裁出一個區域，切成九個格子；各格再取小圖塊，依預先挑好的排列打亂。網路讀九塊圖，預測使用了哪一個排列。</p><figure><a href=\"assets/frames/self-supervised-ta-2020/frame-001936.webp\"><img src=\"assets/frames/self-supervised-ta-2020/frame-001936.webp\" width=\"2880\" height=\"1800\" alt=\"左圖以九個分離的綠框選出老虎影像區塊，中間將九塊打亂，右邊列出對應的正確排列。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>區塊之間保留空隙，讓模型需要利用物體與場景關係判斷排列；相鄰邊界的像素接縫因而不再完整。 <a href=\"https://www.youtube.com/watch?v=ZGnKfoUb7h8&amp;t=1936s\">原片 32:16</a>。</figcaption></figure><p>本篇沿原文 Figure 3 的一套完整尺寸：裁出 \\(225\\times225\\)，分成九格 \\(75\\times75\\)，每格隨機取 \\(64\\times64\\)。九條分支先各自抽取局部特徵，並共享權重；到後面的全連接層才整合九塊的關係。</p><p>原文稱這個結構為 context-free network，意思是前面的圖塊分支先分開處理，跨圖塊的上下文由後段整合。尺寸、共享到 fc6 和重排流程見<a href=\"https://arxiv.org/pdf/1603.09246v3#page=7\">Jigsaw v3 第 6–8 頁</a>。</p>"
+  },
+  {
+    "id": "derive-the-random-gap-between-two-patches",
+    "title": "相鄰兩塊，為什麼平均隔 11 個像素？",
+    "html": "<p>沿水平方向看相鄰兩格。左格起點為 0，右格起點為 75；各取寬 64 的圖塊，位移 \\(l,r\\) 都可以是 \\(0,\\ldots,11\\)。右圖塊起點減去左圖塊右邊界，得到：</p>\\[\\mathrm{gap}=(75+r)-(l+64)=11+r-l.\\]<p>所以最小間距為 0，最大為 22。若兩個位移都獨立均勻取樣，\\(\\mathbb E[r]=\\mathbb E[l]\\)，期望間距就是 11。假設 \\(l=9,r=2\\)，這一次的間距則是 4。</p><figure><a href=\"assets/experiments/self-supervised-ta-2020/12-jigsaw-offsets.png\"><img src=\"assets/experiments/self-supervised-ta-2020/12-jigsaw-offsets.png\" width=\"1986\" height=\"948\" alt=\"左圖列出九塊裁圖的實際偏移，右圖顯示六條水平與六條垂直間距；虛線11是偏移分布的期望，柱子來自這次保存的十二條間距。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每個 75×75 區塊內再取 64×64 patch；單一接縫為 11+r−l。均勻獨立位移的期望是 11，本次十二條實際間距平均約 11.917，範圍 8–19。</figcaption></figure><p>期望值來自取樣規則；一張實際圖的有限幾條間距可以偏離 11。Notebook 保存每塊的 offset 與每條 gap，你可以把圖上的兩個起點代回這個式子，逐條核對。</p><p>原文後段消融也提到 \\(255\\to85\\to64\\) 的另一組尺寸。本篇此圖固定用 \\(225\\to75\\to64\\)，間距計算沿同一套尺寸完成。</p>"
+  },
+  {
+    "id": "choose-a-bank-of-permutations-and-predict-its-index",
+    "title": "答案是一個排列類別",
+    "html": "<p>九塊有 \\(9!=362{,}880\\) 種排列。原方法從中挑一組排列集合，把每個排列當成一個分類標籤；訓練時抽其中一個，依它重排圖塊，再預測其索引。</p><p>例如我們的小集合只放四個排列，其中一個為 \\((3,6,8,7,4,1,2,9,5)\\)。這個記法表示網路收到的第一塊來自原位置 3，第二塊來自原位置 6，依此類推。模型輸出四個機率，對正確排列計算交叉熵。</p><figure><a href=\"assets/experiments/self-supervised-ta-2020/13-permutation-hamming.png\"><img src=\"assets/experiments/self-supervised-ta-2020/13-permutation-hamming.png\" width=\"2033\" height=\"1413\" alt=\"上方列出四個九格排列。下方兩組三排列集合分別有距離4、4、2及3、3、3：A總和較大，B最小距離較大。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>比較 Hamming 距離時，總和最大與最小距離最大可能選到不同排列。圖中 A 的距離為 4、4、2，B 為 3、3、3。</figcaption></figure><p>原文主要配置使用 1,000 個排列；若各類均勻抽樣，直接均勻猜的準確率是 \\(1/1000\\)。選哪些排列，會影響題目難度和學到的表示，因此下一節要看集合內的距離。</p>"
+  },
+  {
+    "id": "average-hamming-distance-and-the-closest-pair",
+    "title": "排列要夠不一樣：平均距離與最近一對",
+    "html": "<p>兩個排列的 Hamming distance，就是有多少位置放了不同的圖塊：</p>\\[d_H(s,t)=\\sum_{i=1}^{9}\\mathbf1[s_i\\ne t_i].\\]<p>若一個三排列集合的三個成對距離是 \\(4,4,2\\)，平均為 \\(10/3\\)，最近一對只有 2；另一組是 \\(3,3,3\\)，平均為 3，最近一對為 3。第一組的平均較大，第二組的最近一對較分得開。</p><p>Jigsaw 的 greedy 選法以對既有集合的距離總和來選下一個排列；原文還另外研究提高最小距離的消融。這兩個欄位各自控制集合的不同性質。若兩個候選只交換兩塊外觀很像的天空，題目就容易含有視覺歧義。</p><p>定義、選法與消融見<a href=\"https://arxiv.org/pdf/1603.09246v3#page=11\">第 11–13 頁</a>。實作時可以同時列出平均距離、最小距離、排列數量，再觀察下游結果。</p>"
+  },
+  {
+    "id": "remove-easy-cues-that-bypass-the-puzzle-content",
+    "title": "接縫、亮度與鏡頭色差，會變成什麼線索？",
+    "html": "<p>若九塊保留精確接縫，模型可以沿邊緣延伸方向拼回去；若各區亮度差很穩定，可以依平均亮度配對；鏡頭色差也可能暗示圖塊原本離中心多遠。這些線索會影響拼圖任務學到的特徵。</p><p>原文分別使用隨機 gap、每塊獨立的平均與標準差正規化、色彩通道位移，以及灰階與彩色影像混合。它也讓同一張圖遇到多種排列，讓一塊固定外觀出現在不同輸入位置。</p><p><a href=\"https://arxiv.org/pdf/1603.09246v3#page=12\">Table 5 與第 13 頁</a>有一個很直接的結果：移除 gap 的配置，拼圖準確率達 98%，下游偵測為 47.7；完整該組配置的拼圖準確率為 88%，偵測為 52.6。你若只看題目答對率，會選到不同的模型。</p>"
+  },
+  {
+    "id": "evaluate-the-puzzle-features-with-a-fixed-downstream-protocol",
+    "title": "題目變容易，特徵表現可能怎麼變？",
+    "html": "<p>原文 Table 4 把排列數、平均距離、最小距離、拼圖準確率和偵測表現放在一起。只留六個彼此相差很大的排列時，拼圖準確率達 99%，偵測為 49.7；1,000 個排列的配置為 71% 和 53.2。這兩列同時改了集合大小和分布，適合用來看任務設計與下游表現的取捨。</p><p>在自己的實驗中，先固定下游資料切分、訓練頭、可調整層與評估方式，再比較預訓練任務。若要追一個因素，可以只改 gap 或排列集合的一個性質，保存其餘設定，讓差異有明確來源。</p><p>Jigsaw v3 在轉用 AlexNet 時，還特別說明第一層 stride 的安排：拼圖訓練與下游轉用採不同設定。這個版本更新寫在<a href=\"https://arxiv.org/pdf/1603.09246v3#page=7\">第 6–7 頁</a>，讀舊表格時要連同版本一起看。下一個旋轉任務，會用更簡單的四類標籤繼續檢查「模型為了答題，要學到什麼」。</p>"
+  }
+]

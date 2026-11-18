@@ -1,0 +1,42 @@
+[
+  {
+    "id": "file-representation",
+    "title": "接下來改檔案裡的數字表示",
+    "html": "<p>剪枝改了陣列的形狀；量化則保留形狀，改用較少的數值等級或較短的資料型別來保存。原始 Colab 示範兩條路：把陣列轉成 float16，以及把每個張量的範圍映成 uint8。</p><p>這裡每次都真正寫出 <code>model.bin</code>，從磁碟重新讀取，再載入 StudentNet 做預測。解碼後的模型權重使用 float32，BN 的批次計數器仍是 int64；表格中的 bytes 是磁碟檔案大小。</p><figure><a href=\"assets/frames/hw7-compression2020/t280000.webp\"><img alt=\"Weight Quantization投影片呈現以較少數值表示權重的概念。\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/hw7-compression2020/t280000.webp\" width=\"1280\"/></a><figcaption>把「存成什麼」與「讀回來怎麼算」沿著程式各追一步。<a href=\"https://www.youtube.com/watch?v=Y-a3CZI-wrM&amp;t=280s\">原片 4:40</a></figcaption></figure><a href=\"sources/assignments/ml2020-hw7/original-4.ipynb\">原始 Colab 4</a>"
+  },
+  {
+    "id": "fp16-roundtrip",
+    "title": "float16：保留每個元素，減少表示精度",
+    "html": "<p>原始量化函式把每個非純量陣列轉成 float16，再用 pickle 保存；純量保持 float64。載入時把陣列轉回張量，再交給 float32 模型接收。</p><p>對原始學生，這次實際檔案是 <strong>521,551 bytes</strong>。全部3,430張validation從2,789張正確變成2,790張正確；四張圖片的預測類別改變。最大權重／狀態誤差約 .001855，最大logit差 .152451。</p><p>原始提供檔是1,047,430bytes；以目前runtime重新 <code>torch.save</code> 同一份state則是1,057,611bytes，權重與預測保持相同。序列化格式也占空間，所以本篇直接量每個實檔。</p><a href=\"experiments/output/hw7-compression-2020/codec-results-baseline.json\">原始學生的五種格式實測</a>"
+  },
+  {
+    "id": "minmax-quantization",
+    "title": "每個張量各自畫一把刻度尺",
+    "html": "<p>令一個張量的最小值為 \\(a\\)、最大值為 \\(b\\)，量化成 \\(K+1\\) 個等級：</p>\\[\\begin{aligned}\nq&amp;=\\operatorname{round}\\left(\\frac{w-a}{b-a}K\\right),\\\\\n\\widehat w&amp;=a+\\frac{q}{K}(b-a).\n\\end{aligned}\\]<p>8-bit時 \\(K=255\\)，4-bit時 \\(K=15\\)。兩端 \\(a,b\\) 也要跟著保存，解碼時才知道每個索引對應哪個數。相鄰等級間隔是 \\(\\Delta=(b-a)/K\\)；四捨五入到最近等級時，落在範圍內的單一值誤差至多 \\(\\Delta/2\\)。</p><p>這次寬度 .01 的模型出現六個常數陣列，包括只有一個元素的通道bias。它們的 \\(a=b\\)，程式存全零索引，解碼直接還原那個常數；這個分支對應到實際縮寬後的陣列。</p><a href=\"sources/assignments/ml2020-hw7/original-4.ipynb\">原始 Colab 4</a>；<a href=\"experiments/hw7_compression2020_codec.py\">本篇 encode／decode</a>"
+  },
+  {
+    "id": "seven-bit-container",
+    "title": "128 個等級，為什麼還是同樣大？",
+    "html": "<p>把量化等級從256個減成128個，只需要把 \\(K=255\\) 改成127。但如果索引陣列仍用 <code>uint8</code>，每個元素仍占一個byte。</p><p>原始學生的8-bit與7-bit-in-byte檔案都恰好是 <strong>265,256bytes</strong>。前者在3,430張validation答對2,771張，後者答對2,677張。這個對照把「可選數值較少」與「容器實際變小」直接拆成可以看見的結果。</p><p>原始Colab的表格也列出7-bit與8-bit相同檔案大小，但附的函式只有8-bit與16-bit。這次我們把128等級版本真正存出來，沿相同decode流程量大小與預測。</p><a href=\"experiments/output/hw7-compression-2020/deployment/original/uint7-in-byte/manifest.json\">128等級實檔紀錄</a>"
+  },
+  {
+    "id": "pack-two-indices",
+    "title": "兩個 4-bit 索引，真正塞進一個 byte",
+    "html": "<p>六個權重 \\((-1.2,-.3,0,.8,1.7,2.1)\\)，用16個等級得到索引 \\((0,4,5,9,13,15)\\)。相鄰兩個索引 \\(q_0,q_1\\) 可打包成</p>\\[\nu=(q_0\\ll4)\\;|\\;q_1.\n\\]<p>第一個放在高四位，第二個放在低四位；三個byte因此是 \\((4,89,223)\\)。讀回時用 \\(u\\gg4\\) 與 \\(u\\,\\&amp;\\,15\\) 拆開。如果元素數是奇數，就在最後補一個零，解碼再依原始shape取回正確長度。</p><figure><a href=\"assets/computed/hw7-compression2020/09-packing.png\"><img alt=\"左圖比較六個原值與4-bit還原值，中間列六個索引0、4、5、9、13、15，右側列三個byte4、89、223及其二進位。\" decoding=\"async\" height=\"658\" loading=\"lazy\" src=\"assets/computed/hw7-compression2020/09-packing.png\" width=\"1938\"/></a><figcaption>這一步改了索引在磁碟上的排法，六個一byte容器才真的變成三個byte。</figcaption></figure><a href=\"experiments/output/hw7-compression-2020/mechanisms/packing-example.npz\">六個數的實算</a>"
+  },
+  {
+    "id": "original-five-files",
+    "title": "同一個原學生，五個實檔的答案",
+    "html": "<p>這張表都使用同一個原始學生，沒有再訓練。每個檔案載入後，完整跑過3,430張validation：</p><div class=\"table-wrap table-scroll\" tabindex=\"0\"><table><thead><tr><th>格式</th><th>實際bytes</th><th>正確／3430</th><th>準確率</th><th>與原始預測不同張數</th></tr></thead><tbody><tr><td>重新torch32</td><td>1,057,611</td><td>2789</td><td>81.31%</td><td>0</td></tr><tr><td>float16</td><td>521,551</td><td>2790</td><td>81.34%</td><td>4</td></tr><tr><td>uint8</td><td>265,256</td><td>2771</td><td>80.79%</td><td>184</td></tr><tr><td>7-bit-in-uint8</td><td>265,256</td><td>2677</td><td>78.05%</td><td>452</td></tr><tr><td>packed4</td><td>136,104</td><td>506</td><td>14.75%</td><td>2952</td></tr></tbody></table></div><p>uint8把檔案放到原片的300,000bytes門檻內，辨識率仍接近原始學生。這套逐張量min/max的直接4-bit量化則大幅改變了預測。從這一列接著做量化感知訓練，或調整逐通道尺度，就有清楚的比較起點。</p><figure><a href=\"assets/computed/hw7-compression2020/16-original-file-formats.png\"><img alt=\"左圖畫五種格式實檔bytes與300,000、20,000兩個門檻，右圖畫同一原學生在全3,430張validation的準確率。\" decoding=\"async\" height=\"738\" loading=\"lazy\" src=\"assets/computed/hw7-compression2020/16-original-file-formats.png\" width=\"1938\"/></a><figcaption>相同模型的序列化格式比較，準確率分母固定為3,430。</figcaption></figure>"
+  },
+  {
+    "id": "direct-small-files",
+    "title": "直接剪到很小：檔案下降得快，分類也會改變",
+    "html": "<p>把原學生一次剪成 .5、.25、.1、.05、.02、.01，再直接存成uint8或packed4，可以先看兩種預算邊界。寬度 .1 的17,412參數，uint8檔案24,151bytes；packed4則15,558bytes。</p><p>這些直接搬移後的極窄模型還沒微調，很多設定在平衡held-out接近1／11。圖左保留每個寬度的結果，圖右把儲存中非array payload的比例畫出來：越小的模型，名稱、shape、端點與pickle結構占比越顯眼。</p><figure><a href=\"assets/computed/hw7-compression2020/17-direct-byte-frontier.png\"><img alt=\"左圖為六個直接剪枝寬度的實檔大小與held-out準確率，右圖為參數量與非payload儲存占比，兩線分別是uint8與packed4。\" decoding=\"async\" height=\"738\" loading=\"lazy\" src=\"assets/computed/hw7-compression2020/17-direct-byte-frontier.png\" width=\"1938\"/></a><figcaption>寬度 .1 的packed4檔案中，10,021bytes是數值payload，另外5,537bytes是其餘序列化內容。</figcaption></figure><a href=\"experiments/output/hw7-compression-2020/codec-results-direct.json\">全部直接剪枝實檔</a>"
+  },
+  {
+    "id": "trained-small-files",
+    "title": "先微調再打包，20,000 bytes 裡實際留下多少辨識率？",
+    "html": "<p>同樣是17,412參數，把四輪微調後的selected權重再保存，得到以下完整三seed結果。每個數都是550張held-out答對的張數。</p><div class=\"table-wrap table-scroll\" tabindex=\"0\"><table><thead><tr><th>格式</th><th>bytes</th><th>搬移＋CE：17／29／43</th><th>搬移＋KD：17／29／43</th></tr></thead><tbody><tr><td>float32，序列化前模型</td><td>—</td><td>133 / 141 / 135</td><td>136 / 142 / 145</td></tr><tr><td>float16</td><td>39,443</td><td>133 / 140 / 134</td><td>136 / 142 / 145</td></tr><tr><td>uint8</td><td>24,151</td><td>130 / 133 / 141</td><td>137 / 143 / 145</td></tr><tr><td>7-bit-in-byte</td><td>24,151</td><td>128 / 116 / 127</td><td>148 / 132 / 138</td></tr><tr><td>packed4</td><td>15,558</td><td>54 / 49 / 51</td><td>55 / 60 / 96</td></tr></tbody></table></div><p>packed4的實檔低於保存PDF的20,000bytes門檻；這個直接打包版本的辨識率也一起列在同一列。若以300,000bytes為目標，前面原學生的uint8版本是另一個已實測的選擇。兩個來源版本各自對應到一張能載入、能預測的結果表。</p><figure><a href=\"assets/computed/hw7-compression2020/18-trained-byte-frontier.png\"><img alt=\"微調後CE與KD學生的檔案大小對held-out準確率，旁圖顯示三seed的packed4檔都為15,558bytes，低於20,000虛線。\" decoding=\"async\" height=\"738\" loading=\"lazy\" src=\"assets/computed/hw7-compression2020/18-trained-byte-frontier.png\" width=\"1938\"/></a><figcaption>檔案大小與正確張數一起讀；這裡每份模型都從磁碟解碼後重新分類。</figcaption></figure>"
+  }
+]

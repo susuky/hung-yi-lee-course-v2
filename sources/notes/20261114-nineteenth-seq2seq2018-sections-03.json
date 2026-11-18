@@ -1,0 +1,52 @@
+[
+  {
+    "id": "keep-encoder-states",
+    "title": "Attention 的第一步：把 encoder 每個狀態都留下",
+    "html": "<p>固定向量版本只交出最後狀態。Attention 則保存 \\(H=(h_1,\\ldots,h_N)\\)，讓 decoder 之後能反覆讀取。每個 \\(h_i\\) 已經包含 encoder 到該位置整理出的資訊；若 encoder 是雙向的，它還會結合前後文。</p><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-003600.webp\"><img alt=\"Attention 保留 encoder 所有時間點的狀態\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-003600.webp\" width=\"640\"/></a><figcaption>輸入讀完後仍保留整串表示，decoder 可以在每一步重新分配讀取權重。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=3600s\">原片 60:00</a></figcaption></figure><p>接下來需要一個能代表「現在想找什麼」的 query。把 query 分別與各個 \\(h_i\\) 比較，就能得到每個輸入位置的分數。分數轉成權重，再把 encoder 狀態加權相加，便得到這一步要用的 context。</p><p>這裡的三個量很容易對照：query 是目前生成進度，\\(h_i\\) 是可讀的輸入表示，context 是這次實際讀回來的結果。後面的 decoder 用 context 與前一個詞更新狀態，於是下一步又會有新的 query。</p>"
+  },
+  {
+    "id": "attention-query-score",
+    "title": "拿目前進度去問：哪個輸入位置比較相關？",
+    "html": "<p>令 \\(q_{t-1}\\) 為生成第 \\(t\\) 個詞之前的 decoder 狀態。每個輸入位置會有一個相容分數：</p><p>\\[\ne_{ti}=\\operatorname{match}(q_{t-1},h_i).\n\\]</p><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-003900.webp\"><img alt=\"保留四個 encoder 狀態，準備初始 attention query z0\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-003900.webp\" width=\"640\"/></a><figcaption>先準備可讀的 h1 到 h4 與初始 query z0，接著逐一計算配對分數。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=3900s\">原片 65:00</a></figcaption></figure><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-004080.webp\"><img alt=\"Match 範例包含 cosine similarity、雙線性與小型神經網路\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-004080.webp\" width=\"640\"/></a><figcaption>Match 是可微分的打分函數；有參數的打分方式會和整個生成模型一起訓練。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=4080s\">原片 68:00</a></figcaption></figure><p>常見選擇是內積 \\(q^\\top h_i\\)、雙線性 \\(h_i^\\top Wq\\)，或 additive attention：</p><p>\\[\ne_{ti}=v^\\top\\tanh(W_hh_i+W_qq_{t-1}+b).\n\\]</p><p>本章用最後一式。\\(W_hh_i\\) 只與輸入有關，整句解碼時可以先算好；\\(W_qq_{t-1}\\) 會隨生成進度改變。分數可以是正數或負數，真正控制加權的是下一步的 softmax。</p>"
+  },
+  {
+    "id": "attention-normalize-read",
+    "title": "Softmax 把分數變成一整排可相加的權重",
+    "html": "<p>對同一個輸出時間 \\(t\\)，沿所有輸入位置做 softmax：</p><p>\\[\n\\begin{aligned}\n\\alpha_{ti}&amp;=\\frac{\\exp(e_{ti})}{\\sum_{j=1}^{N}\\exp(e_{tj})},\\\\\nc_t&amp;=\\sum_{i=1}^{N}\\alpha_{ti}h_i.\n\\end{aligned}\n\\]</p><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-004140.webp\"><img alt=\"將各位置分數經 softmax 後加權求和\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-004140.webp\" width=\"640\"/></a><figcaption>每一列權重加起來是 1，context 是 encoder 向量的加權平均。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=4140s\">原片 69:00</a></figcaption></figure><p>\\(\\alpha_{ti}\\) 越大，該位置對這次 context 的貢獻越大。影片用 0.5、0.5、0、0 示意把注意力放在前兩個詞；有限分數的 softmax 會得到正權重，圖中的零可以理解成為了說明而省略的很小值。</p><p>這一列的總和等於 1，並不限制下一列如何分配。Decoder 下一步可以再看同一處，也可以移到別處。要讓整句閱讀得更分散，需要另外加入跨時間的目標，後面 coverage 會處理這件事。</p>"
+  },
+  {
+    "id": "attention-decoder-loop",
+    "title": "讀完一輪，更新狀態，再問下一輪",
+    "html": "<p>一次 decoder 更新可以排成四步：用舊狀態打分，softmax 得到權重，讀取 context，再把 context 和上一個詞送進 recurrent cell。新的狀態與 context 一起產生下一個詞的 logits。</p><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-003720.webp\"><img alt=\"不同輸出步驟各自取得一份 context\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-003720.webp\" width=\"640\"/></a><figcaption>每一個輸出詞都可以使用不同的輸入加權結果。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=3720s\">原片 62:00</a></figcaption></figure><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-004200.webp\"><img alt=\"第一步用 context c0 與初始狀態產生 machine\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-004200.webp\" width=\"640\"/></a><figcaption>第一步把 0.5h1+0.5h2 讀成 c0，再與 z0 一起產生 machine。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=4200s\">原片 70:00</a></figcaption></figure><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-004380.webp\"><img alt=\"產生 learning 時重新計算 attention\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-004380.webp\" width=\"640\"/></a><figcaption>生成進度變了，query 也變了，因此第二步可以重新分配讀取位置。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=4380s\">原片 73:00</a></figcaption></figure><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-004440.webp\"><img alt=\"重複解碼直到輸出結尾符號\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-004440.webp\" width=\"640\"/></a><figcaption>同一套運算反覆使用，EOS 決定句子的結束。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=4440s\">原片 74:00</a></figcaption></figure><p>影片後面的問答把最初 query \\(z_0\\) 設成可學習常數：它對不同輸入相同，但每次配對的 encoder 狀態不同，所以第一步權重仍能隨輸入變化。本章實驗則以 encoder 最後狀態初始化 query，讓固定向量與 attention 模型共用同一個起點。</p>"
+  },
+  {
+    "id": "attention-worked",
+    "title": "三個向量，親手讀出一次 context",
+    "html": "<p>假設 encoder 留下 \\(h_1=(2,0)\\)、\\(h_2=(0,2)\\)、\\(h_3=(1,1)\\)，query 是 \\(q=(1,0)\\)。先用內積打分，得到 \\(e=(2,0,1)\\)。</p><p>\\[\n\\begin{aligned}\n\\alpha&amp;\\approx(0.665241,\\;0.090031,\\;0.244728),\\\\\nc&amp;=\\alpha_1(2,0)+\\alpha_2(0,2)+\\alpha_3(1,1)\\\\\n&amp;\\approx(1.575210,\\;0.424790).\n\\end{aligned}\n\\]</p><figure><a href=\"assets/diagrams/seq2seq-2018/attention-numbers.webp\"><img alt=\"三個分數轉為權重，並在平面上標出加權 context\" decoding=\"async\" height=\"606\" loading=\"lazy\" src=\"assets/diagrams/seq2seq-2018/attention-numbers.webp\" width=\"1473\"/></a><figcaption>分數最高的 h1 影響最大，但 h2、h3 也有貢獻；黑色叉號是實際讀出的加權向量。</figcaption></figure><p>Context 位在三個向量的凸組合裡。若所有分數同加 100，softmax 權重不變；若把分數差距放大，權重會更集中。當程式算出一列權重的總和差很多時，最先檢查 softmax 的維度：這裡要沿輸入位置正規化。</p><p>Notebook 用 NumPy 算這組數字，再用 PyTorch 重算梯度，讓 attention 的前向與反向都能逐項對上。</p>"
+  },
+  {
+    "id": "attention-gradient",
+    "title": "Attention 怎麼學會改變讀取位置？",
+    "html": "<p>沿用剛才的例子，假設希望讀出的 context 接近 \\(u=(1,1)\\)，先用簡單的平方誤差：</p><p>\\[\nL=\\tfrac12\\lVert c-u\\rVert^2\\approx0.330867.\n\\]</p><p>Context 對分數的導數會把「這個位置與目前平均差多少」帶進來：</p><p>\\[\n\\frac{\\partial L}{\\partial e_i}\n=\\alpha_i(h_i-c)^\\top(c-u).\n\\]</p><p>算出三個分數的梯度約是 \\((0.325094,-0.163149,-0.161945)\\)。梯度下降會降低第一個分數、提高後兩個分數，讓原本太偏向 \\(h_1\\) 的讀取移回較平衡的位置。三個梯度加起來是零，正好呼應分數共同平移不改變 softmax。</p><p>有限差分與解析式的最大差約 \\(9.94\\times10^{-12}\\)，PyTorch 與解析式約 \\(2.78\\times10^{-17}\\)。真正影片描述的 loss 是詞的交叉熵，梯度會從輸出詞分布經過 decoder、context、softmax 一路回到打分函數與 encoder；原理相同，只是中間多了幾層計算。</p>"
+  },
+  {
+    "id": "alignment-translation-speech",
+    "title": "對齊可以隨內容學出來，不必先指定一詞對一詞",
+    "html": "<p>翻譯時，輸入和輸出的詞序常會交換。Attention 讓每個輸出步驟自行分配輸入權重，因此可把「要用哪些來源資訊」一起納入生成訓練。Bahdanau 等人的模型使用雙向 recurrent encoder，讓每個輸入詞的表示含有兩側脈絡，再以 additive attention 對齊。</p><p>該<a href=\"sources/papers/autoregressive2017-alignment2014.pdf\">論文</a>也把實驗條件交代得很具體：字詞 shortlist、句長範圍、是否含 UNK 的評估集合，都會影響報告的 BLEU。讀長句結果時，要沿著同一個設定比較；這樣才能看見模型在哪些句長開始拉開差距。</p><p>影片第 33 頁提到語音辨識的 Listen, Attend and Spell。輸入改成語音特徵，輸出改成字元序列，仍能用「encoder 表示 → attention 讀取 → decoder 生成」接起來。這段的重點是輸入、輸出的步數可以差很多，而對齊由訓練資料引導。</p><p>到了本章的影片描述，一整段切菜畫面可能只對應一個動詞 <em>slicing</em>；其他時間的畫面可以幫助辨識食材。接下來把 attention 的輸入位置換成影像區域與影片時間。</p>"
+  },
+  {
+    "id": "image-attention",
+    "title": "圖片的 attention：每個位置是一塊視覺表示",
+    "html": "<p>CNN 可以保留有空間排列的 feature map。Show, Attend and Tell 把 VGG 的 \\(14\\times14\\times512\\) 表示展成 196 個 512 維向量；每生成一個詞，對這 196 個位置分配權重，再加權讀取。</p><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-004500.webp\"><img alt=\"CNN 保留不同空間位置的特徵，供 decoder 逐詞讀取\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-004500.webp\" width=\"640\"/></a><figcaption>影像 attention 的位置對應 feature map 的空間格子。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=4500s\">原片 75:00</a></figcaption></figure><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-004560.webp\"><img alt=\"生成不同詞時，影像 attention 落在不同區域\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-004560.webp\" width=\"640\"/></a><figcaption>人物、動作與物件的詞可以帶出不同的讀取分布。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=4560s\">原片 76:00</a></figcaption></figure><p>這些格子具有各自的 receptive field，投回原圖時通常還會插值放大。讀圖時可以看模型偏向哪片區域；精確到物體邊界的遮罩，則要用相應的分割輸出來判讀。</p><p><a href=\"sources/papers/autoregressive2017-showattend2015.pdf\">Xu 等人</a>同時討論 soft attention 與 stochastic attention。Soft attention 直接使用加權平均，能沿這條連續計算路徑反向傳播；stochastic 版本抽取位置，訓練時再用相應的估計方法處理抽樣。影片的逐步推導以 soft attention 為主，本章實作也沿用它。</p>"
+  },
+  {
+    "id": "caption-failures",
+    "title": "注意力看到了畫面，句子還可能把物件叫錯",
+    "html": "<p>影片緊接著放出失敗例：把長頸鹿寫成鳥、把衣服的圖樣連到時鐘、把三明治寫成手機。這些例子很適合在看熱圖時一起保留：視覺表示、詞彙分布、生成前文，都會參與最後的命名。</p><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-004680.webp\"><img alt=\"影像描述把長頸鹿、衣服與三明治對應到錯誤詞彙\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-004680.webp\" width=\"640\"/></a><figcaption>讀取位置與輸出詞要一起看；位置有變化，仍需要檢查最後選出的物件與動作。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=4680s\">原片 78:00</a></figcaption></figure><p>檢查一句描述時，可以直接拆成主詞、動作、受詞與場景。例如 <em>a woman is frying a pan</em> 的主詞與場景可能吻合，動作的受詞卻變成鍋子。後面的實訓案例就出現這句，而且 TA BLEU-1 是 1.0；我們會把原片、參考句與 unigram 計數放在同一節。</p><p>這也解釋了 2018 作業為何另外安排文法與畫面相關性的人工評分：文字是否通順、物件與動作是否對上畫面，需要直接讀句子並查看輸入。</p>"
+  },
+  {
+    "id": "video-attention",
+    "title": "影片的 attention：這一步要看哪個時間位置？",
+    "html": "<p>把影像的空間格子換成影片的時間位置，就得到 temporal attention。每個位置可以是某一刻的影格特徵，也可以是含動作資訊的片段特徵。輸出 <em>cutting</em> 時，模型可能較依賴一段手部動作；輸出 <em>tofu</em> 時，物件外觀又可能更有用。</p><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-004740.webp\"><img alt=\"兩個影片描述案例的時間 attention 與參考答案\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-004740.webp\" width=\"640\"/></a><figcaption>彩色柱對應同色的輸出詞，顯示各詞從哪些時間位置讀取資訊。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=4740s\">原片 79:00</a></figcaption></figure><p>圖中上半部的參考描述是兩人騎機車，模型卻寫成在路上交談；下半部參考寫 frying food，模型選成 frying a fish。把句子與原畫面並排讀，就能同時看出讀取位置和描述裡的物件、動作。</p><p><a href=\"sources/papers/autoregressive2017-temporal2015.pdf\">Yao 等人</a>的研究結合 2D 外觀與 3D 動作特徵；其 YouTube2Text 實驗用 1,200／100／670 支影片分成 train／validation／test，與這次 TA 的 1,450／100 配置不同。論文裡不同資料集與組合的結果也有差異，適合用來理解特徵與 attention 如何搭配。</p><p>2018 HW2-1 提供的是每支影片 \\(80\\times4096\\) 的 VGG19 特徵。本章從 80 個位置選 20 個，以單向 GRU 編碼後做時間 attention。熱圖橫軸會保留原特徵索引 0 到 79，讓讀者能找到使用的資料位置。</p>"
+  }
+]

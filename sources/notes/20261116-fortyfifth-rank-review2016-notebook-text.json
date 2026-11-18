@@ -1,0 +1,365 @@
+[
+  {
+    "cell": 0,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "# 秩、線性映射與旋轉：把方向一路追下去\n\n這份 Notebook 配合李宏毅 2016 年〈Review & Complement〉。先把矩陣乘積看成兩次映射，再用精確分數核對秩、相依關係與行列式。最後改變旋轉角與數值秩門檻，觀察哪些方向被保留。\n\n第一個程式格以 **SEED = 73** 產生十二個新矩陣例題。矩陣與列運算以 Fraction 保存；圖上的曲線、SVD 與預設數值秩使用 float64。正文的固定圖沿用主實算；下方可修改的算例會直接重算並顯示。",
+    "text_outputs": []
+  },
+  {
+    "cell": 1,
+    "cell_type": "code",
+    "execution_count": 1,
+    "source": "from pathlib import Path\nfrom fractions import Fraction as F\nimport sys, json, itertools\nimport numpy as np\nfrom IPython.display import display, Image\nimport matplotlib.pyplot as plt\n\nROOT = Path.cwd()\nif not (ROOT / \"experiments\").exists():\n    ROOT = ROOT.parent\nsys.path.insert(0, str(ROOT / \"experiments\"))\nimport rank_review2016 as ex\nimport rank_review2016_figures as fg\n%matplotlib inline\n\nSEED = 73\nOUT = ROOT / \"experiments/output/rank-review-complement-2016\" / f\"notebook-seed{SEED}\"\nrun_summary = ex.run(OUT, seed=SEED, fresh_count=12)\nr = json.loads((OUT / \"results.json\").read_text(encoding=\"utf-8\"))\nz = np.load(OUT / \"arrays.npz\")\nfigures = json.loads((ROOT / \"assets/experiments/rank-review-complement-2016/manifest.json\").read_text(encoding=\"utf-8\"))[\"figures\"]\ncustom = {}\ncontrols = {}\ndef exact(key):\n    shape = r[\"array_schema\"][key][\"shape\"]\n    return ex.qm(np.array(r[\"exact_arrays\"][key], dtype=object).reshape(shape))\ndef show(number):\n    rec = next(f for f in figures if f[\"key\"].startswith(f\"{number:02}-\"))\n    display(Image(filename=str(ROOT / rec[\"path\"])))\ndef print_exact(a):\n    for row in np.atleast_2d(a):\n        print(\"  \".join(str(v) for v in row))\ndef remember(key, a, is_exact=True):\n    custom[key] = (ex.qm(a) if is_exact else np.asarray(a, dtype=float), is_exact)\ndef emit(fig):\n    for axis in fig.axes:\n        if axis.get_yscale() == \"log\":\n            for tick in axis.get_yticklabels(which=\"both\"):\n                tick.set_fontfamily(\"DejaVu Sans\")\n    display(fig)\n    plt.close(fig)\nprint(json.dumps(run_summary, ensure_ascii=False, indent=2))\nprint(\"輸出目錄：\", OUT.relative_to(ROOT))",
+    "text_outputs": [
+      "{\n  \"out\": \"C:\\\\Users\\\\hpisj\\\\learn_cs\\\\李弘毅class\\\\experiments\\\\output\\\\rank-review-complement-2016\\\\notebook-seed73\",\n  \"arrays\": 991,\n  \"values\": 56926,\n  \"matrices\": 81,\n  \"row_operations\": 101,\n  \"product_cases\": 9,\n  \"fresh_cases\": 12,\n  \"training_updates\": 0,\n  \"determinants\": {\n    \"det_A\": \"2\",\n    \"det_B\": \"5\",\n    \"det_AB\": \"10\",\n    \"singular_det_A\": \"0\",\n    \"singular_det_AB\": \"0\",\n    \"transpose_det\": \"-30\",\n    \"transpose_det_T\": \"-30\"\n  },\n  \"rank_triples\": {\n    \"1,1,1\": 768,\n    \"1,2,1\": 1536,\n    \"1,1,0\": 256,\n    \"1,0,0\": 32,\n    \"2,1,1\": 1536,\n    \"2,2,2\": 2304,\n    \"2,0,0\": 48,\n    \"0,1,0\": 32,\n    \"0,2,0\": 48,\n    \"0,0,0\": 1\n  }\n}\n輸出目錄： experiments\\output\\rank-review-complement-2016\\notebook-seed73\n"
+    ]
+  },
+  {
+    "cell": 2,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 非零列在哪一步才等於秩？\n\n原矩陣第二列是第一列的兩倍。先讀出三個非零列，再數 RREF 中的兩個主元。下方同時列出累積列運算矩陣 P；直接乘 PA 就能得到 R。",
+    "text_outputs": []
+  },
+  {
+    "cell": 3,
+    "cell_type": "code",
+    "execution_count": 2,
+    "source": "show(1)\nprint(\"A =\"); print_exact(exact(\"reduction_A\"))\nprint(\"R =\"); print_exact(exact(\"reduction_A_rref\"))\nprint(\"P =\"); print_exact(exact(\"reduction_A_P\"))\nprint(\"PA = R：\", np.array_equal(exact(\"reduction_A_P\") @ exact(\"reduction_A\"), exact(\"reduction_A_rref\")))",
+    "text_outputs": [
+      "<IPython.core.display.Image object>",
+      "A =\n1  2  1\n2  4  2\n1  2  2\nR =\n1  2  0\n0  0  1\n0  0  0\nP =\n2  0  -1\n-1  0  1\n-2  1  0\nPA = R： True\n"
+    ]
+  },
+  {
+    "cell": 4,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 自己改一組 A、B\n\n改 **CUSTOM_A** 與 **CUSTOM_B**，維持 A 的欄數等於 B 的列數。元素可用整數或分數字串，例如 \"1/2\"。\n\n程式先從 B 的原欄選出基底 U，再解 AUc=0。Uc 就是同時屬於 im(B) 與 ker(A) 的方向。比較「B 的秩減去交空間維度」與 AB 的秩。",
+    "text_outputs": []
+  },
+  {
+    "cell": 5,
+    "cell_type": "code",
+    "execution_count": 3,
+    "source": "CUSTOM_A = [[1, 2, 1], [2, 4, 2], [1, 2, 2]]\nCUSTOM_B = [[2, 0], [-1, 0], [0, 1]]\nca = ex.qm(CUSTOM_A)\ncb = ex.qm(CUSTOM_B)\ncab = ca @ cb\nu = cb[:, ex.rref(cb)[1]]\nkilled_coordinates = ex.nullspace(ca @ u)\nintersection = u @ killed_coordinates\ncontrols[\"product\"] = {\"A\": CUSTOM_A, \"B\": CUSTOM_B}\nfor name, a in [(\"product_A\", ca), (\"product_B\", cb), (\"product_AB\", cab),\n                (\"product_U\", u), (\"product_killed_coordinates\", killed_coordinates),\n                (\"product_intersection\", intersection)]:\n    remember(name, a)\nprint(\"rank(A), rank(B), rank(AB) =\", ex.rank(ca), ex.rank(cb), ex.rank(cab))\nprint(\"交空間的基底：\"); print_exact(intersection)\nprint(\"rank(B) - 交空間維度 =\", ex.rank(cb) - intersection.shape[1])\nfig, axs = plt.subplots(1, 3, figsize=(11, 4), constrained_layout=True)\nfor ax, a, title in zip(axs, [ca, cb, cab], [\"自訂 A\", \"自訂 B\", \"AB\"]):\n    fg.mat(ax, np.asarray(a, float), title)\nemit(fig)",
+    "text_outputs": [
+      "rank(A), rank(B), rank(AB) = 2 2 1\n交空間的基底：\n2\n-1\n0\nrank(B) - 交空間維度 = 1\n",
+      "<Figure size 1100x400 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 6,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 把同一組列運算作用到 AB\n\n結合律給出 P(AB)=(PA)B=RB。R 的底部零列乘上 B 後依然為零，其他列也可能再變成零。這份例子中 RB 只剩一個非零列。",
+    "text_outputs": []
+  },
+  {
+    "cell": 7,
+    "cell_type": "code",
+    "execution_count": 4,
+    "source": "show(4)\nfor event in r[\"row_operations\"]:\n    if event[\"source\"] == \"reduction_A\":\n        print(event[\"operation\"])\nprint(\"P(AB) = RB：\", np.array_equal(exact(\"reduction_PAB\"), exact(\"reduction_RB\")))",
+    "text_outputs": [
+      "<IPython.core.display.Image object>",
+      "{'type': 'add', 'target': 1, 'source': 0, 'factor': '-2'}\n{'type': 'add', 'target': 2, 'source': 0, 'factor': '-1'}\n{'type': 'swap', 'rows': [1, 2]}\n{'type': 'add', 'target': 0, 'source': 1, 'factor': '-1'}\nP(AB) = RB： True\n"
+    ]
+  },
+  {
+    "cell": 8,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 中間平面被壓成直線\n\n左圖的二十五組係數先經過 B，輸出落在平面上。紅線上的方向被 A 送到零，其他點沿著同一條線重合到右圖。\n\n改上一個自訂格時，該格會重算自己的交空間；這張圖繼續顯示正文固定的三維例子。",
+    "text_outputs": []
+  },
+  {
+    "cell": 9,
+    "cell_type": "code",
+    "execution_count": 5,
+    "source": "show(5)\nprint(\"B 的像空間基底：\"); print_exact(exact(\"reduction_image_B_basis\"))\nprint(\"與 ker(A) 相交的基底：\"); print_exact(exact(\"reduction_intersection_basis\"))\nprint(\"A 作用在交空間基底：\"); print_exact(exact(\"reduction_A_intersection\"))",
+    "text_outputs": [
+      "<IPython.core.display.Image object>",
+      "B 的像空間基底：\n2  0\n-1  0\n0  1\n與 ker(A) 相交的基底：\n2\n-1\n0\nA 作用在交空間基底：\n0\n0\n0\n"
+    ]
+  },
+  {
+    "cell": 10,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 兩個保留秩的條件\n\nB 滿 row rank 時，BC=I 的右逆讓 (AB)C 回到 A。A 滿 column rank 時，LA=I 的左逆讓 L(AB) 回到 B。讀圖時把中間空間的維度一起看。",
+    "text_outputs": []
+  },
+  {
+    "cell": 11,
+    "cell_type": "code",
+    "execution_count": 6,
+    "source": "show(6)\nshow(7)\nprint(\"B 的右逆證明：\")\nprint_exact(exact(\"B_full_row_BR\"))\nprint(\"(AB)C =\"); print_exact(exact(\"B_full_row_ABR\"))\nprint(\"A 的左逆證明：\")\nprint_exact(exact(\"A_full_column_LA\"))\nprint(\"L(AB) =\"); print_exact(exact(\"A_full_column_LAB\"))",
+    "text_outputs": [
+      "<IPython.core.display.Image object>",
+      "<IPython.core.display.Image object>",
+      "B 的右逆證明：\n1  0  0\n0  1  0\n0  0  1\n(AB)C =\n1  2  0\n0  1  1\nA 的左逆證明：\n1  0  0\n0  1  0\n0  0  1\nL(AB) =\n1  2\n2  4\n0  0\n"
+    ]
+  },
+  {
+    "cell": 12,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 相加可以增加方向，也可以相消\n\n改 **SUM_A**、**SUM_B**，讓兩個矩陣保持相同尺寸。預設兩個秩 1 矩陣相加成 I₂；把 SUM_B 改成 SUM_A 的負值，會得到零矩陣。\n\n同時核對 A+B=[A B][I;I]。",
+    "text_outputs": []
+  },
+  {
+    "cell": 13,
+    "cell_type": "code",
+    "execution_count": 7,
+    "source": "SUM_A = [[1, 0], [0, 0]]\nSUM_B = [[0, 0], [0, 1]]\nsa = ex.qm(SUM_A)\nsb = ex.qm(SUM_B)\nif sa.shape != sb.shape:\n    raise ValueError(\"相加的兩個矩陣須同尺寸。\")\nss = sa + sb\njoined = np.hstack([sa, sb])\nstack = np.vstack([ex.eye(sa.shape[1]), ex.eye(sa.shape[1])])\ncontrols[\"sum\"] = {\"A\": SUM_A, \"B\": SUM_B}\nfor name, a in [(\"sum_A\", sa), (\"sum_B\", sb), (\"sum\", ss), (\"sum_joined\", joined), (\"sum_stack\", stack)]:\n    remember(name, a)\nprint(\"rank(A), rank(B), rank(A+B) =\", ex.rank(sa), ex.rank(sb), ex.rank(ss))\nprint(\"分塊乘積相等：\", np.array_equal(joined @ stack, ss))\nfig, axs = plt.subplots(1, 3, figsize=(10.5, 3.8), constrained_layout=True)\nfor ax, a, title in zip(axs, [sa, sb, ss], [\"A\", \"B\", \"A+B\"]):\n    fg.mat(ax, np.asarray(a, float), title)\nemit(fig)",
+    "text_outputs": [
+      "rank(A), rank(B), rank(A+B) = 1 1 2\n分塊乘積相等： True\n",
+      "<Figure size 1050x380 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 14,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 同維度的兩個子空間\n\n讀取兩個平面互相表示的座標，再比較另一個平面。將兩份基底拼起來的秩，會顯示它們合起來張成多大的空間。",
+    "text_outputs": []
+  },
+  {
+    "cell": 15,
+    "cell_type": "code",
+    "execution_count": 8,
+    "source": "show(12)\nprint(\"同一平面的換基底座標：\"); print_exact(exact(\"same_plane_coordinates\"))\nprint(\"反向座標：\"); print_exact(exact(\"same_plane_reverse_coordinates\"))\nprint(\"相同平面的合併秩：\", ex.rank(exact(\"plane_join_same\")))\nprint(\"另一個平面的合併秩：\", ex.rank(exact(\"plane_join_other\")))",
+    "text_outputs": [
+      "<IPython.core.display.Image object>",
+      "同一平面的換基底座標：\n1  2\n0  1\n反向座標：\n1  -2\n0  1\n相同平面的合併秩： 2\n另一個平面的合併秩： 3\n"
+    ]
+  },
+  {
+    "cell": 16,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 用同一組係數追蹤相依關係\n\n改 **VECTORS** 的欄、**TRANSFORM** 與 **RELATION**。先算 Vc，再算 T(Vc)；若 Vc=0，線性映射後同一個 c 也給零。程式會列出這組係數是否真的是輸入的相依關係。",
+    "text_outputs": []
+  },
+  {
+    "cell": 17,
+    "cell_type": "code",
+    "execution_count": 9,
+    "source": "VECTORS = [[1, 0, 1], [0, 1, 1]]\nTRANSFORM = [[1, 2], [0, 0]]\nRELATION = [-1, -1, 1]\nvv = ex.qm(VECTORS)\ntt = ex.qm(TRANSFORM)\ncc = ex.qm(RELATION)[:, None]\nout = tt @ vv\ninput_relation = vv @ cc\noutput_relation = out @ cc\ncontrols[\"relation\"] = {\"V\": VECTORS, \"T\": TRANSFORM, \"c\": RELATION}\nfor name, a in [(\"relation_V\", vv), (\"relation_T\", tt), (\"relation_c\", cc),\n                (\"relation_output\", out), (\"relation_input_residual\", input_relation),\n                (\"relation_output_residual\", output_relation)]:\n    remember(name, a)\nprint(\"輸入關係 Vc =\"); print_exact(input_relation)\nprint(\"輸出關係 TVc =\"); print_exact(output_relation)\nprint(\"c 非零且 Vc=0：\", bool(np.any(cc != 0) and np.all(input_relation == 0)))\nprint(\"輸入／輸出秩：\", ex.rank(vv), ex.rank(out))\nfig, axs = plt.subplots(1, 2, figsize=(10, 4), constrained_layout=True)\nfg.mat(axs[0], np.asarray(vv, float), \"輸入欄 V\")\nfg.mat(axs[1], np.asarray(out, float), \"輸出欄 TV\")\nemit(fig)",
+    "text_outputs": [
+      "輸入關係 Vc =",
+      "\n0\n0\n輸出關係 TVc =\n0\n0\nc 非零且 Vc=0： True\n輸入／輸出秩： 2 1\n",
+      "<Figure size 1000x400 with 2 Axes>"
+    ]
+  },
+  {
+    "cell": 18,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 從三種基本矩陣累積行列式倍率\n\n這裡依序交換第一、三列，把第二列乘 -2，再把第一列的三倍加到第三列。每一步的倍率為 -1、-2、1。讀出 A=E₃E₂E₁、B 與 AB 的行列式。",
+    "text_outputs": []
+  },
+  {
+    "cell": 19,
+    "cell_type": "code",
+    "execution_count": 10,
+    "source": "show(15)\nfor step in r[\"det_chain\"]:\n    print(step)\nprint(\"det(A), det(B), det(AB) =\", r[\"determinants\"][\"det_A\"],\n      r[\"determinants\"][\"det_B\"], r[\"determinants\"][\"det_AB\"])",
+    "text_outputs": [
+      "<IPython.core.display.Image object>",
+      "{'step': 1, 'det_E': '-1', 'det_prefix': '-1', 'det_product': '-5'}\n{'step': 2, 'det_E': '-2', 'det_prefix': '2', 'det_product': '10'}\n{'step': 3, 'det_E': '1', 'det_prefix': '2', 'det_product': '10'}\ndet(A), det(B), det(AB) = 2 5 10\n"
+    ]
+  },
+  {
+    "cell": 20,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 改一個排列，配對到轉置\n\n**PERM** 使用 1 起算，表示每一列選哪一欄。預設 (4,1,2,3) 的逆排列為 (2,3,4,1)。兩個排列選中同四個元素，符號也相同。\n\n可以把 PERM 換成其他 1、2、3、4 的排列，查看對應的乘積與正負號。",
+    "text_outputs": []
+  },
+  {
+    "cell": 21,
+    "cell_type": "code",
+    "execution_count": 11,
+    "source": "PERM = [4, 1, 2, 3]\na4 = exact(\"transpose_matrix\")\nperm = [p - 1 for p in PERM]\nif sorted(perm) != list(range(a4.shape[0])):\n    raise ValueError(\"PERM 必須恰好包含 1 到矩陣階數各一次。\")\nip = [perm.index(j) for j in range(len(perm))]\nprod_a = F(ex.parity(perm))\nprod_t = F(ex.parity(ip))\nfor i, j in enumerate(perm):\n    prod_a *= a4[i, j]\nfor i, j in enumerate(ip):\n    prod_t *= a4.T[i, j]\ncontrols[\"permutation\"] = {\"one_based\": PERM}\nremember(\"chosen_permutation\", perm)\nremember(\"chosen_inverse_permutation\", ip)\nremember(\"chosen_terms\", [prod_a, prod_t])\nprint(\"逆排列：\", [p + 1 for p in ip])\nprint(\"兩個符號：\", ex.parity(perm), ex.parity(ip))\nprint(\"兩個帶符號項：\", prod_a, prod_t)\nfig, axs = plt.subplots(1, 2, figsize=(10.5, 4.5), constrained_layout=True)\nfg.mat(axs[0], np.asarray(a4, float), \"A 的選取\", list(enumerate(perm)))\nfg.mat(axs[1], np.asarray(a4.T, float), \"轉置中的逆排列\", list(enumerate(ip)))\nemit(fig)",
+    "text_outputs": [
+      "逆排列： [2, 3, 4, 1]\n兩個符號： -1 -1\n兩個帶符號項： 3 3\n",
+      "<Figure size 1050x450 with 2 Axes>"
+    ]
+  },
+  {
+    "cell": 22,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 用精確分數指定一個旋轉\n\n改 **COSINE**、**SINE** 與 **TARGET**。這格要求 COSINE²+SINE²=1，所以可用 \"3/5\"、\"4/5\"，或 0、1 的精確 90° 旋轉。\n\n旋轉矩陣的兩欄就是 e₁、e₂ 的去向。比較 RᵀR、行列式與向量長度平方。",
+    "text_outputs": []
+  },
+  {
+    "cell": 23,
+    "cell_type": "code",
+    "execution_count": 12,
+    "source": "COSINE = \"3/5\"\nSINE = \"4/5\"\nTARGET = [1, 2]\nco, si = F(COSINE), F(SINE)\nif co * co + si * si != 1:\n    raise ValueError(\"這個旋轉例需滿足 cos²+sin²=1。\")\nrot = ex.qm([[co, -si], [si, co]])\nv = ex.qm(TARGET)[:, None]\nrv = rot @ v\ncontrols[\"rotation\"] = {\"cosine\": str(co), \"sine\": str(si), \"target\": TARGET}\nfor name, a in [(\"rotation_custom_R\", rot), (\"rotation_custom_v\", v), (\"rotation_custom_Rv\", rv),\n                (\"rotation_custom_identity\", rot.T @ rot)]:\n    remember(name, a)\nprint(\"RᵀR =\"); print_exact(rot.T @ rot)\nprint(\"det R =\", ex.det(rot))\nprint(\"旋轉前後長度平方：\", (v.T @ v)[0, 0], (rv.T @ rv)[0, 0])\nfig, ax = plt.subplots(figsize=(6.6, 5), constrained_layout=True)\nfg.vec(ax, np.asarray(v, float), fg.GREY, \"v\", (8, -20))\nfg.vec(ax, np.asarray(rv, float), fg.BLUE, \"Rv\", (8, 8))\nlim = max(1.0, float(np.max(np.abs(np.concatenate([v, rv], axis=1))))) * 1.35\nax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim)\nax.set_title(\"自訂精確旋轉\"); fg.clean(ax, True)\nemit(fig)",
+    "text_outputs": [
+      "RᵀR =\n1  0\n0  1\ndet R = 1\n旋轉前後長度平方： 5 5\n",
+      "<Figure size 660x500 with 1 Axes>"
+    ]
+  },
+  {
+    "cell": 24,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 在兩次投影之間旋轉\n\n固定 P=diag(1,0)。cosθ=3/5 時，PRP=(3/5)P；精確 90° 旋轉 J 則給 PJP=0。\n\n這張圖使用正文的兩個固定旋轉，方便把幾何和精確矩陣對上。",
+    "text_outputs": []
+  },
+  {
+    "cell": 25,
+    "cell_type": "code",
+    "execution_count": 13,
+    "source": "show(21)\nprint(\"PRP =\"); print_exact(exact(\"projection_PRP\"))\nprint(\"PJP =\"); print_exact(exact(\"projection_PJP\"))\nprint(\"兩個乘積的秩：\", ex.rank(exact(\"projection_PRP\")), ex.rank(exact(\"projection_PJP\")))",
+    "text_outputs": [
+      "<IPython.core.display.Image object>",
+      "PRP =\n3/5  0\n0  0\nPJP =\n0  0\n0  0\n兩個乘積的秩： 1 0\n"
+    ]
+  },
+  {
+    "cell": 26,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 換成不等向縮放，順序就改變終點\n\nD 把 x 分量放大兩倍。讀取 DRv 與 RDv，並比較兩個乘積的秩與行列式。",
+    "text_outputs": []
+  },
+  {
+    "cell": 27,
+    "cell_type": "code",
+    "execution_count": 14,
+    "source": "show(22)\ndr = exact(\"rotation_scale_DR\")\nrd = exact(\"rotation_scale_RD\")\nprint(\"DRv =\"); print_exact(exact(\"rotation_DR_target\"))\nprint(\"RDv =\"); print_exact(exact(\"rotation_RD_target\"))\nprint(\"秩：\", ex.rank(dr), ex.rank(rd))\nprint(\"行列式：\", ex.det(dr), ex.det(rd))",
+    "text_outputs": [
+      "<IPython.core.display.Image object>",
+      "DRv =\n-2\n2\nRDv =\n-2/5\n14/5\n秩： 2 2\n行列式： 2 2\n"
+    ]
+  },
+  {
+    "cell": 28,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 接近核的方向：選擇自己的數值門檻\n\n改 **Q** 與 **RANK_TOL**。這格構造 AB=diag(1,2⁻Q,0)。每個有限、非負整數 Q 的精確秩皆為 2；float64 的判斷會把奇異值與門檻比較。\n\nRANK_TOL=None 使用 NumPy 預設；改成例如 1e-18，就會用你指定的絕對門檻。圖中藍線使用預設掃描，紅線是本次指定的門檻。",
+    "text_outputs": []
+  },
+  {
+    "cell": 29,
+    "cell_type": "code",
+    "execution_count": 15,
+    "source": "Q = 51\nRANK_TOL = None\nif not isinstance(Q, int) or Q < 0:\n    raise ValueError(\"Q 請用非負整數。\")\nqa = ex.qm([[1, 0, 0], [0, 1, 0], [0, 0, 0]])\nqb = ex.qm([[1, 0, 0], [0, F(1, 2**Q), 0], [0, 1, 0]])\nqab = qa @ qb\nqf = np.asarray(qab, float)\nsigma = np.linalg.svd(qf, compute_uv=False)\ntol = float(sigma[0] * max(qf.shape) * np.finfo(float).eps) if RANK_TOL is None else float(RANK_TOL)\nnr = int(np.linalg.matrix_rank(qf, tol=tol))\nqgrid = sorted(set([0, 20, 40, 49, 50, 51, 52, 53, 54, 60, Q]))\ncurve = np.array([[q, 2.0**(-q)] for q in qgrid])\ncontrols[\"numerical_rank\"] = {\"Q\": Q, \"RANK_TOL\": RANK_TOL, \"used_tolerance\": tol, \"numerical_rank\": nr}\nfor name, a in [(\"near_custom_A\", qa), (\"near_custom_B\", qb), (\"near_custom_AB\", qab)]:\n    remember(name, a)\nremember(\"near_custom_singular_values\", sigma, False)\nremember(\"near_custom_curve\", curve, False)\nprint(\"epsilon =\", F(1, 2**Q))\nprint(\"精確秩／數值秩 =\", ex.rank(qab), nr)\nprint(\"奇異值 =\", sigma, \"  使用門檻 =\", tol)\nfig, ax = plt.subplots(figsize=(7.8, 4.5), constrained_layout=True)\nax.semilogy(curve[:, 0], curve[:, 1], \"o-\", color=fg.BLUE, label=\"第二個奇異值\")\nif tol > 0:\n    ax.axhline(tol, color=fg.RED, ls=\"--\", label=\"這次的門檻\")\nax.set_xlabel(\"q\"); ax.set_ylabel(\"大小\"); ax.legend(loc=\"lower left\")\nfg.clean(ax); emit(fig)",
+    "text_outputs": [
+      "epsilon = 1/2251799813685248\n精確秩／數值秩 = 2 1\n奇異值 = [1.0000000e+00 4.4408921e-16 0.0000000e+00]   使用門檻 = 6.661338147750939e-16\n",
+      "<Figure size 780x450 with 1 Axes>"
+    ]
+  },
+  {
+    "cell": 30,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 這次種子的十二題\n\n改 **CASE_INDEX**（1–12）選題。先看矩陣尺寸與各自的秩，算上下界，再展開交空間。第一張表列出本次十二題，第二張圖顯示你選的題目。\n\n要換整組矩陣，修改並重跑開頭的 SEED 設定格，再依序往下執行。",
+    "text_outputs": []
+  },
+  {
+    "cell": 31,
+    "cell_type": "code",
+    "execution_count": 16,
+    "source": "CASE_INDEX = 1\ncase = r[\"fresh_cases\"][CASE_INDEX - 1]\nstem = case[\"name\"]\nrows = [[i + 1, d[\"rank_A\"], d[\"rank_B\"], d[\"rank_AB\"], d[\"intersection_dimension\"]]\n        for i, d in enumerate(r[\"fresh_cases\"])]\nfig, ax = plt.subplots(figsize=(8.7, 6), constrained_layout=True)\nfg.table(ax, rows, [\"題\", \"rank A\", \"rank B\", \"rank AB\", \"交空間維度\"], f\"seed {SEED} 的十二題\")\nemit(fig)\nfig, axs = plt.subplots(1, 3, figsize=(11, 4), constrained_layout=True)\nfor ax, key, title in zip(axs, [stem + \"_A\", stem + \"_B\", stem + \"_AB\"], [\"A\", \"B\", \"AB\"]):\n    fg.mat(ax, z[key], title)\nemit(fig)\nprint(\"乘積秩的下界、上界：\", case[\"lower_bound\"], case[\"upper_bound\"])\nintersection_basis = exact(stem + \"_intersection_basis\")\nif intersection_basis.shape[1] == 0:\n    print(\"交空間為 {0}，基底是空集合。\")\nelse:\n    print(\"im(B)∩ker(A) 的基底：\")\n    print_exact(intersection_basis)\ncontrols[\"fresh_case\"] = {\"one_based_index\": CASE_INDEX, \"name\": stem}",
+    "text_outputs": [
+      "<Figure size 870x600 with 1 Axes>",
+      "<Figure size 1100x400 with 3 Axes>",
+      "乘積秩的下界、上界： 0 1\n交空間為 {0}，基底是空集合。\n"
+    ]
+  },
+  {
+    "cell": 32,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 看完所有小矩陣配對\n\n每個 2×2 矩陣的元素取自 -1、0、1。完整表格列出 6,561 個有序配對。改 **WANTED_RANKS** 看某一組因子秩的乘積分布。",
+    "text_outputs": []
+  },
+  {
+    "cell": 33,
+    "cell_type": "code",
+    "execution_count": 17,
+    "source": "WANTED_RANKS = (1, 1)\nshow(9)\npairs = z[\"rank_pair_table\"].astype(int)\nselected = pairs[(pairs[:, 2] == WANTED_RANKS[0]) & (pairs[:, 3] == WANTED_RANKS[1])]\nprint(\"選到的配對數：\", len(selected))\nfor value in range(3):\n    print(f\"rank(AB)={value}：\", int(np.sum(selected[:, 4] == value)))\ncontrols[\"rank_pairs\"] = {\"wanted_ranks\": list(WANTED_RANKS)}",
+    "text_outputs": [
+      "<IPython.core.display.Image object>",
+      "選到的配對數： 1024\nrank(AB)=0： 256\nrank(AB)=1： 768\nrank(AB)=2： 0\n"
+    ]
+  },
+  {
+    "cell": 34,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 自己指定一次基本列運算\n\n**OPERATION** 可填 \"add\"、\"swap\"、\"scale\"；ROW 與 SOURCE_ROW 用 1 起算。預設把第一列的三倍加到第三列。縮放時 MULTIPLIER 須非零。\n\n看 E 左乘 M 的結果，再比較 det(E)、det(M)、det(EM)。",
+    "text_outputs": []
+  },
+  {
+    "cell": 35,
+    "cell_type": "code",
+    "execution_count": 18,
+    "source": "OPERATION = \"add\"\nROW = 3\nSOURCE_ROW = 1\nMULTIPLIER = 3\nm = exact(\"det_B\")\ne = ex.eye(len(m))\ni, j = ROW - 1, SOURCE_ROW - 1\nfactor = F(MULTIPLIER)\nif OPERATION == \"add\":\n    if i == j:\n        raise ValueError(\"加上另一列時，ROW 與 SOURCE_ROW 要不同。\")\n    e[i, j] = factor\nelif OPERATION == \"swap\":\n    if i == j:\n        raise ValueError(\"交換請選兩個不同的列。\")\n    e[[i, j]] = e[[j, i]]\nelif OPERATION == \"scale\":\n    if factor == 0:\n        raise ValueError(\"基本列縮放的倍數須非零。\")\n    e[i, i] = factor\nelse:\n    raise ValueError(\"OPERATION 請填 add、swap 或 scale。\")\nem = e @ m\ncontrols[\"elementary\"] = {\"operation\": OPERATION, \"row\": ROW, \"source_row\": SOURCE_ROW, \"factor\": str(factor)}\nfor name, a in [(\"custom_elementary\", e), (\"custom_original\", m), (\"custom_elementary_product\", em)]:\n    remember(name, a)\nprint(\"det(E), det(M), det(EM) =\", ex.det(e), ex.det(m), ex.det(em))\nfig, axs = plt.subplots(1, 3, figsize=(11, 4), constrained_layout=True)\nfor ax, a, title in zip(axs, [e, m, em], [\"E\", \"M\", \"EM\"]):\n    fg.mat(ax, np.asarray(a, float), title)\nemit(fig)",
+    "text_outputs": [
+      "det(E), det(M), det(EM) = 1 5 5\n",
+      "<Figure size 1100x400 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 36,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 加一個方向，span 會擴大嗎？\n\n改 **ADDED_VECTOR**。程式求 Bc=v；有解時列出一組座標，無解時列出新增後的秩。預設 (1,0,0) 位於原平面外；改成 (2,-1,0) 可直接找到原第一欄。",
+    "text_outputs": []
+  },
+  {
+    "cell": 37,
+    "cell_type": "code",
+    "execution_count": 19,
+    "source": "ADDED_VECTOR = [1, 0, 0]\nbase = exact(\"reduction_B\")\nadded = ex.qm(ADDED_VECTOR)[:, None]\nanswer = ex.solve(base, added)\ncontrols[\"added_vector\"] = {\"vector\": ADDED_VECTOR, \"compatible\": answer is not None}\nremember(\"added_basis\", base)\nremember(\"added_vector\", added)\nremember(\"added_joined\", np.hstack([base, added]))\ncustom.pop(\"added_coordinates\", None)\nprint(\"加入前／後的秩：\", ex.rank(base), ex.rank(np.hstack([base, added])))\nif answer is None:\n    print(\"Bc=v 無解；新增方向使 span 擴大。\")\nelse:\n    print(\"Bc=v 的一組座標：\"); print_exact(answer)\n    remember(\"added_coordinates\", answer)",
+    "text_outputs": [
+      "加入前／後的秩： 2 3\nBc=v 無解；新增方向使 span 擴大。\n"
+    ]
+  },
+  {
+    "cell": 38,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 三個資料點的 span\n\n三點 (1,0)、(0,1)、(1,1) 都在單位方形中。它們作為三個欄向量，span 卻是整個 R²。\n\n用線性子空間模型分析影像時，把資料排成欄，先決定要檢查精確秩還是近似重建誤差；這裡直接算三點的精確秩。",
+    "text_outputs": []
+  },
+  {
+    "cell": 39,
+    "cell_type": "code",
+    "execution_count": 20,
+    "source": "points = exact(\"dependent_inputs\")\nremember(\"finite_point_set\", points)\nprint(\"三個資料點：\"); print_exact(points)\nprint(\"它們的 span 維度：\", ex.rank(points))\nprint(\"原欄中的一組基底：\"); print_exact(points[:, ex.rref(points)[1]])",
+    "text_outputs": [
+      "三個資料點：\n1  0  1\n0  1  1\n它們的 span 維度： 2\n原欄中的一組基底：\n1  0\n0  1\n"
+    ]
+  },
+  {
+    "cell": 40,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 保存這次的自訂算例\n\n下格將本次參數、精確分數與畫圖用浮點陣列放進目前 SEED 的輸出目錄。前面修改過參數後，重跑此格即可更新自訂結果。",
+    "text_outputs": []
+  },
+  {
+    "cell": 41,
+    "cell_type": "code",
+    "execution_count": 21,
+    "source": "saved_arrays = {}\nexact_arrays = {}\nschema = {}\nfor key, (a, is_exact) in custom.items():\n    saved_arrays[key] = np.asarray(a, dtype=float)\n    schema[key] = {\"shape\": list(a.shape), \"exact\": is_exact}\n    if is_exact:\n        exact_arrays[key] = np.array([str(v) for v in a.flat], dtype=object).reshape(a.shape).tolist()\nnp.savez_compressed(OUT / \"notebook-custom.npz\", **saved_arrays)\ncustom_report = {\"seed\": SEED, \"controls\": controls, \"exact_arrays\": exact_arrays, \"array_schema\": schema,\n                 \"counts\": {\"arrays\": len(saved_arrays), \"values\": sum(a.size for a in saved_arrays.values())},\n                 \"training_updates\": 0}\n(OUT / \"notebook-custom.json\").write_text(json.dumps(custom_report, ensure_ascii=False, indent=2), encoding=\"utf-8\")\nprint(json.dumps(custom_report[\"counts\"], ensure_ascii=False))\nprint(\"已保存\", (OUT / \"notebook-custom.json\").relative_to(ROOT))",
+    "text_outputs": [
+      "{\"arrays\": 36, \"values\": 206}\n已保存 experiments\\output\\rank-review-complement-2016\\notebook-seed73\\notebook-custom.json\n"
+    ]
+  },
+  {
+    "cell": 42,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 回到課堂問題\n\n1. 把自訂 A、B 改成各自滿秩、乘積卻為零的矩形例子，指出像空間與核在哪個空間相交。\n2. 在同尺寸矩陣相加格，找出兩個秩 1 矩陣相加後的秩 0、1、2 各一例。\n3. 選另一個四階排列，寫出逆排列，核對兩個帶符號項。\n4. 將旋轉改成精確 90°，推導 PRP 的秩何時由 1 變為 0。\n5. 固定 Q=51，改變 RANK_TOL，說明奇異值與門檻如何決定數值秩。\n\n來源：[課堂 PDF](../sources/pdf/la2016-rank-again-v4.pdf)、[課堂 PPT](../sources/pptx/la2016-rank-again-v4.pptx)、[官方習題表](../sources/pdf/la2016-problem-list.pdf)。原 PDF 第 12 頁的作業是同尺寸矩陣的秩相加不等式；第 20–26 頁作為課件補充閱讀。NumPy 行為參見 [matrix_rank](https://numpy.org/doc/stable/reference/generated/numpy.linalg.matrix_rank.html) 與 [svd](https://numpy.org/doc/stable/reference/generated/numpy.linalg.svd.html)。",
+    "text_outputs": []
+  }
+]

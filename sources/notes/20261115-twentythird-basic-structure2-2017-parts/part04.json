@@ -1,0 +1,82 @@
+[
+  {
+    "id": "cldnn-pipeline",
+    "title": "把幾種基本層接起來，從波形開始做語音辨識",
+    "html": "<figure><a href=\"assets/frames/JKWqPO3d6kQ/frame-01830.webp\"><img alt=\"CLDNN架構由raw waveform依序通過tConv、fConv、三層LSTM與DNN\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/JKWqPO3d6kQ/frame-01830.webp\" width=\"960\"/></a><figcaption>tConv處理短時間波形，fConv處理頻率方向的局部關係，LSTM沿時間累積上下文。 <a href=\"https://www.youtube.com/watch?v=JKWqPO3d6kQ&amp;t=1830s\">原片 30:30</a>。</figcaption></figure><p>影片最後用 Sainath 等人的 2015 研究，把前面幾種層接成一個完整例子。輸入直接取聲音波形，前端的濾波器跟後面的辨識模型一起訓練。</p><p>先沿箭頭追一段資料：波形經時間卷積產生多個 filter 反應，彙整成每個時間點的特徵向量，再做頻率方向的卷積，接 LSTM 與全連接層。<a href=\"sources/papers/basicstructure2017-cldnn2015.pdf#page=2\">原論文第 2 頁</a>列出各層與訓練設定。</p>"
+  },
+  {
+    "id": "waveform-window",
+    "title": "先取一小段波形，換算成樣本數",
+    "html": "<figure><a href=\"assets/frames/JKWqPO3d6kQ/frame-01935.webp\"><img alt=\"時間卷積前端放大圖，輸入M個聲音樣本，使用N乘P個卷積權重\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/JKWqPO3d6kQ/frame-01935.webp\" width=\"960\"/></a><figcaption>M是輸入窗長，N是單個filter長度，P是filter數。 <a href=\"https://www.youtube.com/watch?v=JKWqPO3d6kQ&amp;t=1935s\">原片 32:15</a>。</figcaption></figure><p>影片用取樣率示意「一小段時間裡有多少個數值」。原論文的實驗採 16 kHz：25 ms 的 filter 有 \\(N=16{,}000\\times0.025=400\\) 個樣本；35 ms 的輸入窗有 \\(M=560\\) 個樣本。</p><p>先換算成樣本數，再算卷積尺寸，能避免把毫秒與 tensor 長度混在同一條式子。</p>"
+  },
+  {
+    "id": "time-convolution-shape",
+    "title": "400 點的 Filter，如何產生 161×40 個反應？",
+    "html": "<p>在 560 點的波形窗內，用長度 400、stride 1 的 filter 做 valid 運算，共有 \\(560-400+1=161\\) 個起點。放 40 個 filter，就得到 \\(161\\times40\\) 個數值。</p><p>可把它看成「局部時間位置 × filter 編號」的矩陣。每個 filter 用自己的 400 個係數，重複掃過同一個聲音窗；前端卷積的權重數為 \\(400\\times40=16{,}000\\)，採用 bias 時再另加相應項。</p><figure><a href=\"assets/slides/cnn-pooling2017/cldnn-architecture.png\"><img alt=\"原始論文Figure1的時間卷積、pooling、非線性與CLDNN完整架構\" decoding=\"async\" height=\"702\" loading=\"lazy\" src=\"assets/slides/cnn-pooling2017/cldnn-architecture.png\" width=\"708\"/></a><figcaption>圖(a)把短窗壓成1×P特徵；圖(b)顯示它接到fConv與LSTM的位置。尺寸推算採原論文M=560、N=400、P=40。</figcaption></figure>"
+  },
+  {
+    "id": "time-pool-and-log",
+    "title": "把局部時間位置收成每個 Filter 一個值",
+    "html": "<figure><a href=\"assets/frames/JKWqPO3d6kQ/frame-02070.webp\"><img alt=\"時間卷積輸出經max pooling，再接ReLU與log的非線性處理\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/JKWqPO3d6kQ/frame-02070.webp\" width=\"960\"/></a><figcaption>先對每個filter的M−N+1個位置取最大值，再做非線性處理，產生1×P向量。 <a href=\"https://www.youtube.com/watch?v=JKWqPO3d6kQ&amp;t=2070s\">原片 34:30</a>。</figcaption></figure><p>對剛才的 \\(161\\times40\\) 矩陣，沿 161 個局部時間位置取 max，留下 40 個數值。接著用 ReLU，再作穩定化的對數壓縮；論文腳註寫的是 \\(\\log(\\,\\cdot+0.01)\\)。</p><p>這一步讓同一個短時間圖樣在窗內稍微移動時，仍可留下較接近的 filter 反應。之後把輸入窗往前移 10 ms，重新計算下一個特徵向量。</p>"
+  },
+  {
+    "id": "read-filterbanks",
+    "title": "濾波器圖的三個面板，分別畫了什麼？",
+    "html": "<figure><a href=\"assets/frames/JKWqPO3d6kQ/frame-02100.webp\"><img alt=\"CLDNN投影片展示gammatone初始化與含雜訊、乾淨資料訓練後的filterbank\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/JKWqPO3d6kQ/frame-02100.webp\" width=\"960\"/></a><figcaption>三個面板依序為未訓練初始化、MTR訓練後、clean訓練後。 <a href=\"https://www.youtube.com/watch?v=JKWqPO3d6kQ&amp;t=2100s\">原片 35:00</a>。</figcaption></figure><figure><a href=\"assets/slides/cnn-pooling2017/cldnn-filterbanks.png\"><img alt=\"原論文Figure2三組filterbank的頻率響應\" decoding=\"async\" height=\"362\" loading=\"lazy\" src=\"assets/slides/cnn-pooling2017/cldnn-filterbanks.png\" width=\"1121\"/></a><figcaption>橫軸為filter編號，縱軸為頻率。左圖gammatone untrained，中圖gammatone init, MTR train，右圖gammatone init, clean train。</figcaption></figure><p>先看面板標題，再看深色能量集中在哪裡。左邊是 gammatone 初始化；中間用加入雜訊與混響的資料訓練，右邊用乾淨資料訓練。三組比較的是同類初始化經不同訓練條件後如何改變。</p>"
+  },
+  {
+    "id": "filters-adapt",
+    "title": "訓練資料會改變頻率解析度分配",
+    "html": "<figure><a href=\"assets/frames/JKWqPO3d6kQ/frame-02175.webp\"><img alt=\"老師指向clean訓練後的filterbank，與左側初始化及中間MTR結果比較\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/JKWqPO3d6kQ/frame-02175.webp\" width=\"960\"/></a><figcaption>深色反應的分布改變，表示各filter對頻率的偏好跟著訓練調整。 <a href=\"https://www.youtube.com/watch?v=JKWqPO3d6kQ&amp;t=2175s\">原片 36:15</a>。</figcaption></figure><p>原論文指出，訓練後更多 filter 分配到較低的頻率範圍；不同資料條件也得到不同分布。把這些反應按 filter 編號排列，下一層就能沿這個方向處理鄰近頻帶。</p><p>這裡採用具有頻率順序的 gammatone 初始化，與後面 fConv 要利用局部頻率關係有關。讀前端設計時，可以把「初始化順序」與「下一層沿哪條軸共用權重」一起看。<a href=\"sources/papers/basicstructure2017-cldnn2015.pdf#page=3\">第 3 頁</a>討論這個初始化選擇。</p>"
+  },
+  {
+    "id": "one-feature-vector",
+    "title": "每個聲音窗，變成一個40維向量",
+    "html": "<figure><a href=\"assets/frames/JKWqPO3d6kQ/frame-02280.webp\"><img alt=\"tConv輸出的向量被放大為一列不同色深的feature值\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/JKWqPO3d6kQ/frame-02280.webp\" width=\"960\"/></a><figcaption>每一格對應一個filter經時間pooling與非線性後的反應。 <a href=\"https://www.youtube.com/watch?v=JKWqPO3d6kQ&amp;t=2280s\">原片 38:00</a>。</figcaption></figure><p>每隔 10 ms，前端產生一個 \\(x_t\\in\\mathbb{R}^{40}\\)。此時向量的座標用來區分 filter；時間則由 \\(t\\) 區分。</p><p>把一段語音的這些向量並排，就會得到一張時間與 filter 編號構成的特徵圖。接下來的 fConv 在 filter／頻率方向讀取局部組合。</p>"
+  },
+  {
+    "id": "frequency-convolution",
+    "title": "fConv 在相鄰頻率反應之間再做一次局部判斷",
+    "html": "<figure><a href=\"assets/frames/JKWqPO3d6kQ/frame-02310.webp\"><img alt=\"fConv示意圖在tConv特徵向量的相鄰格上共用權重\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/JKWqPO3d6kQ/frame-02310.webp\" width=\"960\"/></a><figcaption>輸入是時間前端產生的特徵，這次滑動的方向換成頻率／filter軸。 <a href=\"https://www.youtube.com/watch?v=JKWqPO3d6kQ&amp;t=2310s\">原片 38:30</a>。</figcaption></figure><p>原論文用 8×1 的頻率 filter、256 張 feature map，再沿頻率方向以大小 3 做不重疊 max pooling。這一層讓相鄰頻帶的組合能共用判斷方式。</p><p>要在自己的程式裡重做尺寸，先明寫頻率方向採 valid 或哪種 padding。例如 40 維輸入、寬 8、stride 1、valid 時，卷積後長度為 33，再以寬 3、stride 3 pooling 得到 11。這是依指定 padding 算出的實作例子。</p>"
+  },
+  {
+    "id": "slide-the-audio-window",
+    "title": "短窗往前移，LSTM接住跨窗的資訊",
+    "html": "<figure><a href=\"assets/frames/JKWqPO3d6kQ/frame-02355.webp\"><img alt=\"長語音波形上的第一個短窗，經tConv、fConv、LSTM、DNN產生輸出\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/JKWqPO3d6kQ/frame-02355.webp\" width=\"960\"/></a><figcaption>左邊是時間展開前的一步；右邊保留原本的深度架構。 <a href=\"https://www.youtube.com/watch?v=JKWqPO3d6kQ&amp;t=2355s\">原片 39:15</a>。</figcaption></figure><p>每個短窗先由 CNN 前端轉成特徵，LSTM 再把前後時間的訊息接起來。原論文用三層 LSTM，每層 832 個 cell，搭配 512 維 projection；接著是 1,024 維全連接層。</p><p>這個分工讓前端處理短時間的局部波形與頻率組合，循環狀態負責跨時間的累積。把窗長和 LSTM 狀態分開追，就能看清楚模型如何同時使用兩種時間尺度。</p>"
+  },
+  {
+    "id": "time-unrolling",
+    "title": "把時間展開，橫向箭頭就是循環狀態",
+    "html": "<figure><a href=\"assets/frames/JKWqPO3d6kQ/frame-02393.webp\"><img alt=\"三個連續聲音窗各經相同前端，LSTM之間以橫向箭頭連接\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/JKWqPO3d6kQ/frame-02393.webp\" width=\"960\"/></a><figcaption>時間往右展開；每個時間步共用同一套tConv、fConv與後續層參數。 <a href=\"https://www.youtube.com/watch?v=JKWqPO3d6kQ&amp;t=2393s\">原片 39:53</a>。</figcaption></figure><p>圖中的橫向連接是前一個時間步傳到下一步的狀態。原論文的訓練採截斷 BPTT，每段展開 20 步，並把輸出目標延後 5 個 frame，讓模型讀到後面幾個 frame 的資訊。</p><p>輸出層預測 13,522 個 context-dependent 聲學狀態。將這些狀態分數接到解碼流程，才會組成最後的詞序列。看模型圖最上面的 output targets 時，要把這個目標定義一起讀。</p>"
+  },
+  {
+    "id": "cldnn-results",
+    "title": "原論文的辨識結果，沿訓練目標逐欄讀",
+    "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原論文的辨識結果，沿訓練目標逐欄讀：表格\"><table><thead><tr><th>輸入特徵</th><th>CE訓練 WER</th><th>序列訓練 WER</th></tr></thead><tbody><tr><td>Raw waveform</td><td>16.2</td><td>14.2</td></tr><tr><td>Log-mel</td><td>16.2</td><td>14.2</td></tr><tr><td>Raw＋log-mel</td><td>15.7</td><td>13.8</td></tr></tbody></table></div><p>這是論文 Table 6 的對照，使用同一研究設定。WER 越低越好；把 raw waveform 與 log-mel 特徵合併後，序列訓練欄從 14.2 降到 13.8。</p><p>絕對差是 0.4 個百分點，相對降低為 \\((14.2-13.8)/14.2\\approx2.82\\%\\)，也就是文中約 3% 的相對改善。<a href=\"sources/papers/basicstructure2017-cldnn2015.pdf#page=4\">原始表格在第 4 頁</a>。比較這類數字時，沿同一欄讀，保留其訓練準則與資料條件。</p>"
+  },
+  {
+    "id": "ta-code-layout",
+    "title": "接回助教程式：先寫出每個Tensor的軸",
+    "html": "<p>2017-03-10 的 <a href=\"sources/pdf/mlds2017-tensorflow-cnn.pdf\">TensorFlow CNN 助教補充</a>共 44 頁，從影像局部特徵講到 MNIST CNN 程式。原碼使用 TensorFlow 1 的 placeholder／Session 流程；這份 Notebook 用 PyTorch 重做相同層次的尺寸追蹤。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"接回助教程式：先寫出每個Tensor的軸：表格\"><table><thead><tr><th>物件</th><th>TensorFlow範例</th><th>本篇PyTorch寫法</th></tr></thead><tbody><tr><td>輸入影像</td><td>B×H×W×C</td><td>B×C×H×W</td></tr><tr><td>Conv2d kernel</td><td>K_h×K_w×C_in×C_out</td><td>C_out×C_in×K_h×K_w</td></tr><tr><td>灰階MNIST batch</td><td>B×28×28×1</td><td>B×1×28×28</td></tr><tr><td>首層32個5×5 filter</td><td>5×5×1×32</td><td>32×1×5×5</td></tr></tbody></table></div><p>把 NHWC 轉成 NCHW 時，用軸轉置保留每個像素與 channel 的對應。Notebook 用一張 3×3、兩個 channel 的小圖，逐窗計算後與轉置後的 PyTorch 輸出比較。</p>"
+  },
+  {
+    "id": "ta-shapes",
+    "title": "助教CNN的尺寸，一層一層追",
+    "html": "<figure><a href=\"assets/diagrams/20261115-cnn-pooling2017/20-ta-shapes.png\"><img alt=\"實際forward得到的MNIST CNN各層尺寸，從2乘1乘28乘28到2乘10\" decoding=\"async\" height=\"580\" loading=\"lazy\" src=\"assets/diagrams/20261115-cnn-pooling2017/20-ta-shapes.png\" width=\"1033\"/></a><figcaption>以batch 2執行一次forward，列出每一層的實際tensor形狀。</figcaption></figure><p>第一層 5×5 卷積補兩格，保持 28×28，輸出 32 個 channel；2×2 pooling 後變 14×14。第二層卷積輸出 64 個 channel，再 pool 成 7×7。</p><p>Flatten 得到 7×7×64＝3,136 維，接到 1,024 維隱藏層，再接 10 類輸出。若 flatten 維度對不上，從最後一次 pooling 的形狀往回查，通常很快能找到 padding、stride 或 channel 的差異。</p><p>助教原碼在 1,024 維隱藏層後接 Dropout。<a href=\"sources/pdf/mlds2017-tensorflow-cnn.pdf#page=43\">第 43 頁</a>的訓練設定使用 <code>keep_prob=0.5</code>，計算準確率時設為 <code>1.0</code>。Dropout 保留相同的張量尺寸，可學參數數量為 0；讀尺寸表時仍從 1,024 維接到 10 類輸出。</p>"
+  },
+  {
+    "id": "ta-parameter-budget",
+    "title": "這個CNN大多胖在最後一個隱藏層",
+    "html": "<figure><a href=\"assets/diagrams/20261115-cnn-pooling2017/19-ta-parameters.png\"><img alt=\"MNIST CNN各層參數數量，3,212,288個集中於Dense1024\" decoding=\"async\" height=\"499\" loading=\"lazy\" src=\"assets/diagrams/20261115-cnn-pooling2017/19-ta-parameters.png\" width=\"1280\"/></a><figcaption>全模型共3,274,634個參數，Dense1024約占98.1%。</figcaption></figure><p>首層卷積為 \\(32(5\\times5+1)=832\\)；第二層為 \\(64(5\\times5\\times32+1)=51{,}264\\)。但 \\(3{,}136\\to1{,}024\\) 的全連接層需要 \\((3{,}136+1)\\times1{,}024=3{,}212{,}288\\) 個參數。</p><p>要縮小這個模型，先看這一層的維度與輸入解析度。這份實際參數表能幫你判斷：改 kernel、減 channel、再做一次 pooling 或換輸出彙整方式，各會影響多少參數和哪些資訊。</p>"
+  },
+  {
+    "id": "homework-connection",
+    "title": "同一年度的作業，接到語言模型練習",
+    "html": "<p>官方課程表這一階段的 <a href=\"https://docs.google.com/presentation/d/1h51R4pMeZkS_CCdU0taBkQucUnPeyucQX433lsw8bVk/edit#slide=id.p\">HW1</a>是句子補字的五選一任務，詳細資料處理、模型與評分流程整理在<a href=\"#/lesson/language-modeling-2017\">語言模型講義</a>。本篇的文字卷積範例可以先拿來檢查詞向量與時間軸是否放對。</p><p>若要為詞組建立卷積特徵，先寫出一筆輸入的 shape，再標記哪條軸代表 token 順序、哪條軸代表詞向量。用兩個詞、八個詞彙的算例確認排列後，再換成作業資料。</p>"
+  },
+  {
+    "id": "run-the-notebook",
+    "title": "用另一個種子，把三個選擇重做一次",
+    "html": "<p>打開已執行的 <a href=\"notebooks/20261115-cnn-pooling2017.ipynb\">CNN 與 Pooling Notebook</a>，先用手算例子核對卷積、梯度、padding 與 channel 排列，再執行三組模型比較：圖樣換位置、標籤就是位置，以及詞彙軸放錯的位置。</p><p>Notebook 使用 seed 73 重新產生資料並訓練七個模型。想改條件時，每次先改一項，例如圖樣離邊界的距離、pooling 範圍或 kernel 寬度；執行後並排看輸入、feature map 與分類結果，追出改動從哪一層開始影響預測。</p>"
+  }
+]

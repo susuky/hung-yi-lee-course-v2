@@ -1,0 +1,47 @@
+[
+  {
+    "id": "relation-sum-mse",
+    "title": "原版 Relation：同類先加總，再學一個 0 到 1 的分數",
+    "html": "<p>原論文 K-shot 的處理方式，是把同類的 embedding feature maps <strong>逐項加總</strong>，再沿通道方向與 query 串接。Relation module 輸出 sigmoid 分數，正類目標是 1，負類是 0。原文第 3 頁式（2）印成平方誤差的加總。</p>\\[\\begin{aligned}s_k&=\\sum_{i:y_i=k}f_\\theta(x_i),\\\\r_{k,q}&=g_\\phi([s_k;f_\\theta(q)]),\\\\\\ell&=\\sum_q\\sum_k(r_{k,q}-\\mathbf1[y_q=k])^2.\\end{aligned}\\]<p>原始影像模型的 embedding 有四個卷積區塊，relation module 再接兩個卷積區塊與兩層全連接；這張原圖把兩段模組畫得很清楚。詳見 <a href=\"sources/papers/metricmeta2019-relation2018.pdf#page=3\">第 3 頁定義</a>及 <a href=\"sources/papers/metricmeta2019-relation2018.pdf#page=4\">第 4 頁架構</a>。</p><p>本篇為了把每一步存下來，使用三層小型 encoder 與 MLP 比較器，並將 MSE 對 query 和類別取平均。完整形狀與分母會列在實驗設定裡。</p><figure><a href=\"assets/papers/metricmeta2019/relation-figure1.png\"><img src=\"assets/papers/metricmeta2019/relation-figure1.png\" width=\"1401\" height=\"720\" alt=\"Relation Network 原論文 Figure 1：sample 與 query 通過 embedding module，特徵串接後由 relation module 輸出分數。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這張 one-shot 圖每類提供一張 sample，與 query 共用 embedding module，再把特徵串接進 relation module。K-shot 依原文先將同類 support 特徵求和。 <a href=\"sources/papers/metricmeta2019-relation2018.pdf#page=4\">原論文 PDF 第 4 頁</a></figcaption></figure>"
+  },
+  {
+    "id": "learned-relation-properties",
+    "title": "學出來的比較器，可以把順序也當成訊號",
+    "html": "<p>平方距離具有對稱性，交換兩個輸入會得到相同數字。把兩個向量直接串接後送進一般 MLP，左半與右半使用不同位置的權重，便可能得到不同分數。</p><p>固定小算例算出 \\(r(a,b)=0.703078\\)、\\(r(b,a)=0.382725\\)，而 \\(r(a,a)=0.679614\\)。這些值都符合 sigmoid 的輸出範圍，對稱與相同輸入滿分則要由架構或目標另外安排。Relation 論文 <a href=\"sources/papers/metricmeta2019-relation2018.pdf#page=7\">第 7 頁註腳</a>也討論了這些性質。</p><p>若任務希望順序完全對稱，可以改用 \\(|a-b|\\)、\\(a\\odot b\\) 等交換後不變的特徵。本篇的後續比較就會試這個方向，同時把支援加總改為平均。</p><figure><a href=\"assets/figures/metricmeta2019/15-relation-asymmetry.png\"><img src=\"assets/figures/metricmeta2019/15-relation-asymmetry.png\" width=\"961\" height=\"541\" alt=\"一般串接式 MLP 對 a,b、b,a 與 a,a 三種配對輸出的分數。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>交換串接順序會改變分數；相同向量配對也由 MLP 算出自己的分數。對稱性需要在結構或目標中安排。 <a href=\"experiments/metric_meta2019_mechanisms.py\">算例程式</a></figcaption></figure>"
+  },
+  {
+    "id": "imagining-views",
+    "title": "只看過一張，也會想像其他樣子",
+    "html": "<p>最後一段用一位角色的單張照片開始。下一格出現想像泡泡，裡面是同一角色在不同姿勢與情境中的樣子。這個直覺很容易理解：如果訓練資料太少，能否自己補出同類的其他變化，幫助分類？</p><p>想像的方向得跟判斷目標有關。若生成的變化把身分或字元類別改掉，更多例子反而會移動錯誤的中心。因此接下來的重點，是讓「新增例子是否幫 query 分對」成為學習訊號。</p><figure><a href=\"assets/frames/metricmeta2019/semSxPP2Yzg-t570000.png\"><img src=\"assets/frames/metricmeta2019/semSxPP2Yzg-t570000.png\" width=\"640\" height=\"480\" alt=\"單張人物照片提供該人物的初始範例。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>只有一張照片時，可以先問：這個身分換個角度後，特徵可能落在哪裡？ <a href=\"https://www.youtube.com/watch?v=semSxPP2Yzg&amp;t=570s\">原片 9:30</a></figcaption></figure><figure><a href=\"assets/frames/metricmeta2019/semSxPP2Yzg-t600000.png\"><img src=\"assets/frames/metricmeta2019/semSxPP2Yzg-t600000.png\" width=\"640\" height=\"480\" alt=\"人物照片旁的想像泡泡中出現多個不同視角。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>課堂用不同視角的人臉說明想法；論文實作把生成放在影像特徵空間。 <a href=\"https://www.youtube.com/watch?v=semSxPP2Yzg&amp;t=600s\">原片 10:00</a></figcaption></figure>"
+  },
+  {
+    "id": "hallucination-pipeline",
+    "title": "生成器 G 補例子，分類器用補完的集合回答",
+    "html": "<p>課堂把每類的單張圖片送入 \\(G\\)，產生一疊例子；後一格再補上這些例子通往分類網路的箭頭。右邊 query 經過整個系統後，選出第三類。</p><p>把流程寫成集合運算：對每個類別取一張 seed \\(x\\)，抽噪音 \\(z\\)，生成 \\(G(x,z)\\)，保留原類別標籤，再和原支援集合合併成 \\(S^{\\rm aug}\\)。分類器用 \\(S^{\\rm aug}\\) 回答 query，query loss 再沿著分類器回到生成器。</p><p>因此 \\(G\\) 學到的變化，來自很多訓練 episode 裡的分類效果。遇到新類別時，已學好的 \\(G\\) 利用新 seed 產生變化，分類器再用這批新支援資訊作答。</p><figure><a href=\"assets/frames/metricmeta2019/semSxPP2Yzg-t615000.png\"><img src=\"assets/frames/metricmeta2019/semSxPP2Yzg-t615000.png\" width=\"640\" height=\"480\" alt=\"生成器 G 產生多組擴增範例，旁邊保留 query 分類網路與第三類輸出。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一個種子配上不同雜訊，產生更多可用來建立分類規則的特徵。 <a href=\"https://www.youtube.com/watch?v=semSxPP2Yzg&amp;t=615s\">原片 10:15</a></figcaption></figure><figure><a href=\"assets/frames/metricmeta2019/semSxPP2Yzg-t675000.png\"><img src=\"assets/frames/metricmeta2019/semSxPP2Yzg-t675000.png\" width=\"640\" height=\"480\" alt=\"生成的範例堆疊以箭頭接入 query 分類網路。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>生成器的用途接回 query 分類：生成出的特徵如何影響答案，會決定它收到的訓練梯度。 <a href=\"https://www.youtube.com/watch?v=semSxPP2Yzg&amp;t=675s\">原片 11:15</a></figcaption></figure>"
+  },
+  {
+    "id": "imaginary-feature-space",
+    "title": "原論文生成的是特徵向量",
+    "html": "<p>課堂用照片讓「想像新例子」容易理解。Wang 等人的實際實驗，先以預訓練 ResNet 抽出特徵，再在<strong>特徵空間</strong>生成新向量。Generator 是三層 MLP，搭配非線性；生成向量連同 seed 特徵送進 few-shot learner。實作描述在 <a href=\"sources/papers/metricmeta2019-imaginary2018.pdf#page=6\">PDF 第 6 頁</a>。</p><p>原圖的藍箭頭是前向計算，紅色虛線表示反向傳播。Query 的預測錯誤一路傳回 \\(G\\)，讓它學出有助於分開類別的特徵。原文也比較隨機擾動與其他生成方式，並討論 base／novel 類別的評估與校準設定。</p><p>閱讀這類生成方法時，可以先問：生成的是像素、特徵還是參數？監督訊號又從哪裡回來？把這兩點找到，圖裡各個方框就容易接起來。</p><figure><a href=\"assets/papers/metricmeta2019/imaginary-figure2.png\"><img src=\"assets/papers/metricmeta2019/imaginary-figure2.png\" width=\"1401\" height=\"726\" alt=\"Imaginary Data 原論文 Figure 2，生成器 G 擴增支援特徵，分類目標的紅色梯度路徑回到 G。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>藍色路徑向前建立分類器並回答 query，紅色虛線把 query 的分類損失傳回生成器。 <a href=\"sources/papers/metricmeta2019-imaginary2018.pdf#page=4\">原論文 PDF 第 4 頁</a></figcaption></figure>"
+  },
+  {
+    "id": "hallucination-gradient",
+    "title": "生成向量更分散，平均中心卻可能完全不動",
+    "html": "<p>用一維算例把梯度路徑攤開。每類只有一個 seed \\(s\\)，生成器定為 \\(G(s,z)=s+a\\tanh(s)+bz\\)，各加一個 \\(z=-1\\) 與 \\(z=+1\\) 的向量，然後連同原 seed 取平均。</p>\\[\\begin{aligned}c&=\\frac{s+G(s,-1)+G(s,+1)}{3}\\\\&=s+\\frac23a\\tanh(s).\\end{aligned}\\]<p>噪音尺度 \\(b\\) 改變兩個生成點的散開程度，但在中心裡剛好抵消。這個 prototype 分類器的 query loss 因而對 \\(b\\) 給出 0 梯度；位移係數 \\(a\\) 則會收到梯度。</p><p>固定 \\(a=0.3,b=0.5\\) 的算例，query CE 為 0.168230，對 \\(a\\) 的梯度約 \\(-0.060033\\)，對 \\(b\\) 為 0。左圖黑叉是平均中心，右圖把兩個梯度畫出來。這個可手算的例子提醒我們：生成器做出的變化，要通過後面實際使用的聚合方式，才會影響答案。</p><figure><a href=\"assets/figures/metricmeta2019/27-hallucination.png\"><img src=\"assets/figures/metricmeta2019/27-hallucination.png\" width=\"1381\" height=\"541\" alt=\"兩類原始種子、以正負雜訊生成的特徵，以及平均後的中心與生成器梯度算例。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>黑色叉號是原種子與兩個生成特徵的平均。這個線性雜訊例子裡，正負雜訊相消，query loss 對 b 的梯度為零。 <a href=\"experiments/metric_meta2019_mechanisms.py\">算例程式</a></figcaption></figure>"
+  },
+  {
+    "id": "omniglot-classes",
+    "title": "實際動手：每題認一組沒練過的字元",
+    "html": "<p>接下來使用助教提供的 28×28 Omniglot 版本，只取資料夾的 <code>.0</code> 原方向。共有 1,623 類、每類 20 張手寫圖。原 background 的 964 類，以固定亂數分成 800 訓練類與 164 validation 類；原 evaluation 的 659 類全部作測試。</p><p>圖片輸入採 \\(1-\\text{pixel}/255\\)，白底接近 0、墨跡接近 1。沒有加入旋轉類別或影像增強。下圖顯示固定測試 episode 0：每列一個本題類別，前五欄是支援圖，最後一欄只展示該類第一張 query。</p><p>資料處理與索引見 <a href=\"experiments/metric_meta2019_data.py\">資料程式</a>及 <a href=\"experiments/output/metric-meta-learning-2019/data-protocol.json\">資料設定</a>。下載來源沿用 <a href=\"sources/code/ml2021-hw15.ipynb\">2021 HW15 Notebook</a>的 Omniglot 檔案；本篇的分割與實驗設定列在這裡。</p><figure><a href=\"assets/figures/metricmeta2019/01-episode.png\"><img src=\"assets/figures/metricmeta2019/01-episode.png\" width=\"1376\" height=\"1103\" alt=\"五類 Omniglot episode，每列五張 support，最右邊展示同類的一張 query。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>前五欄是每類五張 support，最後一欄各挑一張 query。圖上只展示每類一張 query，實際評估每類使用五張。 <a href=\"experiments/metric_meta2019_analysis.py\">實驗與分析程式</a></figcaption></figure>"
+  },
+  {
+    "id": "episode-protocol",
+    "title": "讓四種方法拿到相同的題目",
+    "html": "<p>每次更新放入兩個 episode。每題抽五類，每類五張 support、五張 query，所以每題共有 50 張圖片、25 個待判斷 query。四種方法在相同 seed 下，共用 encoder 初始值與完整 episode 順序。</p><div class=\"table-wrap table-scroll\" role=\"region\" aria-label=\"Metric 實驗題目設定\" tabindex=\"0\"><table><thead><tr><th>用途</th><th>題數</th><th>每題的資料</th></tr></thead><tbody><tr><td>訓練</td><td>每次更新 2 題</td><td>5 類；每類 5 support＋5 query</td></tr><tr><td>validation</td><td>固定 100 題</td><td>保留完整 20 類 bank，選模看前 5 類、5-shot</td></tr><tr><td>測試</td><td>固定 500 題</td><td>5／20-way，1／5-shot 四種條件</td></tr></tbody></table></div><p>固定 way 時，1-shot 使用 5-shot 的第一張支援圖，query 完全相同。從 5-way 擴成 20-way，保留前五類與它們的 query，再加入十五類；每題 query 數由 25 增為 100。四個條件因此能對照支援數量與候選數量的變化。</p>"
+  },
+  {
+    "id": "small-network",
+    "title": "用一個能完整保存的小網路來比較",
+    "html": "<p>Encoder 依序做三次 3×3 卷積，stride 2、padding 1，各層後接 ReLU。通道數是 \\(1\\to8\\to8\\to8\\)，空間尺寸 \\(28\\to14\\to7\\to4\\)，最後把 \\(8\\times4\\times4=128\\) 個值映到 32 維。Encoder 共 5,376 個參數。</p><div class=\"table-wrap table-scroll\" role=\"region\" aria-label=\"四種比較器的參數與輸入\" tabindex=\"0\"><table><thead><tr><th>方法</th><th>比較方式</th><th>總參數</th></tr></thead><tbody><tr><td>Siamese</td><td>32 維絕對差→線性→sigmoid</td><td>5,409</td></tr><tr><td>Prototype</td><td>同類平均，負平方距離</td><td>5,376</td></tr><tr><td>Concat Relation</td><td>同類加總＋query 串接，64→32→1</td><td>7,489</td></tr><tr><td>Relative features</td><td>同類平均，絕對差＋逐項乘積，64→32→1</td><td>7,489</td></tr></tbody></table></div><p>本篇各方法使用 Adam，學習率 0.001、\\(\\beta_1=0.9,\\beta_2=0.999,\\epsilon=10^{-8}\\)，不加 BN、Dropout、weight decay 或 clipping。主實驗 seed 17、29、43 各訓練 1,200 次；relative 追加比較沿用同一題目 tape。<a href=\"experiments/metric_meta2019.py\">完整模型與訓練程式</a>保留所有參數與每次更新。</p>"
+  }
+]

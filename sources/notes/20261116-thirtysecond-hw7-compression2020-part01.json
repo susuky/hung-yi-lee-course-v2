@@ -1,0 +1,42 @@
+[
+  {
+    "id": "small-file-target",
+    "title": "把一個會認食物的模型，放進更小的檔案",
+    "html": "<p>這份作業把壓縮問題落在一個很具體的交付物：輸入食物照片，輸出 11 類中的一類，最後交出可以重新載入的 <code>model.bin</code>。每拿掉一批通道、每少存幾個位元，都能回到同一組圖片看答案改了多少。</p><p>我們會先拆開助教的 StudentNet，再依序接上蒸餾、實體剪枝與量化。中途有一個特別值得親手跑的現象：換了新模型以後，舊 optimizer 還抓著舊參數；權重完全沒動，驗證輸出卻持續改變。追到 BatchNorm 的狀態，就能把這個看似矛盾的結果解開。</p><figure><a href=\"assets/frames/hw7-compression2020/t001000.webp\"><img alt=\"HW7 投影片標題為 Network Compression，作者列為 ML TAs／2020。\" decoding=\"async\" height=\"720\" loading=\"eager\" src=\"assets/frames/hw7-compression2020/t001000.webp\" width=\"1280\"/></a><figcaption>這一講沿著四份原始 Colab，把架構、更新與檔案接成完整流程。<a href=\"https://www.youtube.com/watch?v=Y-a3CZI-wrM&amp;t=1s\">原片 0:01</a></figcaption></figure>"
+  },
+  {
+    "id": "four-original-notebooks",
+    "title": "四份 Colab 各接手哪一步？",
+    "html": "<p>四份程式共用同一個食物分類問題。第一份定義小模型，第二份讓學生讀老師的輸出，第三份把通道真的剪成較小的陣列，第四份改變權重在檔案裡的表示方式。沿這個順序讀，前一份留下來的模型正好是下一份的輸入。</p><div class=\"table-wrap table-scroll\" tabindex=\"0\"><table><thead><tr><th>原始材料</th><th>要追的程式</th><th>本篇會實際算什麼</th></tr></thead><tbody><tr><td><a href=\"sources/assignments/ml2020-hw7/original-1.ipynb\">Architecture</a></td><td>StudentNet 的八個 block</td><td>各層尺寸、參數與 MAC</td></tr><tr><td><a href=\"sources/assignments/ml2020-hw7/original-2.ipynb\">Knowledge Distillation</a></td><td>hard loss 與 soft loss</td><td>溫度、KL 平均方式與梯度</td></tr><tr><td><a href=\"sources/assignments/ml2020-hw7/original-3.ipynb\">Network Pruning</a></td><td>network_slimming 與 optimizer</td><td>通道搬移、BN 狀態、兩種剪枝率</td></tr><tr><td><a href=\"sources/assignments/ml2020-hw7/original-4.ipynb\">Weight Quantization</a></td><td>encode／decode</td><td>真正的檔案 bytes 與還原後辨識率</td></tr></tbody></table></div><figure><a href=\"assets/frames/hw7-compression2020/t032000.webp\"><img alt=\"投影片列出 Architecture Design、Knowledge Distillation、Network Pruning、Weight Quantization 四項方法。\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/hw7-compression2020/t032000.webp\" width=\"1280\"/></a><figcaption>四個方法會改變不同位置：算式、訓練目標、陣列形狀，以及磁碟表示。<a href=\"https://www.youtube.com/watch?v=Y-a3CZI-wrM&amp;t=32s\">原片 0:32</a></figcaption></figure>"
+  },
+  {
+    "id": "food-data",
+    "title": "先把圖片與標籤對上",
+    "html": "<p>資料是 Food-11。原程式從檔名取類別，再做 256×256 裁切、轉成 RGB 張量並除以 255。助教訓練格還加了隨機裁切、翻轉與旋轉；驗證格採中心裁切，沒有再套 ImageNet 的均值與標準差。</p><p>這次實驗沿用 2022 課程公開的 Food-11 壓縮檔：9,866 張 training、3,430 張 validation，另有 3,347 張沒有答案的 evaluation。新實驗從 training 每類取 50 張，共 550 張；從 validation 每類分出 20 張作選模、另取 50 張作最後比較，得到 220／550 張。選檔、順序與標籤都保存在資料紀錄中。</p><p>短預算比較統一使用中心裁切，讓同一張照片在各方法裡有相同像素。原始 Colab 的隨機資料增強，則保留在原始訓練設定的說明裡。</p><figure><a href=\"assets/frames/hw7-compression2020/t024000.webp\"><img alt=\"影片資料頁寫明沿用 HW3 的 Food-11，列出 HW3 連結並放兩張食物照片。\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/hw7-compression2020/t024000.webp\" width=\"1280\"/></a><figcaption>先用資料夾與檔名決定標籤，再把分組固定下來。<a href=\"https://www.youtube.com/watch?v=Y-a3CZI-wrM&amp;t=24s\">原片 0:24</a></figcaption></figure><a href=\"experiments/output/hw7-compression-2020/protocol.json\">本篇資料與選檔紀錄</a>；<a href=\"sources/assignments/ml2020-hw7/original-2.ipynb\">原始 Colab 2</a>"
+  },
+  {
+    "id": "image-pixels",
+    "title": "同一組照片，固定成可以重用的輸入",
+    "html": "<p>快取陣列保留 <code>uint8</code> 像素，形狀是 \\(N\\times3\\times256\\times256\\)。模型取用時才轉 <code>float32</code> 並除以 255，所以黑色是 0、白色是 1。中心裁切的左上角用 \\(\\operatorname{round}((W-256)/2)\\) 與 \\(\\operatorname{round}((H-256)/2)\\)；若圖片小於裁切框，PIL 會在框外補零。</p><p>下圖每類各挑一張。類別編號取自檔名；後面的準確率一律對這組編號計算。把前處理固定後，數字改變才容易追到模型、訓練或序列化的哪一步。</p><figure><a href=\"assets/computed/hw7-compression2020/10-food-splits.webp\"><img alt=\"Food-11 的 11 個類別各有一張中心裁切照片，旁邊列出每類 train 50、dev 20、held-out 50。\" decoding=\"async\" height=\"1298\" loading=\"lazy\" src=\"assets/computed/hw7-compression2020/10-food-splits.webp\" width=\"1756\"/></a><figcaption>三份短實驗分組都是按類別平衡抽樣。550 張 held-out 每多答對一張，準確率增加約 0.182 個百分點。</figcaption></figure>"
+  },
+  {
+    "id": "original-checkpoint",
+    "title": "先載入助教留下來的學生",
+    "html": "<p>這次取得的原始學生檔案是 1,047,430 bytes。照原始八層架構與驗證前處理載入，在全部 3,430 張 validation 答對 <strong>2,789 張，81.31%</strong>；交叉熵是 1.080002。這個起點也讓我們可以直接研究「已經學會的權重，剪掉一部分之後如何變化」。</p><p>後面短實驗的 220 張 dev 起點是 180 張正確；550 張 held-out 起點是 451 張正確。全驗證集與平衡子集的分母不同，表格會把正確張數和分母一起列出。</p><div class=\"table-wrap table-scroll\" tabindex=\"0\"><table><thead><tr><th>評估範圍</th><th>正確／總數</th><th>準確率</th></tr></thead><tbody><tr><td>全部原始 validation</td><td>2789 / 3430</td><td>81.31195%</td></tr><tr><td>本篇 dev</td><td>180 / 220</td><td>81.81818%</td></tr><tr><td>本篇 held-out</td><td>451 / 550</td><td>82.00000%</td></tr></tbody></table></div><a href=\"experiments/output/hw7-compression-2020/original-validation.json\">原始學生的實測結果</a>"
+  },
+  {
+    "id": "student-eight-blocks",
+    "title": "StudentNet 的骨架：前面大圖，後面寬通道",
+    "html": "<p>原始通道數依序是 <code>[16,32,64,128,256,256,256,256]</code>。第一個 block 是普通 3×3 卷積，接 BatchNorm、ReLU6 與 2×2 max pooling。後面七個 block 先對每個輸入通道各做 3×3 depthwise convolution，再接 BN、ReLU6、1×1 pointwise convolution。</p><p>pooling 只出現在 block 0、1、2、3，因此 256×256 影像經過四次除以二，後四個 block 都在 16×16 上運算。最後 global average pooling 把每個通道縮成一個數，再由 256→11 的線性層輸出 logits。</p><div class=\"table-wrap table-scroll\" tabindex=\"0\"><table><thead><tr><th>block</th><th>輸出通道</th><th>block 結束的空間尺寸</th><th>是否 pooling</th></tr></thead><tbody><tr><td>0</td><td>16</td><td>128×128</td><td>是</td></tr><tr><td>1</td><td>32</td><td>64×64</td><td>是</td></tr><tr><td>2</td><td>64</td><td>32×32</td><td>是</td></tr><tr><td>3</td><td>128</td><td>16×16</td><td>是</td></tr><tr><td>4–7</td><td>256</td><td>16×16</td><td>否</td></tr><tr><td>GAP → FC</td><td>256 → 11</td><td>1×1 → 11 logits</td><td>全域平均</td></tr></tbody></table></div><a href=\"sources/assignments/ml2020-hw7/original-1.ipynb\">原始 Colab 1</a>"
+  },
+  {
+    "id": "activation-location",
+    "title": "把 BN 和 ReLU6 放回它們真正的位置",
+    "html": "<p>助教程式的後七個 block 寫成：</p><pre tabindex=\"0\"><code>Depthwise Conv → BatchNorm → ReLU6 → Pointwise Conv\n# block 1、2、3 再接 MaxPool2d(2)</code></pre><p>pointwise 之後直接進入下一個 block。原始 MobileNet v1 論文的 Figure 3 則在 depthwise 與 pointwise 後面各接 BN／ReLU；讀這份作業時，就照上面的實際程式追中間張量。</p><p>ReLU6 會把它自己的輸出夾在 0 到 6。後面的 pointwise 是帶 bias 的線性組合，所以 pointwise 輸出與最後 logits 都可能超出這個範圍。這會影響你挑哪一層觀察特徵，以及量化時要保存的數值範圍。</p><figure><a href=\"assets/frames/hw7-compression2020/t096000.webp\"><img alt=\"投影片以 DW 與 PW 的圖示比較空間運算和通道混合。\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/hw7-compression2020/t096000.webp\" width=\"1280\"/></a><figcaption>用圖理解兩種卷積分工，再回原始 Colab 看 BN／ReLU6 插在何處。<a href=\"https://www.youtube.com/watch?v=Y-a3CZI-wrM&amp;t=96s\">原片 1:36</a></figcaption></figure><a href=\"sources/papers/compression2019-mobilenet.pdf#page=4\">MobileNet v1 Figure 3</a>；<a href=\"sources/assignments/ml2020-hw7/original-1.ipynb\">原始 Colab 1</a>"
+  },
+  {
+    "id": "parameter-state-cost",
+    "title": "256,779 個參數，還有什麼要存？",
+    "html": "<p>原始學生有 <strong>256,779 個可訓練參數</strong>，包括卷積／線性層權重、bias，以及 BN 的 \\(\\gamma,\\beta\\)。<code>state_dict</code> 還收錄 BN 的 running mean、running variance 與批次計數器；它們會跟著檔案保存。</p><p>以 256×256 輸入計算，卷積與線性層共做 <strong>118,393,600 MAC</strong>。這裡一個乘加算一次 MAC；BN、ReLU、pooling 與記憶體搬移各有自己的成本。圖中左邊數參數，右邊依每層實際輸出尺寸數乘加，最花檔案空間的地方與最花運算的地方可以分開看。</p><figure><a href=\"assets/computed/hw7-compression2020/01-student-cost.png\"><img alt=\"八個 block 與 classifier 的參數數量和卷積／線性 MAC 分成兩張水平長條圖。\" decoding=\"async\" height=\"818\" loading=\"lazy\" src=\"assets/computed/hw7-compression2020/01-student-cost.png\" width=\"1778\"/></a><figcaption>卷積參數會在每個空間位置重用。前段影像較大，同一個權重會被用到更多次。</figcaption></figure><a href=\"experiments/output/hw7-compression-2020/figure-cost-ledger.json\">逐層成本表</a>"
+  }
+]

@@ -1,0 +1,294 @@
+[
+  {
+    "cell": 0,
+    "cell_type": "markdown",
+    "source": "# 圖片的基底、PCA 與 NMF\n這份 Notebook 從16×16圖片開始，計算中心化投影、非負組合、字典學習與最近鄰辨識。主課實驗的2,000/500/1,000張資料已保存；本份另用新資料seed73取600/200/300張，實際估計兩個NMF字典。",
+    "text_outputs": []
+  },
+  {
+    "cell": 1,
+    "cell_type": "code",
+    "source": "from pathlib import Path\nimport os,sys,json\nfor name in ('OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS'): os.environ[name]='1'\nimport numpy as np\nimport matplotlib.pyplot as plt\nfrom threadpoolctl import threadpool_limits\nthreadpool_limits(1)\nROOT=next(p for p in (Path.cwd(),*Path.cwd().parents) if (p/'experiments').is_dir())\nsys.path.insert(0,str(ROOT/'experiments'))\nimport basis_ml2016 as bm\nSEED=73\nSTEPS=200\nRANKS=(8,16)\nNB_OUT=ROOT/f'experiments/output/basis-machine-learning-2016/notebook-seed{SEED}'\nNB_OUT.mkdir(parents=True,exist_ok=True)\nMAIN=ROOT/'experiments/output/basis-machine-learning-2016'\ndata=np.load(MAIN/'data.npz')\nsmall=np.load(MAIN/'mechanisms/examples.npz')\nmain_result=json.loads((MAIN/'results.json').read_text(encoding='utf-8'))\nnb_arrays={}\nplt.rcParams.update({'font.family':'DejaVu Sans','font.size':11,'figure.facecolor':'white','axes.spines.top':False,'axes.spines.right':False})\ndef im(ax,x,title,vmin=0,vmax=1,cmap='gray'):\n    h=ax.imshow(x,cmap=cmap,vmin=vmin,vmax=vmax,interpolation='nearest')\n    ax.set_title(title,fontsize=10);ax.set_xticks([]);ax.set_yticks([])\n    return h\nprint('Data:',data['train_x'].shape,data['dev_x'].shape,data['test_x'].shape)",
+    "text_outputs": [
+      "Data: (2000, 256) (500, 256) (1000, 256)\n"
+    ]
+  },
+  {
+    "cell": 2,
+    "cell_type": "markdown",
+    "source": "## 1. 原始圖片與本課的16×16輸入\nIMAGE_INDEX 指定主訓練資料中的一張圖。原始MNIST為28×28；右圖按每格的覆蓋面積平均，保留連續灰階。",
+    "text_outputs": []
+  },
+  {
+    "cell": 3,
+    "cell_type": "code",
+    "source": "IMAGE_INDEX=0\nfig,ax=plt.subplots(1,2,figsize=(6,3),layout='constrained')\nim(ax[0],data['train_raw28'][IMAGE_INDEX]/255.,'Original 28 x 28')\nim(ax[1],data['train_images16'][IMAGE_INDEX],'Area average 16 x 16')\nprint('Label:',int(data['train_y'][IMAGE_INDEX]),'vector length:',data['train_x'].shape[1])\nplt.show()",
+    "text_outputs": [
+      "Label: 0 vector length: 256\n",
+      "<Figure size 600x300 with 2 Axes>"
+    ]
+  },
+  {
+    "cell": 4,
+    "cell_type": "markdown",
+    "source": "## 2. 一個新像素用了哪些舊像素？\n修改 AREA_ROW，查看面積平均矩陣的一列。各列總和為1，所以常數圖片在轉換前後保持常數。",
+    "text_outputs": []
+  },
+  {
+    "cell": 5,
+    "cell_type": "code",
+    "source": "AREA_ROW=7\nA=bm.area_matrix(28,16)\nfig,ax=plt.subplots(figsize=(8,2.8),layout='constrained')\nax.bar(np.arange(28),A[AREA_ROW]);ax.set(xlabel='Original pixel position',ylabel='Weight',title=f'New row {AREA_ROW}: weights sum to {A[AREA_ROW].sum():.6f}')\nnb_arrays['area_weights']=A\nprint('Maximum row-sum error:',abs(A.sum(1)-1).max())\nplt.show()",
+    "text_outputs": [
+      "Maximum row-sum error:",
+      " 1.1102230246251565e-16\n",
+      "<Figure size 800x280 with 1 Axes>"
+    ]
+  },
+  {
+    "cell": 6,
+    "cell_type": "markdown",
+    "source": "## 3. 先扣掉平均\n可以直接修改 X 的四筆資料。第三座標原本皆為1；扣平均後，這個固定偏移消失。PCA對中心化矩陣做SVD，取右奇異向量作方向。",
+    "text_outputs": []
+  },
+  {
+    "cell": 7,
+    "cell_type": "code",
+    "source": "X=np.array([[2.,0.,1.],[2.,4.,1.],[4.,6.,1.],[8.,6.,1.]])\nMEAN=X.mean(0)\nU,S,VT=np.linalg.svd(X-MEAN,full_matrices=False)\nsgn=np.where(VT[np.arange(len(VT)),np.argmax(abs(VT),axis=1)]<0,-1.,1.)\nVT*=sgn[:,None]\nprint('Mean:',MEAN,'raw rank:',np.linalg.matrix_rank(X),'centered rank:',np.linalg.matrix_rank(X-MEAN))\nprint('Squared singular values:',S*S)\nfig,ax=plt.subplots(figsize=(5.5,3),layout='constrained')\nax.bar(np.arange(1,len(S)+1),S*S);ax.set(xticks=np.arange(1,len(S)+1),xlabel='Direction',ylabel='Squared singular value')\nnb_arrays.update(toy_X=X,toy_mean=MEAN,toy_singular=S,toy_VT=VT)\nplt.show()",
+    "text_outputs": [
+      "Mean: [4. 4. 1.] raw rank: 3 centered rank: 2\nSquared singular values: [40.  8.  0.]\n",
+      "<Figure size 550x300 with 1 Axes>"
+    ]
+  },
+  {
+    "cell": 8,
+    "cell_type": "markdown",
+    "source": "## 4. 留幾個方向？\n修改 K，重新計算 \\(C=(X-\\mu)D^\\top\\) 與 \\(\\hat X=\\mu+CD\\)。K=1 的SSE為8；K=2 保留中心化資料的兩個方向。",
+    "text_outputs": []
+  },
+  {
+    "cell": 9,
+    "cell_type": "code",
+    "source": "K=1\nD=VT[:K]\nC=(X-MEAN)@D.T\nRECON=MEAN+C@D\nfig,ax=plt.subplots(1,3,figsize=(9,3),layout='constrained')\nim(ax[0],X,'X',vmax=8);im(ax[1],RECON,'Mean + C @ D',vmax=8)\nim(ax[2],abs(X-RECON),'Absolute residual',vmax=max(1.,abs(X-RECON).max()),cmap='magma')\nprint('SSE:',np.sum((X-RECON)**2),'elementwise MSE:',np.mean((X-RECON)**2))\nnb_arrays.update(toy_C=C,toy_reconstruction=RECON)\nplt.show()",
+    "text_outputs": [
+      "SSE: 8.000000000000002 elementwise MSE: 0.6666666666666669\n",
+      "<Figure size 900x300 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 10,
+    "cell_type": "markdown",
+    "source": "## 5. 刪去相依欄，非負組合會變成什麼？\n這裡 \\(W=[(1,0),(1,1),(0,1)]\\)。改 TARGET 或 DROP_COLUMN，看剩餘兩欄的線性係數。DROP_COLUMN=2 採零起算，刪除第三欄。",
+    "text_outputs": []
+  },
+  {
+    "cell": 11,
+    "cell_type": "code",
+    "source": "W=np.array([[1.,1.,0.],[0.,1.,1.]])\nTARGET=np.array([0.,1.])\nDROP_COLUMN=2\nKEEP=np.delete(W,DROP_COLUMN,axis=1)\nCOEF=np.linalg.solve(KEEP,TARGET)\nfig,ax=plt.subplots(figsize=(5,4),layout='constrained')\nfor j in range(W.shape[1]):\n    ax.arrow(0,0,*W[:,j],width=.015,head_width=.09,length_includes_head=True,alpha=.3 if j==DROP_COLUMN else 1.)\nax.scatter(*TARGET,marker='*',s=180,c='#c51b7d')\npoints=np.column_stack((np.zeros(2),W,TARGET))\nlo=points.min(axis=1)-.3;hi=points.max(axis=1)+.4\nax.set(xlim=(lo[0],hi[0]),ylim=(lo[1],hi[1]),xlabel='x',ylabel='y',title='Remaining columns and the target');ax.set_aspect('equal')\nprint('Remaining coefficients:',COEF,'all nonnegative:',bool(np.all(COEF>=0)))\nnb_arrays.update(cone_W=W,cone_target=TARGET,cone_keep=KEEP,cone_coeff=COEF)\nplt.show()",
+    "text_outputs": [
+      "Remaining coefficients: [-1.  1.] all nonnegative: False\n",
+      "<Figure size 500x400 with 1 Axes>"
+    ]
+  },
+  {
+    "cell": 12,
+    "cell_type": "markdown",
+    "source": "## 6. 同一個目標的多組非負表示\n修改 T，計算 \\((1-t,t,1-t)\\)。當 \\(0\\le t\\le1\\)，這些係數都非負，而且都重建 \\((1,1)\\)。",
+    "text_outputs": []
+  },
+  {
+    "cell": 13,
+    "cell_type": "code",
+    "source": "T=.25\nCOEF_FAMILY=np.array([1-T,T,1-T])\nTARGET_FAMILY=W@COEF_FAMILY\nfig,ax=plt.subplots(figsize=(5.5,3),layout='constrained')\nax.bar([1,2,3],COEF_FAMILY,color=['#2166ac','#d95f02','#238b45']);ax.set(xticks=[1,2,3],xlabel='Component',ylabel='Coefficient',title=f'Reconstruction = {TARGET_FAMILY}')\nnb_arrays.update(cone_family_coeff=COEF_FAMILY,cone_family_target=TARGET_FAMILY)\nprint('Nonnegative:',bool(np.all(COEF_FAMILY>=0)))\nplt.show()",
+    "text_outputs": [
+      "Nonnegative: True\n",
+      "<Figure size 550x300 with 1 Axes>"
+    ]
+  },
+  {
+    "cell": 14,
+    "cell_type": "markdown",
+    "source": "## 7. 正負係數可以消去哪一塊？\n修改 INNER_COEFFICIENT，直接把兩個8×8像素陣列組合。−1會去掉內部，留下外框。",
+    "text_outputs": []
+  },
+  {
+    "cell": 15,
+    "cell_type": "code",
+    "source": "INNER_COEFFICIENT=-1.\nOUTER=small['add_outer'];INNER=small['add_inner']\nRING=OUTER+INNER_COEFFICIENT*INNER\nlo=min(0.,float(RING.min()));hi=max(1.,float(RING.max()))\nfig,ax=plt.subplots(1,3,figsize=(8,2.8),layout='constrained')\nim(ax[0],OUTER,'Outer',vmin=lo,vmax=hi);im(ax[1],INNER,'Inner',vmin=lo,vmax=hi);im(ax[2],RING,f'Outer + ({INNER_COEFFICIENT:g}) Inner',vmin=lo,vmax=hi)\nnb_arrays['cancellation_result']=RING\nprint('Result min/max:',RING.min(),RING.max())\nplt.show()",
+    "text_outputs": [
+      "Result min/max: 0.0 1.0\n",
+      "<Figure size 800x280 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 16,
+    "cell_type": "markdown",
+    "source": "## 8. 完整走一輪NMF乘法更新\n使用 \\(X\\approx CD\\) 的列向量慣例。先更新C，D的更新使用新的C。兩個分母皆取 maximum(value, 1e-12)，最後歸一化D各列並補回C。",
+    "text_outputs": []
+  },
+  {
+    "cell": 17,
+    "cell_type": "code",
+    "source": "TX=small['mu_X'].copy();TC=small['mu_C0'].copy();TD=small['mu_D0'].copy()\nLOSS=[float(np.mean((TX-TC@TD)**2))]\nTC*=TX@TD.T/np.maximum(TC@(TD@TD.T),1e-12)\nLOSS.append(float(np.mean((TX-TC@TD)**2)))\nTD*=TC.T@TX/np.maximum((TC.T@TC)@TD,1e-12)\nnorm=np.linalg.norm(TD,axis=1);TD/=norm[:,None];TC*=norm[None,:]\nLOSS.append(float(np.mean((TX-TC@TD)**2)))\nfig,ax=plt.subplots(figsize=(6,3),layout='constrained')\nax.bar(['Initial','Update C','Update D'],LOSS,color=['#2166ac','#d95f02','#238b45']);ax.set_ylabel('Elementwise MSE')\nprint('MSE:',LOSS)\nnb_arrays.update(mu_C=TC,mu_D=TD,mu_loss=np.array(LOSS))\nplt.show()",
+    "text_outputs": [
+      "MSE: [0.8934166666666666, 0.2310407628769894, 0.03998236241015218]\n",
+      "<Figure size 600x300 with 1 Axes>"
+    ]
+  },
+  {
+    "cell": 18,
+    "cell_type": "markdown",
+    "source": "## 9. 字典固定後，新圖片怎麼找係數？\n修改 INFERENCE_STEPS，對同一張dev圖片從全1係數開始更新。這格固定字典，只調整這張圖片的係數。",
+    "text_outputs": []
+  },
+  {
+    "cell": 19,
+    "cell_type": "code",
+    "source": "INFERENCE_STEPS=50\nFIXED=np.load(MAIN/main_result['selection']['nmf']['id']/'evaluation.npz')\nEXAMPLE=data['dev_x'][0:1]\nIC,IH=bm.infer_codes(EXAMPLE,FIXED['D'],steps=INFERENCE_STEPS)\nfig,ax=plt.subplots(1,2,figsize=(8,3),layout='constrained')\nax[0].semilogy(np.arange(len(IH)),IH);ax[0].set(xlabel='Coefficient update',ylabel='MSE',title='Dictionary fixed')\nim(ax[1],(IC@FIXED['D']).reshape(16,16),'Reconstruction')\nnb_arrays.update(inference_example=EXAMPLE,inference_C=IC,inference_D=FIXED['D'],inference_loss=IH)\nprint('Final MSE:',IH[-1])\nplt.show()",
+    "text_outputs": [
+      "Final MSE: 0.016292845296555787\n",
+      "<Figure size 800x300 with 2 Axes>"
+    ]
+  },
+  {
+    "cell": 20,
+    "cell_type": "markdown",
+    "source": "## 10. 新seed的兩個字典\n上方設定格的 SEED、STEPS 與 RANKS 控制這次實驗。預設從原MNIST訓練集取600張train、200張dev，原test取300張；各數字樣本數相同。兩個NMF字典各走200輪，PCA另做一次SVD。選模依dev最近鄰正確數，再依較小k、較小seed解平手，設定選定後才評估test。",
+    "text_outputs": []
+  },
+  {
+    "cell": 21,
+    "cell_type": "code",
+    "source": "fresh=bm.run_main(NB_OUT,seed=SEED,ks=RANKS,seeds=(SEED,),ntrain=600,ndev=200,ntest=300,steps=STEPS)\nprint('Chosen settings:',fresh['selection'])\nprint('Final test:',fresh['test'])",
+    "text_outputs": [
+      "{\"stage\": \"fit\", \"result\": {\"id\": \"nmf-k8-s73\", \"method\": \"nmf\", \"k\": 8, \"seed\": 73, \"steps\": 200, \"fitted_train_mse\": 0.027171954589808957, \"train_mse\": 0.027134091800991918, \"dev_mse\": 0.02709623024290318, \"dev_correct\": 132, \"dev_gram_correct\": 132, \"dev_n\": 200, \"dictionary_rank\": 8, \"max_loss_increase\": -2.0717870780999348e-06, \"inference_train_final_change\": -2.1575803366147284e-09, \"inference_dev_final_change\": -2.4211327664946936e-09}, \"seconds\": 0.89}\n",
+      "{\"stage\": \"fit\", \"result\": {\"id\": \"nmf-k16-s73\", \"method\": \"nmf\", \"k\": 16, \"seed\": 73, \"steps\": 200, \"fitted_train_mse\": 0.019833820604152664, \"train_mse\": 0.019796398845779634, \"dev_mse\": 0.020412311397977376, \"dev_correct\": 160, \"dev_gram_correct\": 155, \"dev_n\": 200, \"dictionary_rank\": 16, \"max_loss_increase\": -2.352162443580025e-06, \"inference_train_final_change\": -2.5466730148304695e-09, \"inference_dev_final_change\": -2.158021868842175e-09}, \"seconds\": 1.86}\n",
+      "{\"stage\": \"complete\", \"complete\": true, \"models\": [{\"id\": \"pca-k8\", \"method\": \"pca\", \"k\": 8, \"seed\": null, \"train_mse\": 0.022897200056200304, \"dev_mse\": 0.02359119631417066, \"dev_correct\": 152, \"dev_n\": 200, \"explained_variance\": 0.5437909588722142}, {\"id\": \"pca-k16\", \"method\": \"pca\", \"k\": 16, \"seed\": null, \"train_mse\": 0.014283160307090825, \"dev_mse\": 0.015084774385258758, \"dev_correct\": 176, \"dev_n\": 200, \"explained_variance\": 0.7154190533349571}, {\"id\": \"nmf-k8-s73\", \"method\": \"nmf\", \"k\": 8, \"seed\": 73, \"steps\": 200, \"fitted_train_mse\": 0.027171954589808957, \"train_mse\": 0.027134091800991918, \"dev_mse\": 0.02709623024290318, \"dev_correct\": 132, \"dev_gram_correct\": 132, \"dev_n\": 200, \"dictionary_rank\": 8, \"max_loss_increase\": -2.0717870780999348e-06, \"inference_train_final_change\": -2.1575803366147284e-09, \"inference_dev_final_change\": -2.4211327664946936e-09}, {\"id\": \"nmf-k16-s73\", \"method\": \"nmf\", \"k\": 16, \"seed\": 73, \"steps\": 200, \"fitted_train_mse\": 0.019833820604152664, \"train_mse\": 0.019796398845779634, \"dev_mse\": 0.020412311397977376, \"dev_correct\": 160, \"dev_gram_correct\": 155, \"dev_n\": 200, \"dictionary_rank\": 16, \"max_loss_increase\": -2.352162443580025e-06, \"inference_train_final_change\": -2.5466730148304695e-09, \"inference_dev_final_change\": -2.158021868842175e-09}], \"selection\": {\"pca\": {\"id\": \"pca-k16\", \"k\": 16, \"seed\": null, \"dev_correct\": 176, \"rule\": \"within each method maximize dev correct under coordinate Euclidean 1-NN; ties choose smaller k then smaller seed; test once after selection\"}, \"nmf\": {\"id\": \"nmf-k16-s73\", \"k\": 16, \"seed\": 73, \"dev_correct\": 160, \"rule\": \"within each method maximize dev correct under coordinate Euclidean 1-NN; ties choose smaller k then smaller seed; test once after selection\"}}, \"test\": {\"raw_pixels\": {\"correct\": 259, \"n\": 300}, \"pca\": {\"id\": \"pca-k16\", \"correct\": 256, \"gram_correct\": 256, \"n\": 300, \"mse\": 0.015585545421702941}, \"nmf\": {\"id\": \"nmf-k16-s73\", \"correct\": 235, \"gram_correct\": 234, \"n\": 300, \"mse\": 0.020841293502999837}, \"rescaling\": {\"min_scale\": 0.25, \"max_scale\": 4.0, \"max_reconstruction_difference\": 2.220446049250313e-16, \"coordinate_prediction_changes\": 95, \"coordinate_neighbour_changes\": 211, \"scaled_correct\": 202, \"gram_prediction_changes\": 0, \"gram_neighbour_changes\": 0, \"max_gram_distance_difference\": 1.4210854715202004e-14}}, \"alternating_updates\": 400, \"elapsed_seconds\": 2.188}\n",
+      "Chosen settings: {'pca': {'id': 'pca-k16', 'k': 16, 'seed': None, 'dev_correct': 176, 'rule': 'within each method maximize dev correct under coordinate Euclidean 1-NN; ties choose smaller k then smaller seed; test once after selection'}, 'nmf': {'id': 'nmf-k16-s73', 'k': 16, 'seed': 73, 'dev_correct': 160, 'rule': 'within each method maximize dev correct under coordinate Euclidean 1-NN; ties choose smaller k then smaller seed; test once after selection'}}\nFinal test: {'raw_pixels': {'correct': 259, 'n': 300}, 'pca': {'id': 'pca-k16', 'correct': 256, 'gram_correct': 256, 'n': 300, 'mse': 0.015585545421702941}, 'nmf': {'id': 'nmf-k16-s73', 'correct': 235, 'gram_correct': 234, 'n': 300, 'mse': 0.020841293502999837}, 'rescaling': {'min_scale': 0.25, 'max_scale': 4.0, 'max_reconstruction_difference': 2.220446049250313e-16, 'coordinate_prediction_changes': 95, 'coordinate_neighbour_changes': 211, 'scaled_correct': 202, 'gram_prediction_changes': 0, 'gram_neighbour_changes': 0, 'max_gram_distance_difference': 1.4210854715202004e-14}}\n"
+    ]
+  },
+  {
+    "cell": 22,
+    "cell_type": "markdown",
+    "source": "## 11. 新seed的dev比較\n左圖比較重建誤差，右圖比較座標最近鄰。兩張圖都使用dev；test結果留在後面的選定設定中。",
+    "text_outputs": []
+  },
+  {
+    "cell": 23,
+    "cell_type": "code",
+    "source": "fig,ax=plt.subplots(1,2,figsize=(9,3.3),layout='constrained')\nfor method,color in [('pca','#2166ac'),('nmf','#d95f02')]:\n    rows=[x for x in fresh['models'] if x['method']==method]\n    ax[0].plot([x['k']for x in rows],[x['dev_mse']for x in rows],'-o',color=color,label=method)\n    ax[1].plot([x['k']for x in rows],[100*x['dev_correct']/x['dev_n']for x in rows],'-o',color=color,label=method)\nfor a in ax:a.set_xlabel('k');a.set_xticks(RANKS);a.legend()\nax[0].set_ylabel('Validation MSE');ax[1].set_ylabel('Validation correct (%)')\nplt.show()",
+    "text_outputs": [
+      "<Figure size 900x330 with 2 Axes>"
+    ]
+  },
+  {
+    "cell": 24,
+    "cell_type": "markdown",
+    "source": "## 12. 查看新模型的重建\nSAMPLE 指定新seed測試資料中的圖片。PCA與NMF各使用dev選定設定；三張圖共用0–1顯示範圍。",
+    "text_outputs": []
+  },
+  {
+    "cell": 25,
+    "cell_type": "code",
+    "source": "SAMPLE=0\nnewdata=np.load(NB_OUT/'data.npz')\nnewp=np.load(NB_OUT/'pca-selected-test.npz');newn=np.load(NB_OUT/'nmf-selected-test.npz')\nfig,ax=plt.subplots(1,3,figsize=(8,2.8),layout='constrained')\nim(ax[0],newdata['test_images16'][SAMPLE],f'Original {int(newdata[\"test_y\"][SAMPLE])}')\nim(ax[1],newp['reconstruction'][SAMPLE].reshape(16,16),'PCA reconstruction')\nim(ax[2],newn['reconstruction'][SAMPLE].reshape(16,16),'NMF reconstruction')\nprint('Selected PCA test MSE:',fresh['test']['pca']['mse'],'NMF test MSE:',fresh['test']['nmf']['mse'])\nplt.show()",
+    "text_outputs": [
+      "Selected PCA test MSE: 0.015585545421702941 NMF test MSE: 0.020841293502999837\n",
+      "<Figure size 800x280 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 26,
+    "cell_type": "markdown",
+    "source": "## 13. Gram矩陣如何進入距離？\n字典D按列存成分，圖片重建為 \\(cD\\)。兩個係數列的差為δ時，圖片平方距離是 \\(\\delta DD^\\top\\delta^\\top\\)。",
+    "text_outputs": []
+  },
+  {
+    "cell": 27,
+    "cell_type": "code",
+    "source": "ne=np.load(NB_OUT/fresh['selection']['nmf']['id']/'evaluation.npz')\npe=np.load(NB_OUT/fresh['selection']['pca']['id']/'evaluation.npz')\nfig,ax=plt.subplots(1,2,figsize=(8,3.5),layout='constrained')\nh=im(ax[0],pe['D']@pe['D'].T,'PCA Gram',cmap='Blues')\nim(ax[1],ne['gram'],'NMF Gram',cmap='Blues')\nfig.colorbar(h,ax=ax.ravel().tolist(),shrink=.8)\ndelta=newn['codes'][0]-ne['train_codes'][newn['nearest'][0]]\nprint('Coefficient distance squared:',delta@delta,'image distance squared:',delta@ne['gram']@delta)\nnb_arrays['example_metric_delta']=delta\nplt.show()",
+    "text_outputs": [
+      "Coefficient distance squared: 2.510159354032437 image distance squared: 2.482935955216248\n",
+      "<Figure size 800x350 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 28,
+    "cell_type": "markdown",
+    "source": "## 14. 改變成分尺度\nSCALE_LOW 與 SCALE_HIGH 決定正尺度。D各列乘尺度，C各欄除尺度；重建保持相同。接著用同一組係數比較直接座標距離與Gram距離。",
+    "text_outputs": []
+  },
+  {
+    "cell": 29,
+    "cell_type": "code",
+    "source": "SCALE_LOW=.25\nSCALE_HIGH=4.\nSCALE=np.geomspace(SCALE_LOW,SCALE_HIGH,len(ne['D']))\nDS=ne['D']*SCALE[:,None];CTS=ne['train_codes']/SCALE;CQS=newn['codes']/SCALE\nscaled_near,scaled_pred,scaled_dist=bm.nearest(CTS,CQS,newdata['train_y'])\ngram_near,gram_pred,gram_dist=bm.nearest(CTS@DS,CQS@DS,newdata['train_y'])\noriginal_gram_near,original_gram_pred,original_gram_dist=bm.nearest(ne['train_codes']@ne['D'],newn['codes']@ne['D'],newdata['train_y'])\nfig,ax=plt.subplots(1,2,figsize=(8.5,3.5),layout='constrained')\nax[0].plot(np.arange(1,len(SCALE)+1),SCALE);ax[0].set(xlabel='Component',ylabel='Scale')\ncounts=[np.sum(scaled_pred!=newn['prediction']),np.sum(gram_pred!=original_gram_pred)]\nax[1].bar(['Coordinate','Gram'],counts,color=['#d95f02','#238b45']);ax[1].set_ylabel('Changed predictions')\nprint('Max reconstruction difference:',np.max(abs(newn['codes']@ne['D']-CQS@DS)))\nprint('Changed predictions:',counts)\nnb_arrays.update(scale=SCALE,scale_D=DS,scale_train_C=CTS,scale_test_C=CQS,scale_prediction=scaled_pred,scale_gram_prediction=gram_pred)\nplt.show()",
+    "text_outputs": [
+      "Max reconstruction difference:",
+      " 2.220446049250313e-16\nChanged predictions: [np.int64(95), np.int64(0)]\n",
+      "<Figure size 850x350 with 2 Axes>"
+    ]
+  },
+  {
+    "cell": 30,
+    "cell_type": "markdown",
+    "source": "## 15. 同一張query選到了哪張訓練圖？\n修改 QUERY，並排看原先座標最近鄰、縮放後座標最近鄰與Gram最近鄰。圖上同時列出query真實標籤與鄰居的標籤。",
+    "text_outputs": []
+  },
+  {
+    "cell": 31,
+    "cell_type": "code",
+    "source": "QUERY=0\nindices=[int(newn['nearest'][QUERY]),int(scaled_near[QUERY]),int(gram_near[QUERY])]\nfig,ax=plt.subplots(1,4,figsize=(10,2.8),layout='constrained')\nim(ax[0],newdata['test_images16'][QUERY],f'Query {int(newdata[\"test_y\"][QUERY])}')\nfor a,j,title in zip(ax[1:],indices,['Coordinate','Scaled coordinate','Gram']):\n    im(a,newdata['train_images16'][j],f'{title}: {int(newdata[\"train_y\"][j])}')\nplt.show()",
+    "text_outputs": [
+      "<Figure size 1000x280 with 4 Axes>"
+    ]
+  },
+  {
+    "cell": 32,
+    "cell_type": "markdown",
+    "source": "## 16. 高變異方向與類別方向\n這個四筆資料例子把兩件事算在同一張圖上：水平方向保留100/101的變異；類別卻由垂直方向決定。最近鄰同距時使用最小訓練索引。",
+    "text_outputs": []
+  },
+  {
+    "cell": 33,
+    "cell_type": "code",
+    "source": "ct=small['class_train'];cq=small['class_query'];cy=small['class_labels']\ni1,p1,d1=bm.nearest(ct[:,:1],cq[:,:1],cy);i2,p2,d2=bm.nearest(ct,cq,cy)\nfig,ax=plt.subplots(figsize=(7,3.3),layout='constrained')\nfor label,color in [(0,'#2166ac'),(1,'#d95f02')]:\n    mask=cy==label;ax.scatter(ct[mask,0],ct[mask,1],c=color,s=70,label=f'Train class {label}')\n    ax.scatter(cq[mask,0],cq[mask,1],c=color,s=90,marker='x')\nax.set(xlabel='High-variance direction',ylabel='Class direction',ylim=(-1.5,1.5));ax.legend()\nprint('1D correct:',int(np.sum(p1==cy)),'2D correct:',int(np.sum(p2==cy)),'of',len(cy))\nnb_arrays.update(class_1d_pred=p1,class_2d_pred=p2)\nplt.show()",
+    "text_outputs": [
+      "1D correct: 2 2D correct: 4 of 4\n",
+      "<Figure size 700x330 with 1 Axes>"
+    ]
+  },
+  {
+    "cell": 34,
+    "cell_type": "markdown",
+    "source": "## 17. 修改一張16×16圖片\nCUSTOM 是可以直接編輯的像素陣列，數值採0到1。這格用新seed選定的NMF字典找係數，再找訓練集中最近的座標。",
+    "text_outputs": []
+  },
+  {
+    "cell": 35,
+    "cell_type": "code",
+    "source": "CUSTOM=newdata['test_images16'][0].copy()\n# Example edit: CUSTOM[:, 7:9] = 1.\ncc,ch=bm.infer_codes(CUSTOM.reshape(1,-1),ne['D'],steps=200)\nci,cp,cd=bm.nearest(ne['train_codes'],cc,newdata['train_y'])\nfig,ax=plt.subplots(1,3,figsize=(8,2.8),layout='constrained')\nim(ax[0],CUSTOM,'Custom input')\nim(ax[1],(cc@ne['D']).reshape(16,16),'Reconstruction')\nim(ax[2],newdata['train_images16'][ci[0]],f'Nearest label: {int(cp[0])}')\nnb_arrays.update(custom_input=CUSTOM,custom_C=cc,custom_prediction=cp,custom_nearest=ci,custom_loss=ch)\nprint('Prediction:',int(cp[0]),'MSE:',ch[-1])\nplt.show()",
+    "text_outputs": [
+      "Prediction:",
+      " 6 MSE: 0.022599168343205828\n",
+      "<Figure size 800x280 with 3 Axes>"
+    ]
+  },
+  {
+    "cell": 36,
+    "cell_type": "markdown",
+    "source": "## 18. 用差分核對乘法更新前的MSE梯度\n對小矩陣的C與D共14個座標做中心差分，與解析梯度比較。EPS 可調整差分步長。",
+    "text_outputs": []
+  },
+  {
+    "cell": 37,
+    "cell_type": "code",
+    "source": "EPS=1e-6\nFX=small['mu_X'];FC=small['mu_C0'].copy();FD=small['mu_D0'].copy()\nloss=lambda C,D:float(np.mean((FX-C@D)**2))\ngc=2*(FC@FD-FX)@FD.T/FX.size;gd=2*FC.T@(FC@FD-FX)/FX.size\nfdc=np.zeros_like(FC);fdd=np.zeros_like(FD)\nfor ix in np.ndindex(FC.shape):\n    plus=FC.copy();minus=FC.copy();plus[ix]+=EPS;minus[ix]-=EPS\n    fdc[ix]=(loss(plus,FD)-loss(minus,FD))/(2*EPS)\nfor ix in np.ndindex(FD.shape):\n    plus=FD.copy();minus=FD.copy();plus[ix]+=EPS;minus[ix]-=EPS\n    fdd[ix]=(loss(FC,plus)-loss(FC,minus))/(2*EPS)\nprint('Coordinates:',FC.size+FD.size,'max difference:',max(abs(gc-fdc).max(),abs(gd-fdd).max()))\nnb_arrays.update(fd_C=fdc,fd_D=fdd,gradient_C=gc,gradient_D=gd)\nnp.savez_compressed(NB_OUT/'notebook-examples.npz',**nb_arrays)\nsummary={'seed':SEED,'fresh_nmf_models':len(RANKS),'alternating_updates':len(RANKS)*STEPS,'toy_alternating_updates':1,'examples_arrays':len(nb_arrays),'examples_values':int(sum(x.size for x in nb_arrays.values())),'fresh_results':fresh['test']}\n(NB_OUT/'notebook-summary.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2)+'\\n',encoding='utf-8')\nprint(json.dumps(summary,ensure_ascii=False))",
+    "text_outputs": [
+      "Coordinates: 14 max difference: 1.1145068201656727e-10\n{\"seed\": 73, \"fresh_nmf_models\": 2, \"alternating_updates\": 400, \"toy_alternating_updates\": 1, \"examples_arrays\": 39, \"examples_values\": 28761, \"fresh_results\": {\"raw_pixels\": {\"correct\": 259, \"n\": 300}, \"pca\": {\"id\": \"pca-k16\", \"correct\": 256, \"gram_correct\": 256, \"n\": 300, \"mse\": 0.015585545421702941}, \"nmf\": {\"id\": \"nmf-k16-s73\", \"correct\": 235, \"gram_correct\": 234, \"n\": 300, \"mse\": 0.020841293502999837}, \"rescaling\": {\"min_scale\": 0.25, \"max_scale\": 4.0, \"max_reconstruction_difference\": 2.220446049250313e-16, \"coordinate_prediction_changes\": 95, \"coordinate_neighbour_changes\": 211, \"scaled_correct\": 202, \"gram_prediction_changes\": 0, \"gram_neighbour_changes\": 0, \"max_gram_distance_difference\": 1.4210854715202004e-14}}}\n"
+    ]
+  },
+  {
+    "cell": 38,
+    "cell_type": "markdown",
+    "source": "## 接著怎麼改\n想研究重建，改 K 或 RANKS，讀MSE與殘差圖片。想研究座標幾何，改 TARGET、DROP_COLUMN 或正尺度區間，計算係數與Gram距離。想重新估計字典，改設定格的 SEED、STEPS，再執行新seed實驗格；結果會寫入對應seed目錄。\n\n所有字典的新圖片推論都固定D，從正係數開始更新C。PCA採訓練平均，後續圖片沿用這個平均。",
+    "text_outputs": []
+  }
+]

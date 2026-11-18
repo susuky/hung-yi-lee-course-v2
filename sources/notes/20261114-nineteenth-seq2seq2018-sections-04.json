@@ -1,0 +1,52 @@
+[
+  {
+    "id": "coverage-idea",
+    "title": "每一步都盯同一處時，coverage 會累積讀取量",
+    "html": "<p>Softmax 讓每一步的權重總和等於 1；整句生成完之後，某個輸入位置仍可能被讀了很多次，另一些幾乎沒被碰到。Coverage 把各輸出步驟的權重加起來，查看整句如何分配閱讀量：</p><p>\\[\na_i=\\sum_{t=1}^{T}\\alpha_{ti},\\qquad\nL_{\\mathrm{cov}}=\\sum_{i=1}^{N}(\\tau-a_i)^2.\n\\]</p><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-005220.webp\"><img alt=\"Coverage 對輸入位置累積整句的 attention 權重\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-005220.webp\" width=\"640\"/></a><figcaption>把同一輸入位置在各個輸出步驟的權重累加，再與目標 τ 比較；圖中反覆產生 woman 時，讀取一直集中在人物。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=5220s\">原片 87:00</a></figcaption></figure><p>影片介紹用額外 loss 鼓勵各位置都被讀到。Show, Attend and Tell 的 doubly stochastic regularization 把目標設為 1；實際權重由語言 loss 與這個規則共同決定。讀者若需要的是均勻涵蓋整段，這個目標很直觀；若只有少數片段與描述相關，均勻程度就要和句子的內容一起看。</p><figure><a href=\"assets/diagrams/seq2seq-2018/coverage-matrices.webp\"><img alt=\"四步集中同一位置與四步分散讀取的 coverage 比較\" decoding=\"async\" height=\"636\" loading=\"lazy\" src=\"assets/diagrams/seq2seq-2018/coverage-matrices.webp\" width=\"1474\"/></a><figcaption>左側各欄累積為 (0.2,3.4,0.2,0.2)，對目標 1 的平方和是 7.68；右側每欄累積都為 1，平方和為 0。</figcaption></figure>"
+  },
+  {
+    "id": "coverage-length",
+    "title": "輸入四格、輸出三步時，目標 1 會發生什麼？",
+    "html": "<p>每一列 attention 總和等於 1，輸出 \\(T\\) 步後，全部位置累積的總量就是 \\(T\\)：</p><p>\\[\n\\sum_i a_i=T.\n\\]</p><p>如果輸入有 \\(N\\) 個位置，全部設成 \\(a_i=1\\) 就需要總量 \\(N\\)。當 \\(T\\ne N\\)，最均勻的分配是每個位置 \\(T/N\\)。以 \\(T=3,N=4\\) 為例，若仍用 \\(\\tau=1\\)，平方和的最小值是 \\(4(1-3/4)^2=0.25\\)。</p><p>本章追加實驗把目標設為每句自己的 \\(T/N\\)，並沿輸入位置取平均：</p><p>\\[\n\\begin{aligned}\na_{bi}&amp;=\\sum_t m_{bt}\\alpha_{bti},\\\\\nL_{\\mathrm{cov}}&amp;=\\frac1{BN}\\sum_b\\sum_i\n\\left(a_{bi}-\\frac{T_b}{N}\\right)^2.\n\\end{aligned}\n\\]</p><p>\\(T_b\\) 包含 EOS，排除 PAD。這讓不同長度的句子都能追求同一種「總閱讀量分配得多平均」的目標。Notebook 會實際比較加上這個 loss 後，分布、CE 與句子分數各自怎麼變。</p>"
+  },
+  {
+    "id": "teacher-test-prefix",
+    "title": "訓練時給正確前文，生成時得接自己剛說的話",
+    "html": "<p>Teacher forcing 的每一步都站在正確 prefix 上。生成時則要把自己選出的詞餵回去：一旦說了與參考句不同的詞，下一步遇到的條件也跟著改變。這就是影片接下來討論的訓練與推論落差。</p><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-005340.webp\"><img alt=\"訓練時每一步餵入正確的前一個詞\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-005340.webp\" width=\"640\"/></a><figcaption>模型在標註句子的 prefix 上學習下一步分布。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=5340s\">原片 89:00</a></figcaption></figure><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-005460.webp\"><img alt=\"測試時把自己剛生成的詞餵回模型\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-005460.webp\" width=\"640\"/></a><figcaption>生成路徑由模型自己的選擇持續延伸，先前選詞會影響後面的狀態。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=5460s\">原片 91:00</a></figcaption></figure><p>例如參考句是 <em>a woman is cutting tofu</em>，模型先選成 <em>a man</em>。接下來它面對的是自己生成的 <em>a man</em>，訓練時相同影片的參考前文卻可能是 <em>a woman</em>。即使下一個詞都是 <em>is</em>，hidden state 的歷史也已經不同。</p><p>後面的實驗會同時報告 teacher-forced CE 和自由生成的 BLEU。前者逐步使用正確前文；後者從 BOS 開始，整句接自己的輸出。這個計算方式正是兩種排序會不同的原因之一。</p>"
+  },
+  {
+    "id": "prefix-tree",
+    "title": "把所有 prefix 畫成樹，就看得到模型會走偏到哪裡",
+    "html": "<p>第一個詞有多種選擇，第二個詞又各自展開，因此整句生成可以畫成一棵樹。每個節點是一段 prefix，每條邊是下一個 token 的條件機率。Teacher forcing 常走在資料提供的路徑上；自由生成則依自己的選詞走進其中一支。</p><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-005520.webp\"><img alt=\"序列生成的 prefix 樹\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-005520.webp\" width=\"640\"/></a><figcaption>走到不同節點，就會有不同的狀態與下一步分布。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=5520s\">原片 92:00</a></figcaption></figure><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-005640.webp\"><img alt=\"生成路徑進入訓練較少接觸的 prefix\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-005640.webp\" width=\"640\"/></a><figcaption>前面的小改變會把後面的條件帶往另一個分支；單看某一步的正確率容易漏掉這種累積。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=5640s\">原片 94:00</a></figcaption></figure><p>這張樹也能解釋後面的 beam search：它保留多個節點往前走，每個節點都有自己的歷史。訓練與搜尋都在同一棵概念上的樹上做事，只是決定如何更新參數、如何保留候選的規則不同。</p><p>如果某個模型的 CE 下降，卻開始生成重複詞，可以直接看它在哪個 prefix 首次偏離，之後又把什麼輸出餵回去。逐步軌跡會比只看最後一句更容易找到問題的位置。</p>"
+  },
+  {
+    "id": "always-model-input",
+    "title": "一開始全用模型自己的詞，目標會變得很難追",
+    "html": "<p>最直接的想法是：訓練也完全餵模型自己選的詞。這樣從第一步起就能碰到自由生成的 prefix。但模型剛開始的分布接近隨機，前文可能與標註句子差得很遠，下一步卻仍要追同一個標註位置。</p><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-005700.webp\"><img alt=\"訓練時也把模型輸出餵回下一步\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-005700.webp\" width=\"640\"/></a><figcaption>模型分支讓訓練接觸自己產生的前文，剛起步時也會讓條件快速漂移。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=5700s\">原片 95:00</a></figcaption></figure><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-005820.webp\"><img alt=\"錯誤前文與固定標註目標造成難以對齊的訓練\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-005820.webp\" width=\"640\"/></a><figcaption>前文持續變動，模型同時要學語言與修正自己產生的路徑。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=5820s\">原片 97:00</a></figcaption></figure><p><a href=\"sources/papers/autoregressive2017-scheduled2015.pdf\">Scheduled Sampling 論文</a>在影像描述的比較中，always sampling 的 BLEU-4 為 11.2，teacher forcing 為 28.8；排程混合版本為 30.6。其他任務的趨勢又不同，因此接下來採用的是一個逐漸增加模型分支的訓練安排。</p><p>這段的實作重點是保留兩個明確來源：正確的前一詞，以及模型抽出的前一詞。每一步由排程決定兩者的使用比例，便能追蹤模型實際看過哪些類型的 prefix。</p>"
+  },
+  {
+    "id": "scheduled-sampling",
+    "title": "Scheduled sampling：每個位置擲一次硬幣",
+    "html": "<p>設 \\(\\epsilon\\) 是使用正確前一詞的機率。每個時間點抽一個 Bernoulli 決定：以 \\(\\epsilon\\) 餵標註詞，以 \\(1-\\epsilon\\) 餵模型分支。模型分支可以選 argmax，也可以依分布抽樣；本章使用 categorical sampling。</p><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-005880.webp\"><img alt=\"依排程混合正確前詞與模型生成前詞\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-005880.webp\" width=\"640\"/></a><figcaption>訓練初期多用標註前文，後期逐步增加模型自己產生的前文。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=5880s\">原片 98:00</a></figcaption></figure><p>本章前 800 次更新固定 \\(\\epsilon=1\\)，接下來 1,600 次線性降到 0.75。三組主實驗共用相同的影片與參考句抽樣順序；scheduled 另外使用保存的硬幣與 categorical 均勻亂數，讓每次選擇可重算。</p><div class=\"table-scroll\"><table><thead><tr><th>更新次數</th><th>使用標註前詞機率</th></tr></thead><tbody><tr><td>1–800</td><td>1.00000</td></tr><tr><td>1,000</td><td>0.96875</td></tr><tr><td>1,400</td><td>0.90625</td></tr><tr><td>1,800</td><td>0.84375</td></tr><tr><td>2,400</td><td>0.75000</td></tr></tbody></table></div><p>這次 scheduled 最後選中的 checkpoint 在第 1,400 步，因此它當時的 \\(\\epsilon\\) 是 0.90625。完整訓練曾走到 0.75，評估用的權重則依驗證 CE 選出；兩個數字分別描述訓練排程與實際採用的模型。</p>"
+  },
+  {
+    "id": "scheduled-gradient",
+    "title": "抽到的詞直接作下一步輸入，梯度從實際走過的計算回傳",
+    "html": "<p>本章先把當前 logits 轉成機率，再以保存的均勻亂數從累積分布取樣。取樣使用 detached logits；抽出的 token ID 接著查 embedding，成為下一步輸入。交叉熵仍對齊該位置的標註詞。</p><p>所以一次訓練包含兩種操作：連續的 neural network 計算會反向傳播，離散的「抽出哪個 token」固定成這次走過的路徑。這個 scheduled sampling 更新規則，與後面直接把整句 reward 寫進目標的 REINFORCE 計算有所不同。</p><p>排程的實際比例也會受有限樣本的抽樣起伏影響。例如 \\(\\epsilon=0.90625\\) 表示模型分支的期望比例是 9.375%，某一個 batch 的實際數量會上下變動。Notebook 只計算<strong>後面仍有有效監督 token</strong>的選詞決策，排除最後一步之後已經不再使用的選擇。</p><p>若要比較另一個排程，直接沿用相同資料切分、詞表、初始化與 batch 計畫，只改 \\(\\epsilon\\) 的函數，便能讓觀察集中在「何時開始讓模型接自己的話」這個問題上。</p>"
+  },
+  {
+    "id": "greedy-global",
+    "title": "每一步最可能，整句機率卻可能較小",
+    "html": "<p>影片用一棵小樹示範 greedy：每一步都挑當前最大的條件機率。第一步若 A 是 0.6、B 是 0.4，greedy 會立刻選 A；後面再沿著 A 的分支走。</p><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-006060.webp\"><img alt=\"Greedy 沿每一步最大的條件機率前進\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-006060.webp\" width=\"640\"/></a><figcaption>當前一步只比較眼前的選項，先前捨棄的分支後面就不再展開。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=6060s\">原片 101:00</a></figcaption></figure><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-006120.webp\"><img alt=\"起初較低機率的分支，後續可以形成較高整句機率\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-006120.webp\" width=\"640\"/></a><figcaption>把條件機率相乘之後，較低的第一步仍可能搭配更強的後續路徑。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=6120s\">原片 102:00</a></figcaption></figure><p>本章小例子有三步、每步 A 或 B。Greedy 最後得到 ABB，機率 \\(0.6\\times0.6\\times0.6=0.216\\)；另一條 BBB 是 \\(0.4\\times0.9\\times0.9=0.324\\)。把八條完整路徑全部列出來，BBB 的確最高，而且八條機率總和為 1。</p><p>真實詞表有數千個選項，完整展開會快速變大。Beam search 用固定數量的候選，換取繼續保留一些非 greedy 路徑的機會。</p>"
+  },
+  {
+    "id": "beam-algorithm",
+    "title": "Beam search 每輪保留的是全體展開後的前 k 條",
+    "html": "<p>Beam width \\(k\\) 表示每一輪最多保留 \\(k\\) 個 prefix。先把現有 prefix 各自接上可能的下一詞，再將所有展開結果放在一起評分，保留分數最高的 \\(k\\) 條。分數通常用 log probability 相加，計算比連乘穩定。</p><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-006180.webp\"><img alt=\"Beam width 2 同時展開兩條候選 prefix\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-006180.webp\" width=\"640\"/></a><figcaption>每一輪先展開所有保留的候選，再從全體候選中取前 k 條。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=6180s\">原片 103:00</a></figcaption></figure><p>小例子的第一輪保留 A:0.6、B:0.4。第二輪有 AA:0.24、AB:0.36、BA:0.04、BB:0.36，留下 AB 與 BB。第三輪從兩條繼續展開，就能留下 BBB:0.324 和 ABB:0.216。</p><p>EOS 產生後，這條候選已經完成，接下來保留原分數與狀態。本章把完成候選一起放進保留集合，最長 24 步；結束時優先取仍被保留的最高分完成句，若沒有完成句才取最高分未完成句。這些結尾規則都會影響實際輸出，所以程式與表格使用同一組規則。</p>"
+  },
+  {
+    "id": "beam-state-length",
+    "title": "候選要各自帶狀態，長度也會影響分數",
+    "html": "<p>假設兩條 prefix 都以 <em>is</em> 結尾，一條是 <em>a woman is</em>，另一條是 <em>a dog is</em>。前一個 token 相同，hidden state 仍記著不同歷史，因此每條 beam 都要保存自己的狀態、token 序列與累積分數。</p><figure><a href=\"assets/frames/ZjfjPzXw6og/frame-006240.webp\"><img alt=\"Beam 候選保留各自的生成歷史與狀態\" decoding=\"async\" height=\"480\" loading=\"lazy\" src=\"assets/frames/ZjfjPzXw6og/frame-006240.webp\" width=\"640\"/></a><figcaption>相同末詞的候選仍可能有不同 hidden state，後續分布要分別計算。 <a href=\"https://www.youtube.com/watch?v=ZjfjPzXw6og&amp;t=6240s\">原片 104:00</a></figcaption></figure><p>Raw log probability 每多乘一個小於 1 的條件機率，總值就往下掉，搜尋因此可能偏向短句。本章也比較長度調整：</p><p>\\[\n\\operatorname{score}(y)=\n\\frac{\\log P(y\\mid x)}\n{\\left(\\frac{5+L}{6}\\right)^\\beta},\n\\]</p><p>其中 \\(L\\) 包含 EOS，\\(\\beta\\) 比較 0 與 0.6。對負的 log probability 而言，較大的分母會提高長句的相對分數。後面同一個 attention checkpoint 會用 beam 1、2、4 實跑，並列出 BLEU、句長、log probability 和實際展開候選數。</p>"
+  }
+]

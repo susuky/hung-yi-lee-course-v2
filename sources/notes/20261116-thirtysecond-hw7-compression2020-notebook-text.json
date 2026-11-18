@@ -1,0 +1,355 @@
+[
+  {
+    "index": 0,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "# 2020 HW7：從會辨識的學生，到能載入的小檔案\n\n這本 Notebook 沿原始四份 Colab 做一輪：拆架構、算 KD、搬通道、觀察 optimizer／BN，最後真的把檔案存到磁碟再載入。\n主比較資料已保存；本書另用 seed 73 跑四個新模型，各一個 epoch、18 次更新，共 72 次。固定 batch 的 optimizer 機制另做四次更新。\n\n從專案根目錄執行，使用 .qa/torch-env/Scripts/python.exe。需要既有 Food-11 快取、原始學生、experiments/hw7_compression2020.py、followup.py、codec.py 與 predict.py。完整原始來源與版本對照在配套講義。",
+    "text_outputs": []
+  },
+  {
+    "index": 1,
+    "cell_type": "code",
+    "execution_count": 1,
+    "source": "from pathlib import Path\nimport sys,json,math,copy,csv,subprocess\nimport numpy as np\nimport torch\nfrom torch.nn import functional as F\nimport matplotlib.pyplot as plt\nfrom PIL import Image\nfrom IPython.display import display, Image as DisplayImage\nROOT=Path.cwd()\nif not (ROOT/\"experiments\").exists(): ROOT=ROOT.parent\nsys.path.insert(0,str(ROOT/\"experiments\"))\nimport hw7_compression2020 as h\nimport hw7_compression2020_followup as f\nimport hw7_compression2020_codec as codec\ntorch.set_num_threads(1)\nget_ipython().run_line_magic(\"matplotlib\",\"inline\")\nplt.rcParams.update({\"figure.dpi\":120,\"font.size\":10,\"axes.spines.top\":False,\"axes.spines.right\":False})\nNOUT=h.OUT/\"notebook-seed73\";NOUT.mkdir(parents=True,exist_ok=True)\nprotocol,tx,vx,data=h.data()\ndef read(name): return json.loads((h.OUT/name).read_text(encoding=\"utf-8\"))\ndef show(name): display(DisplayImage(filename=str(ROOT/\"assets/computed/hw7-compression2020\"/(name+\".png\"))))\nprint({\"python\":sys.version.split()[0],\"torch\":torch.__version__,\"threads\":torch.get_num_threads(),\"output\":str(NOUT.relative_to(ROOT))})",
+    "text_outputs": [
+      "{'python': '3.12.14', 'torch': '2.15.0+cpu', 'threads': 1, 'output': 'experiments\\\\output\\\\hw7-compression-2020\\\\notebook-seed73'}\n"
+    ]
+  },
+  {
+    "index": 2,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 同一批圖片先固定下來\n\n每類 50 張 training、20 張 dev、50 張 held-out；三組分工分別是更新、選模與最後比較。\n像素快取保留 uint8，取用時才除以 255。這輪用中心裁切，讓模型收到同樣的照片內容。",
+    "text_outputs": []
+  },
+  {
+    "index": 3,
+    "cell_type": "code",
+    "execution_count": 2,
+    "source": "print({name:len(data[key]) for name,key in [(\"train\",\"train_y\"),(\"dev\",\"dev_index\"),(\"held-out\",\"test_index\")]})\nfig,axs=plt.subplots(3,4,figsize=(10,7),layout=\"constrained\")\nfor label,ax in enumerate(axs.flat):\n    if label<11:\n        idx=np.flatnonzero(data[\"train_y\"]==label)[0]\n        ax.imshow(np.asarray(tx[idx]).transpose(1,2,0));ax.set_title(f\"Class {label}\")\n    ax.axis(\"off\")\nplt.show()\nprint(\"First batch tensor range:\",float(h.tensor_x(tx,[0]).min()),float(h.tensor_x(tx,[0]).max()))",
+    "text_outputs": [
+      "{'train': 550, 'dev': 220, 'held-out': 550}",
+      "\n",
+      "<Figure size 1200x840 with 12 Axes>",
+      "First batch tensor range: 0.0 1.0\n"
+    ]
+  },
+  {
+    "index": 4,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 實際的八個 block\n\n第一個是普通卷積；後七個依序為 DW → BN → ReLU6 → PW。pooling 出現在 block 0–3。\n最後 GAP 與 256→11 classifier 接在固定的第八個寬度後面。",
+    "text_outputs": []
+  },
+  {
+    "index": 5,
+    "cell_type": "code",
+    "execution_count": 3,
+    "source": "original=h.original_model()\ncost=h.cost(original)\nprint(\"Parameters:\",cost[\"parameters\"],\"MAC:\",cost[\"mac\"],\"bandwidth:\",cost[\"bandwidth\"])\nfor row in cost[\"layers\"]: print(row[\"name\"],row[\"input_shape\"],\"→\",row[\"output_shape\"],row[\"weights\"],row[\"mac\"])\nshow(\"01-student-cost\")",
+    "text_outputs": [
+      "Parameters: 256779 MAC: 118393600 bandwidth: [16, 32, 64, 128, 256, 256, 256, 256]\ncnn.0.0 [3, 256, 256] → [16, 256, 256] 432 28311552\ncnn.1.0 [16, 128, 128] → [16, 128, 128] 144 2359296\ncnn.1.3 [16, 128, 128] → [32, 128, 128] 512 8388608\ncnn.2.0 [32, 64, 64] → [32, 64, 64] 288 1179648\ncnn.2.3 [32, 64, 64] → [64, 64, 64] 2048 8388608\ncnn.3.0 [64, 32, 32] → [64, 32, 32] 576 589824\ncnn.3.3 [64, 32, 32] → [128, 32, 32] 8192 8388608\ncnn.4.0 [128, 16, 16] → [128, 16, 16] 1152 294912\ncnn.4.3 [128, 16, 16] → [256, 16, 16] 32768 8388608\ncnn.5.0 [256, 16, 16] → [256, 16, 16] 2304 589824\ncnn.5.3 [256, 16, 16] → [256, 16, 16] 65536 16777216\ncnn.6.0 [256, 16, 16] → [256, 16, 16] 2304 589824\ncnn.6.3 [256, 16, 16] → [256, 16, 16] 65536 16777216\ncnn.7.0 [256, 16, 16] → [256, 16, 16] 2304 589824\ncnn.7.3 [256, 16, 16] → [256, 16, 16] 65536 16777216\nfc.0 [256] → [11] 2816 2816\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 6,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 只縮 bandwidth[3:7]，會留下固定成本\n\n直接列出每個寬度的參數與 MAC，再看曲線。\n倍率 .1 的通道數是 [16,32,64,12,25,25,25,256]。",
+    "text_outputs": []
+  },
+  {
+    "index": 7,
+    "cell_type": "code",
+    "execution_count": 4,
+    "source": "widths=[.01,.02,.05,.1,.25,.5,.75,1.]\nwidth_cost=[h.cost(h.StudentNet(width_mult=w)) for w in widths]\nfor w,c in zip(widths,width_cost):print(w,c[\"parameters\"],c[\"mac\"],c[\"bandwidth\"])\nfig,axs=plt.subplots(1,2,figsize=(10,3.5),layout=\"constrained\")\naxs[0].plot(widths,[c[\"parameters\"] for c in width_cost],\"o-\");axs[0].set(xlabel=\"width_mult\",ylabel=\"Parameters\")\naxs[1].plot(widths,[c[\"mac\"]/1e6 for c in width_cost],\"o-\");axs[1].set(xlabel=\"width_mult\",ylabel=\"MAC (millions)\")\nplt.show()",
+    "text_outputs": [
+      "0.01",
+      " 8240 49435648 [16, 32, 64, 1, 2, 2, 2, 256]\n0.02 9252 49733632 [16, 32, 64, 2, 5, 5, 5, 256]\n0.05 11925 50588928 [16, 32, 64, 6, 12, 12, 12, 256]\n0.1 17412 52242432 [16, 32, 64, 12, 25, 25, 25, 256]\n0.25 39147 58649344 [16, 32, 64, 32, 64, 64, 64, 256]\n0.5 91211 73321216 [16, 32, 64, 64, 128, 128, 128, 256]\n0.75 163755 93235968 [16, 32, 64, 96, 192, 192, 192, 256]\n1.0 256779 118393600 [16, 32, 64, 128, 256, 256, 256, 256]\n",
+      "<Figure size 1200x420 with 2 Axes>"
+    ]
+  },
+  {
+    "index": 8,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## group 與 shuffle：直接算每一對通道能否接通\n\n第一層分 3 組，第二層分 4 組。矩陣裡的 1 表示有路徑。\n把 shuffle 放在兩層之間後，觀察可達位置數怎麼變。",
+    "text_outputs": []
+  },
+  {
+    "index": 9,
+    "cell_type": "code",
+    "execution_count": 5,
+    "source": "a=np.zeros((12,12),int);b=np.zeros((12,12),int)\nfor i in range(12):\n    a[i,i//4*4:(i//4+1)*4]=1\n    b[i,i//3*3:(i//3+1)*3]=1\nperm=np.array([0,4,8,1,5,9,2,6,10,3,7,11])\nrelations=[(b@a)>0,(b@a[perm])>0]\nprint(\"Reachable pairs:\",[int(x.sum()) for x in relations])\nfig,axs=plt.subplots(1,2,figsize=(8,3.5),layout=\"constrained\")\nfor ax,arr,title in zip(axs,relations,[\"No shuffle\",\"With shuffle\"]):\n    ax.imshow(arr,cmap=\"Blues\",vmin=0,vmax=1,interpolation=\"nearest\")\n    ax.set(title=title,xlabel=\"Input channel\",ylabel=\"Output channel\")\nplt.show()\nnp.savez(NOUT/\"group-relations.npz\",first=a,second=b,permutation=perm,without=relations[0],with_shuffle=relations[1])",
+    "text_outputs": [
+      "Reachable pairs: [72, 144]\n",
+      "<Figure size 960x420 with 2 Axes>"
+    ]
+  },
+  {
+    "index": 10,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## KD 的精確梯度\n\n老師 (3,1,−2)、學生 (1.5,.2,−.5)，真實類別 0。固定 alpha=.5。\n乘上 T² 的 KL 對學生 logits 的梯度是 T(p_T−q_T)，再加 hard CE 的部分。\n這格同時以三個座標的中心差分核對。",
+    "text_outputs": []
+  },
+  {
+    "index": 11,
+    "cell_type": "code",
+    "execution_count": 6,
+    "source": "teacher=torch.tensor([[3.,1.,-2.]],dtype=torch.float64)\nstudent0=np.array([[1.5,.2,-.5]])\ntarget=torch.tensor([0])\nrecords=[];saved={}\nfig,axs=plt.subplots(1,3,figsize=(11,3.5),layout=\"constrained\")\nfor j,T in enumerate([1.,5.,20.]):\n    student=torch.tensor(student0,dtype=torch.float64,requires_grad=True)\n    loss,hard,soft=h.objective(student,target,teacher,temperature=T,alpha=.5)\n    loss.backward()\n    p=F.softmax(student/T,1).detach();q=F.softmax(teacher/T,1)\n    onehot=F.one_hot(target,3)\n    analytic=.5*(F.softmax(student,1).detach()-onehot)+.5*T*(p-q)\n    fd=[]\n    for k in range(3):\n        plus=student0.copy();minus=student0.copy();plus[0,k]+=1e-5;minus[0,k]-=1e-5\n        lp=h.objective(torch.tensor(plus),target,teacher,temperature=T)[0].item()\n        lm=h.objective(torch.tensor(minus),target,teacher,temperature=T)[0].item()\n        fd.append((lp-lm)/2e-5)\n    records.append({\"T\":T,\"loss\":loss.item(),\"hard_ce\":hard.item(),\"T2_KL\":soft.item(),\"analytic_error\":float((analytic-student.grad).abs().max()),\"fd_error\":float(np.max(np.abs(fd-student.grad.numpy()[0])))})\n    saved[f\"T{int(T)}_gradient\"]=student.grad.numpy();saved[f\"T{int(T)}_fd\"]=np.array(fd)\n    axs[j].bar(np.arange(3)-.18,q.numpy()[0],.36,label=\"Teacher\")\n    axs[j].bar(np.arange(3)+.18,p.numpy()[0],.36,label=\"Student\")\n    axs[j].set(title=f\"T={T:g}\",ylim=(0,1),xticks=[0,1,2],xlabel=\"Class\",ylabel=\"Probability\")\naxs[0].legend();plt.show()\nprint(json.dumps(records,indent=2));np.savez(NOUT/\"kd-gradient.npz\",**saved)",
+    "text_outputs": [
+      "<Figure size 1320x420 with 3 Axes>",
+      "[\n  {\n    \"T\": 1.0,\n    \"loss\": 0.2253287256676285,\n    \"hard_ce\": 0.3420758472215238,\n    \"T2_KL\": 0.10858160411373317,\n    \"analytic_error\": 1.1102230246251565e-16,\n    \"fd_error\": 1.0261541616429781e-11\n  },\n  {\n    \"T\": 5.0,\n    \"loss\": 0.49797292673490245,\n    \"hard_ce\": 0.3420758472215238,\n    \"T2_KL\": 0.6538700062482812,\n    \"analytic_error\": 3.3306690738754696e-16,\n    \"fd_error\": 2.9305044502159205e-11\n  },\n  {\n    \"T\": 20.0,\n    \"loss\": 0.5649900029938483,\n    \"hard_ce\": 0.3420758472215238,\n    \"T2_KL\": 0.7879041587661728,\n    \"analytic_error\": 5.551115123125783e-17,\n    \"fd_error\": 1.2991721032307169e-09\n  }\n]\n"
+    ]
+  },
+  {
+    "index": 12,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## gamma 的大小、符號與 beta\n\n原 checkpoint 的 gamma 全部為正，因此帶符號排序與絕對值排序相同。\n換成負值例子後，兩者就會分開；gamma=0、beta=2 仍會留下固定輸出 2。",
+    "text_outputs": []
+  },
+  {
+    "index": 13,
+    "cell_type": "code",
+    "execution_count": 7,
+    "source": "state=h.state_arrays(original)\ngamma=[state[f\"cnn.{i}.1.weight\"] for i in range(8)]\nprint(\"Every gamma positive:\",all(np.all(g>0) for g in gamma))\nexample=np.array([-2.,.1,.5])\nprint(\"Signed order:\",np.argsort(-example),\"Absolute order:\",np.argsort(-abs(example)))\nprint(\"gamma=0,beta=2 after ReLU6:\",np.clip(0*np.arange(-3,4)+2,0,6))\nfig,ax=plt.subplots(figsize=(9,3.5),layout=\"constrained\")\nax.boxplot(gamma,tick_labels=range(8),flierprops={\"markersize\":2});ax.axhline(0,color=\"orange\",ls=\"--\")\nax.set(xlabel=\"BN layer\",ylabel=\"Gamma\");plt.show()",
+    "text_outputs": [
+      "Every gamma positive: True\nSigned order: [2 1 0] Absolute order: [0 2 1]\ngamma=0,beta=2 after ReLU6: [2 2 2 2 2 2 2]\n",
+      "<Figure size 1080x420 with 1 Axes>"
+    ]
+  },
+  {
+    "index": 14,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 同時搬 pointwise 的列與欄\n\n這格把寬度縮到 .5，直接確認第 4 個 PW 的新矩陣就是指定列與欄。\n再用完整寬度做排列，觀察同一個函數換通道名字後的浮點差。",
+    "text_outputs": []
+  },
+  {
+    "index": 15,
+    "cell_type": "code",
+    "execution_count": 8,
+    "source": "half,ix=h.prune(original,.5)\nbefore=state[\"cnn.4.3.weight\"];after=h.state_arrays(half)[\"cnn.4.3.weight\"]\nexpected=before[ix[\"index_5\"]][:,ix[\"index_4\"]]\nprint(\"PW4 shapes:\",before.shape,after.shape,\"transfer max error:\",np.max(abs(expected-after)))\nfull,full_ix=h.prune(original,1.)\nprobe=data[\"test_index\"][:4]\nz0=h.predict(original,vx,probe);z1=h.predict(full,vx,probe)\nprint(\"Full-width permutation max logit error:\",np.max(abs(z0-z1)))\nnp.savez(NOUT/\"transfer-check.npz\",before=before,after=after,expected=expected,original_logits=z0,permuted_logits=z1,**ix)\nfig,axs=plt.subplots(1,2,figsize=(10,4),layout=\"constrained\")\nlim=max(abs(before).max(),abs(after).max())\nfor ax,arr,title in zip(axs,[before[:,:,0,0],after[:,:,0,0]],[\"Original PW4\",\"Transferred PW4\"]):\n    im=ax.imshow(arr,cmap=\"coolwarm\",vmin=-lim,vmax=lim,aspect=\"auto\",interpolation=\"nearest\");ax.set(title=title,xlabel=\"Input\",ylabel=\"Output\")\nfig.colorbar(im,ax=axs);plt.show()",
+    "text_outputs": [
+      "PW4 shapes: (256, 128, 1, 1) (128, 64, 1, 1) transfer max error: 0.0\n",
+      "Full-width permutation max logit error: 2.861023e-06\n",
+      "<Figure size 1200x480 with 3 Axes>"
+    ]
+  },
+  {
+    "index": 16,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 換了一個 batch，再重做 stale optimizer／BN-only 對照\n\n這次用 seed 73 選八張圖片，重複四遍。每條路從相同的 .95 寬度模型起步。\n記錄參數、BN running statistics、梯度與 16 張 probe logits；重綁路徑會實際做四次小更新。\n\nBN-only 路徑只更新當批統計，沒有執行 backward；右邊的梯度圖只畫 stale 與 rebound。",
+    "text_outputs": []
+  },
+  {
+    "index": 17,
+    "cell_type": "code",
+    "execution_count": 9,
+    "source": "rng=np.random.default_rng(73);ids=rng.permutation(550)[:8];probe=data[\"test_index\"][:16]\nhist={};stale_arrays={\"batch_indices\":ids,\"probe_indices\":probe}\ndef flat_params(model):return np.concatenate([p.detach().numpy().ravel() for p in model.parameters()])\ndef flat_bn(model):return np.concatenate([v.detach().numpy().ravel() for n,v in model.named_buffers() if n.endswith(\"running_mean\") or n.endswith(\"running_var\")])\nfor route in [\"stale\",\"bn-only\",\"rebound\"]:\n    old=h.original_model();opt=torch.optim.AdamW(old.parameters(),lr=.001,foreach=False)\n    model,_=h.prune(old,.95)\n    if route==\"rebound\":opt=torch.optim.AdamW(model.parameters(),lr=.001,foreach=False)\n    p0=flat_params(model).copy();b0=flat_bn(model).copy();probe0=h.predict(model,vx,probe)\n    stale_arrays.update({route+\"::initial::\"+k:v for k,v in h.state_arrays(model).items()})\n    hist[route]=[];first=None\n    for step in range(1,5):\n        model.train();opt.zero_grad(set_to_none=True)\n        if route==\"bn-only\":\n            with torch.no_grad():logits=model(h.tensor_x(tx,ids));loss=F.cross_entropy(logits,torch.from_numpy(data[\"train_y\"][ids]))\n        else:\n            logits=model(h.tensor_x(tx,ids));loss=F.cross_entropy(logits,torch.from_numpy(data[\"train_y\"][ids]));loss.backward();opt.step()\n        g=np.concatenate([np.zeros(p.numel(),np.float32) if p.grad is None else p.grad.numpy().ravel() for p in model.parameters()])\n        if first is None:first=g.copy()\n        zp=h.predict(model,vx,probe)\n        hist[route].append([step,float(loss.detach()),float(np.linalg.norm(flat_params(model).astype(float)-p0)),float(np.linalg.norm(flat_bn(model).astype(float)-b0)),float(np.linalg.norm(g.astype(float))),float(np.linalg.norm(zp.astype(float)-probe0))])\n        stale_arrays[f\"{route}::probe{step}\"]=zp;stale_arrays[f\"{route}::gradient{step}\"]=g.copy()\n    stale_arrays.update({route+\"::final::\"+k:v for k,v in h.state_arrays(model).items()})\nnp.savez_compressed(NOUT/\"stale-optimizer.npz\",**stale_arrays)\n(NOUT/\"stale-optimizer.json\").write_text(json.dumps(hist,indent=2),encoding=\"utf-8\")\nprint(\"stale vs BN-only probe difference:\",np.max(abs(stale_arrays[\"stale::probe4\"]-stale_arrays[\"bn-only::probe4\"])))\nprint(\"stale fourth gradient vs 4×first:\",np.max(abs(stale_arrays[\"stale::gradient4\"]-4*stale_arrays[\"stale::gradient1\"])))\nfig,axs=plt.subplots(1,3,figsize=(11,3.5),layout=\"constrained\")\nfor ax,col,title in zip(axs,[2,3,4],[\"Parameter L2 change\",\"BN L2 change\",\"Gradient norm\"]):\n    for route,style in zip(hist,[\"o-\",\"s--\",\"^:\"]):\n        if col==4 and route==\"bn-only\":continue\n        arr=np.array(hist[route]);ax.plot(arr[:,0],arr[:,col],style,label=route,color={\"stale\":\"C0\",\"bn-only\":\"C1\",\"rebound\":\"C2\"}[route])\n    ax.set(title=title,xlabel=\"Repeated batch\",xticks=[1,2,3,4])\naxs[0].legend();plt.show()",
+    "text_outputs": [
+      "stale vs BN-only probe difference: 0.0\nstale fourth gradient vs 4×first: 0.0\n",
+      "<Figure size 1320x420 with 3 Axes>"
+    ]
+  },
+  {
+    "index": 18,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 四個新模型，各跑一輪\n\nseed 73 的新實驗包含一個 .9 寬度的搬移學生，以及 ordinary／DW-PW／group2 三種 Q4 小模型。\n每個模型用同一份 550 張、同一個排列、18 次 AdamW 更新；dev 選模包含起點 epoch 0。",
+    "text_outputs": []
+  },
+  {
+    "index": 19,
+    "cell_type": "code",
+    "execution_count": 10,
+    "source": "rng=np.random.default_rng(73+6000);orders=np.stack([rng.permutation(550)])\nfresh=[]\nfor route in [\"pruned-0.9\",\"q4-ordinary\",\"q4-depthwise\",\"q4-group\"]:\n    torch.manual_seed(73)\n    model=h.prune(h.original_model(),.9)[0] if route==\"pruned-0.9\" else f.Q4Net(route[3:])\n    result=h.fit(model,NOUT/route,73,1,orders)\n    result[\"route\"]=route;fresh.append(result)\n    print(route,result[\"updates\"],result[\"selected_epoch\"],result[\"selected_heldout\"])\n(NOUT/\"results.json\").write_text(json.dumps({\"runs\":fresh,\"updates\":sum(r[\"updates\"] for r in fresh)},indent=2),encoding=\"utf-8\")\nfig,axs=plt.subplots(1,4,figsize=(12,3.3),layout=\"constrained\")\nfor ax,r in zip(axs,fresh):\n    ax.plot([v[\"epoch\"] for v in r[\"history\"]],[v[\"accuracy\"]*100 for v in r[\"history\"]],\"o-\")\n    ax.set(title=r[\"route\"],xticks=[0,1],xlabel=\"Epoch\",ylabel=\"Dev accuracy (%)\")\nplt.show()",
+    "text_outputs": [
+      "pruned-0.9 18 1 {'count': 550, 'accuracy': 0.7763636363636364, 'ce': 1.0813755713542992}\n",
+      "q4-ordinary 18 1 {'count': 550, 'accuracy': 0.14181818181818182, 'ce': 2.396955724909181}\n",
+      "q4-depthwise 18 0 {'count': 550, 'accuracy': 0.09090909090909091, 'ce': 2.3992117160775783}\n",
+      "q4-group 18 1 {'count': 550, 'accuracy': 0.10363636363636364, 'ce': 2.4142500027622646}\n",
+      "<Figure size 1440x396 with 4 Axes>"
+    ]
+  },
+  {
+    "index": 20,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 回到五輪剪枝的完整結果\n\n主實驗有兩個 retention、三個 seed、每條路五個階段。每階段先剪再做兩輪更新，下一階段接 final 權重。\n下圖的每個準確率點使用該階段由 dev 選出的 selected 權重。",
+    "text_outputs": []
+  },
+  {
+    "index": 21,
+    "cell_type": "code",
+    "execution_count": 11,
+    "source": "pruning=[]\nfor seed in [17,29,43]:pruning.extend(read(f\"pruning-results-seed{seed}.json\")[\"runs\"])\nfor rate in [.95,.9]:\n    rr=[r for r in pruning if r[\"rate\"]==rate and r[\"stage\"]==5]\n    a=np.array([r[\"selected_heldout\"][\"accuracy\"] for r in rr])\n    print(rate,rr[0][\"cost\"][\"parameters\"],\"held-out correct:\",[round(v*550) for v in a],\"mean:\",a.mean(),\"sample SD:\",a.std(ddof=1))\nshow(\"12-pruning-curves\")",
+    "text_outputs": [
+      "0.95 171606 held-out correct: [399, 386, 406] mean: 0.7218181818181818 sample SD: 0.0184525301183495\n0.9 114810 held-out correct: [358, 366, 356] mean: 0.6545454545454545 sample SD: 0.009620913858416692\n",
+      "<IPython.core.display.Image object>"
+    ]
+  },
+  {
+    "index": 22,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 同一起點的 CE／KD，以及從零開始的蒸餾\n\n同起點比較把原學生剪到 .1，分別做 CE 或 CE＋KD。Q1 另外建立同樣 17,412 參數的隨機小學生，由同一個原學生蒸餾。\n每個新模型共四輪、72 更新。下面列出每一個 seed 的正確張數與 hard-label CE。",
+    "text_outputs": []
+  },
+  {
+    "index": 23,
+    "cell_type": "code",
+    "execution_count": 12,
+    "source": "follow=[]\nfor seed in [17,29,43]:follow.extend(read(f\"followup-results-seed{seed}.json\")[\"runs\"])\nq1=read(\"q1-fresh-kd-results.json\")[\"runs\"]\nfor route,rows in [(route,[r for r in follow if r[\"route\"]==route]) for route in [\"compact-ce\",\"compact-kd\"]]+[(\"fresh-kd\",q1)]:\n    print(route,[(r[\"seed\"],round(r[\"selected_heldout\"][\"accuracy\"]*550),r[\"selected_heldout\"][\"ce\"]) for r in rows])\nfig,axs=plt.subplots(1,2,figsize=(10,4),layout=\"constrained\")\nfor i,(route,rr) in enumerate([(\"Pruned CE\",[r for r in follow if r[\"route\"]==\"compact-ce\"]),(\"Pruned KD\",[r for r in follow if r[\"route\"]==\"compact-kd\"]),(\"Fresh KD\",q1)]):\n    for j,r in enumerate(rr):\n        axs[0].scatter(i+(j-1)*.12,r[\"selected_heldout\"][\"accuracy\"]*100)\n        axs[1].scatter(i+(j-1)*.12,r[\"selected_heldout\"][\"ce\"])\nfor ax in axs:ax.set_xticks([0,1,2],[\"Pruned CE\",\"Pruned KD\",\"Fresh KD\"])\naxs[0].set_ylabel(\"Held-out accuracy (%)\");axs[1].set_ylabel(\"Held-out hard-label CE\");plt.show()",
+    "text_outputs": [
+      "compact-ce [(17, 133, 2.163656547915768), (29, 141, 2.1986003049444474), (43, 135, 2.198149997546586)]\ncompact-kd [(17, 136, 3.238093038637382), (29, 142, 3.0547165261942495), (43, 145, 3.2202057693397546)]\nfresh-kd [(17, 112, 2.506292314940371), (29, 103, 3.556874717305683), (43, 90, 3.066008089898425)]\n",
+      "<Figure size 1200x480 with 2 Axes>"
+    ]
+  },
+  {
+    "index": 24,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 從六個 4-bit 索引，打包成三個 byte\n\n每個張量存自己的最小值與最大值，再把元素映到 0–15。兩個索引依序放在高四位與低四位。\n原本元素數若為奇數，最後多補一個零，解碼時依原 shape 截回。",
+    "text_outputs": []
+  },
+  {
+    "index": 25,
+    "cell_type": "code",
+    "execution_count": 13,
+    "source": "raw=np.array([-1.2,-.3,0,.8,1.7,2.1]);lo=raw.min();hi=raw.max()\nq=np.round((raw-lo)/(hi-lo)*15).astype(np.uint8)\npacked=(q[::2]<<4)|q[1::2]\nrestored_q=np.empty(len(packed)*2,np.uint8);restored_q[::2]=packed>>4;restored_q[1::2]=packed&15\nrestored=lo+(hi-lo)*restored_q/15\nprint(\"codes:\",q,\"bytes:\",packed,\"binary:\",[f\"{int(b):08b}\" for b in packed])\nprint(\"restored:\",restored,\"max error:\",max(abs(raw-restored)))\nnp.savez(NOUT/\"packing.npz\",raw=raw,codes=q,packed=packed,restored=restored)\nfig,ax=plt.subplots(figsize=(8,3.5),layout=\"constrained\")\nax.plot(raw,\"o-\",label=\"Original\");ax.plot(restored,\"s--\",label=\"Restored\")\nax.set(xlabel=\"Position\",ylabel=\"Value\",xticks=range(6));ax.legend();plt.show()",
+    "text_outputs": [
+      "codes: [ 0  4  5  9 13 15] bytes: [  4  89 223] binary: ['00000100', '01011001', '11011111']\nrestored: [-1.2  -0.32 -0.1   0.78  1.66  2.1 ] max error: 0.09999999999999987\n",
+      "<Figure size 960x420 with 1 Axes>"
+    ]
+  },
+  {
+    "index": 26,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 讀的是磁碟上的實際檔案\n\n原始學生依五種格式存成 model.bin，再由磁碟讀回、載入 float32 StudentNet，最後對全部 3,430 張 validation 重新預測。\nuint7-in-byte 用 128 個量化等級，索引容器仍是 uint8。",
+    "text_outputs": []
+  },
+  {
+    "index": 27,
+    "cell_type": "code",
+    "execution_count": 14,
+    "source": "base_formats=read(\"codec-results-baseline.json\")[\"formats\"]\nfor r in base_formats:print(r[\"format\"],r[\"file_bytes\"],round(r[\"metrics\"][\"accuracy\"]*3430),r[\"metrics\"][\"ce\"],r[\"changed_predictions\"])\nfig,axs=plt.subplots(1,2,figsize=(11,4),layout=\"constrained\")\nlabels=[r[\"format\"] for r in base_formats]\naxs[0].bar(labels,[r[\"file_bytes\"] for r in base_formats]);axs[0].set_ylabel(\"Actual bytes\")\naxs[1].bar(labels,[r[\"metrics\"][\"accuracy\"]*100 for r in base_formats]);axs[1].set_ylabel(\"3,430-image accuracy (%)\")\nfor ax in axs:ax.tick_params(axis=\"x\",rotation=25)\nplt.show()",
+    "text_outputs": [
+      "torch32 1057611 2789 1.0800023198383837 0\nfp16 521551 2790 1.0803027629560231 4\nuint8 265256 2771 1.0606664705221804 184\nuint7-in-byte 265256 2677 1.3315166380925723 452\npacked4 136104 506 9.894923779900827 2952\n",
+      "<Figure size 1320x480 with 2 Axes>"
+    ]
+  },
+  {
+    "index": 28,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 把這本 Notebook 剛訓練的模型也存一次\n\n載入 seed 73、寬度 .9 的 selected 權重，分別存 uint8 與真正 packed4。\n解碼後重新跑同一組 dev／held-out，觀察檔案與預測。",
+    "text_outputs": []
+  },
+  {
+    "index": 29,
+    "cell_type": "code",
+    "execution_count": 15,
+    "source": "student=h.StudentNet(width_mult=.9)\nh.load_state(student,NOUT/\"pruned-0.9/selected.npz\")\nfresh_files=codec.assess(student,\"notebook-seed73-pruned-0.9\",formats=(\"uint8\",\"packed4\"),all_validation=False)\n(NOUT/\"codec-results.json\").write_text(json.dumps(fresh_files,indent=2),encoding=\"utf-8\")\nfig,axs=plt.subplots(1,2,figsize=(9,3.5),layout=\"constrained\")\naxs[0].bar([r[\"format\"] for r in fresh_files],[r[\"file_bytes\"] for r in fresh_files]);axs[0].set_ylabel(\"Actual bytes\")\naxs[1].bar([r[\"format\"] for r in fresh_files],[r[\"heldout\"][\"accuracy\"]*100 for r in fresh_files]);axs[1].set_ylabel(\"Held-out accuracy (%)\")\nplt.show()",
+    "text_outputs": [
+      "{\"tag\": \"notebook-seed73-pruned-0.9\", \"format\": \"uint8\", \"width\": 0.9, \"parameters\": 216518, \"file\": \"experiments/output/hw7-compression-2020/deployment/notebook-seed73-pruned-0.9/uint8/model.bin\", \"file_bytes\": 224723, \"payload_bytes\": 219472, \"other_bytes\": 5251, \"constant_arrays\": [], \"max_state_error\": 0.01186227798461914, \"max_logit_error\": 6.185850143432617, \"changed_predictions\": 39, \"loaded_parameter_dtype\": \"torch.float32\", \"loaded_bn_counter_dtype\": \"torch.int64\", \"metrics\": {\"count\": 770, \"accuracy\": 0.7662337662337663, \"ce\": 1.1670210318738732}, \"scope\": \"220 dev followed by 550 held-out\", \"dev\": {\"count\": 220, \"accuracy\": 0.7454545454545455, \"ce\": 1.3948259865324604}, \"heldout\": {\"count\": 550, \"accuracy\": 0.7745454545454545, \"ce\": 1.0758990500104384}}\n",
+      "{\"tag\": \"notebook-seed73-pruned-0.9\", \"format\": \"packed4\", \"width\": 0.9, \"parameters\": 216518, \"file\": \"experiments/output/hw7-compression-2020/deployment/notebook-seed73-pruned-0.9/packed4/model.bin\", \"file_bytes\": 115850, \"payload_bytes\": 110284, \"other_bytes\": 5566, \"constant_arrays\": [], \"max_state_error\": 0.20107901841402054, \"max_logit_error\": 61.51596450805664, \"changed_predictions\": 648, \"loaded_parameter_dtype\": \"torch.float32\", \"loaded_bn_counter_dtype\": \"torch.int64\", \"metrics\": {\"count\": 770, \"accuracy\": 0.13766233766233765, \"ce\": 7.643298893584629}, \"scope\": \"220 dev followed by 550 held-out\", \"dev\": {\"count\": 220, \"accuracy\": 0.12272727272727273, \"ce\": 7.805484841040191}, \"heldout\": {\"count\": 550, \"accuracy\": 0.14363636363636365, \"ce\": 7.578424514602405}}\n",
+      "<Figure size 1080x420 with 2 Axes>"
+    ]
+  },
+  {
+    "index": 30,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 300,000 與 20,000 bytes，兩個來源版本一起看\n\n原片顯示 300,000 bytes；保存投影片顯示 20,000 bytes。兩個觀察版本各自保留。\n下面使用已完成微調的 .1 寬度學生，畫實際檔案大小與 held-out 準確率。",
+    "text_outputs": []
+  },
+  {
+    "index": 31,
+    "cell_type": "code",
+    "execution_count": 16,
+    "source": "trained_files=[]\nfor seed in [17,29,43]:trained_files.extend(read(f\"codec-results-trained-seed{seed}.json\")[\"formats\"])\nfig,ax=plt.subplots(figsize=(9,4),layout=\"constrained\")\nfor fmt,mark in zip([\"fp16\",\"uint8\",\"uint7-in-byte\",\"packed4\"],[\"o\",\"s\",\"^\",\"D\"]):\n    rr=[r for r in trained_files if r[\"format\"]==fmt]\n    ax.scatter([r[\"file_bytes\"]/1000 for r in rr],[r[\"heldout\"][\"accuracy\"]*100 for r in rr],marker=mark,label=fmt)\nax.axvline(20,color=\"black\",ls=\"--\");ax.set(xlabel=\"Actual file bytes (thousands)\",ylabel=\"Held-out accuracy (%)\")\nax.legend();plt.show()\nprint(\"Under 20,000 bytes:\",[(r[\"tag\"],r[\"format\"],r[\"file_bytes\"],round(r[\"heldout\"][\"accuracy\"]*550)) for r in trained_files if r[\"file_bytes\"]<=20000])",
+    "text_outputs": [
+      "<Figure size 1080x480 with 1 Axes>",
+      "Under 20,000 bytes: [('compact-ce-seed-17', 'packed4', 15558, 54), ('compact-kd-seed-17', 'packed4', 15558, 55), ('compact-ce-seed-29', 'packed4', 15558, 49), ('compact-kd-seed-29', 'packed4', 15558, 60), ('compact-ce-seed-43', 'packed4', 15558, 51), ('compact-kd-seed-43', 'packed4', 15558, 96)]\n"
+    ]
+  },
+  {
+    "index": 32,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## Q4：相近參數量，運算分布仍然很不同\n\n把每層 MAC 依 block 聚合。DW／PW 透過較寬的前段使用相近參數預算，也提高了大尺寸 feature map 上的乘加量。",
+    "text_outputs": []
+  },
+  {
+    "index": 33,
+    "cell_type": "code",
+    "execution_count": 17,
+    "source": "q4_cost={kind:h.cost(f.Q4Net(kind)) for kind in [\"ordinary\",\"depthwise\",\"group\"]}\nfig,axs=plt.subplots(1,3,figsize=(11,3.5),layout=\"constrained\")\nfor ax,(kind,c) in zip(axs,q4_cost.items()):\n    values=[sum(r[\"mac\"] for r in c[\"layers\"] if r[\"name\"].startswith(f\"features.{i}.\"))/1e6 for i in range(4)]\n    ax.bar(range(4),values);ax.set(title=f'{kind}\\n{c[\"parameters\"]:,} parameters',xticks=range(4),xlabel=\"Block\",ylabel=\"MAC (millions)\")\n    print(kind,c[\"parameters\"],c[\"mac\"],values)\nplt.show()",
+    "text_outputs": [
+      "ordinary 17329 62816663 [14.155776, 18.874368, 18.874368, 10.911744]\ndepthwise 17449 89686995 [40.697856, 20.72576, 19.030016, 9.232384]\ngroup 17407 58983104 [17.69472, 14.7456, 14.7456, 11.79648]\n",
+      "<Figure size 1320x420 with 3 Axes>"
+    ]
+  },
+  {
+    "index": 34,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 實際跑一次推論程式\n\n從 held-out 快取取四張 RGB 圖，寫成 PNG，再用上一個 uint8 檔案啟動新的 Python 推論程序。\n輸出沿原作業的 Id、Category 兩欄格式；圖片依檔名字典序排列。",
+    "text_outputs": []
+  },
+  {
+    "index": 35,
+    "cell_type": "code",
+    "execution_count": 18,
+    "source": "example_dir=NOUT/\"inference-images\";example_dir.mkdir(exist_ok=True)\nchosen=data[\"test_index\"][:4]\nfor j,i in enumerate(chosen):Image.fromarray(np.asarray(vx[i]).transpose(1,2,0)).save(example_dir/f\"{j:03d}.png\")\nweights=ROOT/next(r[\"file\"] for r in fresh_files if r[\"format\"]==\"uint8\")\ncsv_path=NOUT/\"predictions.csv\"\nargs=[sys.executable,str(ROOT/\"experiments/hw7_compression2020_predict.py\"),\"--weights\",str(weights),\"--format\",\"uint8\",\"--width\",\".9\",\"--images\",str(example_dir),\"--output\",str(csv_path)]\ncompleted=subprocess.run(args,cwd=ROOT,check=True,capture_output=True,text=True,encoding=\"utf-8\")\ncli=json.loads(completed.stdout);print(cli);print(csv_path.read_text())\n(NOUT/\"inference-run.json\").write_text(json.dumps(cli,indent=2),encoding=\"utf-8\")\nfig,axs=plt.subplots(1,4,figsize=(10,3),layout=\"constrained\")\nfor j,(ax,i) in enumerate(zip(axs,chosen)):\n    ax.imshow(np.asarray(vx[i]).transpose(1,2,0));ax.set_title(f'True {data[\"validation_y\"][i]}, pred {cli[\"predictions\"][j]}');ax.axis(\"off\")\nplt.show()",
+    "text_outputs": [
+      "{'count': 4, 'file_bytes': 224723, 'format': 'uint8', 'width': 0.9, 'output': 'C:\\\\Users\\\\hpisj\\\\learn_cs\\\\李弘毅class\\\\experiments\\\\output\\\\hw7-compression-2020\\\\notebook-seed73\\\\predictions.csv', 'file_order': 'lexicographic filename order', 'filenames': ['000.png', '001.png', '002.png', '003.png'], 'predictions': [0, 9, 0, 3]}\nId,Category\n0,0\n1,9\n2,0\n3,3\n\n",
+      "<Figure size 1200x360 with 4 Axes>"
+    ]
+  },
+  {
+    "index": 36,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 最後六張的 batch，平均時占多少份量？\n\n550 張以 batch32 分組，最後一批只有六張。每一步 CE 已先對當批平均。\n若要回報整輪圖片平均，讓每一步的平均乘回該批張數，再除以 550。",
+    "text_outputs": []
+  },
+  {
+    "index": 37,
+    "cell_type": "code",
+    "execution_count": 19,
+    "source": "steps=np.load(NOUT/\"q4-ordinary/training.npz\")[\"steps\"]\nweighted=float(np.average(steps[:,4],weights=steps[:,2]))\nunweighted=float(steps[:,4].mean())\nprint(\"Batch sizes:\",steps[:,2].astype(int))\nprint(\"Image-weighted CE:\",weighted,\"Mean of 18 batch means:\",unweighted)\nfig,axs=plt.subplots(1,2,figsize=(10,3.5),layout=\"constrained\")\naxs[0].plot(np.arange(1,len(steps)+1),steps[:,4],\"o-\");axs[0].set(xlabel=\"Update\",ylabel=\"CE before update\")\naxs[1].bar(np.arange(1,len(steps)+1),steps[:,2]);axs[1].set(xlabel=\"Update\",ylabel=\"Images in batch\")\nplt.show()\n_ = (NOUT/\"batch-average.json\").write_text(json.dumps({\"weighted_ce\":weighted,\"unweighted_batch_mean\":unweighted,\"sizes\":steps[:,2].astype(int).tolist()},indent=2),encoding=\"utf-8\")",
+    "text_outputs": [
+      "Batch sizes: [32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 32  6]\nImage-weighted CE: 2.318621657111428 Mean of 18 batch means: 2.307871103286743\n",
+      "<Figure size 1200x420 with 2 Axes>"
+    ]
+  },
+  {
+    "index": 38,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 帶回報告的數字\n\nQ1 用相同大模型來源與近參數量的方法比較；Q3 畫至少兩條剪枝曲線；Q4 比普通、DW-PW 與 group。\n每個表格同時寫資料張數、更新次數、選模方式、正確／總數與實際 bytes，讀者就能沿程式重做同一個問題。",
+    "text_outputs": []
+  },
+  {
+    "index": 39,
+    "cell_type": "code",
+    "execution_count": 20,
+    "source": "summary={\"seed\":73,\"fresh_models\":len(fresh),\"fresh_training_updates\":sum(r[\"updates\"] for r in fresh),\"diagnostic_rebound_updates\":4,\"model_results\":[{\"route\":r[\"route\"],\"parameters\":r[\"cost\"][\"parameters\"],\"selected_epoch\":r[\"selected_epoch\"],\"correct\":round(r[\"selected_heldout\"][\"accuracy\"]*550),\"count\":550,\"ce\":r[\"selected_heldout\"][\"ce\"]} for r in fresh],\"stale_bn_only_probe_max\":float(np.max(abs(stale_arrays[\"stale::probe4\"]-stale_arrays[\"bn-only::probe4\"]))),\"files\":fresh_files,\"source_thresholds_bytes\":[300000,20000]}\n(NOUT/\"notebook-summary.json\").write_text(json.dumps(summary,indent=2),encoding=\"utf-8\")\nprint(json.dumps({k:v for k,v in summary.items() if k!=\"files\"},indent=2))",
+    "text_outputs": [
+      "{\n  \"seed\": 73,\n  \"fresh_models\": 4,\n  \"fresh_training_updates\": 72,\n  \"diagnostic_rebound_updates\": 4,\n  \"model_results\": [\n    {\n      \"route\": \"pruned-0.9\",\n      \"parameters\": 216518,\n      \"selected_epoch\": 1,\n      \"correct\": 427,\n      \"count\": 550,\n      \"ce\": 1.0813755713542992\n    },\n    {\n      \"route\": \"q4-ordinary\",\n      \"parameters\": 17329,\n      \"selected_epoch\": 1,\n      \"correct\": 78,\n      \"count\": 550,\n      \"ce\": 2.396955724909181\n    },\n    {\n      \"route\": \"q4-depthwise\",\n      \"parameters\": 17449,\n      \"selected_epoch\": 0,\n      \"correct\": 50,\n      \"count\": 550,\n      \"ce\": 2.3992117160775783\n    },\n    {\n      \"route\": \"q4-group\",\n      \"parameters\": 17407,\n      \"selected_epoch\": 1,\n      \"correct\": 57,\n      \"count\": 550,\n      \"ce\": 2.4142500027622646\n    }\n  ],\n  \"stale_bn_only_probe_max\": 0.0,\n  \"source_thresholds_bytes\": [\n    300000,\n    20000\n  ]\n}\n"
+    ]
+  },
+  {
+    "index": 40,
+    "cell_type": "markdown",
+    "execution_count": null,
+    "source": "## 接著試的方向\n\n延長三個 Q4 模型的共同更新預算，或把 KD 的溫度改成 5，同時保留相同分組與 seed；用新的 dev 曲線選模，再回到 held-out 比較。\n若想讀原理與更多壓縮方法，可接《Network Compression 2019》、2020 Knowledge Distillation 與 Network Pruning 的助教講義。",
+    "text_outputs": []
+  }
+]

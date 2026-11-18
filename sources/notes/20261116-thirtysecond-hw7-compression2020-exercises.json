@@ -1,0 +1,266 @@
+[
+  {
+    "question": "要沿原始學生的輸入處理方式重現預測，哪個流程正確？",
+    "options": [
+      "RGB→中心裁切後保留 0–255 float32",
+      "RGB→除以 255 後固定再做 ImageNet normalization",
+      "RGB→中心裁切 256×256→CHW float32→除以 255",
+      "直接把 HWC 陣列當成 CHW 輸入"
+    ],
+    "answer": 2,
+    "explanation": "原 Colab 的推論流程使用 CenterCrop、ToTensor；本篇以同樣的 RGB／CHW／除以 255 實作，保留原模型使用的像素尺度。"
+  },
+  {
+    "question": "StudentNet 的 width_mult=.1 會改到哪些寬度？",
+    "options": [
+      "只縮 bandwidth[3:7]，最後 256 保持",
+      "八個寬度全部乘 .1",
+      "從 bandwidth[0:7] 全部乘 .1",
+      "只縮最後一個寬度與分類器"
+    ],
+    "answer": 0,
+    "explanation": "實際切片只改第 4–7 項，得到 [16,32,64,12,25,25,25,256]。固定前段也留下大部分高解析度運算。"
+  },
+  {
+    "question": "12 輸入、6 輸出、3×3 的 DW＋PW，忽略 bias 時共有多少權重？",
+    "options": [
+      "108",
+      "180",
+      "72",
+      "648"
+    ],
+    "answer": 1,
+    "explanation": "DW 使用 9×12=108，PW 使用 12×6=72，合計 180。"
+  },
+  {
+    "question": "同一個 DW＋PW 配置若兩段都帶 bias，會另外增加幾個參數？",
+    "options": [
+      "6",
+      "12",
+      "72",
+      "18"
+    ],
+    "answer": 3,
+    "explanation": "DW 有 12 個輸出 bias，PW 有 6 個，共 18。"
+  },
+  {
+    "question": "本篇兩層 group 卷積加入 shuffle 後，可達位置由 72 變 144，原因是什麼？",
+    "options": [
+      "shuffle 自己多學了 72 個混合權重",
+      "shuffle 將 feature map 的空間解析度加倍",
+      "第一層的 group 數會自動變成 1",
+      "第二層每組讀到來自不同第一層群組的通道"
+    ],
+    "answer": 3,
+    "explanation": "shuffle 只是重新排列通道；後一層分組因此跨過原來的群組邊界，增加從輸入到輸出的路徑。"
+  },
+  {
+    "question": "本次近 17,400 參數的三模型中，DW／PW 的 MAC 最高，主要是什麼原因？",
+    "options": [
+      "DW 每個輸出都必須混合全部輸入通道",
+      "省下的參數被換成較寬前段，而前段仍處理大 feature map",
+      "DW／PW 的 bias 數本身占了大部分 MAC",
+      "參數相近時，所有架構的 MAC 本來就相同"
+    ],
+    "answer": 1,
+    "explanation": "這組 DW／PW 第一層 23 通道，ordinary 只有 8；大空間位置數讓前層寬度特別昂貴。"
+  },
+  {
+    "question": "單筆資料的 \\(T^2KL(q_T\\Vert p_T)\\) 對 student logits 的精確梯度是？",
+    "options": [
+      "\\(T(p_T-q_T)\\)",
+      "\\((p_T-q_T)/T\\)",
+      "\\(T^2(p_T-q_T)\\)",
+      "\\(q_T-p_T\\)"
+    ],
+    "answer": 0,
+    "explanation": "softmax 的 logits 先除以 T，微分帶入 1/T；與外面的 T² 合起來，剩下 T。"
+  },
+  {
+    "question": "KD 的 T=1、alpha=.5 時，教師分布如何影響更新？",
+    "options": [
+      "軟目標分支自動歸零",
+      "整個目標改成只對教師 argmax 做 CE",
+      "仍透過 .5(p1−q1) 的梯度項參與",
+      "教師機率會被自動轉成均勻分布"
+    ],
+    "answer": 2,
+    "explanation": "T=1 保留教師原 softmax 分布；它只取消溫度軟化，KL 分支仍存在。"
+  },
+  {
+    "question": "11 類分類把 KL 的 batchmean 改成所有元素 mean，其他設定相同時會發生什麼？",
+    "options": [
+      "KL 值與梯度乘 11",
+      "KL 值與梯度縮成原本 1/11",
+      "只有列印的 loss 改變，梯度完全相同",
+      "hard CE 也自動縮成 1/11"
+    ],
+    "answer": 1,
+    "explanation": "batchmean 除以 batch size；所有元素 mean 多除以類別數 11，改變軟目標分支的相對尺度。"
+  },
+  {
+    "question": "教師含 BN，為什麼原 KD 程式同時用 teacher.eval() 與 no_grad()？",
+    "options": [
+      "兩者都只是在清掉上一批梯度",
+      "eval 會把所有教師權重轉成常數零",
+      "前者使用保存的推論統計，後者停止建立梯度圖",
+      "no_grad 會自動讓 BN 改用 running statistics"
+    ],
+    "answer": 2,
+    "explanation": "eval 切換 BN／Dropout 的行為，no_grad 控制 autograd。兩個設定負責不同的實際步驟。"
+  },
+  {
+    "question": "gamma=[−2,.1,.5]，按原剪枝程式的 signed descending 保留一個通道，會保留哪個索引？",
+    "options": [
+      "0",
+      "1",
+      "三者因絕對值不同而全部保留",
+      "2"
+    ],
+    "answer": 3,
+    "explanation": "signed 排序把 .5 放第一，所以選零起算索引 2。按絕對值排序才會選 −2 的索引 0。"
+  },
+  {
+    "question": "gamma=0、beta=2 的 BN 輸出經 ReLU6 後會怎樣？",
+    "options": [
+      "留下固定值 2",
+      "整個通道必定變 0",
+      "輸出恢復成未標準化輸入",
+      "因 gamma=0 而變成無限大"
+    ],
+    "answer": 0,
+    "explanation": "affine 部分為 0×標準化輸入+2，ReLU6 將它保留為 2。"
+  },
+  {
+    "question": "PW 權重 W 的列對應輸出、欄對應輸入。輸出保留 J、輸入保留 I，正確搬移方式是？",
+    "options": [
+      "W[I][:,J]",
+      "只取 W[J]，輸入維度維持原來大小",
+      "W[J][:,I]",
+      "只取 W[:,I]，輸出排序交由 BN 自動處理"
+    ],
+    "answer": 2,
+    "explanation": "輸出列跟後續通道排列對齊，輸入欄跟前面特徵排列對齊，兩邊都要一起搬。"
+  },
+  {
+    "question": "完整寬度的通道重排也同步搬動相鄰層後，怎樣解讀本篇的微小 float32 logit 差？",
+    "options": [
+      "重排一定刪除了部分通道",
+      "出現任何非零差值都表示卷積矩陣無法排列",
+      "完整寬度重排會自動重新訓練模型",
+      "對應乘積相同，舍入順序可帶來微小差值；另比對分類標籤"
+    ],
+    "answer": 3,
+    "explanation": "同步排列保留函數關係；實作中的浮點加總順序可能不同，所以保存實際 logit 差與預測標籤一起比較。"
+  },
+  {
+    "question": "把舊 optimizer 留著、改用新剪枝模型做 backward，哪個現象符合本篇實驗？",
+    "options": [
+      "新參數沒更新，BN buffers 改變，新梯度累加",
+      "新參數更新，但 BN buffers 完全凍結",
+      "opt.zero_grad 會依參數名稱找到新模型並清梯度",
+      "新模型會自動繼承 optimizer 的參數物件"
+    ],
+    "answer": 0,
+    "explanation": "optimizer 持有舊 Parameter，名稱相同也不會自動改綁；新模型的 BN forward 與 backward 仍照常執行。"
+  },
+  {
+    "question": "stale 路徑固定同一批、權重不動，重複四次後梯度為何是 4g？",
+    "options": [
+      "AdamW 的 learning rate 每次自動加一倍",
+      "每次同一梯度加到新模型未清除的 .grad",
+      "BN running variance 本身被當成梯度",
+      "四次 forward 會把 batch size 改成四倍"
+    ],
+    "answer": 1,
+    "explanation": "清梯度發生在舊 optimizer 的參數，新模型的 .grad 因此留下前三次相同貢獻。"
+  },
+  {
+    "question": "替換成剪枝後的新 model，接著要如何讓 optimizer 更新正確參數？",
+    "options": [
+      "以新 model.parameters() 建立 optimizer，再開始更新",
+      "只改 optimizer 變數的名稱",
+      "只呼叫新 model.eval()",
+      "把新模型的 state_dict 存一次，舊 optimizer 就會跟著改綁"
+    ],
+    "answer": 0,
+    "explanation": "新 optimizer 直接持有新 Parameter。這篇每個剪枝階段的 AdamW 狀態重新開始，首步也有完整保存。"
+  },
+  {
+    "question": "dev accuracy=[.20,.30,.30,.29]，嚴格改善才換 selected，會選哪一個 epoch？",
+    "options": [
+      "2",
+      "3",
+      "1",
+      "0"
+    ],
+    "answer": 2,
+    "explanation": "epoch 1 首次到 .30，epoch 2 平手保留較早權重，epoch 3 下降。"
+  },
+  {
+    "question": "哪個設計直接對應 Q1『同一大模型的兩條壓縮路徑』？",
+    "options": [
+      "把兩個來源不同的教師各自最大模型直接比較",
+      "由同一原模型剪枝搬移，以及用該模型蒸餾近參數量的新小模型",
+      "只把同一個檔案重新命名兩次",
+      "固定兩模型名稱相同，資料與參數量各自選"
+    ],
+    "answer": 1,
+    "explanation": "兩路共用較大模型的來源，並把輸出小模型控制在相近參數量；本篇另固定資料及更新預算。"
+  },
+  {
+    "question": "KD 的 accuracy 提高但 hard-label CE 變大，哪個解讀最合適？",
+    "options": [
+      "accuracy 與 CE 理論上必須同向，所以資料一定算錯",
+      "CE 只取決於參數量",
+      "只要 T 大於 1，CE 就固定乘上 T",
+      "答對的 argmax 多了，但真實類別機率的整體對數損失可能變差"
+    ],
+    "answer": 3,
+    "explanation": "accuracy 看最高分是否正確，CE 對真實類別的機率敏感。少數高信心錯誤會大幅增加 CE。"
+  },
+  {
+    "question": "uint7-in-byte 和 uint8 的檔案大小相同，原因是？",
+    "options": [
+      "7-bit 的數值等級其實也是 256",
+      "min/max 量化不能產生整數索引",
+      "降低一個 bit 一定要增加一倍 tensor 數",
+      "索引仍存 uint8，每元素一個 byte"
+    ],
+    "answer": 3,
+    "explanation": "這裡改的是等級數，沒有把跨元素的位元重新打包。"
+  },
+  {
+    "question": "min=max 的常數張量要如何編碼與還原？",
+    "options": [
+      "直接使用除以 max−min 的一般式",
+      "保存該常數，索引設零，解碼回該常數",
+      "把整個張量改成零，不再保存常數",
+      "把 bit 數自動升為 32，其他格式不變"
+    ],
+    "answer": 1,
+    "explanation": "常數張量的每個元素相同，單一常數值已經足夠表達數值；零索引可沿既有容器保存。"
+  },
+  {
+    "question": "4-bit 索引 [0,4,5,9,13,15]，前者放高四位時，打包 bytes 是？",
+    "options": [
+      "[64,149,253]",
+      "[0,4,5,9,13,15]",
+      "[4,89,223]",
+      "[4,14,28]"
+    ],
+    "answer": 2,
+    "explanation": "每組算 16×前一索引+後一索引：0×16+4=4，5×16+9=89，13×16+15=223。"
+  },
+  {
+    "question": "550 張分成 17 批 32 張及最後 6 張，各批 CE 已平均。整輪圖片平均怎麼算？",
+    "options": [
+      "把各批 CE 乘各批張數，加總再除以 550",
+      "直接把 18 個 CE 平均",
+      "只把前 17 個 CE 平均",
+      "把最後一批 CE 乘 32，再全部除以 576"
+    ],
+    "answer": 0,
+    "explanation": "每張圖片占相同權重時，要按實際 batch size 加權；最後六張的占比是 6/550。"
+  }
+]

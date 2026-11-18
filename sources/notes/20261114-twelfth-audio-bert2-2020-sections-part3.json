@@ -1,0 +1,47 @@
+[
+  {
+    "id": "phoneme-relation-map",
+    "title": "把時間軸換成音素類別，看看誰偏好看誰",
+    "html": "<figure><a href=\"assets/frames/0KNvAYb1emQ/frame-002715.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/0KNvAYb1emQ/frame-002715.webp\" width=\"1280\" height=\"720\" alt=\"Phoneme Relation Map 的公式把帶有音素標籤的 query 與 key 加總，並以每句的 T 正規化\" loading=\"lazy\" decoding=\"async\"></a><figcaption>attention 原本有 T×T 個時間格子。PRM 把它們收進音素類別的格子，讓不同句子的關係能放在一起觀察。（<a href=\"https://www.youtube.com/watch?v=0KNvAYb1emQ&amp;t=2715s\" target=\"_blank\" rel=\"noopener\">原片 45:15</a>）</figcaption></figure><p>原研究用 39 類 TIMIT 音素標註分析 attention。現在問的問題是：「query 是音素 m 時，權重有多少流向音素 n？」先把所有符合這個類別配對的 A[q,k] 加起來，再用句長 T 正規化，最後跨句取平均。</p><div class=\"math\">\\[\\begin{aligned}I_{mn}(q,k)&amp;=\\mathbf1(y_q=m)\\\\&amp;\\quad\\mathbf1(y_k=n),\\\\J_u^h[m,n]&amp;=\\frac1{T_u}\\sum_{q,k}\\\\&amp;\\quad I_{mn}(q,k)A^h_{qk},\\\\P^{\\prime}_h[m,n]&amp;=\\mathbb E_u[J_u^h[m,n]].\\end{aligned}\\]</div><p>P′ 是 query 類別與所取 key 類別的聯合分布。音素標籤在這裡是分析工具：先訓練重建模型，再用標註替注意力格子命名，讓它的偏好能被描述。</p><p>來源：<a href=\"sources/papers/audio-bert2-sat2020-isca.pdf#page=3\">SAT §6 與 Eq.4</a>。</p>"
+  },
+  {
+    "id": "joint-normalization",
+    "title": "分母是 T，整張 P′ 才會加成 1",
+    "html": "<p>對一個 query，所有 key 的 attention 加起來等於 1。T 個 query 合計 T，再除 T，整張聯合分布才會是 1。</p><div class=\"math\">\\[\\begin{aligned}\\sum_{q,k}A^h_{qk}&amp;=T_u,\\\\\\sum_{m,n}J_u^h[m,n]&amp;=\\frac{T_u}{T_u}=1,\\\\\\sum_{m,n}P^{\\prime}_h[m,n]&amp;=\\mathbb E_u[1]=1.\\end{aligned}\\]</div><p>作者的公開 repository 特別列出 Eq.4 的分母更正：應為 T。這裡保存的 arXiv v1 與 Interspeech PDF 已經是正確的 T。若額外再除一次 T，八框例子的總和就會變成 1/8，接著與基準分布比較時，整張圖都會被壓低。</p><p>來源：<a href=\"sources/code/audio-bert2-sat-official/README.md\">SAT 作者 repository 的 Eq.4 更正</a>。</p><p>來源：<a href=\"experiments/output/audio-bert-models-2020/results.json\">本篇實算結果</a>。</p>"
+  },
+  {
+    "id": "uniform-baseline",
+    "title": "靜音本來就多，先算它自然會占多少",
+    "html": "<p>假設每一列都平均看所有 key，音素 m 與 n 的聯合份量就是這句中兩種音素比例的乘積。把每句的乘積算完，再跨句平均，得到均勻注意力的基準 Pᵁ。</p><div class=\"math\">\\[\\begin{aligned}f_u(m)&amp;=\\frac{\\#\\{t:y_t=m\\}}{T_u},\\\\P^U[m,n]&amp;=\\mathbb E_u[f_u(m)f_u(n)].\\end{aligned}\\]</div><p>這個次序保留了同一句內的類別共現關係。若先把全部語料合成一份音素比例，再做外積，就會把原本在不同句子的比例混在一起。實驗程式逐句計算兩個頻率向量的外積，然後平均。</p><p>八框手例包含六框靜音、一框 A、一框 B。靜音的比例為 3/4，所以均勻注意力下，sil→sil 自然就占 9/16=0.5625；A→A 只有 1/64=0.015625。</p><p>來源：<a href=\"sources/papers/audio-bert2-sat2020-isca.pdf#page=3\">SAT Eq.5 的均勻注意力基準</a>。</p><p>來源：<a href=\"experiments/output/audio-bert-models-2020/results.json\">本篇實算結果</a>。</p>"
+  },
+  {
+    "id": "relative-preference",
+    "title": "0.45 看起來最大，卻可能是在避開靜音",
+    "html": "<figure><a href=\"assets/frames/0KNvAYb1emQ/frame-003015.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/0KNvAYb1emQ/frame-003015.webp\" width=\"1280\" height=\"720\" alt=\"原課比較語料自然出現的關係份量與注意力份量，再用相對差計算音素偏好\" loading=\"lazy\" decoding=\"async\"></a><figcaption>右側中央欄的原始聯合圖容易被常見類別占據；最右欄改看相對於均勻基準的增減，少見音素間的偏好就會浮出來。（<a href=\"https://www.youtube.com/watch?v=0KNvAYb1emQ&amp;t=3015s\" target=\"_blank\" rel=\"noopener\">原片 50:15</a>）</figcaption></figure><div class=\"math\">\\[P_h[m,n]=\\frac{P'_h[m,n]-P^U[m,n]}{P^U[m,n]}.\\]</div><p>P=0 表示與均勻注意力的基準相同；正值是多給了權重，負值是少給了權重。這個相對量使用 Pᵁ&gt;0 的格子。</p><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-labelledby=\"ab2-relative-hand-caption\"><table><caption id=\"ab2-relative-hand-caption\">八框例子的兩個關係格</caption><thead><tr><th scope=\"col\">關係</th><th scope=\"col\">實際 P′</th><th scope=\"col\">均勻 Pᵁ</th><th scope=\"col\">相對偏好 P</th></tr></thead><tbody><tr><th scope=\"row\">sil→sil</th><td>0.45</td><td>0.5625</td><td>−0.20</td></tr><tr><th scope=\"row\">A→A</th><td>0.025</td><td>0.015625</td><td>+0.60</td></tr></tbody></table></div><p>sil→sil 的 0.45 確實比 A→A 的 0.025 大，但靜音原本就占大部分時間。相對於各自的出現比例，模型給靜音少了 20%，給 A 多了 60%。這才回答了「偏好」的問題。</p><p>來源：<a href=\"sources/papers/audio-bert2-sat2020-isca.pdf#page=3\">SAT 音素偏好正規化</a>。</p><p>來源：<a href=\"experiments/output/audio-bert-models-2020/results.json\">本篇實算結果</a>。</p>"
+  },
+  {
+    "id": "neglect-hand-example",
+    "title": "把八框 attention 算成一整張關係圖",
+    "html": "<p>讓每個 query 都使用同一列權重：六個靜音 key 各得 0.1，A 與 B 各得 0.2。列和是 6×0.1+0.2+0.2=1。這個 head 對不同 query 都採用相同的選取策略。</p><figure><a href=\"assets/diagrams/audio-bert-models-2020/04-relations.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/audio-bert-models-2020/04-relations.png\" width=\"1967\" height=\"550\" alt=\"三張矩陣依序為實際聯合分布、均勻基準、相對偏好，最後是各 key 類別的平均偏好\" loading=\"lazy\" decoding=\"async\"></a><figcaption>實際聯合分布左上角最深；正規化後，整個靜音欄都是 −0.2，A 與 B 欄都是 +0.6。右邊再把每一欄沿 query 類別平均。（<a href=\"notebooks/20261114-audio-bert-models2020.ipynb\">實際執行 Notebook</a>）</figcaption></figure><div class=\"math\">\\[\\begin{aligned}P'_{\\rm sil,sil}&amp;=\\frac18(6\\times6\\times0.1)\\\\&amp;=0.45,\\\\P'_{\\rm A,A}&amp;=\\frac18(1\\times1\\times0.2)\\\\&amp;=0.025.\\end{aligned}\\]</div><p>完整矩陣與計算都在 Notebook。這個例子的負欄可以直接讀成「不管目前 query 是誰，都相對少看靜音」。後面原課的垂直型 head 也會出現這種忽略模式。</p><p>來源：<a href=\"experiments/output/audio-bert-models-2020/results.json\">本篇實算結果</a>。</p>"
+  },
+  {
+    "id": "eight-relation-patterns",
+    "title": "原片八張 PRM，各自在說哪一種選取策略？",
+    "html": "<figure><a href=\"assets/frames/0KNvAYb1emQ/frame-003255.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/0KNvAYb1emQ/frame-003255.webp\" width=\"1280\" height=\"720\" alt=\"八張音素關係圖分成 query 相關的全域模式，以及偏好或忽略特定音素欄的垂直模式\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每張圖都把 query 音素放在列、key 音素放在欄。先看是不是整欄同色，再看對角線與靜音交界，會比逐格盯數字容易讀。（<a href=\"https://www.youtube.com/watch?v=0KNvAYb1emQ&amp;t=3255s\" target=\"_blank\" rel=\"noopener\">原片 54:15</a>）</figcaption></figure><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-labelledby=\"ab2-eight-prms-caption\"><table><caption id=\"ab2-eight-prms-caption\">原片 (a)～(h) 的主要形狀</caption><thead><tr><th scope=\"col\">圖</th><th scope=\"col\">主要關係</th></tr></thead><tbody><tr><th scope=\"row\">(a)</th><td>靜音看靜音；非靜音偏向非靜音</td></tr><tr><th scope=\"row\">(b)</th><td>靜音偏向非靜音；非靜音偏向靜音與 ch／sh</td></tr><tr><th scope=\"row\">(c)</th><td>query 偏向相同音素類別</td></tr><tr><th scope=\"row\">(d)</th><td>query 相對避開相同音素類別</td></tr><tr><th scope=\"row\">(e)</th><td>許多 query 都偏向靜音</td></tr><tr><th scope=\"row\">(f)</th><td>許多 query 都避開靜音</td></tr><tr><th scope=\"row\">(g)</th><td>偏向 ch、jh、s、sh 等欄</td></tr><tr><th scope=\"row\">(h)</th><td>相對避開 s、sh 等欄</td></tr></tbody></table></div><p>例如 (c) 的亮對角線描述的是音素類別相同；它可以連到時間上很遠、卻發同一個音的位置。這跟時間 attention map 的主對角線使用不同的座標，讀圖時把橫軸名稱一起帶著看。</p><p>來源：<a href=\"sources/papers/audio-bert2-sat2020-isca.pdf#page=3\">SAT Figure 3 的八種關係圖</a>。</p>"
+  },
+  {
+    "id": "time-map-and-prm",
+    "title": "同一個 head，換座標後策略就清楚了",
+    "html": "<figure><a href=\"assets/frames/0KNvAYb1emQ/frame-003375.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/0KNvAYb1emQ/frame-003375.webp\" width=\"1280\" height=\"720\" alt=\"四組並排的時間 attention map 與音素關係圖，右圖揭露左圖中較難辨識的類別偏好\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左邊回答『這句話看了哪些時間』，右邊回答『跨句整理後，偏好哪些音素關係』。兩種圖一起看，就能把時序位置與類別策略接起來。（<a href=\"https://www.youtube.com/watch?v=0KNvAYb1emQ&amp;t=3375s\" target=\"_blank\" rel=\"noopener\">原片 56:15</a>）</figcaption></figure><p>在單一句話裡，同一個音素可能出現好幾次，亮點會散落在不同時間；PRM 把這些位置加到同一個類別格。相反地，一張漂亮的時間對角線，也可能只是局部鄰近訊息，轉成音素類別後還要觀察它的偏好分布。</p><p>這也是研究選擇同時保留原 attention 與 PRM 的原因：先從時間圖提出形狀，再用類別圖檢查那個形狀承載的語音資訊。</p><p>來源：<a href=\"sources/pdf/dlhlp2020-audio-bert3.pdf#page=10\">官方投影片 3，第 10 頁</a>。</p>"
+  },
+  {
+    "id": "concentration",
+    "title": "把 query 平均掉，得到每個音素欄的偏好",
+    "html": "<figure><a href=\"assets/frames/0KNvAYb1emQ/frame-003495.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/0KNvAYb1emQ/frame-003495.webp\" width=\"1280\" height=\"720\" alt=\"Phoneme Concentration 公式、垂直性與偏好強度的散點圖，以及對角型 PRM 例子\" loading=\"lazy\" decoding=\"async\"></a><figcaption>C 對每個 query 音素類別等權平均。整欄都偏紅或偏藍時，平均後仍然明顯；隨 query 改變方向的關係，可能在平均時抵銷。（<a href=\"https://www.youtube.com/watch?v=0KNvAYb1emQ&amp;t=3495s\" target=\"_blank\" rel=\"noopener\">原片 58:15</a>）</figcaption></figure><div class=\"math\">\\[C_h[n]=\\frac1{N_{\\rm phones}}\\sum_mP_h[m,n].\\]</div><p>八框手例的每一列都相同，所以 C=[−0.2,0.6,0.6]。原課散點圖把每個 head 最顯著的偏好或忽略，和它的 verticalness 放在一起看，觀察垂直型 head 是否持續鎖定或避開某些音素。</p><p>C 的平均是對音素「類別」等權相加，而非再按每種音素的出現框數加權。先前的 P′／Pᵁ 已經處理頻率；這一步改問不同 query 類別是否有共同的 key 偏好。</p><p>來源：<a href=\"sources/papers/audio-bert2-sat2020-isca.pdf#page=3\">SAT §6 與 Eq.6</a>。</p>"
+  },
+  {
+    "id": "concentration-cancellation",
+    "title": "C 等於零時，回頭看每個 query 的條件",
+    "html": "<p>取三種等頻音素，讓每種 query 只看相同類別。這時 P 的對角線是 2，非對角線是 −1。每一欄平均都是 (2−1−1)/3=0，但這個 head 的策略非常明確：只找同類。</p><div class=\"math\">\\[\\begin{aligned}P&amp;=\\begin{bmatrix}2&amp;-1&amp;-1\\\\-1&amp;2&amp;-1\\\\-1&amp;-1&amp;2\\end{bmatrix},\\\\C&amp;=[0,0,0].\\end{aligned}\\]</div><p>所以使用 C 找「跨 query 共同的偏好」時很方便；若想問「不同 query 各有什麼策略」，就保留整張 P。原片在 concentration 後回到完整關係圖，正好讓這兩個觀察角度接起來。</p><p>來源：<a href=\"experiments/output/audio-bert-models-2020/results.json\">本篇實算結果</a>。</p>"
+  }
+]

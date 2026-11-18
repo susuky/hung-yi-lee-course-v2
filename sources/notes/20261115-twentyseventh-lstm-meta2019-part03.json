@@ -1,0 +1,52 @@
+[
+  {
+    "id": "gradient-input-depends-on-parameters",
+    "title": "梯度是輸入，也跟參數有關",
+    "html": "<p>更新器吃進的 \\(g_t\\) 由目前參數算出，所以當外層權重 \\(\\phi\\) 改變、前面的 \\(\\theta_t\\) 跟著改變，這個梯度輸入也會改。完整反傳會沿這條路再微分一次：</p>\\[\\begin{aligned}g_t&=\\nabla_\\theta\\ell(\\theta_t),\\\\\\frac{\\partial g_t}{\\partial\\phi}&=H_t\\frac{\\partial\\theta_t}{\\partial\\phi},\\\\H_t&=\\nabla_\\theta^2\\ell(\\theta_t).\\end{aligned}\\]<p>因此二階資訊出現在「梯度隨參數改變」的路徑上。原片把這個依賴另外畫出來，接著介紹忽略該路徑的近似。</p><figure><a href=\"assets/frames/lstm-learned-optimizer-2019/G_xYYq772NQ/frame-000495.png\"><img src=\"assets/frames/lstm-learned-optimizer-2019/G_xYYq772NQ/frame-000495.png\" width=\"640\" height=\"480\" alt=\"虛線標出參數如何影響下一步梯度，旁邊寫出 independence assumption。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>虛線標出參數如何影響下一步梯度，旁邊寫出 independence assumption。 <a href=\"https://www.youtube.com/watch?v=G_xYYq772NQ&amp;t=495s\">原片 8:15</a>。</figcaption></figure><p><a href=\"https://www.youtube.com/watch?v=G_xYYq772NQ&amp;t=495s\">第2段 8:15</a>；<a href=\"sources/papers/lstmmeta2019-andrychowicz2016.pdf#page=3\">Andrychowicz 原文第 3 頁</a>；<a href=\"https://openreview.net/pdf?id=rJY0-Kcll\">Ravi 原文第 6 頁</a>。</p>"
+  },
+  {
+    "id": "detach-inputs-keep-state",
+    "title": "凍結輸入值，狀態仍沿時間反傳",
+    "html": "<p>本次實作採原研究討論的近似：把當步梯度與損失的數值送進更新器時，先停止這兩個輸入的梯度。更新器內部的門、參數傳遞與 recurrent 狀態仍保留反向路徑。</p>\\[\\begin{aligned}\\tilde g_t&=\\operatorname{stopgrad}(g_t),\\\\\\tilde\\ell_t&=\\operatorname{stopgrad}(\\ell_t),\\\\\\bigl(\\theta_{t+1},s_{t+1}\\bigr)&=U_\\phi(\\theta_t,\\tilde g_t,\\tilde\\ell_t,s_t).\\end{aligned}\\]<p>例如 Gate-LSTM 的門還會直接讀取 \\(\\theta_t\\)，這條依賴保留；前一步的 \\(h,c\\) 也照常連到下一步。本次每個任務的 20 步或 10 步都在同一張圖中反傳。</p><p><a href=\"sources/papers/lstmmeta2019-andrychowicz2016.pdf#page=3\">Andrychowicz 原文第 3 頁</a>；<a href=\"https://openreview.net/pdf?id=rJY0-Kcll\">Ravi 原文第 6 頁</a>；<a href=\"experiments/lstm_learned_optimizer2019.py\">實作 rollout</a>。</p>"
+  },
+  {
+    "id": "differentiate-the-right-function",
+    "title": "有限差分也要對準同一條路",
+    "html": "<p>我們取固定選模權重，跑兩個任務、三步更新，分別計算完整反傳與凍結輸入反傳。兩者前向損失相同，梯度則明顯不同。完整版本的差分會重新產生梯度輸入；凍結版本的差分使用基準點保存的輸入序列。</p><figure><a href=\"assets/experiments/lstm-learned-optimizer-2019/03-gradient-paths.png\"><img src=\"assets/experiments/lstm-learned-optimizer-2019/03-gradient-paths.png\" width=\"1817\" height=\"1067\" alt=\"四個固定模型在同樣三步前向下，完整反傳與凍結輸入反傳的七個梯度分量。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每格使用 seed 11 的固定選模權重與兩個測試任務。完整反傳用重新計算輸入的差分核對；凍結版用固定輸入序列的差分核對。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>三步算例</th><th>兩種梯度的 L2 距離</th><th>完整／凍結差分最大誤差</th></tr></thead><tbody><tr><td>二次 Delta</td><td>0.3687</td><td>3.77×10⁻¹⁰／2.66×10⁻¹¹</td></tr><tr><td>二次 Gate</td><td>11.7837</td><td>5.73×10⁻⁹／3.52×10⁻¹⁰</td></tr><tr><td>少樣本 Delta</td><td>0.0721</td><td>2.74×10⁻¹⁰／5.92×10⁻¹²</td></tr><tr><td>少樣本 Gate</td><td>0.2985</td><td>5.91×10⁻⁸／7.64×10⁻¹²</td></tr></tbody></table></div><p>每個算例抽七個參數座標檢查。若實作採停止梯度，核對時也把輸入帶固定，數學問題就能對齊。</p><p><a href=\"experiments/output/lstm-learned-optimizer-2019/mechanisms.json\">本次實算紀錄</a>。</p>"
+  },
+  {
+    "id": "trajectory-or-final-objective",
+    "title": "外層可以在乎最後一步，也可以在乎整段過程",
+    "html": "<p>Ravi 的少樣本學習在適應結束後用 query 損失教更新器。Andrychowicz 則將多個更新後的目標值加權，讓早期進展也進入訓練訊號。</p>\\[\\begin{aligned}J_{\\mathrm{final}}&=\\ell_{\\mathrm{qry}}(\\theta_T),\\\\J_{\\mathrm{path}}&=\\sum_{t=1}^{T}w_t\\,\\ell(\\theta_t).\\end{aligned}\\]<p>本次二次函數用各步平均，少樣本迴歸用最後一步 query。兩者在 validation 選模時，都比較原定步數的最後損失。訓練目標與選模指標會各自列出，讀曲線時可以知道模型受到什麼鼓勵。</p><p><a href=\"sources/papers/lstmmeta2019-andrychowicz2016.pdf#page=3\">Andrychowicz 原文第 3 頁</a>；<a href=\"https://openreview.net/pdf?id=rJY0-Kcll\">Ravi 原文第 6 頁</a>；<a href=\"experiments/output/lstm-learned-optimizer-2019/training-summary.json\">本次實算紀錄</a>。</p>"
+  },
+  {
+    "id": "coordinatewise-sharing",
+    "title": "一個座標一份記憶，共享更新規則",
+    "html": "<p>若待訓練模型有一百萬個參數，直接讓一個全連接更新器一次吃下所有梯度，維度會非常大。兩篇研究採用逐座標的想法：每個參數各有自己的狀態，套用同一個小型更新網路。</p>\\[\\Delta\\theta_{t,j}=u_\\phi(g_{t,j},s_{t,j}).\\]<p>共享的是 \\(\\phi\\)，而非所有座標的 \\(s_{t,j}\\)。第 1 個參數和第 2 個參數經歷的梯度不同，各自的記憶也會不同，所以最後步長或更新量仍可不同。</p><figure><a href=\"assets/frames/lstm-learned-optimizer-2019/p0Tn8oZWZbQ/frame-000060.png\"><img src=\"assets/frames/lstm-learned-optimizer-2019/p0Tn8oZWZbQ/frame-000060.png\" width=\"640\" height=\"480\" alt=\"兩列分別更新兩個模型座標；每個時間點共用同一套 LSTM 更新規則。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>兩列分別更新兩個模型座標；每個時間點共用同一套 LSTM 更新規則。 <a href=\"https://www.youtube.com/watch?v=p0Tn8oZWZbQ&amp;t=60s\">原片 1:00</a>。</figcaption></figure><p><a href=\"https://www.youtube.com/watch?v=p0Tn8oZWZbQ&amp;t=60s\">第3段 1:00</a>；<a href=\"sources/papers/lstmmeta2019-andrychowicz2016.pdf#page=4\">Andrychowicz 原文第 4 頁</a>；<a href=\"https://openreview.net/pdf?id=rJY0-Kcll\">Ravi 原文第 7 頁</a>。</p>"
+  },
+  {
+    "id": "what-transfers-across-dimensions",
+    "title": "參數數目改變時，可以沿用哪一部分？",
+    "html": "<p>逐座標共享讓更新規則的權重不依賴模型有幾個參數。新增座標時，就多配置一份 recurrent 狀態。原片因此把用途連到更寬或更深的網路。</p><p>若同時學一個完整的初始向量，這個向量仍有自己的長度。Ravi 官方程式的 <code>cI</code> 就按照 learner 的參數數目建立。換模型大小時，可以沿用逐座標更新規則，再為新模型決定對應的初始向量。</p><figure><a href=\"assets/frames/lstm-learned-optimizer-2019/p0Tn8oZWZbQ/frame-000120.png\"><img src=\"assets/frames/lstm-learned-optimizer-2019/p0Tn8oZWZbQ/frame-000120.png\" width=\"640\" height=\"480\" alt=\"圖下列出模型大小、共用更新規則與跨模型架構使用三個考量。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>圖下列出模型大小、共用更新規則與跨模型架構使用三個考量。 <a href=\"https://www.youtube.com/watch?v=p0Tn8oZWZbQ&amp;t=120s\">原片 2:00</a>。</figcaption></figure><figure><a href=\"assets/frames/lstm-learned-optimizer-2019/p0Tn8oZWZbQ/frame-000210.png\"><img src=\"assets/frames/lstm-learned-optimizer-2019/p0Tn8oZWZbQ/frame-000210.png\" width=\"640\" height=\"480\" alt=\"共用座標更新器後，新的模型可以有不同數量的參數。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>共用座標更新器後，新的模型可以有不同數量的參數。 <a href=\"https://www.youtube.com/watch?v=p0Tn8oZWZbQ&amp;t=210s\">原片 3:30</a>。</figcaption></figure><p><a href=\"https://www.youtube.com/watch?v=p0Tn8oZWZbQ&amp;t=120s\">第3段 2:00</a>–<a href=\"https://www.youtube.com/watch?v=p0Tn8oZWZbQ&amp;t=210s\">第3段 3:30</a>；<a href=\"sources/code/lstmmeta2019-ravi-official/model/lstm/meta-learner-lstm.lua\">作者更新器程式</a>。</p>"
+  },
+  {
+    "id": "weights-and-state-cost",
+    "title": "權重固定，記憶用量隨座標增加",
+    "html": "<p>共享規則省下的是更新器權重。每個座標仍要保存 LSTM 的 \\(h,c\\)；如果有 \\(d\\) 個參數、每層寬度 \\(h\\)，狀態用量會隨 \\(dh\\) 增加。反傳時還要保留一段時間的中間結果。</p><p>本次教學模型的數量如下。少樣本任務的每個方法都多了八個初始參數，所以參數量一併計入。</p><figure><a href=\"assets/experiments/lstm-learned-optimizer-2019/04-parameter-counts.png\"><img src=\"assets/experiments/lstm-learned-optimizer-2019/04-parameter-counts.png\" width=\"1367\" height=\"647\" alt=\"三個更新器的參數量；少樣本回歸各多八個初始參數。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>兩個 LSTM 版本都使用 12 個 hidden units。Delta-LSTM 有兩層普通 LSTM；Gate-LSTM 有一層普通 LSTM與兩個 gate head。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>更新器</th><th>二次函數</th><th>少樣本迴歸</th></tr></thead><tbody><tr><td>Scalar-step</td><td>1</td><td>9</td></tr><tr><td>Delta-LSTM</td><td>2,029</td><td>2,037</td></tr><tr><td>Gate-LSTM</td><td>846</td><td>854</td></tr></tbody></table></div><p>Delta 有兩層普通 LSTM；Gate 有一層普通 LSTM與兩個 gate head。這些差異也會影響訓練成本與表達方式。</p><p><a href=\"experiments/output/lstm-learned-optimizer-2019/training-summary.json\">本次實算紀錄</a>；<a href=\"sources/papers/lstmmeta2019-andrychowicz2016.pdf#page=4\">Andrychowicz 原文第 4 頁</a>。</p>"
+  },
+  {
+    "id": "permutations-and-rotations",
+    "title": "座標改順序與座標混在一起，結果有多大差別？",
+    "html": "<p>我們把同一個二次任務的參數座標重新排序，同步重排中心與矩陣 \\(H\\)，再對回原軌跡。逐座標共享的更新器得到數值精度內相同的結果。</p><p>接著用正交矩陣旋轉整個任務，讓每個新座標混合多個舊座標。Scalar-step 仍對齊；Delta 與 Gate 的軌跡則改變。這直接展示逐座標規則對座標表示方式的敏感度。</p><figure><a href=\"assets/experiments/lstm-learned-optimizer-2019/12-coordinate-symmetry.png\"><img src=\"assets/experiments/lstm-learned-optimizer-2019/12-coordinate-symmetry.png\" width=\"1517\" height=\"692\" alt=\"三個更新器經過座標置換與正交旋轉後的參數軌跡差。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>四個固定任務、20 步、seed 11。置換時連同中心、初始參數與 H 一起重排；旋轉時也做對應變換。</figcaption></figure><p>四個任務、20 步、seed 11 的最大差：置換皆約 \\(10^{-13}\\) 或更小；旋轉後 Delta 約 1.645、Gate 約 0.539。Scalar-step 的旋轉差約 \\(7.4\\times10^{-15}\\)。</p><p><a href=\"experiments/output/lstm-learned-optimizer-2019/mechanisms.json\">本次實算紀錄</a>。</p>"
+  },
+  {
+    "id": "rmsprop-remembers-scale",
+    "title": "RMSprop 已經在記梯度的尺度",
+    "html": "<p>第三段先拿熟悉的更新器找直覺。RMSprop 保存梯度平方的移動平均，用它調整分母。若某個座標的梯度長期很大，除以這個尺度後，實際步幅就會受到抑制。</p>\\[\\begin{aligned}v_t&=\\beta v_{t-1}+(1-\\beta)g_t^2,\\\\\\theta_{t+1}&=\\theta_t-\\eta\\,g_t/(\\sqrt{v_t}+\\epsilon).\\end{aligned}\\]<p>這已經是「目前梯度加上歷史狀態，決定下一步」的更新。LSTM 的想法是讓模型自己學該保留哪些歷史，以及如何使用它們。</p><figure><a href=\"assets/frames/lstm-learned-optimizer-2019/p0Tn8oZWZbQ/frame-000345.png\"><img src=\"assets/frames/lstm-learned-optimizer-2019/p0Tn8oZWZbQ/frame-000345.png\" width=\"640\" height=\"480\" alt=\"RMSprop 的梯度平方平均被拿來說明更新器會利用過去梯度。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>RMSprop 的梯度平方平均被拿來說明更新器會利用過去梯度。 <a href=\"https://www.youtube.com/watch?v=p0Tn8oZWZbQ&amp;t=345s\">原片 5:45</a>。</figcaption></figure><p><a href=\"https://www.youtube.com/watch?v=p0Tn8oZWZbQ&amp;t=345s\">第3段 5:45</a>；<a href=\"sources/papers/lstmmeta2019-andrychowicz2016.pdf#page=11\">Andrychowicz 原文第 11 頁</a>。</p>"
+  },
+  {
+    "id": "momentum-remembers-direction",
+    "title": "Momentum 記住方向的延續",
+    "html": "<p>Momentum 的記憶比較像方向累積：多次同號梯度會疊加，正負交替則會互相抵消。本次基線採用下列形式，係數固定為 0.9：</p>\\[\\begin{aligned}m_t&=0.9m_{t-1}+g_t,\\\\\\theta_{t+1}&=\\theta_t-\\eta m_t.\\end{aligned}\\]<p>若要研究 LSTM 是否用到歷史，最直接的比較就是：保留目前 \\(\\theta,g,\\ell\\) 不變，只換內部狀態。後面的歷史探針正是這樣設計。</p><figure><a href=\"assets/frames/lstm-learned-optimizer-2019/p0Tn8oZWZbQ/frame-000360.png\"><img src=\"assets/frames/lstm-learned-optimizer-2019/p0Tn8oZWZbQ/frame-000360.png\" width=\"640\" height=\"480\" alt=\"Momentum 的示意圖疊在 RMSprop 前，兩者都保留梯度歷史。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>Momentum 的示意圖疊在 RMSprop 前，兩者都保留梯度歷史。 <a href=\"https://www.youtube.com/watch?v=p0Tn8oZWZbQ&amp;t=360s\">原片 6:00</a>。</figcaption></figure><p><a href=\"https://www.youtube.com/watch?v=p0Tn8oZWZbQ&amp;t=360s\">第3段 6:00</a>；<a href=\"sources/papers/lstmmeta2019-andrychowicz2016.pdf#page=11\">Andrychowicz 原文第 11 頁</a>；<a href=\"experiments/output/lstm-learned-optimizer-2019/evaluation.json\">本次實算紀錄</a>。</p>"
+  }
+]

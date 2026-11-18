@@ -1,0 +1,42 @@
+[
+  {
+    "id": "word-position",
+    "title": "把詞序放進句向量",
+    "html": "<p>詞向量相加看不出誰在前、誰在後。MemN2N的位置編碼替第 \\(j\\) 個詞、第 \\(k\\) 個維度準備係數 \\(\\ell_{kj}\\)，再逐維相乘：</p>\\[\\begin{aligned}\\ell_{kj}&amp;=\\left(1-\\frac jJ\\right)-\\frac kd\\left(1-\\frac{2j}{J}\\right),\\\\m_i&amp;=\\sum_{j=1}^{J}\\ell_j\\odot A[w_{ij}].\\end{aligned}\\]<p>\\(J\\) 是這一句的實際詞數，\\(d\\) 是embedding維度；\\(j,k\\) 從1起算。這裡的「實際」很有用：補到16格的padding不會把原本3詞的句子算成16詞。</p><p>以兩個詞、四維embedding為例，第一個詞各維乘0.5；第二個詞乘 \\((0.25,0.5,0.75,1)\\)。若A、B分別只在第1、第2維為1，AB的結果是 \\((0.5,0.5,0,0)\\)，BA則是 \\((0.25,0.5,0,0)\\)，順序差異因此留下來。</p><p><a href=\"sources/papers/attention2018-memory2015v5.pdf#page=5\">MemN2N：p.5，Position Encoding</a></p>"
+  },
+  {
+    "id": "time-in-the-story",
+    "title": "同一句話，發生在什麼時候",
+    "html": "<p>「Mary 在廚房」和「Mary 在花園」都可能出現在同一個故事。問「現在在哪裡」時，句子的先後順序就成為答案的一部分。時間編碼直接替記憶槽加上一個可學向量：</p>\\[\\begin{aligned}k_i&amp;=\\operatorname{PE}_A(x_i)+T_A[i],\\\\v_i&amp;=\\operatorname{PE}_C(x_i)+T_C[i].\\end{aligned}\\]<p>本篇把最近的句子放在槽0，往後依序放較舊的句子，最多50句。打亂記憶列、但把時間embedding留在槽位上，等於把句子重新配給不同的「新舊位置」。</p><p>無時間編碼時，key和value一起換位置，softmax的項也一起換位置，加權和保持相同。這個性質可用實際訓練模型檢查：12組無時間模型的重排前後logit最大差只有約 \\(2.38\\times10^{-6}\\)，來自浮點加總順序。</p><figure><a href=\"assets/diagrams/attention2018/memory-permutation.webp\"><img alt=\"整句記憶位置打亂後的測試正確率差；不帶時間的模型接近0\" decoding=\"async\" height=\"1120\" loading=\"lazy\" src=\"assets/diagrams/attention2018/memory-permutation.webp\" width=\"1540\"/></a><figcaption>每個樣本的50個記憶槽一起重排，包含padding；時間embedding仍留在原槽位。無時間模型的key/value一起換位置，加權和在數學上不變；帶時間模型則改變句子與相對時間的配對。 <a href=\"experiments/attention2018_figures.py\">計算程式</a>。</figcaption></figure><p><a href=\"sources/papers/attention2018-memory2015v5.pdf#page=5\">MemN2N：p.5，Temporal Encoding</a></p><p><a href=\"experiments/output/attention-analysis-2018/analysis.json\">全部重排診斷與結果</a></p>"
+  },
+  {
+    "id": "empty-memory-slot",
+    "title": "空槽也要從softmax裡拿掉",
+    "html": "<p>一個故事只有4句，模型仍可能配置50個記憶槽。後面46個空槽要在softmax前遮住。假如兩句真正的分數是−2與−1，空槽分數恰好是0，沒有遮罩時空槽反而拿走66.52%的權重。</p><p>把空槽score設成 \\(-\\infty\\)，它的exponential就是0；程式使用足夠小的 \\(-10^9\\)。兩個真正句子的權重恢復成0.26894與0.73106。</p><figure><a href=\"assets/diagrams/attention2018/position-and-padding.webp\"><img alt=\"位置編碼矩陣及padding遮罩前後權重；未遮罩空槽取得0.6652\" decoding=\"async\" height=\"588\" loading=\"lazy\" src=\"assets/diagrams/attention2018/position-and-padding.webp\" width=\"1428\"/></a><figcaption>左圖逐格代入 MemN2N 的位置編碼。右圖真實句分數為 −2、−1，空槽為0；遮罩前空槽拿走66.52%的權重，遮罩後兩句分得26.89%與73.11%。 <a href=\"experiments/attention2018_figures.py\">計算程式</a>。</figcaption></figure><p>實驗裡的有效句子遮罩由「這列是否有非padding詞」決定。即使加了時間embedding，空槽也繼續被遮住。<a href=\"experiments/attention_memory2018.py\">完整資料編碼與forward</a>都列在程式裡。</p>"
+  },
+  {
+    "id": "answer-cross-entropy",
+    "title": "只有答案標註，也能更新整條讀取路徑",
+    "html": "<p>最後一讀得到狀態 \\(u^K\\)，答案矩陣把它轉成每個候選答案的分數。以單詞答案為例：</p>\\[\\begin{aligned}z&amp;=Wu^K,\\\\p(y\\mid x,q)&amp;=\\operatorname{softmax}(z)_y,\\\\L&amp;=-\\log p(y_{\\mathrm{true}}\\mid x,q).\\end{aligned}\\]<p>這份loss先更新答案矩陣，再往回更新每一讀的query、注意力分數、key與value。訓練時不需要逐句告訴模型「這題先讀第1句再讀第4句」；資料若提供線索句，可以留下來分析它實際學到了什麼。</p><p>本篇每批取32題，用平均CE、Adam學習率0.003訓練；global gradient norm超過40時按同一倍率縮回40。主訓練固定80epochs，每個模型2,320次更新。</p><p><a href=\"sources/papers/attention2018-memory2015v5.pdf#page=2\">MemN2N：p.2 的答案輸出與端到端訓練</a></p><p><a href=\"experiments/attention_memory2018.py\">本篇實際訓練設定</a></p>"
+  },
+  {
+    "id": "four-babi-tasks",
+    "title": "挑四種會用到不同線索的問題",
+    "html": "<p>bAbI把故事寫成短句，讓任務需要的能力比較容易拆開看。本篇採原始English 1k資料的四個任務：</p><div aria-label=\"挑四種會用到不同線索的問題，可水平捲動的表格\" class=\"table-wrap\" role=\"region\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">任務</th><th scope=\"col\">問題要接上的資訊</th></tr></thead><tbody><tr><th scope=\"row\">Task1</th><td>單一線索，例如某人最後的位置。</td></tr><tr><th scope=\"row\">Task2</th><td>兩個線索，例如誰拿了牛奶、那人去了哪裡。</td></tr><tr><th scope=\"row\">Task3</th><td>三個線索，例如物品跟著誰，以及到某處之前的位置。</td></tr><tr><th scope=\"row\">Task16</th><td>從同類事物歸納屬性，例如同類動物的顏色。</td></tr></tbody></table></div><p>原資料同時附問題答案與supporting facts標號。本實驗只用答案計算loss；線索標號留在測試熱圖與統計裡。原論文完整集合有20個任務，並提供1k與10k訓練規模。</p><p><a href=\"sources/pdf/ml2023-hw14-prereq-babi-1502.05698v10.pdf#page=2\">bAbI原文的任務設計</a>；<a href=\"experiments/output/attention-memory-2018/task2/raw-examples.json\">本次使用的原始故事與分割</a>。</p>"
+  },
+  {
+    "id": "story-group-split",
+    "title": "同一個故事的問題放在同一邊",
+    "html": "<p>一個故事可能接連問好幾題。若直接把每個問題隨機分成train/dev，兩邊就可能看到同一段故事。這裡按故事group分割：每個任務固定抽一成訓練故事當dev，整個故事的問題一起移過去。</p><p>四個任務各得到900題train、100題dev；官方1000題test維持原樣。詞彙表只從train建立，英文轉小寫，最多50個記憶句、每句最多16個詞，embedding維度40。實際編碼檢查中，四個任務的三個split都沒有截斷線索句、超長句或未知的文章詞。</p><p>每個模型固定跑80epochs；每個epoch都看train與dev，從epoch0到80選dev CE最小的一次，平手保留較早者。seed固定為11、29、47。這些分割、每批順序、每個epoch的權重、第一步梯度以及選定模型的全部答案都已保存。</p><p><a href=\"experiments/output/attention-memory-2018/task1/data.json\">Task1資料設定</a>、<a href=\"experiments/output/attention-memory-2018/task2/data.json\">Task2</a>、<a href=\"experiments/output/attention-memory-2018/task3/data.json\">Task3</a>、<a href=\"experiments/output/attention-memory-2018/task16/data.json\">Task16</a>。</p>"
+  },
+  {
+    "id": "three-memory-configurations",
+    "title": "一讀、三讀，再拿掉時間",
+    "html": "<p>三個設定各回答一個具體問題：</p><ul><li><strong>1讀＋時間：</strong>看一次記憶，讓句子的新舊位置參與比對。</li><li><strong>3讀＋時間：</strong>同一份key/value讀三次，查詢依 \\(u'=Hu+o\\) 更新。</li><li><strong>3讀無時間：</strong>讀三次，但移除 \\(T_A,T_C\\)，讓句子內容與詞序承擔全部資訊。</li></ul><p>同一任務的一讀與三讀參數形狀完全相同。例如Task2兩者皆有10,040個參數張量元素；無時間版移除4,000個時間embedding元素，剩6,040。padding在A、B、C各有一列，共120個元素固定為0。</p><p>原論文使用SGD、batch loss相加、學習率排程、100epochs等設定，附錄漂亮的三讀例子還採10k資料與其他技巧。本篇把設定固定在上述1k教學實驗，讓讀取次數、時間編碼與失敗案例都能逐項追查。</p><p><a href=\"sources/papers/attention2018-memory2015v5.pdf#page=5\">MemN2N：p.5 的原訓練設定</a></p><p><a href=\"sources/papers/attention2018-memory2015v5.pdf#page=11\">MemN2N：p.11 的10k、PE＋LS＋RN三讀示例</a></p>"
+  },
+  {
+    "id": "memory-test-results",
+    "title": "36次訓練，哪些差異真的出現了",
+    "html": "<p>Task1的差距最清楚：1讀＋時間平均99.97%，3讀＋時間99.67%，3讀無時間67.17%。問最後位置時，時間embedding提供了直接可用的線索。</p><p>Task2與Task3困難得多。三讀＋時間的平均正確率分別為30.40%與22.80%；同樣多讀兩次，沒有出現Task1那樣的成功。Task16的一讀＋時間平均48.80%，三讀＋時間47.27%，移除時間後44.97%。這些失敗會在接下來的熱圖裡保留。</p><figure><a href=\"assets/diagrams/attention2018/memory-all-seeds.webp\"><img alt=\"四個bAbI任務各三架構三seed的全部36組測試結果\" decoding=\"async\" height=\"1120\" loading=\"lazy\" src=\"assets/diagrams/attention2018/memory-all-seeds.webp\" width=\"1540\"/></a><figcaption>每點是一個seed，橫線為三seed平均。所有模型按固定dev最低CE選出；時間編碼對Task1幫助明顯，多讀兩次在這組1k資料與訓練設定下沒有普遍帶來更高正確率。 <a href=\"experiments/attention2018_figures.py\">計算程式</a>。</figcaption></figure><div aria-label=\"36次訓練，哪些差異真的出現了，可水平捲動的表格\" class=\"table-wrap\" role=\"region\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">任務</th><th scope=\"col\">1讀＋時間</th><th scope=\"col\">3讀＋時間</th><th scope=\"col\">3讀無時間</th></tr></thead><tbody><tr><th scope=\"row\">Task1</th><td>99.97%</td><td>99.67%</td><td>67.17%</td></tr><tr><th scope=\"row\">Task2</th><td>27.13%</td><td>30.40%</td><td>37.93%</td></tr><tr><th scope=\"row\">Task3</th><td>22.03%</td><td>22.80%</td><td>24.90%</td></tr><tr><th scope=\"row\">Task16</th><td>48.80%</td><td>47.27%</td><td>44.97%</td></tr></tbody></table></div><p>表格是三seed平均，圖裡每個點都還在。<a href=\"experiments/output/attention-memory-2018/results.json\">完整36組結果</a>也包含train、dev、test、最後epoch與選定epoch，方便追查差異從哪裡來。</p>"
+  }
+]

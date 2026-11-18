@@ -1,0 +1,102 @@
+# 第75批圖面互審
+
+98 張已逐張閱讀：26 主圖、18 預設 Notebook、18 同儕改參、31 原片關鍵幀、5 官方投影片。
+
+- peer 01：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-01-01.png — 三維獨立兩欄、唯一座標與 2×0 係數核清楚。
+- peer 02：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-02-01.png — 奇異換欄標題正確；不可表示的新座標與不存在的逆矩陣標示清楚。
+- peer 03：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-03-01.png — 第三欄替換失去一維，無解與無逆矩陣分支均清楚。
+- peer 04：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-04-01.png — 4×3 矩形基底與尾和／差分、座標分數表完整。
+- peer 05：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-05-01.png — 原欄主元位置、2維延伸基底與前綴秩階梯一致，座標標題完整。
+- peer 06：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-06-01.png — RREF_S 分支的單步消去狀態與運算名稱完整。
+- peer 07：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-07-01.png — 空輸入基底 3×0、像 2×0、0×0 係數核標示清楚，標題正確為 0 個方向。
+- peer 08：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-08-01.png — V=W={0} 的空基底與目標／兩分量全零排列完整。
+- peer 09：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-09-01.png — 未生成三維環境時改用生成條件與交集矩陣分支，未顯示不存在的全域投影。
+- peer 10：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-10-01.png — 修後標題依零交集分支，左欄明確無非零共同方向，兩曲線標 h=0；同案 37 陣列 94 值保持。
+- peer 11：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-11-01.png — 1×4 乘積與一維欄空間座標 −1/2 清楚。
+- peer 12：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-12-01.png — 零乘積的二維核、原一維核及包含座標／零殘差清楚。
+- peer 13：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-13-01.png — 不同欄數的零度條件與 1/0/1 柱值清楚，零值亦有數字。
+- peer 14：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-14-01.png — 轉置秩鏈四項都為 1，前三相等且不超過末項的標題正確。
+- peer 15：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-15-01.png — 三個分量的正負柱與 9/4、−1/4 等精確表吻合，圖例未遮數據。
+- peer 16：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-16-01.png — 無解分支清楚顯示 0=1 與左核乘 b 的非零值，沒有假畫最短解。
+- peer 17：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-17-01.png — 有理數平方和 133/36 與各柱標值清楚，零分量保留 0 標籤。
+- peer 18：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-peer-control-images/control-18-01.png — 四維新種子斜基底與兩部分逐座標加總清楚。
+- main 01：experiments/output/basis-direct-sum-exercises-2021/main/figures/01-basis.png — 兩支向量與目標分開，外置圖例、RREF、座標 (2,1) 清楚，caption/alt 吻合。
+- main 02：experiments/output/basis-direct-sum-exercises-2021/main/figures/02-redundant.png — 冗餘第三欄與三個係數顯示完整，主元／多組座標標題及圖說一致。
+- main 03：experiments/output/basis-direct-sum-exercises-2021/main/figures/03-change.png — 前後向量圖、外置圖例與行列式／兩套座標表清楚，圖說數值一致。
+- main 04：experiments/output/basis-direct-sum-exercises-2021/main/figures/04-replace.png — 前後向量圖、外置圖例與行列式／兩套座標表清楚，圖說數值一致。
+- main 05：experiments/output/basis-direct-sum-exercises-2021/main/figures/05-replace-fails.png — 重合新向量合併圖例、目標在直線外與不相容增廣矩陣呈現清楚。
+- main 06：experiments/output/basis-direct-sum-exercises-2021/main/figures/06-tail-sums.png — 三維尾和、差分逆矩陣與 (2,−3,4) 新座標清楚，圖說正確。
+- main 07：experiments/output/basis-direct-sum-exercises-2021/main/figures/07-extension.png — 保留原第一欄並補第二欄，原欄底色、前綴秩與文字相符。
+- main 08：experiments/output/basis-direct-sum-exercises-2021/main/figures/08-extension-steps.png — 五個消去狀態排列清楚，全部列操作符號與數值對應。
+- main 09：experiments/output/basis-direct-sum-exercises-2021/main/figures/09-injective.png — 映射、原基底、像與空係數核／損失方向尺寸清楚；圖說區分全域單射和限制單射。
+- main 10：experiments/output/basis-direct-sum-exercises-2021/main/figures/10-restriction.png — 映射、原基底、像與空係數核／損失方向尺寸清楚；圖說區分全域單射和限制單射。
+- main 11：experiments/output/basis-direct-sum-exercises-2021/main/figures/11-image-loss.png — 第二支歸零、係數核 e2 與原損失方向 e3 清楚。
+- main 12：experiments/output/basis-direct-sum-exercises-2021/main/figures/12-oblique.png — 斜向兩分量與頭尾相接路徑分辨清楚，逐分量表 (2,2)+(1,2) 吻合。
+- main 13：experiments/output/basis-direct-sum-exercises-2021/main/figures/13-oblique-projections.png — 兩互補斜投影、單位和與非零對稱差表格完整。
+- main 14：experiments/output/basis-direct-sum-exercises-2021/main/figures/14-overlap.png — 交集基底 (0,−1,0) 與 V/W 三座標曲線一致；圖例位於空處。
+- main 15：experiments/output/basis-direct-sum-exercises-2021/main/figures/15-dimensions.png — 維度 2+2=3+1 柱狀圖、合併基底與交集扣除清楚。
+- main 16：experiments/output/basis-direct-sum-exercises-2021/main/figures/16-product-column.png — 乘積秩 2/2/1 與欄空間包含座標清楚，矩陣數值對應正文。
+- main 17：experiments/output/basis-direct-sum-exercises-2021/main/figures/17-rank-loss.png — rank(B)−損失=rank(AB) 的 2−1=1 與交集基底、零輸出清楚。
+- main 18：experiments/output/basis-direct-sum-exercises-2021/main/figures/18-kernel-inclusion.png — 舊一維核在新二維核中的 (−1,1) 座標與零殘差清楚。
+- main 19：experiments/output/basis-direct-sum-exercises-2021/main/figures/19-product-preserved.png — 三個秩皆為2；上下六個矩陣與相同欄空間、座標關係清楚，圖說吻合。
+- main 20：experiments/output/basis-direct-sum-exercises-2021/main/figures/20-square-nullity.png — 2×2矩陣與零乘積、零度1/1/2長條清楚；欄數相同的比較前提明列。
+- main 21：experiments/output/basis-direct-sum-exercises-2021/main/figures/21-rectangular-nullity.png — 矩形乘積的欄數條件、1×2/2×1/1×1矩陣及零度1/0/0吻合圖說；零柱值保留文字。
+- main 22：experiments/output/basis-direct-sum-exercises-2021/main/figures/22-transpose-bound.png — 轉置鏈的前三個秩1與末項2明確，乘積表和柱頂數字可讀。
+- main 23：experiments/output/basis-direct-sum-exercises-2021/main/figures/23-row-null.png — 正負座標柱及精確分數表吻合(1,2,3)/14與(13,-2,-3)/14，圖例不遮數據。
+- main 24：experiments/output/basis-direct-sum-exercises-2021/main/figures/24-row-projections.png — 列空間/核基底、交叉內積0及兩個投影的精確分數可讀；相加為I，圖說一致。
+- main 25：experiments/output/basis-direct-sum-exercises-2021/main/figures/25-least-norm.png — 最短解(0,1,1)、核方向(1,-1,1)與14/5/2/5/14五點吻合；軸標及圖例完整。
+- main 26：experiments/output/basis-direct-sum-exercises-2021/main/figures/26-square-length.png — 平方1、4、1/4與總和21/4明確，分數與上下標可讀。
+- notebook-default 01：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-005-17.png — 三欄秩2與多組座標標明；向量/目標、RREF及特解清楚。
+- notebook-default 02：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-007-13.png — UC=V、det C=1、舊(2,-1)新(3,-4)及同目標清楚；圖例在外。
+- notebook-default 03：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-009-12.png — 替換基底、係數矩陣與新座標(2,-3)完整可讀。
+- notebook-default 04：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-011-10.png — 尾端和的下三角C與差分逆矩陣、新座標2/-3/4清楚。
+- notebook-default 05：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-013-11.png — 保留首欄的基底延伸、原主元欄底色、逐欄秩階梯0/1/2完整。
+- notebook-default 06：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-015-36.png — 九個消去狀態、每步列運算與最後原主元欄位置均可讀，未遮擋。
+- notebook-default 07：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-017-13.png — 限制單射保留2方向，2×0/3×0空基底及零輸出均明寫尺寸。
+- notebook-default 08：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-019-13.png — 唯一分解(2,2)+(1,2)=(3,4)，頭尾箭線及表格清楚。
+- notebook-default 09：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-021-12.png — 斜投影冪等、兩投影之和I與非對稱差矩陣清楚。
+- notebook-default 10：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-023-10.png — 非零交集方向(0,-1,0)及兩側五組座標可讀；圖例未遮線，分量總和固定。
+- notebook-default 11：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-025-13.png — 乘積秩2/2/1與欄空間坐標矩陣完整可讀。
+- notebook-default 12：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-027-10.png — 原核一維、新核二維、包含係數(-1,1)與零殘差可讀。
+- notebook-default 13：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-029-11.png — 方陣B的共同欄數前提與零度1/1/2清楚。
+- notebook-default 14：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-031-04.png — 轉置保秩三項1及B的秩2清楚；橫軸順序正確。
+- notebook-default 15：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-033-18.png — 正交分量的正負座標、精確分數、相加總和可讀。
+- notebook-default 16：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-035-14.png — 核方向與最短解、2+3t²五點曲線和最低線清楚。
+- notebook-default 17：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-037-04.png — 各實分量平方1/4/0.25與總和21/4可讀。
+- notebook-default 18：sources/notes/20261117-seventyfifth-la-exercise-4-1-4-2-4-3-2021-notebook-images/cell-039-14.png — 新生成直和兩組基底、目標和兩部分坐標相加一致；六面板清楚。
+- original-video-frame 01：assets/frames/basis-direct-sum-exercises-2021/long-t822000.png — 定義與兩條基底條件清楚；alt已fresh確認六份修正為實際nonzero subspace、basis、V圈註。
+- original-video-frame 02：assets/frames/basis-direct-sum-exercises-2021/long-t1104000.png — dim V=k、S⊂V與k個向量兩種判準清楚，圖說吻合。
+- original-video-frame 03：assets/frames/basis-direct-sum-exercises-2021/long-t1278000.png — Q73替換u1為總和，畫面正問k個向量與V內條件，圖說使用先確認符合此階段。
+- original-video-frame 04：assets/frames/basis-direct-sum-exercises-2021/long-t1380000.png — Q73零組合依舊基底重排的c1與c1+ci明確，圖說吻合。
+- original-video-frame 05：assets/frames/basis-direct-sum-exercises-2021/long-t1482000.png — Q73 c1=0後所有係數歸零的收尾可讀；原串流橫幅未遮最終結論。
+- original-video-frame 06：assets/frames/basis-direct-sum-exercises-2021/long-t1566000.png — Q74只列新組條件與尾端和定義，alt明示完整推導由正文補足。
+- original-video-frame 07：assets/frames/basis-direct-sum-exercises-2021/long-t1974000.png — Q76映射與原/像基底列出，dim W仍是待證目標，caption未提前當成已證。
+- original-video-frame 08：assets/frames/basis-direct-sum-exercises-2021/long-t2148000.png — 像零組合提出A，最下預留係數歸零，圖說符合證明階段。
+- original-video-frame 09：assets/frames/basis-direct-sum-exercises-2021/long-t2196000.png — Q76提出A後利用單射補出原組合為零，再係數全零，對應alt。
+- original-video-frame 10：assets/frames/basis-direct-sum-exercises-2021/long-t2394000.png — Q76生成性從x=T(u)展開到sum ci T(ui)，原基底係數及線性兩步可讀。
+- original-video-frame 11：assets/frames/basis-direct-sum-exercises-2021/long-t3366000.png — Q77水平/垂直例的a,b分拆與V/W標註清楚。
+- original-video-frame 12：assets/frames/basis-direct-sum-exercises-2021/long-t3618000.png — u=v1+0=0+w1兩組分解與v1=w1=u=0結論可讀。
+- original-video-frame 13：assets/frames/basis-direct-sum-exercises-2021/long-t3972000.png — 兩組基底與k+m=n仍為證明目標，圖說明確稱目標。
+- original-video-frame 14：assets/frames/basis-direct-sum-exercises-2021/long-t4194000.png — u=v+w展開成兩組基底的和，生成性已完成而獨立性尚後續。
+- original-video-frame 15：assets/frames/basis-direct-sum-exercises-2021/long-t4338000.png — 聯集獨立性從零組合開始，末行為待證係數目標，圖說沒有越過此階段。
+- original-video-frame 16：assets/frames/basis-direct-sum-exercises-2021/long-t4506000.png — 兩側共同值x同屬V與W，利用前題交集得0，圖說與板書吻合。
+- original-video-frame 17：assets/frames/basis-direct-sum-exercises-2021/long-t4596000.png — Q77生成性與獨立性兩段收尾、各組係數全零完整可讀。
+- original-video-frame 18：assets/frames/basis-direct-sum-exercises-2021/long-t6090000.png — 欄空間成員與矩陣乘向量、欄線性組合三種寫法對照清楚。
+- original-video-frame 19：assets/frames/basis-direct-sum-exercises-2021/long-t5220000.png — w=ABu′=Au″及欄空間包含完整，圖說用Bu作新輸入。
+- original-video-frame 20：assets/frames/basis-direct-sum-exercises-2021/long-t6192000.png — 課後補講圈出Bu=u′，欄組合和包含證明都可讀。
+- original-video-frame 21：assets/frames/basis-direct-sum-exercises-2021/long-t5346000.png — 原片清楚寫出 Bw=0⇒ABw=A0=0 與 Null(B)⊆Null(AB) 的圈圖，圖說逐步吻合。
+- original-video-frame 22：assets/frames/basis-direct-sum-exercises-2021/long-t5568000.png — 原片先比較欄空間包含，再比較維度得到乘積秩上界；圖說與證明階段吻合。
+- original-video-frame 23：assets/frames/basis-direct-sum-exercises-2021/short-t108000.png — 已知轉置保秩與第75題的原式同框，圖說準確標出證明前提。
+- original-video-frame 24：assets/frames/basis-direct-sum-exercises-2021/short-t222000.png — 轉置反轉乘積順序的兩行板書完整可讀，圖說沒有提前描述尚未寫出的不等式。
+- original-video-frame 25：assets/frames/basis-direct-sum-exercises-2021/short-t246000.png — 最終鏈式不等式與 rank(Bᵀ)=rank(B) 完整可讀，圖說吻合。
+- original-video-frame 26：assets/frames/basis-direct-sum-exercises-2021/continuation-t330000.png — 實向量的尺寸、平方和及零等價完整保留；底部工具列不遮本幀第83(a)題推導。
+- original-video-frame 27：assets/frames/basis-direct-sum-exercises-2021/continuation-t528000.png — 列空間表示與 Av=0 兩個條件均清楚，右側轉置乘積到零的推導吻合圖說。
+- original-video-frame 28：assets/frames/basis-direct-sum-exercises-2021/continuation-t672000.png — 第83(c)圈註與 uᵀu=0⇔u=0 完整可讀，圖說對應本幀新增結論。
+- original-video-frame 29：assets/frames/basis-direct-sum-exercises-2021/continuation-t1026000.png — r+m=n 尚有問號，alt 明記待證；兩基底數目與 rank/nullity 的對應可讀。
+- original-video-frame 30：assets/frames/basis-direct-sum-exercises-2021/continuation-t1230000.png — 兩組基底與待證零線性組合清楚，圖說準確寫成準備證係數為零。
+- original-video-frame 31：assets/frames/basis-direct-sum-exercises-2021/continuation-t1386000.png — 移項後共同向量、兩空間標籤與 w=0、全係數為零都完整可讀。
+- official 02：assets/slides/la2021-4-3/page-006.webp — A 為 m×n、B 為 n×n 的條件清楚；圖說使用相同欄數比較零度，吻合原題。
+- official 03：assets/slides/la2021-4-3/page-008.webp — A 為 m×n、B 為 n×p 的原題與 nullity(B)≤nullity(AB) 完整可讀。
+- official 04：assets/slides/la2021-4-3/page-009.webp — 第83題三小題及 u=Aᵀw 提示完整可讀；最終來源文字已 fresh 確認為搭配11月5日續講。
+- official 05：assets/slides/la2021-4-3/page-010.webp — 第84題原題與數目／獨立性兩步策略完整可讀；最終來源文字已 fresh 確認為搭配11月5日續講。
+- official 01：assets/slides/la2021-4-2/page-011.webp — 原題 [L S] 主元欄結論清楚；六份最終文字已 fresh 核對為要求用主元欄組成包含 L 的基底。

@@ -1,0 +1,42 @@
+[
+  {
+    "id": "sentence-retrieval-data",
+    "title": "拿 128 句德文，到 128 句英文裡找譯文",
+    "html": "<p>這次把「詞找詞」換成「句子找譯文」。從 LASER 公開的 Tatoeba v1 德英句對中，固定抽出 128 對 calibration 與另外 128 對 test，兩邊的英文、德文完整字串跨切分都不重複。</p><p>例如 <code>Was für andere Optionen habe ich?</code> 的參考英文是 <code>What other options do I have?</code>。模型把德文句子和每個英文候選各自編成向量，用 cosine 排出 128 句的順序。</p><p>每句平均所有非特殊 WordPiece。calibration 提供語言中心；paired ridge 額外使用其中的逐句對應。test 的配對只用於計算正解名次，沒有進投影訓練。資料來源是 <a href=\"https://github.com/facebookresearch/LASER/tree/main/data/tatoeba/v1\" target=\"_blank\" rel=\"noopener\">LASER Tatoeba v1</a>；選中行號、字串與切分在 <a href=\"experiments/output/multilingual-bert-2020/dataset.json\" target=\"_blank\" rel=\"noopener\">dataset.json</a>。</p>"
+  },
+  {
+    "id": "centering-changes-cosine",
+    "title": "減掉平均後，cosine 為什麼會變？",
+    "html": "<p>先看一個二維例子：兩個向量 \\(u=(10,1)\\)、\\(v=(10,-1)\\) 都帶著很大的共同分量。原 cosine 是：</p><div class=\"math\">\\[\\begin{aligned}\\operatorname{cos}(u,v)&=\\frac{99}{101}\\approx0.9802,\\\\u-(10,0)&=(0,1),\\\\v-(10,0)&=(0,-1),\\\\\\operatorname{cos}(u',v')&=-1.\\end{aligned}\\]</div><p>原點換了，向量方向就會改。句子檢索的中心化分別減去德文 calibration 平均與英文 calibration 平均，再做長度正規化與 cosine。</p><p>本篇有三種平均，權重各自明確：POS 用所有詞，語言 probe 用每句等權，Tatoeba 用每句的非特殊 WordPiece 平均後再把句子等權平均。兩句長短差很多時，「所有詞一起平均」和「先每句平均」就會得到不同中心。</p>"
+  },
+  {
+    "id": "paired-ridge",
+    "title": "再多用 128 對配對資料，學一個投影",
+    "html": "<p>把中心化後的德文 calibration 排成矩陣 \\(X\\)，英文排成 \\(Y\\)，兩者都是 \\(128\\times768\\)。讓第 i 列德文經 W 後靠近第 i 列英文：</p><div class=\"math\">\\[\\begin{aligned}J(W)&=\\lVert XW-Y\\rVert_F^2\\\\&\\quad+\\lambda\\lVert W\\rVert_F^2,\\\\W&=X^\\top(XX^\\top+\\lambda I)^{-1}Y.\\end{aligned}\\]</div><p>固定 \\(\\lambda=1\\)。W 有 \\(768^2=589{,}824\\) 個元素，但只需解 128×128 的聯立方程。程式使用 solve，再左乘 \\(X^\\top\\)，沒有明算反矩陣。</p><p>第 8 層 calibration MSE 約 0.000131859。正常方程 \\(X^\\top(XW-Y)+\\lambda W=0\\) 的最大殘差約 \\(3.26\\times10^{-14}\\)，表示閉式解已按這個目標算到浮點精度。</p><p>投影、兩語平均和三種完整分數矩陣都在 <a href=\"experiments/output/multilingual-bert-2020/retrieval-projections.pt\" target=\"_blank\" rel=\"noopener\">retrieval-projections.pt</a>。原研究的配對投影與資料量見 <a href=\"sources/papers/multibert2020-neutrality-v3.pdf\" target=\"_blank\" rel=\"noopener\">Libovický 等人句子檢索設定</a>。</p>"
+  },
+  {
+    "id": "retrieval-results",
+    "title": "第八層減掉平均，正確首選由 100 句變 118 句",
+    "html": "<figure><a href=\"assets/experiments/multilingual-bert-2020/06-sentence-retrieval.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/multilingual-bert-2020/06-sentence-retrieval.png\" width=\"1841\" height=\"731\" alt=\"第零六八十二層的Top1與MRR曲線，中心化在四層都優於原始，配對ridge並未在本次小資料上全面勝過中心化\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖只看正解是否排第一，右圖把其他名次的倒數也算進來。三種方法共用同一組 128 個測試 query 與英文候選。</figcaption></figure><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-labelledby=\"mb-retrieval-eight-caption\" style=\"overflow-x:auto\"><table><caption id=\"mb-retrieval-eight-caption\">第 8 層，128 個德英測試句對</caption><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">Top-1 正確數</th><th scope=\"col\">Top-1</th><th scope=\"col\">MRR</th><th scope=\"col\">平均名次</th></tr></thead><tbody><tr><th scope=\"row\">原始 cosine</th><td>100／128</td><td>78.125%</td><td>0.838602</td><td>3.1953</td></tr><tr><th scope=\"row\">中心化 cosine</th><td>118／128</td><td>92.1875%</td><td>0.948251</td><td>1.3984</td></tr><tr><th scope=\"row\">配對 ridge</th><td>98／128</td><td>76.5625%</td><td>0.843454</td><td>2.1953</td></tr></tbody></table></div><p>本次 128 對 calibration、λ＝1 的 ridge 把 calibration 對得很近，但 test 的 Top-1 低於中心化。它的 MRR 略高於原始 cosine，平均名次也較前，顯示三個指標正在保留不同細節。</p><p>原論文用更多 calibration 句對、不同語言與評估資料，配對投影得到很高的檢索分數。本篇固定 128 對小樣本，把完整結果留下；所有層與所有設定都可在 <a href=\"experiments/output/multilingual-bert-2020/retrieval-results.json\" target=\"_blank\" rel=\"noopener\">retrieval-results.json</a>重算。</p>"
+  },
+  {
+    "id": "retrieval-score-matrix",
+    "title": "對角線之外也很紅，排名就容易擠在一起",
+    "html": "<figure><a href=\"assets/experiments/multilingual-bert-2020/07-retrieval-matrices.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/multilingual-bert-2020/07-retrieval-matrices.png\" width=\"1985\" height=\"732\" alt=\"第八層三種方法的測試cosine矩陣前十六乘十六格，共用負一到一色階，中心化後對角線更突出\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每列是德文 query、每欄是英文候選，配對正解在對角線。三圖只展示完整 128×128 矩陣左上 16×16；計分始終使用全部 128 個候選。</figcaption></figure><p>原始圖裡許多錯配也呈現紅色，說明句子有很強的共同方向。中心化後，許多非正解格子降到接近零，正確句對的相對優勢變明顯。</p><p>只看對角線值還不夠：正解 cosine 0.7，如果同列另一句是 0.8，仍然排不到第一。Notebook 第 18 格從完整保存矩陣重新排序，算出相同的 Top-1 與 MRR。</p>"
+  },
+  {
+    "id": "retrieval-sentence-example",
+    "title": "「我只是不知道該說什麼」從第十八名回到第一",
+    "html": "<p>在「中心化後排第一」的句子裡，挑原始名次最差的例子：<code>Ich weiß einfach nicht, was ich sagen soll.</code>，參考英文是 <code>I just don't know what to say.</code>。</p><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-labelledby=\"mb-retrieval-example-caption\" style=\"overflow-x:auto\"><table><caption id=\"mb-retrieval-example-caption\">測試索引 15，同一個德文 query</caption><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">正解名次</th><th scope=\"col\">第一名候選</th></tr></thead><tbody><tr><th scope=\"row\">原始</th><td>18</td><td>Do whatever he tells you.</td></tr><tr><th scope=\"row\">中心化</th><td>1</td><td>I just don't know what to say.</td></tr><tr><th scope=\"row\">配對 ridge</th><td>1</td><td>I just don't know what to say.</td></tr></tbody></table></div><p>原始第一名有 <code>whatever</code> 和說話相關的 <code>tells</code>，但句意不同。減去語言平均後，正確譯文回到第一。這個例子按上述規則挑選，所有 128 句的前三種結果都保留在 <a href=\"experiments/output/multilingual-bert-2020/examples.json\" target=\"_blank\" rel=\"noopener\">examples.json</a>。</p><p>Notebook 另列「正解名次進步最多」的例子，它由第 82 變第 14，第一名仍是錯句。名次前進和首選正確的差別，可以直接從這兩個具體例子看出來。</p>"
+  },
+  {
+    "id": "rerun-the-lab",
+    "title": "從原始文字重算，再重載權重對答案",
+    "html": "<p>打開 <a href=\"notebooks/20261114-multilingual-bert2020.ipynb\" target=\"_blank\" rel=\"noopener\">完整 Notebook</a>，第 1 格載入程式與設定；第 2 格執行所有分類器訓練、投影、評分與繪圖。固定特徵已保存在本機，設 <code>REBUILD_FEATURES=True</code> 就會從原始文字重新經過 BERT。</p><pre tabindex=\"0\"><code>REBUILD_FEATURES = True\nresult = lab.run(rebuild_features=REBUILD_FEATURES)</code></pre><p>第 11 格用保存的 W、b 重建中文詞性 logits；第 16 格獨立重解 ridge，檢查正常方程；第 18 格從完整 cosine 矩陣重新排 128 個候選。這些輸出讓圖上的一個百分比能追到每個詞、每個句子。</p><p>資料與權重在 <a href=\"experiments/output/multilingual-bert-2020/dataset.json\" target=\"_blank\" rel=\"noopener\">資料 manifest</a>、<a href=\"experiments/output/multilingual-bert-2020/features.pt\" target=\"_blank\" rel=\"noopener\">固定特徵</a>與各分類器 checkpoint；<a href=\"experiments/multilingual_bert_2020.py\" target=\"_blank\" rel=\"noopener\">主程式</a>和 <a href=\"experiments/multilingual_bert_2020_figures.py\" target=\"_blank\" rel=\"noopener\">繪圖程式</a>保留完整計算。</p>"
+  },
+  {
+    "id": "change-one-setting",
+    "title": "把 500 次更新改成 100 次，先寫下預測",
+    "html": "<p>在主程式把 <code>POS_STEPS = 500</code> 改為 <code>POS_STEPS = 100</code>，回 Notebook 重新執行第 1 格載入模組、第 2 格訓練與後續顯示格。這次只改分類器訓練長度，保留 <code>REBUILD_FEATURES=False</code>。</p><p>先寫下三個預測：英文訓練準確率會下降多少？德文與繁中會跟著同方向改變嗎？第 6 層相對於第 0、12 層的排序是否保留？跑完後用每語言自己的詞數作分母比較。</p><p>若改的是資料抽樣或 pooling，再把 <code>REBUILD_FEATURES=True</code> 重算向量。要保留兩次結果並排看，先把上一輪 output 複製到自己的另一個資料夾。做完這輪，原課的「跨語言能力」就能接到具體操作：選哪層、平均哪些位置、加哪個方向，以及最後改了哪些答案。</p>"
+  }
+]

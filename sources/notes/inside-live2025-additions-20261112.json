@@ -1,0 +1,265 @@
+{
+  "lesson_id": "llm-anatomy-workshop",
+  "video_id": "ANDGDnSlisw",
+  "status": "complete",
+  "sections_add_after": [
+    {
+      "after": "patchscopes",
+      "section": {
+        "id": "live-patch-position",
+        "title": "把 [X] 換掉後，「請簡單介紹」還在哪裡？",
+        "html": "<p>直播休息時，有同學追問：把來源向量放進目標模型，原來的提示會怎樣？先看目標提示「請簡單介紹 [X]」。Patchscopes 選定其中一個位置，把那個位置的 hidden state 換成來源向量；「請簡單介紹」這些位置的表示仍留在序列裡。後面的層會一起讀取指令與換進來的表示，接著產生描述。</p><figure><a href=\"assets/frames/ANDGDnSlisw/frame-003600.webp\"><img src=\"assets/frames/ANDGDnSlisw/frame-003600.webp\" width=\"1280\" height=\"720\" alt=\"來源某層的一個向量被放入目標提示的 X 位置\" loading=\"lazy\"></a><figcaption>右下的 [X] 是替換位置。前面的「請簡單介紹」留在目標提示中，提供要模型做什麼的線索。 <a href=\"https://www.youtube.com/watch?v=ANDGDnSlisw&amp;t=3600s\">直播 1:00:00</a>。</figcaption></figure><p>把尺寸攤開就很好辨認。若這次只處理一筆四個 token 的目標輸入，hidden tensor 的形狀是 <code>[1, 4, 16]</code>：一筆資料、四個位置、每個位置十六個分量。取出的來源向量是 <code>[1, 16]</code>。下面把位置 3 換掉，位置採零起算：</p><pre><code>changed = hidden.clone()\nchanged[:, 3, :] = source_vector\n# changed[:, 0, :]、[:, 1, :]、[:, 2, :] 保留原值</code></pre><p>這個四 token 例子使用自訂 token IDs，讓索引與尺寸容易核對。真正使用文字提示時，先對照 tokenizer 的結果找到 [X] 所在的位置，再做同樣的切片。若寫成 <code>changed[:, :, :] = source_vector[:, None, :]</code>，來源向量就會被複製到整排位置，連提供指令的表示也一起換掉。</p>"
+      }
+    },
+    {
+      "after": "entity-resolution",
+      "section": {
+        "id": "live-patch-forward",
+        "title": "換在第幾層，就從那一層繼續往下算",
+        "html": "<p>另一個現場問題是：換過一次之後，每一層都要再換嗎？先固定一個設定：來源取第 ℓ 層的某個 token，目標也選好一層與一個位置。目標模型算到那裡時換入向量，接下來的層接著處理這份修改後的表示。來源與目標層可以由實驗設定指定；同模型、同層只是其中一種方便的安排。</p><p>因此，Diana 範例裡比較不同層的每一列，是分開做的一次實驗：重新準備目標提示，換入這次選定來源層的 Wales 位置向量，再讀生成內容。隨著來源層改變，帶來的資訊可能從地名走向完整人物。</p><figure><a href=\"assets/frames/ANDGDnSlisw/frame-003720.webp\"><img src=\"assets/frames/ANDGDnSlisw/frame-003720.webp\" width=\"1280\" height=\"720\" alt=\"Diana 範例按來源層列出不同的文字解釋\" loading=\"lazy\"></a><figcaption>表格在較前面層出現 Wales 的地理描述，後面才形成 Diana 的人物描述。每列都對應它自己的抽取與替換設定。 <a href=\"https://www.youtube.com/watch?v=ANDGDnSlisw&amp;t=3720s\">直播 1:02:00</a>。</figcaption></figure><p>本篇的小程式用三層、hidden size 16 的隨機 Llama，把兩種設定各跑一次相同目標輸入。設定 A 只在 <code>block 0</code> 的輸出換位置 3；設定 B 在 <code>block 0</code> 與 <code>block 1</code> 都換位置 3。B 在第二個 block 又放入一份來源表示，於是多做了一次干預。兩者最後位置的 logits 最大分量差為 <strong>0.02518</strong>。</p><p>這次實算只呼叫一次完整提示的 forward，也就是 prefill，沒有進入逐 token 生成。A 的 hook 因此執行一次，B 的兩個 hook 各執行一次。換成 <code>generate()</code> 時，要沿自己的 hook 程式檢查：它作用在提示處理、後續解碼，還是兩者都作用。要比較層數，就讓每次執行都從相同提示重新開始，結束後移除當次 hook。</p>"
+      }
+    },
+    {
+      "after": "live-patch-forward",
+      "section": {
+        "id": "live-patch-causal",
+        "title": "只改一格，後面哪些位置會跟著變？",
+        "html": "<p>先把替換動作與後續傳播分開看。剛執行 <code>changed[:, 3, :] = source_vector</code> 時，只有位置 3 被直接寫入；接下來的 attention 則決定這個改動能傳到哪些位置。本篇的 Llama 使用 causal mask，每個位置讀取自己與前面的 token。</p><figure><a href=\"assets/figures/inside-live2025/patch-position-changes.png\"><img src=\"assets/figures/inside-live2025/patch-position-changes.png\" width=\"1760\" height=\"752\" alt=\"只替換最後位置與覆蓋所有位置，對最後 hidden state 各位置造成的最大分量變化\" loading=\"lazy\"></a><figcaption>兩圖使用相同縱軸。每根柱子是該位置最後 hidden state 相對原始 forward 的最大絕對分量差；左圖只換位置 3，右圖把同一來源向量覆蓋四個位置。</figcaption></figure><p>左圖前三根柱子是 0，最後一根是 2.3672。原因在 causal mask：位置 0、1、2 的計算讀不到它們後面的位置 3。右圖則從替換時就改了四個位置，最後差值依序是 1.9693、2.9235、2.6722、2.6493。</p><p>再把替換位置移到中間的 2，情況更清楚：</p><table><thead><tr><th>位置</th><th>剛替換時的最大分量差</th><th>最後 hidden state 的最大分量差</th></tr></thead><tbody><tr><td>0</td><td>0</td><td>0</td></tr><tr><td>1</td><td>0</td><td>0</td></tr><tr><td>2</td><td>0.055393</td><td>2.657321</td></tr><tr><td>3</td><td>0</td><td>0.305973</td></tr></tbody></table><p>位置 3 起初沒有被寫入，但在後面兩個 block 中可以讀位置 2，於是最後也出現變化。這就是「直接改哪一格」與「後續訊息傳到哪裡」的連接方式。表格最後一欄取自包含 final RMSNorm 的最後表示，所以它與剛替換時的尺度也不同。</p><p>完整程式是 <a href=\"experiments/inside-live2025-patch-mechanics.py\">inside-live2025-patch-mechanics.py</a>，使用 Transformers 4.55.2、seed 42、CPU 單執行緒；<a href=\"sources/notes/inside-live2025-patch-mechanics-results.json\">結果檔</a>保存每次 hook 的層、位置與逐位置差值。可用 <code>.\\.qa\\torch-env\\Scripts\\python.exe experiments/inside-live2025-patch-mechanics.py</code> 重跑。隨機權重在這裡用來觀察索引與資料流；Diana 的人物描述來自前一節的預訓練模型實驗。</p>"
+      }
+    },
+    {
+      "after": "space-time-probe",
+      "section": {
+        "id": "live-projection-view",
+        "title": "PCA 與 t-SNE 畫出來的點，放在模型運算的哪裡？",
+        "html": "<p>直播約 1:06 的問答把一個常見疑惑問得很直接：前面看到的向量降維，模型每次回答時也要做嗎？在本講的觀察流程裡，先讓模型正常算出高維 hidden states，再把收集到的向量交給 PCA 或 t-SNE，畫成方便閱讀的二維散點圖。模型後面各層仍沿原本的高維表示運算。</p><p>PCA 找能保留較多資料變異的線性投影方向；t-SNE 則依鄰近關係安排低維位置。想先看出投影做了什麼，可以用最簡單的三維例子：<code>x₁=(2,1,7)</code>、<code>x₂=(2,1,−4)</code>。若投影只保留前兩個座標，兩點都落在 <code>(2,1)</code>；原向量的第三個座標仍相差 11。</p><p>所以看圖時，先用它找群聚、候選方向或值得追查的點；想核對兩個 token 在原表示裡有多接近，再回到同一層的完整向量計算 cosine similarity。要檢查某個方向是否改變模型行為，就接到本講後面的向量介入實驗。每一步讀取的資料與要回答的問題，這樣就接得起來。</p>"
+      }
+    },
+    {
+      "after": "positions",
+      "section": {
+        "id": "live-position-addition",
+        "title": "位置向量用相加，下一層會算到什麼？",
+        "html": "<p>直播休息時，同學追問位置向量為什麼與 token embedding 相加。沿用前面的加法示意，令內容向量是 \\(x\\)、位置向量是 \\(p\\)，兩者都長 \\(d\\)。送入後續運算的是 \\(u=x+p\\)，長度仍是 \\(d\\)。原始 Transformer 使用相同維度的位置編碼，正是為了做這個加法。</p><figure><a href=\"assets/frames/ANDGDnSlisw/frame-005160.webp\"><img src=\"assets/frames/ANDGDnSlisw/frame-005160.webp\" width=\"1280\" height=\"720\" alt=\"每個 token embedding 加上對應位置向量，之後送入 query 與 key 投影\" loading=\"lazy\"></a><figcaption>底下的加號先合成內容與位置，上面的矩陣再讀取合成結果。這裡畫的是加法位置表示；本講實作的 Llama 使用前節說明的 RoPE。 <a href=\"https://www.youtube.com/watch?v=ANDGDnSlisw&amp;t=5160s\">直播 1:26:00</a>。</figcaption></figure><p>先看下一個線性層，就能把同學提的「相加」與「串接」寫成明確算式。這裡把向量寫成直行：</p><p>\\[W(x+p)=Wx+Wp.\\]</p><p>若把兩個向量串成長度 \\(2d\\) 的 \\([x;p]\\)，再使用左右兩塊矩陣 \\([A\\ B]\\)，得到的是 \\(Ax+Bp\\)。把兩塊都設成 \\(W\\)，就能重現上面的加法結果。</p><p>實算取 \\(x=(1,2)^\\mathsf T\\)、\\(p=(3,4)^\\mathsf T\\)，\\(W=\\operatorname{diag}(2,3)\\)。相加先得到 \\((4,6)\\)，乘 \\(W\\) 後是 <strong>(8,18)</strong>；串接成 \\((1,2,3,4)\\)，乘左右兩塊都是 \\(W\\) 的矩陣，結果也同樣是 (8,18)。</p><p>讓 \\(A\\) 與 \\(B\\) 分開學，則多了分別處理內容和位置的自由度。例如 \\(A=I\\)、\\(B=2I\\)，輸入 \\(x=(1,0),p=(0,1)\\) 得到 (1,2)；交換成 \\(x=(0,1),p=(1,0)\\) 得到 (2,1)。這兩組的 \\(x+p\\) 都是 (1,1)，相加後只保留這份合成表示，串接則保留兩組座標供後續矩陣分別讀取。</p><p>因此，實作選擇會改變向量寬度與參數的配置。這段算例把線性層的關係攤開；模型採用哪種位置設計，沿它實際的輸入、Q/K 投影與位置運算讀下去就能確認。</p>"
+      }
+    },
+    {
+      "after": "live-position-addition",
+      "section": {
+        "id": "live-fixed-position-grad",
+        "title": "位置編碼固定時，梯度怎麼走回內容向量？",
+        "html": "<p>位置向量可以由公式固定產生，也可以放在可訓練的表格中。原始 Transformer 的正弦位置編碼由位置與頻率算出；固定公式版本的 \\(p\\) 每次按相同位置產生相同數值。訓練時，其他參數仍會依 loss 更新。</p><p>沿用 \\(u=x+p\\)、\\(y=Wu\\) 的二維例子，選 \\(L=\\tfrac12\\lVert y\\rVert_2^2\\)。剛才 \\(y=(8,18)\\)，所以：</p><p>\\[L=\\tfrac12(8^2+18^2)=194,\\qquad \\frac{\\partial L}{\\partial u}=W^\\mathsf T y=(16,54)^\\mathsf T.\\]</p><p>因為 \\(u\\) 對 \\(x\\) 的導數是單位矩陣，傳回內容向量的梯度也是 <strong>(16,54)</strong>。固定的 \\(p\\) 參與 forward 的加法，這次計算沒有把它列為要更新的變數。</p><table><thead><tr><th>這份實算的設定</th><th>x 的 gradient</th><th>p 的 gradient</th></tr></thead><tbody><tr><td>p.requires_grad = False</td><td>(16,54)</td><td>None</td></tr><tr><td>p.requires_grad = True</td><td>(16,54)</td><td>(16,54)</td></tr></tbody></table><p>第二列把同一個 \\(p\\) 改為可訓練變數，forward 數值完全相同，反向傳播便也為它累積梯度。實際使用位置 embedding 表時，optimizer 更新的是這次參與計算的可訓練參數；要追某個向量怎麼學來，就查看它的建立方式、<code>requires_grad</code> 與 optimizer 收到的參數。</p><p><a href=\"experiments/inside-live2025-position-addition.py\">相加、串接與梯度程式</a>已用 PyTorch float64 實跑，<a href=\"sources/notes/inside-live2025-position-addition-results.json\">完整結果</a>也保留了兩塊矩陣不同時的對照。公式與固定正弦位置編碼的原始設定可對照 <a href=\"https://arxiv.org/abs/1706.03762v7\">Attention Is All You Need §3.5</a>。</p>"
+      }
+    }
+  ],
+  "exercises_add": [
+    {
+      "question": "目標 hidden tensor 是 [1,4,16]，只想換零起算位置 3，應寫哪一個切片？",
+      "options": [
+        "changed[:,3,:] = source_vector",
+        "changed[:,:,:] = source_vector[:,None,:]",
+        "changed[0,:,:] = 0"
+      ],
+      "answer": 0,
+      "explanation": "第二維是 token 位置。[:,3,:] 選單一位置的完整十六個分量，其他位置保留原值。"
+    },
+    {
+      "question": "目標提示是「請簡單介紹 [X]」，只替換 [X] 的 hidden state 後，前面的指令如何參與後續計算？",
+      "options": [
+        "指令已被刪除",
+        "指令位置仍在序列裡，後續 attention 可以讀取",
+        "指令自動寫進模型權重"
+      ],
+      "answer": 1,
+      "explanation": "替換作用於選定位置；其他提示位置仍提供上下文，後面的層處理這份修改後的序列。"
+    },
+    {
+      "question": "本篇 causal Llama 只替換最後位置 3，前面位置 0–2 最後維持相同值，原因是什麼？",
+      "options": [
+        "所有位置的 embedding 一樣",
+        "RMSNorm 把改動全部消掉",
+        "causal mask 讓前面的 token 讀不到後面的被改位置"
+      ],
+      "answer": 2,
+      "explanation": "這次 eval forward 中，前面位置的資料路徑沒有經過位置 3，因此保持原值。"
+    },
+    {
+      "question": "改位置 2 時，位置 3 剛替換完的差是 0，最後卻變成約 0.306；改動如何傳過去？",
+      "options": [
+        "後面的 attention 允許位置 3 讀取位置 2",
+        "索引 2 與 3 指向同一個 token",
+        "程式暗中重新訓練模型"
+      ],
+      "answer": 0,
+      "explanation": "只直接寫入位置 2，後面的 block 仍會混合可以讀取的前文，因此位置 3 的表示也會改變。"
+    },
+    {
+      "question": "要比較在不同層做 Patchscopes 的結果，這份實算如何安排每次執行？",
+      "options": [
+        "把上一次改好的全部張量永久留著",
+        "每次從相同目標提示重新 forward，設定當次要用的 hook",
+        "只更改圖表標題"
+      ],
+      "answer": 1,
+      "explanation": "每次重新執行能固定起始提示；若同一輪在兩層都換入來源向量，就成了另一種多次介入設定。"
+    },
+    {
+      "question": "同一個 hook 在這份實算的 prefill 只執行一次，關鍵執行條件是什麼？",
+      "options": [
+        "所有 generate 都只呼叫一次模型",
+        "來源向量沒有小數",
+        "程式只做一次完整提示 forward，未進入逐 token generation"
+      ],
+      "answer": 2,
+      "explanation": "這份程式的呼叫範圍是一次 prefill。使用 generate 時，hook 的作用範圍依註冊與解碼流程確認。"
+    },
+    {
+      "question": "x₁=(2,1,7)、x₂=(2,1,−4)，投影只保留前兩個座標，會得到什麼？",
+      "options": [
+        "兩點都在 (2,1)，原始第三維仍相差 11",
+        "兩個原始向量也因此變成完全相同",
+        "模型的所有 hidden size 自動改為 2"
+      ],
+      "answer": 0,
+      "explanation": "投影輸出保留兩個座標；收集到的原始向量仍可另行比較。"
+    },
+    {
+      "question": "本講用 PCA 或 t-SNE 畫 hidden states，資料流的順序是什麼？",
+      "options": [
+        "先把每個 token 永久壓成 2 維，再送所有 Transformer 層",
+        "正常 forward 收集高維表示，再為觀察作降維繪圖",
+        "以圖上座標直接取代模型權重"
+      ],
+      "answer": 1,
+      "explanation": "這裡的降維位於觀察流程。模型本身沿原架構的高維表示運算。"
+    },
+    {
+      "question": "W(x+p) 若改寫成串接 [x;p] 後乘 [A B]，選哪個設定能重現同一個線性結果？",
+      "options": [
+        "A=0、B=0",
+        "A=W、B=−W",
+        "A=W、B=W"
+      ],
+      "answer": 2,
+      "explanation": "分配律給 W(x+p)=Wx+Wp；左右兩塊都用 W 時，串接形式得到相同結果。"
+    },
+    {
+      "question": "p 固定、u=x+p 時，這份實算的 gradient 如何回到 x？",
+      "options": [
+        "x 收到 (16,54)，p.gradient 為 None",
+        "x 和 p 都完全收不到梯度",
+        "x 一定收到 (0,0)"
+      ],
+      "answer": 0,
+      "explanation": "加法對 x 的導數是單位矩陣，梯度照樣傳回 x。p 沒列為可訓練變數，因此沒有為它累積 gradient。"
+    },
+    {
+      "question": "把同一個 p 改成 requires_grad=True，這份二維例子的 forward 與 gradient 有什麼變化？",
+      "options": [
+        "forward 立刻改成 (0,0)",
+        "forward 仍為 (8,18)，x 和 p 各收到 (16,54)",
+        "只要改標記就會重新下載模型"
+      ],
+      "answer": 1,
+      "explanation": "數值不變，改的是反向傳播要為哪些變數累積梯度。"
+    },
+    {
+      "question": "A=I、B=2I 時，(x,p)=((1,0),(0,1)) 與交換後的 ((0,1),(1,0)) 有何結果？",
+      "options": [
+        "兩組 Ax+Bp 都是 (1,1)",
+        "兩組 x+p 不同",
+        "兩組 x+p 都是 (1,1)，Ax+Bp 分別是 (1,2)、(2,1)"
+      ],
+      "answer": 2,
+      "explanation": "串接後可對兩組座標使用不同矩陣，這個例子把不同權重造成的差異算出來。"
+    }
+  ],
+  "sources_add": [
+    {
+      "id": "inside2025-live",
+      "title": "2025 秋第 3 講同週直播：解析生成式人工智慧內部的運作機制",
+      "url": "https://www.youtube.com/watch?v=ANDGDnSlisw",
+      "year": 2025,
+      "kind": "video",
+      "read": "全片 3:13:53.337；無創作者／自動字幕。small 本機轉寫 387 段全部通讀，並全讀 medium 修復：2:26:30–2:35:45 共 44 段、3:07:55–3:13:53.337 共 148 段、2:26:38–2:30:18 分塊共 86 段。194 張每分鐘候選均在 17 張接觸表中實看；8 張原尺寸另看，增補採用其中 3 張。來源與去重映射見 inside-live2025-author-review-20261112.json。低聲問答依修復可辨內容確定議題，數學細節依原論文與實跑程式展開。"
+    },
+    {
+      "id": "inside2025-live-patch-code",
+      "title": "直播 3 補算：單一位置、多位置與多層替換",
+      "url": "experiments/inside-live2025-patch-mechanics.py",
+      "year": 2026,
+      "kind": "code",
+      "read": "程式全文已讀並在 PyTorch CPU、Transformers 4.55.2 實跑；3 個 decoder block、hidden size 16 的隨機 Llama，四 token prefill、無 generate。完整結果 sources/notes/inside-live2025-patch-mechanics-results.json，逐位置圖已實看。"
+    },
+    {
+      "id": "inside2025-live-position-code",
+      "title": "直播 3 補算：位置相加、串接與固定／可訓練編碼的梯度",
+      "url": "experiments/inside-live2025-position-addition.py",
+      "year": 2026,
+      "kind": "code",
+      "read": "程式全文與全部保存輸出已讀；PyTorch CPU float64 實跑。x=[1,2]、p=[3,4]、W=diag(2,3) 的輸出、loss、梯度，以及 [W W] 串接等價例與 A、B 不同的反例。完整結果 sources/notes/inside-live2025-position-addition-results.json。"
+    },
+    {
+      "id": "inside2025-transformer-positions",
+      "title": "Attention Is All You Need：位置編碼與相加",
+      "url": "https://arxiv.org/abs/1706.03762v7",
+      "year": 2023,
+      "kind": "paper",
+      "pdf": "sources/pdf/linear-attention-mamba-attention-1706.03762v7.pdf",
+      "read": "PDF 第 5–6 頁全文：embedding 與 positional encoding 同維度相加、固定 sin/cos 公式、learned positional embeddings 的比較。直播的加法／串接說明再以分塊矩陣乘法與實際梯度補算。"
+    }
+  ],
+  "source_review": {
+    "original_asr_cues_read": 387,
+    "original_range_seconds": [
+      0,
+      11633.337
+    ],
+    "repair_reads": [
+      {
+        "path": "sources/transcripts/ANDGDnSlisw.break-medium-hw9.json",
+        "range": [
+          8790,
+          9345
+        ],
+        "cues_read": 44
+      },
+      {
+        "path": "sources/transcripts/ANDGDnSlisw.tail-medium-hw9.json",
+        "range": [
+          11275,
+          11633.337
+        ],
+        "cues_read": 148
+      },
+      {
+        "path": "sources/transcripts/ANDGDnSlisw.position-medium-chunks-hw9.json",
+        "range": [
+          8798,
+          9018
+        ],
+        "cues_read": 86
+      }
+    ],
+    "candidate_frames_viewed": 194,
+    "contact_sheets_viewed": 17,
+    "individual_frames_viewed": [
+      3480,
+      3600,
+      3720,
+      5160,
+      8100,
+      8160,
+      8520,
+      8880
+    ],
+    "adopted_frames": [
+      3600,
+      3720,
+      5160
+    ],
+    "current_work": "完整來源與問答去重已完成；六節與十二題已由 root 合併，待 root 加入本檔四個來源並收尾 UI。"
+  },
+  "root_integration_note": "正式 llm-anatomy-workshop 的六節十二題已由 root 合併。本檔僅續補來源／閱讀結論，不重複合併正文。原 inside2025-course 的 read 最後一句可更新為主片與同週直播已涵蓋；Extra 維持各篇獨立來源紀錄。",
+  "root_review": "sources/notes/root-live3-final-review-20261112.json"
+}

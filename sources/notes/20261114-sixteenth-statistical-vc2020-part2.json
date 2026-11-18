@@ -1,0 +1,294 @@
+{
+  "sections": [
+    {
+      "id": "delta-boundary",
+      "title": "第一個差分，程式怎麼定義？",
+      "html": "<p>一句話的第一框沒有前一框，程式得指定邊界。原 Sprocket 抽 delta 時，把第二框的差值複製到第一框；MLPG 的 \\(W\\) 卻把第一個動態值寫成 \\(y_0\\)。用 [2, 3, 4] 就能看見：抽出的 delta 是 [1, 1, 1]，而 \\(W\\) 的動態部分會產生 [2, 1, 1]。</p><p>本篇保留這個實作細節，Notebook 第 5 個程式格會直接印出矩陣。讀原論文時也要注意：2005 論文示範的是中心差分 [−0.5, 0, 0.5]，IS19 hands-on 則使用後向差分。把 \\(W\\) 換掉後，解出來的軌跡也會跟著改。</p><p>來源：<a href=\"sources/papers/statvc2019-mlpg-gv2005.pdf#page=2\" target=\"_blank\" rel=\"noopener\">Toda et al. 2005 §2：中心差分與 W</a>。</p><p>程式對照：<a href=\"sources/repos/sprocket-is19/sprocket/util/delta.py\" target=\"_blank\" rel=\"noopener\">原版 delta.py</a> 與 <a href=\"experiments/statistical_voice_conversion2019.py\" target=\"_blank\" rel=\"noopener\">本篇 mlpg 函式</a>。</p>"
+    },
+    {
+      "id": "why-over-smooth",
+      "title": "為什麼平均之後，細節容易變少？",
+      "html": "<p>回到兩個分量的例子：可能的目標在 −1.25 和 2.6 附近，平均卻落在 0.82854。對很多相似但不完全一樣的聲學情境做回歸，輸出就容易往常見值收縮。時間上的起伏與頻譜峰谷也可能變小。</p><p>MLPG 另外要求相鄰框的變化合理。它能壓低不一致的跳動，但若條件均值本來就太保守，平順曲線也會繼承這個問題。原 tutorial 接著用 GV 問一個很具體的問題：整句各個係數，到底還剩多少變化量？</p><p>這次的實跑會看到 MLPG 的平均 GV ratio 只有 0.19041。也就是說，依本篇的逐係數、逐句平均方式，轉換軌跡的變異數大約是目標訓練統計的 19%。</p>"
+    },
+    {
+      "id": "gv-likelihood",
+      "title": "GV 把整句的起伏變成一個特徵",
+      "html": "<p>對第 \\(d\\) 個係數，把一句話中的時間平均扣掉，再算平方偏差平均，就是 global variance：</p><div class=\"math-display\">\\[\\begin{aligned}\\bar y_d&amp;=\\frac1T\\sum_t y_{t,d},\\\\v_d(\\boldsymbol y)&amp;=\\frac1T\\sum_t(y_{t,d}-\\bar y_d)^2.\\end{aligned}\\]</div><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-028.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-028.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"原投影片以參數軌跡和句內變異數分布說明 GV，並把 GV 似然加入轉換目標。\"></a><figcaption>GV 觀察整句的變化幅度；原論文讓軌跡同時符合逐框條件密度與目標 GV 分布。（原投影片第 28 頁）</figcaption></figure><p>Toda 2005 的做法是在軌跡目標中加入 GV 的 log likelihood，然後對整條軌跡做梯度最佳化。其權重 \\(\\omega=1/(2T)\\) 用來調整逐框項與整句項的量級。</p><div class=\"math-display\">\\[J_{\\mathrm{GV}}=\\omega\\log p(W\\boldsymbol y\\mid X)+\\log p(\\boldsymbol v(\\boldsymbol y))\\]</div><p>下一節實際跑的 Sprocket 路線，採用較直接的平均中心縮放後處理。兩種做法都用到 GV，但最佳化程序各自寫在程式與公式裡。</p><p>來源：<a href=\"sources/papers/statvc2019-mlpg-gv2005.pdf#page=2\" target=\"_blank\" rel=\"noopener\">Toda et al. 2005 §3：GV 目標與梯度</a>。</p>"
+    },
+    {
+      "id": "gv-postfilter",
+      "title": "實作中的 GV：先扣平均，再拉開",
+      "html": "<p>Sprocket 先從訓練句估目標 GV \\(v_T\\) 和已轉換訓練句的 GV \\(v_C\\)。對新句子的每個係數，保留它自己的均值，把偏離均值的部分乘上一個倍率：</p><div class=\"math-display\">\\[\\begin{aligned}\\beta_d&amp;=(1-\\alpha)+\\alpha\\sqrt{v_{T,d}/v_{C,d}},\\\\\\widetilde y_{t,d}&amp;=\\bar y_d+\\beta_d(y_{t,d}-\\bar y_d).\\end{aligned}\\]</div><p>取序列 [−2, −1, 0, 1, 2]，原變異數為 2，目標設為 8。完整倍率是 2；半強度 \\(\\alpha=0.5\\) 的倍率是 1.5，所以變異數變成 4.5。這正是左圖的三條曲線。</p><figure><a href=\"assets/diagrams/statistical-voice-conversion-2019/05-gv-modulation.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/statistical-voice-conversion-2019/05-gv-modulation.png\" width=\"1797\" height=\"570\" loading=\"lazy\" decoding=\"async\" alt=\"左圖比較三種 GV 強度的曲線，中圖兩條變異數相同但速度不同的序列，右圖是各自 modulation spectrum。\"></a><figcaption>左圖的倍率改變起伏大小；中、右兩圖繼續追問起伏出現在什麼時間頻率。</figcaption></figure><p>這個倍率來自訓練集統計。新句子的原始變異數各不相同，所以每一句處理後的 GV ratio 也會不同。</p><p>來源：<a href=\"sources/papers/statvc2019-sprocket2018.pdf#page=3\" target=\"_blank\" rel=\"noopener\">Sprocket §2.2：GV 後處理</a>。</p>"
+    },
+    {
+      "id": "modulation-spectrum",
+      "title": "同樣的 GV，可以有很不同的節奏",
+      "html": "<p>把 [−1, −1, −1, −1, 1, 1, 1, 1] 和 [−1, 1, −1, 1, −1, 1, −1, 1] 放在一起，兩者變異數都是 1。前者慢慢跨過一個區域，後者每框都翻轉；GV 這個單一數字把時間順序壓掉了。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-029.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-029.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"一條參數軌跡被拆成 0 Hz、0.25 Hz、0.5 Hz 等調變頻率成分，右側連到各頻率的分布。\"></a><figcaption>沿時間軸做傅立葉分解，可以描述參數變化的快慢；這裡的頻率是軌跡的調變頻率。（原投影片第 29 頁）</figcaption></figure><p>Modulation spectrum 沿著「某個聲學係數的時間序列」做頻譜分析。它和一個音框內的聲音頻譜有不同的軸：一個追蹤係數變得多快，另一個追蹤波形包含哪些聲音頻率。前節右圖就把這個差別算了出來。</p>"
+    },
+    {
+      "id": "learn-a-regularizer",
+      "title": "讓判別器學「像自然聲音」的線索",
+      "html": "<p>GV 和 modulation spectrum 是人先選好的統計特徵。GAN 的方向則是把這部分交給判別器：自然目標特徵和轉換特徵，有哪些規律能被分開？轉換網路再利用這個分數調整輸出。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-030.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-030.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"轉換網路同時接收配對誤差與判別器的訊號，判別器區分自然目標和轉換特徵。\"></a><figcaption>配對誤差保留內容對應，判別器提供目標資料分布的額外訊號。（原投影片第 30 頁）</figcaption></figure><p>以 \\(D(y)\\) 表示自然目標的機率，一個常用的生成器目標可寫成回歸項加上 \\(-\\lambda\\log D(G(x))\\)。原投影片把這種想法畫成「conversion error＋adversarial loss」；具體 loss 形式要跟採用的 GAN 版本一起看。</p><p>這條路線可接到 <a href=\"#/lesson/voice-conversion-cyclegan-stargan-2020\">非平行語音轉換的對抗訓練</a>；本篇先把 GMM 和波形合成的細節走完。</p>"
+    },
+    {
+      "id": "sequence-length",
+      "title": "如果還要改語速，就讓輸出長度也能變",
+      "html": "<p>逐框 GMM 和這裡的 MLPG，都沿來源音框產生同樣長度的參數序列。若目標說話方式還包含不同的停頓或拉長，encoder–decoder 可以讓來源長度 \\(T_x\\) 和輸出長度 \\(T_y\\) 分開。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-026.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-026.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"來源序列先經 RNN 或 CNN encoder，注意力 decoder 逐步輸出可有不同長度的 mel 頻譜序列。\"></a><figcaption>注意力在解碼時選取來源位置；輸出步數可以和來源框數不同。（原投影片第 26 頁）</figcaption></figure><p>圖中的「without time-alignment」指的是訓練前不用另外準備固定 DTW 配對；模型在 encoder–decoder 裡學習對齊。輸出 mel 頻譜仍要經過聲碼器變成波形。</p>"
+    },
+    {
+      "id": "ppg-route",
+      "title": "沒有平行句時，先用共同的發音表示",
+      "html": "<p>PPG 是每個時間點的音素後驗機率。先用語音辨識模型把來源語音轉成這種表示，再訓練目標說話者的模型，將自己的 PPG 還原成自己的聲學特徵。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-032.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-032.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"來源語音經 phone recognizer 轉成 PPG，再送進目標的 conversion network，訓練端使用目標的 PPG 與語音特徵。\"></a><figcaption>兩位說話者不必念同一句；兩邊透過同一種音素後驗表示銜接。（原投影片第 32 頁）</figcaption></figure><p>共同表示讓訓練資料容易取得。實際效果還取決於辨識器對來源發音的表示方式，以及目標模型是否看過相近的發音情境。VCC2018 的強系統就利用了這種中介表示與神經聲碼器。</p><p>來源：<a href=\"sources/papers/statvc2019-vcc2018.pdf#page=4\" target=\"_blank\" rel=\"noopener\">VCC2018 §4.3：N10 的 PPG 路線</a>。</p>"
+    },
+    {
+      "id": "conditional-vae",
+      "title": "重建同一個人，轉換時換說話者條件",
+      "html": "<p>Conditional VAE 讓 encoder 從語音特徵抽出潛在向量，再把潛在向量和說話者條件送進 decoder。訓練時用原說話者條件重建原特徵；轉換時則把條件換成目標。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-033.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-033.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"語音特徵經 encoder 得到潛在向量，再與說話者條件一起進入 decoder 進行重建。\"></a><figcaption>重建提供可直接計算的訓練目標；換條件後，decoder 以同一潛在表示產生另一種聲音。（原投影片第 33 頁）</figcaption></figure><p>這裡真正希望學到的是：內容主要由潛在向量帶著走，說話者差異由條件控制。檢查時可以固定內容、交換條件，逐一觀察詞的保留與說話者變化。更完整的例子可接 <a href=\"#/lesson/voice-conversion-disentanglement-2020\">語音轉換主課</a>。</p>"
+    },
+    {
+      "id": "cycle-reconstruction",
+      "title": "再走回原說話者，檢查內容還在不在",
+      "html": "<p>CycleVAE 在重建之外再加一圈：來源先換成目標條件，得到轉換特徵；這些特徵重新編碼後，再換回來源條件。回來的結果和原來源比較，讓模型在跨條件轉換後仍維持可重建的內容。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-038.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-038.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"上半有同說話者重建與目標條件轉換，下半把轉換特徵再編碼並用來源條件還原，形成 cyclic reconstruction。\"></a><figcaption>綠色虛線分別標出直接重建與循環重建的目標。（原投影片第 38 頁）</figcaption></figure><p>這張圖處理的是表示與條件的分工。後半還會看到另一個循環用途：用往返轉換的目標特徵，替 WaveNet 準備時間上對得齊的訓練條件。</p>"
+    },
+    {
+      "id": "challenge-design",
+      "title": "VCC 用共同資料把方法放在一起看",
+      "html": "<p>VCC2018 將任務分成 Hub 與 Spoke。Hub 使用平行資料；Spoke 改用非平行來源資料。每位說話者提供 81 句訓練、35 句評估，錄音取樣率為 22,050 Hz。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-035.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-035.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"投影片介紹 VCC2016 與 VCC2018 的共同資料和比較方式，列出 81 句訓練與 35 句評估的安排。\"></a><figcaption>共同資料、共同任務與共同聽覺評估，讓不同系統的差異有可追蹤的條件。（原投影片第 35 頁）</figcaption></figure><p>Hub 有四位來源、四位目標，形成 16 個轉換方向；Spoke 再加入四位新來源，仍轉到相同目標。資料本身、是否使用外部語料、波形生成方法，都會影響最後結果。</p><p>來源：<a href=\"sources/papers/statvc2019-vcc2018.pdf#page=3\" target=\"_blank\" rel=\"noopener\">VCC2018 §3.3：資料與 Hub／Spoke 設計</a>。</p>"
+    },
+    {
+      "id": "quality-and-identity",
+      "title": "自然度、相似度和可懂度各看一條軸",
+      "html": "<p>原 tutorial 把自然度 MOS 放在橫軸、說話者相似度放在縱軸。圖上同一自然度附近，也可能有不同相似度；所以結果要沿兩條軸閱讀。</p><figure><a href=\"assets/slides/interspeech2019-statistical-vc/page-036.jpg\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/interspeech2019-statistical-vc/page-036.jpg\" width=\"2048\" height=\"1448\" loading=\"lazy\" decoding=\"async\" alt=\"兩張散點圖分別比較 VCC2018 Hub 與 Spoke 系統，橫軸自然度 MOS，縱軸說話者相似度百分比。\"></a><figcaption>每個點代表一個參賽系統；右上方表示在這兩項聽覺評估都較高。（原投影片第 36 頁）</figcaption></figure><p>原論文另外用語音辨識檢查可懂度。以 B01 基線為例，Hub 與 Spoke 的 WER 分別為 10.47% 與 20.11%；N10 是 10.30% 與 9.13%。N10 還使用了外部語音資料建立音素表示，讀系統差異時要把這個條件一起留下。</p><p>本篇的小模型使用作者教學子集的 20 組訓練句。接下來的五句 MCD 與 GV 是這個小實驗的結果；原挑戰的 MOS 和相似度圖提供的是另一套完整評估。</p><p>來源：<a href=\"sources/papers/statvc2019-vcc2018.pdf#page=7\" target=\"_blank\" rel=\"noopener\">VCC2018 Table 2：ASR 可懂度評估</a>。</p>"
+    },
+    {
+      "id": "mini-experiment",
+      "title": "把作者的教學設定真正跑完",
+      "html": "<p>我們沿作者的 VCC2018 子集，從 VCC2SM1 轉向 VCC2TF1。每人 20 句訓練、5 句評估；訓練錄音總長分別約 82.002 秒、80.861 秒。</p><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"實跑設定\"><table><caption>實跑設定</caption><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">設定</th></tr></thead><tbody><tr><td>資料切分</td><td>10001–10020 訓練；30001–30005 評估</td></tr><tr><td>分析</td><td>WORLD 0.3.5；FFT 1024；hop 110；70 Hz 高通</td></tr><tr><td>包絡</td><td>35 維 mel-cepstrum，α=0.455；轉換使用 c₁…c₃₄</td></tr><tr><td>模型</td><td>16 分量；來源／目標對應維度的 2×2 區塊共變異數</td></tr><tr><td>最佳化</td><td>2 輪對齊，每輪 100 次 EM</td></tr><tr><td>隨機種子</td><td>20261114、20261115</td></tr><tr><td>執行</td><td>CPU 2 個 BLAS threads；實際訓練與輸出約 118.71 秒</td></tr></tbody></table></div><p>特徵與波形處理使用本機可執行的 SPTK 遞迴移植；作者原 repo 也完整保留。原 2018 論文 Figure 2 的傳統路線畫 MLSA 合成；本次沿 IS19 原碼，參數式音檔使用 WORLD，直接波形分支使用 MLSA。這裡先看固定結果，最後再把重跑命令列出來。</p>"
+    },
+    {
+      "id": "training-observed",
+      "title": "兩輪對齊與 200 次更新留下了什麼",
+      "html": "<p>第一輪得到 11,947 個對齊配對，第二輪得到 12,089 個。以句子 10001 為例，兩條路徑大致接近，但局部轉折有移動；這些小差異會改變模型看到的聯合樣本。</p><figure><a href=\"assets/diagrams/statistical-voice-conversion-2019/02-alignment-em.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/statistical-voice-conversion-2019/02-alignment-em.png\" width=\"1662\" height=\"650\" loading=\"lazy\" decoding=\"async\" alt=\"左圖是句子 10001 的兩輪 DTW 路徑，右圖是各輪第 1 到 100 次 block covariance EM 的平均聯合 log density。\"></a><figcaption>左邊的索引是排除低能量框之後的位置；右邊只畫施加區塊結構後的 1–100 次更新。</figcaption></figure><p>兩輪最後的平均聯合 log density 分別為 130.06238、131.82501。它們各自對應不同的對齊樣本；評估轉換品質時，再回到相同五句輸出的 MCD、GV 與聲音。</p><p>原碼的 M-step 對來源變異數、目標變異數與交叉項都加上 10⁻⁶。這裡保留原位置。圖從第一次區塊共變異數更新開始，初始化值另列為 update 0，方便查到模型結構切換的位置。</p>"
+    },
+    {
+      "id": "five-utterance-results",
+      "title": "結果：頻譜距離下降，GV 拉回起伏",
+      "html": "<p>這裡的 MCD 比較轉換後的 mel-cepstrum 特徵，使用 c₁…c₃₄ 的歐氏距離，再乘 \\((10/\\ln10)\\sqrt2\\)。每句先沿對齊路徑平均，最後對五句等權平均；計算取自轉換特徵，沒有重新分析合成波形。</p><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"五句固定模型結果\"><table><caption>五句固定模型結果</caption><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">各自 DTW MCD</th><th scope=\"col\">固定來源 DTW MCD</th><th scope=\"col\">GV ratio</th></tr></thead><tbody><tr><td>來源</td><td>9.89695</td><td>9.89695</td><td>1.36073</td></tr><tr><td>MMSE</td><td>6.77335</td><td>7.35689</td><td>0.20355</td></tr><tr><td>MLPG</td><td>6.70752</td><td>7.27803</td><td>0.19041</td></tr><tr><td>MLPG＋GV 0.5</td><td>6.92495</td><td>7.58062</td><td>0.50749</td></tr><tr><td>MLPG＋GV 1</td><td>7.52957</td><td>8.25423</td><td>1.03809</td></tr></tbody></table></div><figure><a href=\"assets/diagrams/statistical-voice-conversion-2019/06-fixed-model-results.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/statistical-voice-conversion-2019/06-fixed-model-results.png\" width=\"1635\" height=\"663\" loading=\"lazy\" decoding=\"async\" alt=\"左圖比較每個方法的各自 DTW 與固定 DTW 平均 MCD，右圖比較相對目標訓練統計的 GV ratio。\"></a><figcaption>半強度與完整強度在同一個模型上改後處理；完整 GV 把起伏拉到目標附近，也讓 MCD 上升。</figcaption></figure><p>這個例子很適合練習讀指標：MLPG 的 MCD 最低，完整 GV 的變化量最接近目標訓練統計。想決定哪個聲音適合，就把對應音檔一起比較。30005 的近似 DTW 路徑還會出現各自對齊的平均 MCD 高於固定路徑，因為近似選路、累積成本與最後的平均方式各有影響。</p>"
+    },
+    {
+      "id": "f0-map",
+      "title": "把來源的音高起伏搬到目標範圍",
+      "html": "<p>F0 先取自然對數，再用來源均值／標準差標準化，最後換成目標統計：</p><div class=\"math-display\">\\[\\begin{aligned}\\ell&amp;=\\log F_0,\\\\\\widehat\\ell&amp;=\\mu_T+\\frac{\\sigma_T}{\\sigma_S}(\\ell-\\mu_S),\\\\\\widehat F_0&amp;=\\exp(\\widehat\\ell).\\end{aligned}\\]</div><p>來源 log-F0 均值／標準差約為 [4.57505, 0.20791]，目標約為 [5.32035, 0.13598]。來源較高或較低的起伏順序會留下，但整體範圍搬到目標附近。沒有檢出基頻的音框維持 0。</p><p>DIFF 的 WSOLA 示範另外採固定音高倍率，從兩組訓練均值估出後四捨五入為 2.11。固定倍率和這個均值／標準差轉換各自控制不同的音高變化。</p><p>來源：<a href=\"sources/papers/statvc2019-sprocket2018.pdf#page=3\" target=\"_blank\" rel=\"noopener\">Sprocket §2.2：F0 統計轉換</a>。</p>"
+    },
+    {
+      "id": "power-and-aperiodicity",
+      "title": "包絡之外，還有音量與非週期成分",
+      "html": "<p>GMM 改 c₁…c₃₄，合成時先把來源 c₀ 接回去，再根據轉換前後濾波器的能量調整 c₀。若同一激勵經過新包絡後功率改變，這一步就把整體尺度拉回來。</p><div class=\"math-display\">\\[\\widehat c_0=c_0+\\tfrac12\\log(E_{\\mathrm{source}}/E_{\\mathrm{target}})\\]</div><p>這裡的 E 由濾波器脈衝響應平方和估計。本篇使用 256 點截斷；原 Sprocket mod_power 預設 1,024 點。獨立檢查 28 個真實音框，兩個截斷的最大相對能量差約 0.11%。保存音檔對應 256 點設定。</p><p>WORLD 路線還會沿用來源的非週期參數，並使用前節轉換後的 F0。每個階段負責的數字都能在保存的 features、predictions 與 statistics 陣列中找到。</p>"
+    },
+    {
+      "id": "listen-to-the-controls",
+      "title": "同一句，把合成與後處理分開比較",
+      "html": "<p>先比較來源與「分析後原樣合成」，可以感受 WORLD 分析／合成本身的影響。再比較 MLPG 與完整 GV，觀察同一個模型的起伏強度如何改變聲音。</p><figure><audio controls preload=\"metadata\" src=\"assets/audio/statistical-voice-conversion-2019/30001-world_analysis_synthesis.wav\" aria-label=\"WORLD 分析後原樣合成\"></audio><figcaption>WORLD 分析後原樣合成。保留來源的 F0、包絡與非週期參數，長 7.70748 秒。</figcaption></figure><figure><audio controls preload=\"metadata\" src=\"assets/audio/statistical-voice-conversion-2019/30001-mlpg.wav\" aria-label=\"WORLD：GMM＋MLPG 轉換\"></audio><figcaption>WORLD：GMM＋MLPG 轉換。使用目標包絡預測與 log-F0 統計映射，長 7.70748 秒。</figcaption></figure><figure><audio controls preload=\"metadata\" src=\"assets/audio/statistical-voice-conversion-2019/30001-mlpg_gv.wav\" aria-label=\"WORLD：GMM＋MLPG＋完整 GV\"></audio><figcaption>WORLD：GMM＋MLPG＋完整 GV。同一個 GMM，加上完整 GV 後處理，長 7.70748 秒。</figcaption></figure><p>這組音檔共用同一句的 PCM 縮放設定。30001 的縮放倍率是 1；其他句子若有較大峰值，所有同句版本會一起縮放，方便把幅度關係留在比較中。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "對靜態序列 [2,3,4]，本篇保留的原版 MLPG 邊界會產生哪個動態序列？",
+      "options": [
+        "[2,1,1]。",
+        "[1,1,1]。",
+        "[0,1,1]。",
+        "[2,3,4]。"
+      ],
+      "answer": 0,
+      "explanation": "第一列直接取 y₀=2，後兩列才是相鄰差分 3−2、4−3；抽特徵函式的第一列另有複製規則。"
+    },
+    {
+      "question": "當條件分布有兩個分離區域時，平方誤差回歸的條件平均容易呈現哪種現象？",
+      "options": [
+        "輸出落在兩個區域之間，變化幅度收縮。",
+        "輸出必定落在最高密度的區域。",
+        "輸出會自動保留每個樣本的隨機細節。",
+        "條件變異數會被強制設為 1。"
+      ],
+      "answer": 0,
+      "explanation": "條件期望把多種合理目標加權平均；若各種目標的細節位置不同，平均後的峰谷可能減弱。"
+    },
+    {
+      "question": "GV vd(y) 的時間平均中心化，主要排除了哪一項影響？",
+      "options": [
+        "整句該係數的常數偏移。",
+        "該係數隨時間的起伏。",
+        "所有動態變化的頻率分布。",
+        "不同說話者的資料量差異。"
+      ],
+      "answer": 0,
+      "explanation": "每個值減掉同一句的均值後，整句加上一個常數不會改變 GV。"
+    },
+    {
+      "question": "原變異數為 2，完整 GV 振幅倍率為 2；使用 α=0.5 時，輸出變異數是多少？",
+      "options": [
+        "4.5。",
+        "5。",
+        "4。",
+        "8。"
+      ],
+      "answer": 0,
+      "explanation": "有效振幅倍率是 0.5×1+0.5×2=1.5；變異數乘上倍率平方，得到 2×1.5²=4.5。"
+    },
+    {
+      "question": "本篇兩條 GV 都為 1 的序列，modulation spectrum 為何不同？",
+      "options": [
+        "它們的值出現順序不同，時間變化速度不同。",
+        "它們用了不同的目標說話者編號。",
+        "它們的時間平均一定不同。",
+        "GV 計算必定出錯。"
+      ],
+      "answer": 0,
+      "explanation": "GV 對排列不敏感；時間傅立葉分析保留了變化節奏，因此能分出慢變與逐框交替。"
+    },
+    {
+      "question": "在配對轉換中加入判別器，最直接增加了哪種訓練訊號？",
+      "options": [
+        "輸出是否符合自然目標特徵分布的線索。",
+        "每個來源音框的原始檔名。",
+        "目標錄音一定要與來源逐樣本等長。",
+        "所有聲音的 F0 必須相同。"
+      ],
+      "answer": 0,
+      "explanation": "判別器從自然目標與轉換輸出學差異，回歸項則維持配對內容的對應。"
+    },
+    {
+      "question": "注意力式 encoder–decoder 相對於本篇逐框 GMM，哪一項設計直接支持改變語速？",
+      "options": [
+        "來源框數 Tx 與輸出框數 Ty 可以不同。",
+        "把所有音框的 F0 都設為常數。",
+        "把目標說話者 ID 當成每框輸出。",
+        "讓輸入與輸出維度永遠相同。"
+      ],
+      "answer": 0,
+      "explanation": "可變輸出長度允許模型重排停頓和音素時長；注意力負責在輸出過程中讀取來源位置。"
+    },
+    {
+      "question": "PPG 路線如何減少對來源／目標平行句的需求？",
+      "options": [
+        "用共同音素後驗表示銜接來源分析與目標合成。",
+        "把兩人的錄音直接拼成一條長波形。",
+        "只依整句平均音量找對應。",
+        "完全移除目標說話者的訓練語音。"
+      ],
+      "answer": 0,
+      "explanation": "目標模型可以從目標自身語音的 PPG 學重建；來源語音則經同一辨識表示進入這個模型。"
+    },
+    {
+      "question": "Conditional VAE 轉換時，通常會把哪個部分換成目標說話者的設定？",
+      "options": [
+        "Decoder 的說話者條件。",
+        "來源句子的文字內容。",
+        "每一個潛在座標都改成零。",
+        "整個 encoder 的權重逐句重訓。"
+      ],
+      "answer": 0,
+      "explanation": "來源內容透過潛在表示傳遞；目標說話者條件用來控制 decoder 的聲音風格。"
+    },
+    {
+      "question": "圖中的循環重建，最後主要把結果拿來和什麼比較？",
+      "options": [
+        "原始來源特徵。",
+        "任意另一位說話者的錄音。",
+        "GMM 分量編號。",
+        "全資料的平均波形。"
+      ],
+      "answer": 0,
+      "explanation": "來源→目標→來源這條路徑，使用原來源作為回來後的重建目標。"
+    },
+    {
+      "question": "VCC2018 的 Hub 與 Spoke 主要用哪個訓練資料條件作區分？",
+      "options": [
+        "平行與非平行來源／目標語料。",
+        "只能使用 GMM 或只能使用神經網路。",
+        "男性與女性錄音的固定區分。",
+        "所有輸出是否採用 8 kHz。"
+      ],
+      "answer": 0,
+      "explanation": "Hub 提供平行內容，Spoke 的新增來源使用非平行內容；兩者共用目標說話者。"
+    },
+    {
+      "question": "VCC2018 圖中的自然度 MOS 和說話者相似度，分別在問什麼？",
+      "options": [
+        "聲音是否自然，以及是否像指定的目標說話者。",
+        "聲音是否大聲，以及檔案是否較短。",
+        "模型參數是否少，以及訓練速度是否快。",
+        "音素是否只出現一次，以及句子是否等長。"
+      ],
+      "answer": 0,
+      "explanation": "自然度看聽起來是否像自然語音；相似度看身分音色是否接近指定目標。"
+    },
+    {
+      "question": "本篇評估用的 30001–30005，在 GMM 的 EM 更新中如何使用？",
+      "options": [
+        "保留作評估，不加入 EM 的 20 組訓練配對。",
+        "每輪都加入以增加對齊數量。",
+        "只用其目標錄音來估 mixture 均值。",
+        "與 10001–10020 隨機混合後再分。"
+      ],
+      "answer": 0,
+      "explanation": "訓練明確使用 10001–10020；評估五句用來觀察固定模型的輸出。"
+    },
+    {
+      "question": "為什麼圖中的兩輪平均 log density，要連同各自的對齊配對一起讀？",
+      "options": [
+        "第二輪重新對齊後，訓練樣本的配對集合已經改變。",
+        "第二輪使用的不是同一組說話者。",
+        "第二輪完全沒有使用目標特徵。",
+        "平均 log density 必須永遠小於零。"
+      ],
+      "answer": 0,
+      "explanation": "兩輪分別有 11,947 與 12,089 個聯合配對，數值針對各自的樣本集合計算。"
+    },
+    {
+      "question": "本篇從 MLPG 改成完整 GV 後，五句平均指標如何改變？",
+      "options": [
+        "MCD 約 6.71→7.53，GV ratio 約 0.19→1.04。",
+        "MCD 約 7.53→6.71，GV ratio 約 1.04→0.19。",
+        "MCD 與 GV ratio 都維持不變。",
+        "MCD 變成零，GV ratio 變成 1。"
+      ],
+      "answer": 0,
+      "explanation": "固定模型只改後處理：起伏增加，也改變逐框頻譜與目標的距離。"
+    },
+    {
+      "question": "F0=0、代表未檢出基頻的音框，在本篇 log-F0 轉換中怎麼處理？",
+      "options": [
+        "保留為 0，只對正 F0 框做對數轉換。",
+        "先取 log(0)，再交給平均值補上。",
+        "一律改為目標平均 F0。",
+        "一律刪掉整個音框。"
+      ],
+      "answer": 0,
+      "explanation": "程式用正 F0 的 mask 計算與轉換，保留無基頻框的原位置。"
+    },
+    {
+      "question": "c₀ 的功率校正式含 1/2，是因為哪個關係？",
+      "options": [
+        "振幅倍率的平方才是功率倍率。",
+        "每段錄音固定有兩位說話者。",
+        "GMM 固定有兩個分量。",
+        "一個音框固定只包含兩個樣本。"
+      ],
+      "answer": 0,
+      "explanation": "c₀ 進入指數振幅增益；要補償功率比，振幅用其平方根，因此 log 前面有 1/2。"
+    },
+    {
+      "question": "若想觀察 WORLD 分析／合成本身的影響，應先比較哪一對音檔？",
+      "options": [
+        "原始來源與 WORLD 分析後原樣合成。",
+        "目標原音與任意另一句的轉換結果。",
+        "兩個不同說話者的訓練句總長度。",
+        "MLPG 和 GV 的模型參數個數。"
+      ],
+      "answer": 0,
+      "explanation": "分析後原樣合成維持來源參數，先讓合成器的影響從轉換模型的影響中分開呈現。"
+    }
+  ]
+}

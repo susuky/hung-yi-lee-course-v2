@@ -1,0 +1,72 @@
+[
+  {
+    "id": "denoising-target",
+    "title": "先把圖弄壞，答案仍然保留乾淨版本",
+    "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001530.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001530.webp\" width=\"960\" height=\"720\" alt=\"受干擾輸入經 AE 重建乾淨原圖\" loading=\"lazy\"></a><figcaption>上方比較線接到最左邊的乾淨 x。中間的 x′ 是模型真正收到的輸入。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1530s\">原片 25:30</a>）</figcaption></figure><p>一般 AE 練 x→x；去噪 AE 先把 x 變成受干擾的 x̃，再練 x̃→x。它看不到被抹掉的像素，只能從剩下的輪廓與訓練資料的規律來補。</p>\\[\\begin{aligned}\\tilde x&\\sim q(\\tilde x\\mid x),\\\\z&=E_\\theta(\\tilde x),\\\\&\\min_{\\theta,\\phi}\\mathbb E\\,L\\!\\left(x,D_\\phi(z)\\right).\\end{aligned}\\]<p>如果把 target 也改成 x̃，模型會受到獎勵去保留受干擾的樣子。實作時最值得先確認的，就是 loss 裡第二個張量究竟指向乾淨圖，還是被破壞過的輸入。<a href=\"sources/pdf/20261114-seventeenth-autoencoder2016-vincent2008.pdf#page=3\">Vincent 等人的原始方法</a>把這條路徑畫得很清楚。</p>"
+  },
+  {
+    "id": "masking-process",
+    "title": "本篇每個像素有 30% 機率被設成零",
+    "html": "<p>每次拿到一個訓練 batch，重新對每個像素抽一次 Bernoulli mask：70% 留下，30% 乘成零。這會同時抽中黑色背景與白色筆畫，所以「約 30% 的位置被選中」和「肉眼看到三成筆畫消失」會有差距。</p>\\[m_j\\sim\\operatorname{Bernoulli}(0.7),\\qquad \\tilde x_j=m_jx_j.\\]<p>訓練時重新抽 mask，驗證和測試則固定 mask，方便比較不同回合和模型。Vincent 2008 的實驗每張圖會隨機選出固定數目的座標設為零；本篇使用逐像素獨立抽樣，因此各張圖被選中的數目略有起伏。</p><p>驗證去噪 AE 時，輸入固定受遮蔽圖、target 固定乾淨圖。普通 AE 的驗證則用乾淨輸入。保存各自驗證 MSE 最低的權重後，再送進同一份測試條件比較。</p>"
+  },
+  {
+    "id": "denoising-look",
+    "title": "把缺口補回來，先看哪一筆真的改善",
+    "html": "<figure><a href=\"assets/diagrams/autoencoder-2016/06-denoising-reconstructions.webp\"><img src=\"assets/diagrams/autoencoder-2016/06-denoising-reconstructions.webp\" width=\"1483\" height=\"795\" alt=\"相同遮蔽圖經 PCA、AE 與去噪 AE 的重建\" loading=\"lazy\"></a><figcaption>第二列顯示模型收到的輸入；最上列是共同答案。最後三列都由同一份受遮蔽資料算出。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><p>數字 3 的右邊弧線、數字 4 的交叉和數字 9 的圈，都是可以逐欄追蹤的地方。普通 AE 在這些輸入上也能做一些平滑，但去噪 AE 在訓練中反覆看過缺像素的情況，這次整批誤差下降得更多。</p><p>對 2,000 張固定遮蔽圖，直接保留輸入的 MSE=0.034253，PCA30=0.028844，AE30=0.025719，去噪 AE30=0.015197。評分的答案一直是同一張乾淨原圖。</p>"
+  },
+  {
+    "id": "noise-conditions",
+    "title": "換一種破壞方式，排名就變了",
+    "html": "<figure><a href=\"assets/diagrams/autoencoder-2016/05-condition-errors.webp\"><img src=\"assets/diagrams/autoencoder-2016/05-condition-errors.webp\" width=\"1600\" height=\"1071\" alt=\"六個表示在四種輸入條件的重建誤差\" loading=\"lazy\"></a><figcaption>每個 panel 都對同一份乾淨答案評分。Mask60 與 Mask30 以同一批亂數值設門檻，前者包含後者遮掉的位置。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"三個 30 維模型的測試 MSE\" tabindex=\"0\"><table><caption>三個 30 維模型的測試 MSE</caption><thead><tr><th scope=\"col\">輸入</th><th scope=\"col\">PCA30</th><th scope=\"col\">AE30</th><th scope=\"col\">去噪 AE30</th><th scope=\"col\">直接保留輸入</th></tr></thead><tbody><tr><th scope=\"row\">乾淨</th><td>0.017847</td><td>0.012427</td><td>0.018628</td><td>0</td></tr><tr><th scope=\"row\">約 30% 像素歸零</th><td>0.028844</td><td>0.025719</td><td>0.015197</td><td>0.034253</td></tr><tr><th scope=\"row\">約 60% 像素歸零</th><td>0.055131</td><td>0.064061</td><td>0.035724</td><td>0.068526</td></tr><tr><th scope=\"row\">高斯雜訊 σ=0.30，截到 [0,1]</th><td>0.023814</td><td>0.044787</td><td>0.074641</td><td>0.046576</td></tr></tbody></table></div><p>去噪 AE30 在兩種遮蔽條件下最好；乾淨輸入由 AE30 領先；高斯雜訊則是 PCA30 最好。輸入變成「把像素加亮或減暗」後，用黑色缺口練出的補圖方式，會在不同的資料樣子上工作。</p>"
+  },
+  {
+    "id": "noise-mismatch",
+    "title": "高斯雜訊下，練更久的去噪 AE 反而更差",
+    "html": "<p>高斯條件先為每個像素加入標準差 0.30 的獨立雜訊，再把數值截到 [0,1]。訓練去噪 AE 時，它看的是隨機歸零；測試這一欄時，許多原本的黑色背景會變灰，筆畫亮度也會上下改變。</p><p>同一個去噪 AE30，30 回合預算時高斯測試 MSE 約 0.058368，延長到 120 回合預算後升到 0.074641；對訓練熟悉的 30% 遮蔽，則從 0.024379 降到 0.015197。這是一個很直接的取捨：它更擅長練過的修復方式。</p><p>如果要處理的照片主要有感光雜訊，就把接近該條件的干擾放進訓練和驗證資料，重新比較同一份乾淨 target 的誤差。若實際輸入是黑色缺口，則優先看遮蔽欄位。</p>"
+  },
+  {
+    "id": "conditional-average",
+    "title": "灰灰的重建，有時是平方誤差偏好的答案",
+    "html": "<p>有兩張乾淨小圖，出現機率各一半：A=[1,0,1,0]、B=[0,1,0,1]。如果這兩張圖都被遮成 [0,0,0,0]，模型每次都收到一模一樣的輸入。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"相同輸入下的輸出選擇\" tabindex=\"0\"><table><caption>相同輸入下的輸出選擇</caption><thead><tr><th scope=\"col\">固定輸出</th><th scope=\"col\">遇到 A 的 MSE</th><th scope=\"col\">遇到 B 的 MSE</th><th scope=\"col\">平均 MSE</th></tr></thead><tbody><tr><th scope=\"row\">直接畫 A</th><td>0</td><td>1</td><td>0.5</td></tr><tr><th scope=\"row\">每格都畫 0.5</th><td>0.25</td><td>0.25</td><td>0.25</td></tr></tbody></table></div><p>每個像素都取兩種可能的平均值，就能把平均平方誤差降得更低。更一般地，平方誤差對應的最佳預測是條件平均 \\(\\mathbb E[x\\mid\\tilde x]\\)。當剩下的線索容許好幾種筆畫時，輸出就可能把它們疊成灰影。</p>"
+  },
+  {
+    "id": "contractive-goal",
+    "title": "另一種要求：輸入小小變動，code 也小小變動",
+    "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001590.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001590.webp\" width=\"960\" height=\"720\" alt=\"去噪 AE 旁補上 contractive autoencoder 參考\" loading=\"lazy\"></a><figcaption>課堂在右上角列出 Rifai 等人的研究，將討論從修復圖像轉向表示本身的穩定性。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1590s\">原片 26:30</a>）</figcaption></figure><p>去噪 AE 把受干擾輸入送過整條重建路徑。Contractive AE 則直接量 encoder 對輸入的敏感度：在訓練資料附近，某個像素動一點點，code 會跟著動多少？</p>\\[\\begin{aligned}J_E(x)_{ij}&=\\frac{\\partial E_i(x)}{\\partial x_j},\\\\L_{\\mathrm{CAE}}&=L(x,\\hat x)+\\lambda\\|J_E(x)\\|_F^2.\\end{aligned}\\]<p>Jacobian 的每一格是一個局部斜率。把這些斜率平方加總，就能懲罰對小變化太敏感的表示；同時保留重建 loss，讓模型繼續保有描述資料的能力。<a href=\"sources/pdf/20261114-seventeenth-autoencoder2016-rifai2011.pdf#page=3\">原論文式 (7)</a>列出這個目標。</p>"
+  },
+  {
+    "id": "contractive-worked",
+    "title": "Jacobian 裡的數字，可以直接對照一次微小擾動",
+    "html": "<p>令 \\(h=\\sigma(Wx+b)\\)，其中 \\(x=(0.2,0.4,0.6)\\)，\\(W=\\begin{bmatrix}1&2&-1\\\\0.5&-0.5&1.5\\end{bmatrix}\\)，\\(b=(0.1,-0.2)\\)。前向計算得到 \\(h=(0.622459,0.645656)\\)。</p>\\[\\begin{aligned}\\frac{\\partial h_i}{\\partial x_j}&=h_i(1-h_i)W_{ij},\\\\\\|J\\|_F^2&=\\sum_i[h_i(1-h_i)]^2\\sum_jW_{ij}^2.\\end{aligned}\\]<figure><a href=\"assets/diagrams/autoencoder-2016/14-contractive-jacobian.webp\"><img src=\"assets/diagrams/autoencoder-2016/14-contractive-jacobian.webp\" width=\"1486\" height=\"607\" alt=\"兩維 code 對三維輸入的 Jacobian 與擾動預測\" loading=\"lazy\"></a><figcaption>左圖每格是局部導數，平方加總為 0.475302。右圖把輸入第一格加 0.0001，實際 code 變化與 Jacobian 預測幾乎相同。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><p>第一個輸入增加 0.0001，兩個 code 的實際變化約為 0.00002350008、0.00001143913。取 Jacobian 第一欄乘 0.0001，得到 0.00002350037、0.00001143921。這就是局部線性近似的具體樣子。<a href=\"sources/pdf/20261114-seventeenth-autoencoder2016-rifai2011.pdf#page=4\">Sigmoid 的閉式計算</a>也可在原論文對照。</p>"
+  },
+  {
+    "id": "regularization-choices",
+    "title": "四種額外要求，各自盯著不同的位置",
+    "html": "<div class=\"table-scroll\" role=\"region\" aria-label=\"加在 AE 上的訓練要求\" tabindex=\"0\"><table><caption>加在 AE 上的訓練要求</caption><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">直接修改的位置</th><th scope=\"col\">這個練習鼓勵什麼</th></tr></thead><tbody><tr><th scope=\"row\">去噪 AE</th><td>訓練輸入先受干擾，target 保留乾淨</td><td>利用剩下線索恢復資料</td></tr><tr><th scope=\"row\">Contractive AE</th><td>Encoder 對輸入的 Jacobian</td><td>輸入附近的小變動，對 code 影響較小</td></tr><tr><th scope=\"row\">Code L2</th><td>Code 數值的平方平均</td><td>把 code 的數值尺度往零附近拉</td></tr><tr><th scope=\"row\">Tied weights</th><td>Encoder 與 decoder 的參數關係</td><td>讓兩端共用轉置權重</td></tr></tbody></table></div><p>Rifai 的實驗採用 tied weights。這個設定會把 encoder 縮小、decoder 放大的自由度綁在一起。稍後我們會對沒有綁權重的模型做一次 code 縮放，直接看見 code L2 降低時，decoder 的權重如何跟著改變。</p>"
+  },
+  {
+    "id": "convolutional-autoencoder",
+    "title": "圖片還是圖片，可以一路保留它的空間排列",
+    "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001770.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001770.webp\" width=\"960\" height=\"720\" alt=\"CNN encoder 與 decoder 的卷積、池化路徑\" loading=\"lazy\"></a><figcaption>從右上輸入貓圖，經卷積與 pooling 向下縮，再沿左邊 unpooling 與卷積放大，最後比較兩張圖。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1770s\">原片 29:30</a>）</figcaption></figure><p>全連接 AE 把圖攤成 784 個值。CNN AE 則保留高、寬和通道，把局部圖樣交給共享 filter 處理。Encoder 常逐步縮小空間尺寸，decoder 再把特徵圖擴回原圖大小。</p><p>圖中的 unpooling 處理空間位置的擴張，deconvolution 處理可學習的鄰近組合。接下來把兩個步驟分開算，你就能追出每個輸出值從哪裡來。</p>"
+  },
+  {
+    "id": "pooling-switches",
+    "title": "Max pooling 留下最大值，也可以記下它的位置",
+    "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001800.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001800.webp\" width=\"960\" height=\"720\" alt=\"Max pooling 同時保留最大值位置的 switches\" loading=\"lazy\"></a><figcaption>右下每個小區域只留下最高的一根柱子；中央 switches 記錄這根柱子原本在哪一格。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1800s\">原片 30:00</a>）</figcaption></figure><p>以 2×2 區塊 [1,3;5,6] 為例，max pooling 輸出 6。如果同時保存 argmax，還會知道 6 原本位在區塊右下角。</p><p>四格裡的 1、3、5 沒有進入 pooled value。後面若只把 6 放回右下角，其餘格該填多少，就要由放大規則或後續的可學習層決定。</p>"
+  },
+  {
+    "id": "unpool-switches",
+    "title": "Unpooling 照著位置，把數值放回去",
+    "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001860.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001860.webp\" width=\"960\" height=\"720\" alt=\"利用 switches 將 pooled values 放回較大的圖\" loading=\"lazy\"></a><figcaption>左下的非零柱子回到右下曾選中的位置，其餘位置填零。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1860s\">原片 31:00</a>）</figcaption></figure><p>對剛才的區塊，switch unpooling 把 6 放到右下角，得到 [0,0;0,6]。這個動作需要 pooled values 和當時保存的 argmax 位置。</p><p>如果另一個輸入區塊是 [-10,-10;-10,6]，它有相同最大值、相同最大值位置，也會得到同樣的 unpooling 結果。之後的卷積層可以學習如何從這些稀疏位置組合出較完整的圖。<a href=\"https://docs.pytorch.org/docs/2.15/generated/torch.nn.MaxUnpool2d.html\">PyTorch MaxUnpool2d</a>正是使用這種放回並填零的規則。</p>"
+  },
+  {
+    "id": "upsampling-repeat",
+    "title": "也可以把每個值複製成一小塊",
+    "html": "<figure><a href=\"assets/frames/Tk5B4seA-AU/frame-001920.webp\"><img src=\"assets/frames/Tk5B4seA-AU/frame-001920.webp\" width=\"960\" height=\"720\" alt=\"課堂補充以重複數值放大特徵圖\" loading=\"lazy\"></a><figcaption>左下的補充提供另一個選項：直接重複數值。它產生的圖樣會與 switch unpooling 不同。（<a href=\"https://www.youtube.com/watch?v=Tk5B4seA-AU&amp;t=1920s\">原片 32:00</a>）</figcaption></figure><p>把 pooled value 6 複製成 2×2，就得到 [6,6;6,6]。這種 nearest-neighbor upsampling 用固定規則放大，不必保存 encoder 的 argmax。</p><p>如果 decoder 是從一個外部給定的 code 開始畫圖，手上沒有對應原圖的 switches，固定插值就是容易使用的選擇。<a href=\"https://keras.io/api/layers/reshaping_layers/up_sampling2d/\">Keras UpSampling2D</a>使用 nearest 模式時，會沿高和寬重複各個值。</p>"
+  },
+  {
+    "id": "unpool-numbers",
+    "title": "用四個數字，看清楚兩種放大的差別",
+    "html": "<figure><a href=\"assets/diagrams/autoencoder-2016/09-pool-unpool.webp\"><img src=\"assets/diagrams/autoencoder-2016/09-pool-unpool.webp\" width=\"1600\" height=\"508\" alt=\"4×4 輸入、2×2 max pooling 與兩種 4×4 放大\" loading=\"lazy\"></a><figcaption>四個 pooled values 是 6、8、9、6；第三張圖照 switches 填回原位置，第四張圖把各值重複成區塊。（<a href=\"experiments/autoencoder-2016/figures.py\">繪圖程式</a>）</figcaption></figure><p>左上 2×2 區塊最大值是 6，右上是 8，左下是 9，右下是 6。保存的原圖展平索引依序是 5、7、8、15，索引從 0 開始。</p><p>Switch unpooling 讓四個非零值回到這些位置；nearest repeat 則讓 16 格都有值。兩張放大結果的尺寸相同，後續卷積收到的數字排列卻很不同。</p>"
+  }
+]
