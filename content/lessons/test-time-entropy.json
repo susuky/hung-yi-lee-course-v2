@@ -1,0 +1,298 @@
+{
+  "id": "test-time-entropy",
+  "title": "推論時更新：把自回歸 entropy 的兩條梯度算清楚",
+  "topic": "Agent與評估",
+  "summary": "用四種可能答案算出完整序列 entropy，從乘法法則拆開固定前綴與路徑機率兩項梯度，再接到 EOS、baseline、beam search 與 Whisper 的實測 WER。",
+  "level": "進階",
+  "minutes": 80,
+  "prerequisites": [
+    "pseudo-labeling",
+    "backpropagation",
+    "seq2seq-training-decoding",
+    "domain-adaptation"
+  ],
+  "routes": [
+    "train-small-model",
+    "local-llm",
+    "coding-agent"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "ml2026-self-improving",
+      "title": "李宏毅：自我成長的 AI 離我們多遠（上集）",
+      "url": "https://www.youtube.com/watch?v=s06mSAGN4gM",
+      "year": 2026,
+      "kind": "video",
+      "pdf": "sources/pdf/ml2026-self-improving.pdf",
+      "read": "已完整閱讀 1,713 段創作者字幕（1.334–3822.618 秒）與 62 頁官方 PDF。本篇採用約 27:00–44:55 的信心訊號、測試時訓練、自回歸 entropy 推導與語音結果；其他段落接入 self-improving-training。所用 9 張原片關鍵幀均逐張看過；來源原圖缺 log 與 EM-tok-b 語意已對照原論文並在正文標明。字幕：sources/transcripts/s06mSAGN4gM.zh-TW.json。"
+    },
+    {
+      "id": "paper-ar-entropy-tta",
+      "title": "Rethinking Entropy Minimization in Test-Time Adaptation for Autoregressive Models",
+      "url": "https://arxiv.org/abs/2605.08186v1",
+      "year": 2026,
+      "kind": "paper",
+      "pdf": "sources/papers/self-improving-2605.08186v1.pdf",
+      "read": "已完整閱讀 11 頁 PDF，含熵鏈式法則、完整梯度、LOO、變長正規化、§4實驗設定、Figure2/3與Tables2–7、Appendix CTC；逐圖查看第7頁與Figure2原PDF擷取。官方程式網址已定位，程式尚未讀取。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "same-input-update",
+      "title": "同一段錄音，先適應幾步再回答",
+      "html": "<p>語音模型遇到新麥克風、背景噪音或陌生口音時，可以先用這段錄音更新少量參數，再重新辨識一次。這種做法叫 <strong>test-time adaptation（推論時適應）</strong>。手邊有錄音，正確逐字稿則留在評估端；更新所需的 loss 得從模型自己的輸出分布構造。</p><p>本篇選 entropy（熵）作為 loss：鼓勵答案機率集中。真正有趣的地方在於，一段答案由好幾個 token 組成，前面的選擇會改變後面看見的分布。想把整段答案的 entropy 降下來，必須把這個選擇過程也算進梯度。</p><p>我們先做一個只有四種答案的模型。所有機率、梯度和更新結果都能完整列出，最後再接回課程中的 Whisper 語音辨識實驗。</p><figure><a href=\"assets/frames/s06mSAGN4gM/frame-002080.webp\"><img src=\"assets/frames/s06mSAGN4gM/frame-002080.webp\" alt=\"原課程推論時訓練：輸入相同，模型參數更新後重新產生答案\" loading=\"lazy\"></a><figcaption>同一個輸入在更新前得到 \\(y\\)，更新參數後重新得到 \\(y'\\)。用多少候選、更新幾步、更新哪些參數，都會改變一次回答的成本。 <a href=\"https://www.youtube.com/watch?v=s06mSAGN4gM&amp;t=2080s\" target=\"_blank\" rel=\"noopener\">原片 34:40</a></figcaption></figure>"
+    },
+    {
+      "id": "one-distribution",
+      "title": "先把單一分布的 entropy 算清楚",
+      "html": "<p>若答案有 \\(C\\) 種，模型機率為 \\(p_1,\\ldots,p_C\\)，我們用自然對數：</p><p>\\[\nH(p)=-\\sum_{j=1}^{C}p_j\\log p_j.\n\\]</p><p>單位是 nats。二選一各半時，\\(H(0.5,0.5)=\\log2=0.693147\\)；機率變成 \\((0.9,0.1)\\)，entropy 降到 \\(0.325083\\)。它計算的是分布的分散程度；本篇另外定義答案是否符合任務，直接把兩個數字並排看。</p><p>設 \\(p=\\operatorname{softmax}(z)\\)，對 logit \\(z_j\\) 的梯度為：</p><p>\\[\n\\frac{\\partial H}{\\partial z_j}\n=p_j[-\\log p_j-H(p)].\n\\]</p><p>在 \\(p=(0.7,0.3)\\) 時，梯度約為 \\((-0.177933,0.177933)\\)。沿負梯度更新，較大的第一個機率會再上升。均勻分布的梯度則為零；完全對稱的起點需要由模型、資料或抽樣打破對稱。</p><figure><a href=\"assets/frames/s06mSAGN4gM/frame-001678.webp\"><img src=\"assets/frames/s06mSAGN4gM/frame-001678.webp\" alt=\"原課程以答案分布的負機率乘對數定義entropy\" loading=\"lazy\"></a><figcaption>圖中的 \\(y\\) 若表示完整答案，求和就涵蓋所有完整答案；若表示單一步的候選 token，求和範圍就是該步詞彙表。接下來會把兩種層次接起來。 <a href=\"https://www.youtube.com/watch?v=s06mSAGN4gM&amp;t=1678s\" target=\"_blank\" rel=\"noopener\">原片 27:58</a></figcaption></figure>"
+    },
+    {
+      "id": "soft-target-bridge",
+      "title": "固定 soft target 時，微分的是另一個目標",
+      "html": "<p>讀過<a href=\"#/lesson/pseudo-labeling\">偽標籤講義</a>，可能記得：把當下機率 \\(q=(0.7,0.3)\\) 當固定 soft target，交叉熵對 logit 的梯度是 \\(p-q\\)。在 \\(p=q\\) 時，梯度等於零。</p><p>這裡的 entropy 把權重也寫成同一個可微分的 \\(p\\)：\\(-\\sum_j p_j\\log p_j\\)。權重 \\(p_j\\) 與對數裡的 \\(p_j\\) 都參與微分。兩個 loss 在當下同為 \\(0.610864\\)，梯度分別是零與前節的 \\((-0.177933,0.177933)\\)。<strong>目標值相同的那一刻，後續移動方向由「哪些量還在計算圖上」決定。</strong></p><p>課程用影像、語音與文字介紹 entropy 訊號。使用時，可以挑有代表性的噪音或口音，並排量測更新前後的 entropy 與實際辨識錯誤率。這正是稍後語音實驗的比較方式。</p><figure><a href=\"assets/frames/s06mSAGN4gM/frame-001808.webp\"><img src=\"assets/frames/s06mSAGN4gM/frame-001808.webp\" alt=\"課程將影像entropy與錯誤率關係連到語音及文字方法\" loading=\"lazy\"></a><figcaption>課程引用 TENT 的影像結果，再接到 SUTA 語音與文字推理研究。圖上的關係來自所測的影像條件；後面的語音表會直接報告各資料集的 WER。 <a href=\"https://www.youtube.com/watch?v=s06mSAGN4gM&amp;t=1808s\" target=\"_blank\" rel=\"noopener\">原片 30:08</a></figcaption></figure>"
+    },
+    {
+      "id": "four-answers",
+      "title": "把一棵兩步生成樹攤成四個答案",
+      "html": "<p>固定同一個輸入，模型先選 A 或 B，再選 0 或 1。用 sigmoid \\(\\sigma(s)=1/(1+\\exp(-s))\\) 把 logit 轉成機率。三個可調 logit 是 \\(u,v,w\\)，對應：</p><p>\\[\na=P(A)=\\sigma(u),\\quad b=P(0\\mid A)=\\sigma(v),\\quad c=P(0\\mid B)=\\sigma(w).\n\\]</p><p>令 \\((u,v,w)=(0,\\log9,0)\\)，所以 \\(a=0.5,b=0.9,c=0.5\\)。完整答案依鏈式法則相乘：</p><table><thead><tr><th>答案</th><th>機率</th><th>代入</th></tr></thead><tbody><tr><td>A0</td><td>\\(ab\\)</td><td>0.45</td></tr><tr><td>A1</td><td>\\(a(1-b)\\)</td><td>0.05</td></tr><tr><td>B0</td><td>\\((1-a)c\\)</td><td>0.25</td></tr><tr><td>B1</td><td>\\((1-a)(1-c)\\)</td><td>0.25</td></tr></tbody></table><p>四個數字加起來等於 1。直接枚舉所有答案，得到整段 entropy：</p><p>\\[\nH=-0.45\\log0.45-0.05\\log0.05-2(0.25\\log0.25)=1.202262.\n\\]</p><p>第一步對 A、B 各半；進入 A 之後，第二步很偏向 0；進入 B 之後，第二步依然各半。這個不對稱會讓「走進哪個前綴」成為有用的調整方向。</p>"
+    },
+    {
+      "id": "entropy-chain-rule",
+      "title": "沿路把 token entropy 加起來，再取期望",
+      "html": "<p>設完整序列 \\(y=(y_1,\\ldots,y_T)\\)，固定輸入先省略。自回歸機率是：</p><p>\\[\n\\pi_\\theta(y)=\\prod_{t=1}^{T}\\pi_\\theta(y_t\\mid y_{&lt;t}).\n\\]</p><p>對某條已抽出的路徑，把每個前綴後的<strong>整個詞彙分布</strong> entropy 加起來：</p><p>\\[\nh_\\theta(y)=\\sum_{t=1}^{T}H\\!\\left(\\pi_\\theta(\\cdot\\mid y_{&lt;t})\\right).\n\\]</p><p>這裡每一步都算所有候選 token 的機率。固定一條路徑時，抽中的 token 決定下一步的前綴。</p><figure><a href=\"assets/frames/s06mSAGN4gM/frame-002285.webp\"><img src=\"assets/frames/s06mSAGN4gM/frame-002285.webp\" alt=\"完整答案分布與自回歸逐token分布對照\" loading=\"lazy\"></a><figcaption>自回歸模型用已有 token 當條件，再產生下一步分布。完整答案的機率需要沿途相乘。 <a href=\"https://www.youtube.com/watch?v=s06mSAGN4gM&amp;t=2285s\" target=\"_blank\" rel=\"noopener\">原片 38:05</a></figcaption></figure><p>用機率鏈式法則展開 \\(-\\log\\pi_\\theta(y)\\)，再對每一步的 token 取條件期望，就得到 entropy 的鏈式法則：</p><p>\\[\nH(\\pi_\\theta)=\\mathbb E_{y\\sim\\pi_\\theta}[-\\log\\pi_\\theta(y)]\n=\\mathbb E_{y\\sim\\pi_\\theta}[h_\\theta(y)].\n\\]</p><p>四答案例子中，令 \\(h(q)=-q\\log q-(1-q)\\log(1-q)\\)：</p><p>\\[\nH=h(a)+a\\,h(b)+(1-a)h(c).\n\\]</p><p>A0、A1 兩條路徑的 \\(h_\\theta(y)\\) 都是 \\(0.693147+0.325083=1.018230\\)；B0、B1 都是 \\(0.693147+0.693147=1.386294\\)。用四個答案機率加權，仍得到 \\(1.202262\\)。</p><figure><a href=\"assets/frames/s06mSAGN4gM/frame-002370.webp\"><img src=\"assets/frames/s06mSAGN4gM/frame-002370.webp\" alt=\"條件entropy沿生成路徑累加並取期望\" loading=\"lazy\"></a><figcaption>原圖把每個前綴後的 entropy 累加，再對抽樣答案取期望。本篇用四條路徑把這個等式完整驗算。 <a href=\"https://www.youtube.com/watch?v=s06mSAGN4gM&amp;t=2370s\" target=\"_blank\" rel=\"noopener\">原片 39:30</a></figcaption></figure>"
+    },
+    {
+      "id": "frozen-prefix",
+      "title": "抽完答案後直接 backward，會算到哪一項？",
+      "html": "<p>假設先抽出 A0，接著把 A0 當固定 token 串餵回模型，計算 \\(h_\\theta(\\mathrm{A0})=h(a)+h(b)\\) 並反向傳播。參數會改變當下這兩個分布，所以這個導數有意義。</p><p>若對很多抽樣答案平均，得到：</p><p>\\[\ng_{\\mathrm{local}}=\\mathbb E_{\\pi_\\theta}[\\nabla_\\theta h_\\theta(y)].\n\\]</p><p>在目前四答案設定，根節點 \\(a=0.5\\) 的 entropy 正好在平頂，局部導數為零。於是：</p><p>\\[\ng_{\\mathrm{local}}=(0,-0.098875,0).\n\\]</p><p>這個更新會讓 A 後面的 \\((0.9,0.1)\\) 更集中，第一步的 A、B 機率維持各半。接下來要算的，是第一步改變之後，模型更常走進 A 或 B 的影響。</p><figure><a href=\"assets/frames/s06mSAGN4gM/frame-002445.webp\"><img src=\"assets/frames/s06mSAGN4gM/frame-002445.webp\" alt=\"原圖固定抽到的路徑，再對沿途entropy做梯度\" loading=\"lazy\"></a><figcaption>抽到的 token 作為固定前綴時，反向傳播會穿過各個條件分布；抽樣路徑本身的機率變化，另外由下一節的 score-function 項處理。 <a href=\"https://www.youtube.com/watch?v=s06mSAGN4gM&amp;t=2445s\" target=\"_blank\" rel=\"noopener\">原片 40:45</a></figcaption></figure>"
+    },
+    {
+      "id": "product-rule",
+      "title": "把抽樣機率一起微分，就出現第二條路",
+      "html": "<p>從有限序列集合直接展開：</p><p>\\[\n\\nabla_\\theta H\n=\\nabla_\\theta\\sum_y\\pi_\\theta(y)h_\\theta(y).\n\\]</p><p>乘法法則把它拆成兩項，再用 \\(\\nabla\\pi=\\pi\\nabla\\log\\pi\\)：</p><p>\\[\n\\nabla_\\theta H\n=\\underbrace{\\mathbb E_\\pi[\\nabla_\\theta h_\\theta(y)]}_{\\text{改變沿途分布}}\n+\\underbrace{\\mathbb E_\\pi[h_\\theta(y)\\nabla_\\theta\\log\\pi_\\theta(y)]}_{\\text{改變走到各路徑的機率}}.\n\\]</p><p>第二項叫 <strong>score-function gradient</strong>。在這裡 \\(h_\\theta\\) 是要最小化的成本；沿負梯度更新時，成本較低的路徑會得到較大的相對權重。若改寫成強化學習的 reward，可以令 reward 為 \\(-h_\\theta\\)，更新符號就對得上。</p><figure><a href=\"assets/frames/s06mSAGN4gM/frame-002545.webp\"><img src=\"assets/frames/s06mSAGN4gM/frame-002545.webp\" alt=\"課程區分固定prefix梯度與完整entropy梯度，第二項原式漏寫log\" loading=\"lazy\"></a><figcaption>原圖第二項漏寫了 \\(\\log\\)。取樣分布已經帶有 \\(\\pi_\\theta(y)\\) 權重，正確形式是 \\(\\mathbb E_\\pi[h_\\theta(y)\\nabla_\\theta\\log\\pi_\\theta(y)]\\)。上方乘法法則直接給出這個修正。 <a href=\"https://www.youtube.com/watch?v=s06mSAGN4gM&amp;t=2545s\" target=\"_blank\" rel=\"noopener\">原片 42:25</a></figcaption></figure><p>對四答案例子，第一個 logit 的完整導數可以手算：</p><p>\\[\n\\frac{\\partial H}{\\partial u}\n=a(1-a)\\left[\\log\\frac{1-a}{a}+h(b)-h(c)\\right].\n\\]</p><p>其中 \\(\\log((1-a)/a)=0\\)，而 \\(h(b)-h(c)=0.325083-0.693147=-0.368064\\)。乘上 \\(a(1-a)=0.25\\)，得到 \\(-0.092016\\)。更新 \\(u\\leftarrow u-\\eta\\,\\partial H/\\partial u\\) 會提高 \\(u\\)，讓模型更常走進後續分布較集中的 A。</p>"
+    },
+    {
+      "id": "three-gradients",
+      "title": "三個 logit 的數字，讓分工看得見",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"三種entropy梯度比較\"><table style=\"min-width:620px\"><thead><tr><th>梯度</th><th>根節點 \\(u\\)</th><th>A 後的 \\(v\\)</th><th>B 後的 \\(w\\)</th></tr></thead><tbody><tr><td>固定前綴項</td><td>0</td><td>−0.098875</td><td>0</td></tr><tr><td>路徑機率項</td><td>−0.092016</td><td>0</td><td>0</td></tr><tr><td>完整梯度</td><td>−0.092016</td><td>−0.098875</td><td>0</td></tr></tbody></table></div><p>程式同時用三條路核對：手寫分解、PyTorch 對四個完整答案直接微分、逐個 logit 做中央有限差分。三者相符；另外選七組不同 logits，有限差分的最大誤差約在 \\(10^{-11}\\) 的量級。</p><figure><a href=\"assets/figures/test-time-entropy/four-answer-gradients.png\"><img src=\"assets/figures/test-time-entropy/four-answer-gradients.svg\" alt=\"四答案機率與局部、路徑、完整梯度長條圖\" loading=\"lazy\"></a><figcaption>左圖是四答案機率；右圖比較三個 logit 的梯度。綠色路徑項主要推動根節點，黃色固定前綴項推動 A 的下一步。 <a href=\"experiments/output/test-time-entropy/results.json\">實跑數值</a></figcaption></figure><figure><a href=\"assets/frames/s06mSAGN4gM/frame-002620.webp\"><img src=\"assets/frames/s06mSAGN4gM/frame-002620.webp\" alt=\"生成樹中選擇低entropy後續路徑的機率會提高\" loading=\"lazy\"></a><figcaption>路徑項會調整較早的選擇，使生成更常進入低 entropy 的後續區域。圖中公式沿用前頁漏寫 \\(\\log\\) 的版本，正文的完整式已修正。 <a href=\"https://www.youtube.com/watch?v=s06mSAGN4gM&amp;t=2620s\" target=\"_blank\" rel=\"noopener\">原片 43:40</a></figcaption></figure>"
+    },
+    {
+      "id": "sequence-estimator",
+      "title": "用整段負對數機率估計，也能得到同一個梯度",
+      "html": "<p>另一種無偏的 entropy 估計量是 \\(c_\\theta(y)=-\\log\\pi_\\theta(y)\\)。在四答案例子，它分別為 \\(0.798508,2.995732,1.386294,1.386294\\)，期望同樣是 \\(1.202262\\)。</p><p>對這個估計量套用前節分解：</p><p>\\[\n\\nabla H=\\mathbb E_\\pi[c_\\theta(y)\\nabla\\log\\pi_\\theta(y)]\n+\\mathbb E_\\pi[-\\nabla\\log\\pi_\\theta(y)].\n\\]</p><p>第二項的期望為零，因為：</p><p>\\[\n\\mathbb E_\\pi[\\nabla\\log\\pi_\\theta(y)]\n=\\sum_y\\nabla\\pi_\\theta(y)=\\nabla1=0.\n\\]</p><p>因此，整段負對數機率的估計法可以用第一項取得完整梯度。它的取樣變異與逐 token entropy 估計法不同，這就是原論文另外比較 <strong>EM-seq</strong> 與 <strong>EM-tok</strong> 的理由。</p><p>同一個恆等式也解釋「模型抽自己的答案，再直接拿來做一次固定標籤訓練」：在抽樣分布與更新前模型相同、對所有樣本取精確期望時，\\(\\mathbb E[-\\nabla\\log\\pi_\\theta(y)]=0\\)。若資料經過驗證篩選、修正、不同解碼或跨版本保存，保留下來的分布會改變；<a href=\"#/lesson/self-improving-training\">下一篇</a>會把這些新訊號做成實際循環。</p>"
+    },
+    {
+      "id": "surrogate-loss",
+      "title": "把完整梯度寫成可執行的 surrogate loss",
+      "html": "<p>抽樣時把 token 選擇視為固定結果；重新 forward 時計算兩個仍可微的量：整段 log probability，以及沿途的 token entropy。令 \\(\\operatorname{sg}\\) 表示 stop-gradient：</p><p>\\[\nL_{\\mathrm{sur}}(y)=\\operatorname{sg}(h_\\theta(y))\\log\\pi_\\theta(y)+h_\\theta(y).\n\\]</p><p>最小化這個 scalar 時，第一項產生路徑機率梯度，第二項產生固定前綴梯度。第一項裡的 entropy 要停止微分，才能讓兩條路各出現一次。</p><pre><code># 每列是一個完整候選；輸入與 token IDs 已固定\n# logits: [G, T, V]，mask: [G, T]，含 EOS、排除 padding\nlogp = logits.log_softmax(dim=-1)\np = logp.exp()\ntoken_h = -(p * logp).sum(dim=-1)\nh = (token_h * mask).sum(dim=-1)\nchosen = logp.gather(-1, token_ids[..., None]).squeeze(-1)\nseq_logp = (chosen * mask).sum(dim=-1)\nloss = (h.detach() * seq_logp + h).mean()\nloss.backward()\n</code></pre><p>這段對固定長度、從當下模型獨立抽出的候選取平均。實作須保證 <code>logits[:, t]</code> 預測的是 <code>token_ids[:, t]</code>，前綴右移一格的對齊和語言模型訓練相同。可在<a href=\"#/lesson/machine-translation-workshop?section=padding-and-shift\">機器翻譯作業</a>看到 teacher forcing 的具體索引。</p>"
+    },
+    {
+      "id": "leave-one-out",
+      "title": "用其他候選當 baseline，減少梯度的晃動",
+      "html": "<p>抽到一條很長、entropy 成本很大的答案時，路徑項也可能很大。可以先扣掉一個與該條抽樣獨立的 baseline；因為 \\(\\mathbb E[\\nabla\\log\\pi]=0\\)，路徑梯度的期望維持相同。</p><p>每次獨立抽 \\(G&gt;1\\) 個候選，對第 \\(i\\) 個使用其他候選的平均：</p><p>\\[\nb_i=\\frac{1}{G-1}\\sum_{j\\ne i}\\operatorname{sg}(h_\\theta(y_j)),\\qquad\nA_i=\\operatorname{sg}(h_\\theta(y_i))-b_i.\n\\]</p><p>每序列的 surrogate 改成 \\(\\frac1G\\sum_i[A_i\\log\\pi_\\theta(y_i)+h_\\theta(y_i)]\\)。固定當下參數後，其他樣本與 \\(y_i\\) 獨立，因此這個 <strong>leave-one-out（LOO）baseline</strong> 保留原來的期望。</p><p>四答案模型可以把 \\(G=2\\) 的 \\(4^2=16\\) 種批次全部列出。根節點路徑梯度的期望都是 \\(-0.092016\\)；變異數由 \\(0.180679\\) 降為 \\(0.008467\\)。這是這組模型的實際數字。</p><p>若扣的是「包含自己」的同批平均，梯度期望會乘上 \\((G-1)/G\\)。在 \\(G=2\\) 時變成 \\(-0.046008\\)，恰好少一半。這個差別很適合拿來檢查 baseline 的索引。\\(G=1\\) 時，LOO 的分母為零，原論文在這個設定把 baseline 設為零。</p>"
+    },
+    {
+      "id": "adapt-and-measure",
+      "title": "更新十二步：entropy 與任務分數一起看",
+      "html": "<p>現在真的更新三個 logits。使用精確期望梯度、學習率 \\(0.5\\)，第一步為：</p><p>\\[\n(u,v,w)\\leftarrow(0.046008,\\ 2.246662,\\ 0).\n\\]</p><p>entropy 從 \\(1.202262\\) 降為 \\(1.192808\\)，\\(P(A)\\) 從 \\(0.5\\) 升為 \\(0.511500\\)。跑十二步後，entropy 是 \\(0.887210\\)，\\(P(A)=0.756415\\)。只用固定前綴項的版本，第一步對 A、B 的選擇一直保持各半，十二步後 entropy 為 \\(1.154639\\)。</p><p>再替這個任務加上一條可檢查的規則：<strong>答案必須以 B 開頭。</strong>此時成功機率就是 \\(P(B)\\)。完整 entropy 更新十二步後，成功率由 \\(0.5\\) 變成 \\(0.243585\\)。兩個目標的數字把原因說得很清楚：A 後面較集中，而任務要求走 B。</p><figure><a href=\"assets/figures/test-time-entropy/entropy-and-answer-quality.png\"><img src=\"assets/figures/test-time-entropy/entropy-and-answer-quality.svg\" alt=\"十二步entropy更新使分布更集中，同時使B開頭有效答案機率下降\" loading=\"lazy\"></a><figcaption>左圖對照要最小化的 entropy；右圖按照「B 開頭才有效」計算真正成功機率。使用精確四答案期望，曲線的差別來自目標本身。 <a href=\"experiments/output/test-time-entropy/results.json\">實跑數值</a></figcaption></figure><p>實際資料若呈現「較集中的預測通常更正確」，entropy 就能提供有用的適應訊號。可用開發資料挑更新步數、學習率與可更新模組，再以未參與選擇的資料評估。這樣每個設定都有直接對應的任務結果。</p>"
+    },
+    {
+      "id": "eos-and-length",
+      "title": "遇到 EOS，長度與分母也成為模型的一部分",
+      "html": "<p>固定長度 \\(T\\) 時，把整段 entropy 除以 \\(T\\)，就是每 token 的平均量；梯度也跟著除以 \\(T\\)。本篇前面的 \\((-0.092016,-0.098875,0)\\) 都採<strong>每序列</strong>的單位。若採原論文式 13 的固定長度分母 \\(GT\\)，這個兩步例子的梯度會再除以 2。</p><p>變長序列則把 EOS 當一個會被抽到的 token。用一棵更小的樹：一開始以 \\(0.2\\) 結束，以 \\(0.8\\) 產生 A；A 後以 \\(0.5\\) 結束、以 \\(0.5\\) 產生 B；AB 後一定結束。</p><table><thead><tr><th>完整路徑</th><th>機率</th><th>長度，含 EOS</th><th>沿路 entropy</th></tr></thead><tbody><tr><td>EOS</td><td>0.2</td><td>1</td><td>0.500402</td></tr><tr><td>A EOS</td><td>0.4</td><td>2</td><td>1.193550</td></tr><tr><td>A B EOS</td><td>0.4</td><td>3</td><td>1.193550</td></tr></tbody></table><p>序列 entropy 是 \\(1.054920\\)，平均長度是 \\(2.2\\)。接著三種常見的平均方式給出三個不同的值：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"變長序列三種平均\"><table style=\"min-width:650px\"><thead><tr><th>計算方式</th><th>數值</th><th>每個樣本的權重</th></tr></thead><tbody><tr><td>\\(\\mathbb E[h]/\\mathbb E[T]\\)</td><td>0.479509</td><td>先彙總母體，再相除</td></tr><tr><td>\\(\\mathbb E[h/T]\\)</td><td>0.497930</td><td>每條序列先除自己的長度</td></tr><tr><td>\\(\\mathbb E[(h_1+h_2)/(T_1+T_2)]\\)</td><td>0.490033</td><td>每批兩條路徑，按該批總長度相除</td></tr></tbody></table></div><p>原論文的變長實作以抽到的總 token 數作分母，可稱為<strong>取樣後按 token 數正規化的 surrogate</strong>。分析它的期望梯度時，要把這個隨機分母與 baseline 的共同權重納入；固定 \\(T\\) 時的比例縮放有更簡單的解釋。</p><p>完整的 entropy 鏈式法則仍可涵蓋 EOS 路徑；這裡採有限、會終止且 entropy 有限的序列分布。達到最大生成長度就截斷的系統，應把截斷規則一併寫入所估計的分布。</p>"
+    },
+    {
+      "id": "sampling-and-beam",
+      "title": "候選從哪裡來，決定估計的是哪個平均",
+      "html": "<p>前面無偏期望的條件是：候選依照目前的 \\(\\pi_\\theta\\) 獨立取樣。高機率答案自然比較常出現。Beam search 則保留分數較高的路徑，通常讓同樣的候選數更集中在像樣的文字上。</p><p>用四答案模型做一個直接對照：取機率最高的兩個答案 A0、B0，各占一半，對<strong>沒有 baseline 的完整 surrogate</strong>取平均。結果為：</p><p>\\[\ng_{\\mathrm{top2}}=(-0.092016,-0.047964,0.346574).\n\\]</p><p>精確取樣期望的第三個分量是零，現在卻推動了 \\(w\\)。原因是這一批選入 B0、排除了與它機率相同的 B1，兩條路徑的抵消消失了。範例固定用穩定排序處理平手。</p><p>這個小例子展示候選選擇如何改變梯度。原論文的 beam 版本還搭配 LOO baseline 與長度正規化，完整定義見 <a href=\"https://arxiv.org/html/2605.08186v1\" target=\"_blank\" rel=\"noopener\">§3.5、§4.2</a>。使用 beam 是一個有實測效益的估計策略，偏差與候選品質都值得一起看。</p>"
+    },
+    {
+      "id": "speech-protocol",
+      "title": "回到 Whisper：一次適應究竟花了多少工作",
+      "html": "<p>原論文使用 Whisper-base，對每一段測試語音適應後再轉錄。實驗設定如下：</p><table><thead><tr><th>項目</th><th>設定</th></tr></thead><tbody><tr><td>可更新部分</td><td>encoder 與 decoder 的 LayerNorm 參數</td></tr><tr><td>每步候選數 \\(G\\)</td><td>16</td></tr><tr><td>更新步數</td><td>10</td></tr><tr><td>optimizer</td><td>AdamW，學習率 \\(10^{-3}\\)</td></tr><tr><td>適應完成後的輸出</td><td>greedy decoding</td></tr><tr><td>跨錄音狀態</td><td>每一段從原始模型參數重新開始</td></tr><tr><td>超參數選擇</td><td>保留的 Common Voice 驗證資料</td></tr></tbody></table><p>單段錄音在十輪中會產生 \\(16\\times10=160\\) 個候選，再做各輪的可微計算與更新；總 token 數取決於候選長度。比較成本時，候選數、更新步數、輸出長度與最後解碼方式要一起列出。</p><p>測試涵蓋十種 10 dB 噪音的 LibriSpeech、六種母語背景的 L2-Arctic 英語口音，以及七語言的 MLS。錯誤率採 WER：</p><p>\\[\n\\mathrm{WER}=\\frac{S+D+I}{N},\n\\]</p><p>其中 \\(S,D,I\\) 分別是替換、刪除、插入字數，\\(N\\) 是參考逐字稿的字數。這個分母讓我們直接量測辨識品質。<a href=\"sources/papers/self-improving-2605.08186v1.pdf#page=5\">原論文 §4</a></p>"
+    },
+    {
+      "id": "paper-results",
+      "title": "表格中的 -b，指的是 beam search",
+      "html": "<p>三組資料的平均 WER 如下，數值越低越好：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Whisper推論時entropy更新的WER\"><table style=\"min-width:660px\"><thead><tr><th>方法</th><th>含噪 LibriSpeech</th><th>L2-Arctic</th><th>MLS</th></tr></thead><tbody><tr><td>Source</td><td>22.53%</td><td>19.35%</td><td>24.58%</td></tr><tr><td>Greedy-EM</td><td>21.91%</td><td>18.77%</td><td>24.08%</td></tr><tr><td>EM-tok</td><td>20.77%</td><td>17.05%</td><td>24.07%</td></tr><tr><td>EM-tok-b</td><td>19.15%</td><td>16.21%</td><td>22.63%</td></tr></tbody></table></div><p><strong>EM-tok 和 EM-tok-b 都包含前面推導的兩項梯度；後綴 b 表示用 beam search 產生候選。</strong>因此，含噪語音的 \\(20.77\\%\\to19.15\\%\\) 對應候選生成方式的變化，改善 \\(1.62\\) 個百分點。</p><p>若以未適應的 Source 為起點，\\(22.53\\%\\to19.15\\%\\) 的相對錯誤減少為 \\((22.53-19.15)/22.53\\approx15.00\\%\\)。百分點與相對百分比各自回答不同的計算問題，分母寫出來就清楚。</p><figure><a href=\"assets/frames/s06mSAGN4gM/frame-002680.webp\"><img src=\"assets/frames/s06mSAGN4gM/frame-002680.webp\" alt=\"課程原片三張WER表，EM-tok與EM-tok-b兩列被紅框標出\" loading=\"lazy\"></a><figcaption>原課程圈起 EM-tok 與 EM-tok-b 兩列。依論文 §4.2，兩列的差別是隨機取樣與 beam 候選；完整梯度的消融實驗在下一節的 Figure 2。 <a href=\"https://www.youtube.com/watch?v=s06mSAGN4gM&amp;t=2680s\" target=\"_blank\" rel=\"noopener\">原片 44:40</a></figcaption></figure><p>Table 5 另加上「直接用 beam、完全不更新參數」的比較。Gaussian 噪音的 WER 是 greedy \\(27.37\\%\\)、beam \\(24.72\\%\\)、EM-tok-b \\(23.16\\%\\)；Polish 則是 \\(25.31\\%\\)、\\(22.08\\%\\)、\\(23.20\\%\\)。若手邊時間只夠其中一種方法，應按目標資料的這類比較來選。</p>"
+    },
+    {
+      "id": "gradient-ablation",
+      "title": "想檢查兩條梯度各有多少用，讀 Figure 2",
+      "html": "<p>原論文直接把逐 token 方法拆成三個版本：<strong>EM-tok</strong> 使用兩項，<strong>PG-tok</strong> 使用路徑機率項，<strong>ENT-tok</strong> 使用固定前綴項。再把候選數設為 \\(G=1,4,16,64\\)，觀察 Gaussian 噪音、Spanish 口音與 Polish 三個 domain。</p><p>多候選時，完整方法在這些設定通常得到較好的 WER。\\(G=1\\) 時，LOO baseline 設為零，路徑項的估計較不穩定，完整版本也有落後 ENT-tok 的情況。這和前面的變異數例子銜接得上：補齊期望梯度之後，有限候選下的估計品質仍可用候選數、baseline 與實測結果具體調整。</p><figure><a href=\"assets/figures/test-time-entropy/paper-ablation-page.webp\"><img src=\"assets/figures/test-time-entropy/paper-ablation-figure.webp\" alt=\"原論文Figure2比較EM-tok、PG-tok、ENT-tok隨候選數改變的WER\" loading=\"lazy\"></a><figcaption>Figure 2 比較完整梯度與兩個分量。橫軸是候選數，縱軸是 WER；點圖可看含 Figure 3 與 Table 5 的原頁。<a href=\"sources/papers/self-improving-2605.08186v1.pdf#page=7\">原論文第 7 頁</a></figcaption></figure>"
+    },
+    {
+      "id": "ctc-paths",
+      "title": "CTC 的路徑 entropy，如何接到文字 entropy",
+      "html": "<p>原論文附錄也討論 CTC。假設模型在給定輸入後，各影格的標記分布互相獨立，影格路徑 entropy 可以直接把每格 entropy 相加。轉成文字時，CTC 會先合併連續重複標記，再移除 blank；多條路徑可能變成同一句文字。</p><p>用兩影格、每格 blank 與 a 各半的例子：</p><table><thead><tr><th>影格路徑</th><th>機率</th><th>CTC 文字</th></tr></thead><tbody><tr><td>blank, blank</td><td>0.25</td><td>空字串</td></tr><tr><td>blank, a</td><td>0.25</td><td>a</td></tr><tr><td>a, blank</td><td>0.25</td><td>a</td></tr><tr><td>a, a</td><td>0.25</td><td>a</td></tr></tbody></table><p>影格路徑的 entropy 是 \\(2\\log2=1.386294\\)。把指向相同文字的路徑機率相加後，文字分布為空字串 \\(0.25\\)、a \\(0.75\\)，entropy 變為 \\(0.562335\\)。</p><p>因此，看到「逐影格相加」時，先看目標隨機變數寫的是影格路徑還是辨識文字。前者直接用獨立性；後者先經過 CTC 的路徑加總。<a href=\"sources/papers/self-improving-2605.08186v1.pdf#page=11\">原論文第 11 頁</a></p>"
+    },
+    {
+      "id": "reset-and-continual",
+      "title": "每段重設，和沿著使用過程累積更新",
+      "html": "<p>Whisper 實驗採每段錄音重新開始的 episodic 設定。重現時可以保存原參數，進入新錄音就恢復它們，並重建 optimizer，讓動量也從相同起點開始。每段資料的好壞便能對應到這一段的適應過程。</p><p>若把更新後的參數沿用到下一段，就形成持續適應。這時資料順序、同一位說話者連續出現多久、噪音突然改變時的恢復速度，都會影響結果。可依時間順序列出每段更新前後的 WER，並穿插先前 domain 的回測。</p><p><a href=\"#/lesson/domain-adaptation\">Domain Adaptation 講義</a>已介紹用自監督任務作測試時更新的流程；本篇把更新訊號換成 entropy，並把自回歸抽樣的梯度補完整。</p>"
+    },
+    {
+      "id": "run-the-example",
+      "title": "先重現四答案，再改成自己的問題",
+      "html": "<p>專案附的 <a href=\"experiments/test_time_entropy_examples.py\">test_time_entropy_examples.py</a> 用 NumPy 枚舉全部路徑，另外以 PyTorch 與有限差分核對。執行：</p><pre><code>.qa/torch-env/Scripts/python.exe experiments/test_time_entropy_examples.py\n</code></pre><p><a href=\"experiments/output/test-time-entropy/results.json\">results.json</a> 包含 35 項檢查、每一步參數、baseline 變異數、EOS 平均、CTC 加總與論文表格重算。想改初始機率，用獨立片段呼叫函式，原重現程式的固定答案檢查可照原設定保留：</p><pre><code>import numpy as np\nfrom experiments.test_time_entropy_examples import (\n    distribution, gradients, adapt\n)\n\ntheta = np.array([0.0, np.log(3.0), np.log(3.0)])\nprint(distribution(theta))\nprint(gradients(theta))\nhistory = adapt(theta, steps=8, lr=0.2)\nprint(history[-1])\n</code></pre><p>這個新設定讓 A、B 後的分布完全一樣，所以路徑機率項應為零。接著只改第三個 logit，看看根節點的更新往哪裡走。最後替答案定一個可執行的有效規則，把 entropy 與成功機率並排畫出來，就能觀察這個訊號何時符合任務。</p><p>接著讀<a href=\"#/lesson/self-improving-training\">自我產生訓練資料</a>，把「篩選答案會改變學習訊號」做成程式與 reward 的循環；再到<a href=\"#/lesson/self-improving-experience\">從使用經驗改進工作流程</a>，看記憶、工具與提示如何一起更新。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "四個完整答案的機率為 \\((0.45,0.05,0.25,0.25)\\)。使用自然對數時，完整序列 entropy 約是多少？",
+      "options": [
+        "0.325083",
+        "0.693147",
+        "1.202262",
+        "2.995732"
+      ],
+      "answer": 2,
+      "explanation": "逐一計算 \\(-\\sum p\\log p\\) 得 1.202262。0.325083 是 A 後的二元 entropy；0.693147 是第一步 A/B 各半的 entropy；2.995732 是低機率答案 A1 單獨的負對數機率。"
+    },
+    {
+      "question": "在 \\(p=q=(0.7,0.3)\\) 時，把 q 固定的交叉熵與 entropy 各有什麼 logit 梯度？",
+      "options": [
+        "固定 q 為零；entropy 約 \\((-0.177933,0.177933)\\)",
+        "兩者都為零",
+        "兩者都為 (0.7,0.3)",
+        "固定 q 非零；entropy 為零"
+      ],
+      "answer": 0,
+      "explanation": "交叉熵的梯度是 \\(p-q\\)。entropy 的權重 p 也參與微分，因此梯度為 \\(p_j[-\\log p_j-H]\\)。當下兩個 loss 數值相同，微分的變數範圍不同。"
+    },
+    {
+      "question": "四答案例子只對固定前綴的 token entropy 反向傳播，哪個 logit 在初始點會移動？",
+      "options": [
+        "只有根節點 u",
+        "只有 B 後的 w",
+        "三個都同樣移動",
+        "只有 A 後的 v"
+      ],
+      "answer": 3,
+      "explanation": "根節點與 B 後的分布都是 (0.5,0.5)，局部 entropy 導數為零；A 後是 (0.9,0.1)，得到 \\(g_v=-0.098875\\)。完整梯度另外對根節點給出 \\(-0.092016\\)。"
+    },
+    {
+      "question": "將 \\(H=\\mathbb E_{\\pi_\\theta}[h_\\theta(y)]\\) 微分，路徑機率項應寫成哪一式？",
+      "options": [
+        "\\(\\mathbb E_\\pi[h_\\theta\\nabla\\pi_\\theta]\\)",
+        "\\(\\mathbb E_\\pi[h_\\theta\\nabla\\log\\pi_\\theta]\\)",
+        "\\(\\mathbb E_\\pi[\\nabla h_\\theta]\\)",
+        "\\(\\nabla\\log\\mathbb E_\\pi[h_\\theta]\\)"
+      ],
+      "answer": 1,
+      "explanation": "乘法法則給出 \\(\\sum_y h_\\theta(y)\\nabla\\pi_\\theta(y)\\)。利用 \\(\\nabla\\pi=\\pi\\nabla\\log\\pi\\) 才能轉成以 π 為取樣權重的期望。原投影片漏寫的正是 log。"
+    },
+    {
+      "question": "模型依當下自己的分布抽答案，固定抽到的 token 後最小化其負對數機率。取精確期望時，這個直接梯度是多少？",
+      "options": [
+        "固定等於 entropy",
+        "固定等於 1",
+        "零",
+        "等於每個答案的負機率"
+      ],
+      "answer": 2,
+      "explanation": "\\(\\mathbb E[-\\nabla\\log\\pi]=-\\sum_y\\nabla\\pi(y)=-\\nabla1=0\\)。經過驗證篩選或修正後，訓練資料的分布會改變，這時需依新的分布分析。"
+    },
+    {
+      "question": "使用 \\(G=2\\) 的兩個獨立候選，扣掉包含自己的同批平均成本，路徑梯度期望會怎樣？",
+      "options": [
+        "變成原來的一半",
+        "完全不變",
+        "變成兩倍",
+        "改變成固定前綴梯度"
+      ],
+      "answer": 0,
+      "explanation": "期望乘上 \\((G-1)/G\\)。G=2 時原本根節點的 -0.092016 變成 -0.046008。改用另一個候選當 leave-one-out baseline，可保留原來的期望。"
+    },
+    {
+      "question": "在兩 token 固定長度例子中，把每序列 surrogate 再除以 T=2，完整梯度如何改變？",
+      "options": [
+        "根節點符號反轉",
+        "每個梯度分量都除以 2",
+        "只有路徑項除以 2",
+        "梯度不變"
+      ],
+      "answer": 1,
+      "explanation": "固定長度正規化把目標由 H 改成 H/T，因此整個梯度都除以 T。前文的 (-0.092016,-0.098875,0) 採每序列單位。"
+    },
+    {
+      "question": "EOS 例子的三種平均得到 0.479509、0.497930、0.490033。最後一個數字對應哪一種計算？",
+      "options": [
+        "每序列先除自己的長度",
+        "母體 entropy 除以平均長度",
+        "每一步都使用相同長度 2",
+        "每批抽兩條，先加總 entropy 再除該批總長度，最後取期望"
+      ],
+      "answer": 3,
+      "explanation": "程式枚舉九種兩序列批次。批次總長度是隨機量，所以先相除再取期望會得到自己的加權結果；另兩個計算分別是母體比值與逐序列平均。"
+    },
+    {
+      "question": "原論文 EM-tok-b 中的 b 是什麼意思？",
+      "options": [
+        "補上 backward",
+        "額外加入第二項梯度",
+        "用 beam search 產生候選",
+        "把 batch size 設為 1"
+      ],
+      "answer": 2,
+      "explanation": "§4.2 將 EM-tok-b 定義為 beam 候選版本。EM-tok 與 EM-tok-b 都用完整梯度；Figure 2 的 EM-tok、PG-tok、ENT-tok 才是兩個梯度分量的比較。"
+    },
+    {
+      "question": "兩個 CTC 影格各自對 blank、a 給 0.5。合併連續重複標記、移除 blank 後，文字 a 的機率是多少？",
+      "options": [
+        "0.5",
+        "0.75",
+        "0.25",
+        "1.0"
+      ],
+      "answer": 1,
+      "explanation": "blank/a、a/blank、a/a 三條路徑都變成文字 a，每條機率 0.25，合計 0.75。空字串機率是 0.25；文字 entropy 因而為 0.562335。"
+    },
+    {
+      "question": "若四答案任務要求答案以 B 開頭，完整 entropy 更新十二步後 P(A)=0.756415，成功機率是多少？",
+      "options": [
+        "0.756415",
+        "0.887210",
+        "0.5",
+        "0.243585"
+      ],
+      "answer": 3,
+      "explanation": "有效答案為 B0、B1，總機率 P(B)=1-P(A)=0.243585。這組模型的 A 分支後續 entropy 較低，所以 entropy 目標把質量推向 A；任務成功率由明確的 B 規則計算。"
+    },
+    {
+      "question": "要重現每段錄音從同一起點開始的 episodic 適應，實作上怎麼做最清楚？",
+      "options": [
+        "恢復原參數並重建 optimizer，再對這一段更新",
+        "只恢復顯示文字",
+        "把上一段最後答案接到新輸入",
+        "保留動量但把候選數改成 1"
+      ],
+      "answer": 0,
+      "explanation": "恢復參數並重建 optimizer，使參數與動量都從一致狀態開始。若選擇沿用前一段狀態，就改以持續適應流程評估資料順序與回測結果。"
+    }
+  ],
+  "related": [
+    "self-improving-training",
+    "self-improving-experience",
+    "self-correction",
+    "contrastive-decoding",
+    "domain-adaptation"
+  ],
+  "keywords": [
+    "test-time adaptation",
+    "推論時適應",
+    "entropy",
+    "熵最小化",
+    "score function",
+    "自回歸",
+    "Whisper",
+    "leave one out",
+    "beam search",
+    "EOS",
+    "CTC"
+  ],
+  "updated": "2026-11-10",
+  "order": 49
+}

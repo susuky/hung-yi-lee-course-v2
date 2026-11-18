@@ -1,0 +1,298 @@
+{
+  "id": "generation-control",
+  "title": "文字如何變成圖：生成空間、CLIP 與條件引導",
+  "topic": "影像生成",
+  "summary": "從 Stable Diffusion、DALL·E 2 與 Imagen 的中間表示出發，算清 latent 壓縮、cross attention、CLIP、FID 與 CFG，知道一個參數如何改變生成結果。",
+  "level": "中階",
+  "minutes": 75,
+  "order": 62,
+  "prerequisites": [
+    "diffusion-basics"
+  ],
+  "routes": [
+    "generation",
+    "local-llm",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "ml2023-stablediffusion-v2",
+      "title": "2023・Stable Diffusion、DALL-E、Imagen 背後共同的套路",
+      "url": "https://www.youtube.com/watch?v=JbfcAaBT66U",
+      "year": 2023,
+      "kind": "video",
+      "pdf": "sources/pdf/ml2023-stablediffusion-v2.pdf",
+      "read": "創作者繁中字幕 465 段全片 00:00–19:46.500 全文已讀；原片 19:47.200。完整 PDF 第 1–18 頁已讀，19 張候選原幀逐張原尺寸檢視，採用 11 張。"
+    },
+    {
+      "id": "genai-ml2025-generation",
+      "title": "2025 秋・影像和聲音上的生成策略",
+      "url": "https://www.youtube.com/watch?v=ccqCDD9LqCA",
+      "year": 2025,
+      "kind": "video",
+      "pdf": "sources/pdf/genai-ml2025-generation.pdf",
+      "read": "沿用既有全文 PDF 第 1–101 頁閱讀，以及創作者繁中字幕 56:40–1:06:40（MaskGIT）與 1:32:00–1:52:45（Flow Matching）的整理。本篇保留 MaskGIT 的第 59、60 頁圖文；影片仍為局部覆蓋。"
+    },
+    {
+      "id": "paper-cfg",
+      "title": "Classifier-Free Diffusion Guidance",
+      "url": "https://arxiv.org/html/2207.12598v1",
+      "year": 2022,
+      "kind": "paper",
+      "read": "已讀 §3.1 末式、§3.2 Algorithm 1–2、§4.1 與表1/2、§4.3 模型評估次數及 §5 開頭，核對空條件訓練、s=1+w、強度與兩分支成本。"
+    },
+    {
+      "id": "paper-ldm",
+      "title": "High-Resolution Image Synthesis with Latent Diffusion Models",
+      "url": "https://arxiv.org/html/2112.10752v2",
+      "year": 2022,
+      "kind": "paper",
+      "read": "已讀 §3.1–3.3、Eq.1–2；核對 autoencoder 第一階段、latent diffusion 與 cross attention。"
+    },
+    {
+      "id": "paper-imagen",
+      "title": "Photorealistic Text-to-Image Diffusion Models with Deep Language Understanding",
+      "url": "https://arxiv.org/html/2205.11487v1",
+      "year": 2022,
+      "kind": "paper",
+      "read": "已讀導論、§2.1–2.4、Eq.1–2；核對固定 T5、三級文字條件、尺度實驗與 dynamic thresholding。"
+    },
+    {
+      "id": "paper-unclip",
+      "title": "Hierarchical Text-Conditional Image Generation with CLIP Latents",
+      "url": "https://arxiv.org/html/2204.06125v1",
+      "year": 2022,
+      "kind": "paper",
+      "read": "已讀導論、Figure 2、§2、§2.1 decoder、§2.2 prior；核對 CLIP image embedding、兩種 prior、直接預測乾淨表示及 upsampler 條件。"
+    },
+    {
+      "id": "paper-dalle1",
+      "title": "Zero-Shot Text-to-Image Generation",
+      "url": "https://arxiv.org/html/2102.12092v2",
+      "year": 2021,
+      "kind": "paper",
+      "read": "已讀摘要、導論、§2 兩階段方法與 §2.1 codebook；核對 256×256→32×32 tokens、8,192 個碼與 AR prior。"
+    },
+    {
+      "id": "paper-clip",
+      "title": "Learning Transferable Visual Models From Natural Language Supervision",
+      "url": "https://arxiv.org/html/2103.00020v1",
+      "year": 2021,
+      "kind": "paper",
+      "read": "已讀摘要、§2.2–2.3、§2.5、§3.1.2；核對圖文編碼器、正規化、溫度及雙向對比交叉熵。"
+    },
+    {
+      "id": "paper-fid",
+      "title": "GANs Trained by a Two Time-Scale Update Rule Converge to a Local Nash Equilibrium",
+      "url": "https://papers.neurips.cc/paper_files/paper/2017/file/8a1d694707eb0fefe65871369074926d-Paper.pdf",
+      "year": 2017,
+      "kind": "paper",
+      "read": "已讀第 6–7 頁 FID 段落，核對 Inception pooling features、均值／共變異數與 Gaussian 距離。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "three-parts",
+      "title": "先決定中間生成的是什麼",
+      "html": "<p>輸入「一隻在雪地裡的貓」，生成系統要把這句話接到一個能輸出圖片的模型。課堂把工作拆成三段：文字編碼器讀懂條件，生成模型產生中間表示，解碼器把它變成可看的圖片。先看中間表示的形狀，整套系統就容易讀多了。</p><figure><a href=\"assets/frames/JbfcAaBT66U/frame-000110.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/JbfcAaBT66U/frame-000110.webp\" alt=\"文字編碼器、生成模型與解碼器的三段架構\" loading=\"lazy\"></a><figcaption>三段各有自己的工作：左側把文字編成特徵，中間依條件產生表示，右側還原圖片。中間方塊的輸出可以是小圖、空間特徵或語意向量。 <a href=\"https://www.youtube.com/watch?v=JbfcAaBT66U&amp;t=110s\" target=\"_blank\" rel=\"noopener\">原片 1:50</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"文字生成圖像架構比較\"><table style=\"min-width:660px;overflow-wrap:normal\"><thead><tr><th>課堂比較的系統</th><th>中間產物</th><th>如何產生</th><th>接下來的工作</th></tr></thead><tbody><tr><td>Latent Diffusion／Stable Diffusion 路線</td><td>保留高、寬排列的連續特徵</td><td>在 latent 空間逐步去噪</td><td>Autoencoder decoder 解回像素</td></tr><tr><td>DALL·E 1</td><td>離散 image tokens</td><td>自迴歸 Transformer 逐個預測</td><td>離散 autoencoder decoder 還原</td></tr><tr><td>DALL·E 2／unCLIP</td><td>CLIP image embedding</td><td>文字條件 prior；論文比較 AR 與 diffusion</td><td>條件 diffusion decoder 生成圖片，再放大</td></tr><tr><td>Imagen</td><td>64 × 64 像素小圖</td><td>文字條件 diffusion</td><td>兩級 diffusion 超解析度</td></tr></tbody></table></div><p>這裡對照的是課堂引用的 2021–2022 年論文架構。以 DALL·E 1 為例，256 × 256 RGB 圖片先變成 32 × 32 個 image tokens，每個位置從 8,192 個碼中選一個；後面的 Transformer 要生成的是 1,024 個 token。<a href=\"https://arxiv.org/html/2102.12092v2#S2\">原論文兩階段方法</a>把這個切分寫得很清楚。</p><p>接下來可以一直用同一個判準讀圖：目前正在改動的張量是什麼？它還缺哪些工作，才會成為最後的圖片？</p>"
+    },
+    {
+      "id": "dalle-prior",
+      "title": "DALL·E 2 先生成一個「這張圖的語意」",
+      "html": "<figure><a href=\"assets/frames/JbfcAaBT66U/frame-000214.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/JbfcAaBT66U/frame-000214.webp\" alt=\"DALL·E 2 的 CLIP、prior 與 diffusion decoder\" loading=\"lazy\"></a><figcaption>上半部用圖文對訓練 CLIP。下半部的 prior 先產生 image embedding，再交給 diffusion decoder。綠色 AR 與藍色 Diffusion 是同一個 prior 位置的兩種做法。 <a href=\"https://www.youtube.com/watch?v=JbfcAaBT66U&amp;t=214s\" target=\"_blank\" rel=\"noopener\">原片 3:34</a></figcaption></figure><p>假設文字是「吹著火焰小號的柯基犬」。CLIP text encoder 把它編成文字特徵；prior 學習依照文字，產生可能的 CLIP 圖像特徵。接著，decoder 依這個圖像特徵生成具體構圖、毛色和光影。</p><p>用 \\(y\\) 表示文字、\\(z_i\\) 表示 CLIP image embedding，可以把取樣順序寫成：</p><p>\\[z_i\\sim p_{\\mathrm{prior}}(z_i\\mid y),\\qquad x\\sim p_{\\mathrm{decoder}}(x\\mid z_i,y).\\]</p><p>最後一個 \\(y\\) 是原論文保留的文字條件路徑。CLIP 的參數在 prior 和 decoder 訓練時固定。對同一個 \\(z_i\\)，decoder 可以抽出不同細節的圖像，這也讓「保持主題與風格、換一個變體」有了可操作的中間表示。</p><p>原論文的 diffusion prior 直接預測乾淨的 \\(z_i\\)，以平方誤差訓練。當你看見 diffusion 模型，先辨認它預測的是乾淨表示、雜訊，還是別的參數化；<a href=\"#/lesson/diffusion-basics\">入門篇的雜訊預測式</a>是其中一種選擇。完整架構與兩種 prior 見 <a href=\"https://arxiv.org/html/2204.06125v1#S2\">unCLIP §2</a>。</p>"
+    },
+    {
+      "id": "imagen-cascade",
+      "title": "Imagen 先畫小圖，再把解析度逐級拉高",
+      "html": "<figure><a href=\"assets/frames/JbfcAaBT66U/frame-000255.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/JbfcAaBT66U/frame-000255.webp\" alt=\"Imagen 的三級文字條件 diffusion 架構\" loading=\"lazy\"></a><figcaption>Imagen 的第一級產生 64 × 64 圖片，接著放大到 256 × 256 與 1024 × 1024。圖中的文字條件分別送到三個 diffusion 模型。 <a href=\"https://www.youtube.com/watch?v=JbfcAaBT66U&amp;t=255s\" target=\"_blank\" rel=\"noopener\">原片 4:15</a></figcaption></figure><p>Imagen 讓第一個模型先決定小圖的整體內容，再讓兩個超解析度模型補出細節。第二級拿到小圖與文字，第三級也拿到目前的圖與文字。因此後段仍有機會使用「白色的貓」「雪地」等條件來補紋理。</p><p>這三段各自有去噪過程。要估算一次出圖的成本，可以寫成：</p><p>\\[\\text{總模型計算量}\\approx N_1F_1+N_2F_2+N_3F_3,\\]</p><p>其中 \\(N_j\\) 是第 \\(j\\) 級實際做的模型評估次數，\\(F_j\\) 是該級每次評估的算量。若使用一般的兩分支 CFG，一個取樣步通常包含有條件與空條件兩次評估。比較速度時，把各級的次數與解析度一起看，才知道時間花在哪裡。</p><p><a href=\"https://arxiv.org/html/2205.11487v1#S2\">Imagen §2</a>的三個模型都接文字；<a href=\"https://arxiv.org/html/2204.06125v1#S2.SS1\">unCLIP 的兩個 upsampler</a>則採不用 caption 的設定。讀訓練資料需求時，沿著實際送入的條件往回找就行。</p>"
+    },
+    {
+      "id": "text-encoder",
+      "title": "文字編碼器會決定哪些關係容易傳進圖片",
+      "html": "<p>「紅球在藍盒子左邊」同時包含物件、顏色與相對位置。文字編碼器若把它們編成難以區分的條件，後面的生成模型也得花力氣補救。課堂用 Imagen 的實驗，展示擴大文字編碼器與擴大生成 U-Net 的差異。</p><figure><a href=\"assets/frames/JbfcAaBT66U/frame-000426.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/JbfcAaBT66U/frame-000426.webp\" alt=\"Imagen 的文字編碼器與 U-Net 尺度實驗\" loading=\"lazy\"></a><figcaption>左圖改變 T5 文字編碼器大小，右圖改變 U-Net 大小。圖中以 FID 與 CLIP 對齊分數比較這組 Imagen 實驗；文字側的尺度帶來較明顯的改善。 <a href=\"https://www.youtube.com/watch?v=JbfcAaBT66U&amp;t=426s\" target=\"_blank\" rel=\"noopener\">原片 7:06</a></figcaption></figure><p>Imagen 使用預訓練、固定參數的 T5 編碼器。訓練生成模型時，文字特徵可以事先計算，更新集中在生成端。這項結果的適用範圍是論文比較的資料、架構與評估設定；實作新任務時，可以先用顏色綁定、數量與左右關係的提示詞，找出目前最常出錯的條件。</p><p>例如比較「兩隻黑貓」與「一隻黑貓和一隻白貓」，若模型常把數量畫對、顏色卻綁錯，就直接統計這種錯誤。後面介紹的 CLIP 和 FID，可以補上整批資料的量化比較；這些具體提示詞則讓改進對應到你真正想控制的內容。</p>"
+    },
+    {
+      "id": "clip-pairs",
+      "title": "CLIP 用配對學會圖與文字靠近",
+      "html": "<figure><a href=\"assets/frames/JbfcAaBT66U/frame-000675.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/JbfcAaBT66U/frame-000675.webp\" alt=\"CLIP 對比學習中的正確與錯誤圖文配對\" loading=\"lazy\"></a><figcaption>同一張貓圖搭配不同句子，正確配對要得到較高相似度。實際訓練會同時利用一批圖文的正確配對與其他組合。 <a href=\"https://www.youtube.com/watch?v=JbfcAaBT66U&amp;t=675s\" target=\"_blank\" rel=\"noopener\">原片 11:15</a></figcaption></figure><p>CLIP 有圖像與文字兩個編碼器。把輸出正規化成單位向量後，點積就是餘弦相似度。對一批 \\(B\\) 組正確圖文，令 \\(v_i\\) 為第 \\(i\\) 張圖、\\(u_j\\) 為第 \\(j\\) 句話的向量：</p><p>\\[s_{ij}=\\frac{v_i^\\top u_j}{\\tau},\\qquad P(j\\mid i)=\\frac{\\exp(s_{ij})}{\\sum_{k=1}^{B}\\exp(s_{ik})}.\\]</p><p>\\(\\tau\\) 控制 softmax 的尺度。每一列要選到同編號的文字；反過來，每一欄也要選到同編號的圖片。<a href=\"https://arxiv.org/html/2103.00020v1#S2.SS3\">原論文 §2.3</a>用兩個方向的交叉熵共同訓練。</p><p>做一個兩組配對的小例子：\\(v_1=u_1=(1,0)\\)、\\(v_2=u_2=(0,1)\\)，取 \\(\\tau=0.5\\)。相似度 logits 是：</p><p>\\[S=\\begin{pmatrix}2&amp;0\\\\0&amp;2\\end{pmatrix},\\qquad P(1\\mid1)=\\frac{e^2}{e^2+1}=0.880797.\\]</p><p>每個方向的平均交叉熵都是 \\(-\\log(0.880797)=0.126928\\)。在這個例子中，正確圖文的未縮放餘弦平均為 1；把兩句 caption 對調，平均便變成 0。圖片本身完全相同，改變的是配對是否吻合。</p><p>後面以「CLIP 對齊分數」表示指定 CLIP 編碼器下的圖文相似度。做實驗時直接寫清楚使用的編碼器、正規化與分數尺度，像本例就是未縮放的平均 cosine。這樣不同設定的數字才有共同基準。</p>"
+    },
+    {
+      "id": "fid-distribution",
+      "title": "FID 比較整批圖片在特徵空間的位置與散布",
+      "html": "<figure><a href=\"assets/frames/JbfcAaBT66U/frame-000558.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/JbfcAaBT66U/frame-000558.webp\" alt=\"FID 在特徵空間比較兩批圖片分布\" loading=\"lazy\"></a><figcaption>每張圖先變成特徵向量，兩批特徵分別估計均值與共變異數，再比較這兩個 Gaussian 近似。 <a href=\"https://www.youtube.com/watch?v=JbfcAaBT66U&amp;t=558s\" target=\"_blank\" rel=\"noopener\">原片 9:18</a></figcaption></figure><p>FID 先用固定的 Inception 特徵提取器處理真實圖與生成圖，分別計算均值 \\(\\mu_r,\\mu_g\\) 與共變異數 \\(C_r,C_g\\)。它比較的是這兩組統計量：</p><p>\\[\\operatorname{FID}=\\|\\mu_r-\\mu_g\\|_2^2+\\operatorname{tr}\\!\\left(C_r+C_g-2(C_r^{1/2}C_gC_r^{1/2})^{1/2}\\right).\\]</p><p>這是常用 Gaussian 距離的對稱寫法；\\(C^{1/2}\\) 是半正定矩陣平方根。<a href=\"https://papers.neurips.cc/paper_files/paper/2017/file/8a1d694707eb0fefe65871369074926d-Paper.pdf\">FID 原論文第 6–7 頁</a>說明了特徵、均值與共變異數的選擇。</p><p>先縮成一維：真實特徵均值 0、標準差 1，生成特徵均值 1、標準差 2。分數是：</p><p>\\[(0-1)^2+(1-2)^2=2.\\]</p><p>第二項比較標準差，代入的是 1 與 2。若手上保存的是變異數 1 與 4，就先開平方。</p><p>再看兩組一維特徵 \\(A=(-1,-1,1,1)\\)、\\(B=(-\\sqrt2,0,0,\\sqrt2)\\)。它們的樣本均值都是 0，採 \\(n-1\\) 分母的樣本變異數也都是 \\(4/3\\)，因此這個 FID 為 0。這個結果直接來自它使用的統計量：若要檢查更細的分布形狀，可以再看特徵直方圖或其他評估。</p><p>前面的 CLIP 例子把 caption 對調後，圖像集合仍然一樣，所以 image-only FID 也一樣。比較生圖設定時，同時看圖文配對、整批圖像分布，以及指定物件和關係的成功率。FID 的參考集、圖片數、特徵模型與前處理保持一致，分數變化才容易解讀。</p>"
+    },
+    {
+      "id": "decoder-training",
+      "title": "解碼器的訓練對，可以從圖片自己做出來",
+      "html": "<figure><a href=\"assets/frames/JbfcAaBT66U/frame-000778.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/JbfcAaBT66U/frame-000778.webp\" alt=\"用降採樣產生超解析度的成對資料\" loading=\"lazy\"></a><figcaption>把大圖降採樣，就得到小圖與大圖的訓練對。圖中的例圖用來展示配對方式；低解析度輸入與高解析度目標來自同一張圖。 <a href=\"https://www.youtube.com/watch?v=JbfcAaBT66U&amp;t=778s\" target=\"_blank\" rel=\"noopener\">原片 12:58</a></figcaption></figure><p>如果中間產物是小圖，最直接的解碼工作就是超解析度：給低解析度輸入，學習產生高解析度目標。訓練對可由大圖降採樣得到。以 diffusion upsampler 為例，模型在高解析度空間去噪，低解析度圖則持續提供條件。</p><p>如果中間產物是 autoencoder latent，就同時訓練 encoder \\(E\\) 與 decoder \\(D\\)，讓 \\(D(E(x))\\) 接近原圖。這兩種基本配對都可從圖片製作。加入文字條件的元件，則把對應 caption 一起送入：例如 Imagen 的 upsampler 需要圖片、小圖和文字。</p><p>因此挑資料時，先列出單筆訓練真正會用到的輸入與目標：</p><table><thead><tr><th>要訓練的元件</th><th>輸入</th><th>要學的目標</th></tr></thead><tbody><tr><td>Autoencoder</td><td>原圖 \\(x\\)</td><td>重建同一張 \\(x\\)</td></tr><tr><td>以小圖為條件的超解析度</td><td>小圖，以及帶噪的大圖</td><td>高解析度目標的去噪</td></tr><tr><td>文字條件 latent diffusion</td><td>帶噪 latent、時間、文字</td><td>這次加噪使用的 \\(\\epsilon\\)</td></tr><tr><td>unCLIP diffusion prior</td><td>文字及訓練所需的帶噪 image embedding</td><td>對應圖像的乾淨 CLIP embedding</td></tr></tbody></table>"
+    },
+    {
+      "id": "latent",
+      "title": "把 786,432 個像素值換成 16,384 個特徵值",
+      "html": "<figure><a href=\"assets/frames/JbfcAaBT66U/frame-000893.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/JbfcAaBT66U/frame-000893.webp\" alt=\"Autoencoder 壓縮與重建的空間張量形狀\" loading=\"lazy\"></a><figcaption>Encoder 把 H × W × 3 的圖片壓成 h × w × c 的空間特徵，decoder 再重建原圖。小格子是學到的特徵通道，不需要有 RGB 的外觀。 <a href=\"https://www.youtube.com/watch?v=JbfcAaBT66U&amp;t=893s\" target=\"_blank\" rel=\"noopener\">原片 14:53</a></figcaption></figure><p>以一個 \\(512\\times512\\times3\\) 圖片、\\(64\\times64\\times4\\) latent 的設定為例：</p><p>\\[\\frac{512\\cdot512\\cdot3}{64\\cdot64\\cdot4}=\\frac{786432}{16384}=48.\\]</p><p>兩者若都用 float32 儲存，單一張量分別是 3,145,728 bytes（3 MiB）與 65,536 bytes（64 KiB）。高寬的位置數則縮成原來的 \\(1/64\\)；通道數從 3 變成 4，所以總值數縮成 \\(1/48\\)。這些數字分別回答空間尺寸與張量儲存的問題。</p><p>實際出圖延遲還包含每層的通道、注意力、去噪步數、CFG 評估與最後解碼。把文字編碼、去噪迴圈、decoder 分別計時，就能找出壓縮後的新瓶頸。算量、參數與延遲的比較方式可以接著看<a href=\"#/lesson/compression\">模型壓縮</a>與<a href=\"#/lesson/fast-inference-workshop\">快速推論實作</a>。</p><p><a href=\"https://arxiv.org/html/2112.10752v2#S3.SS1\">LDM 的第一階段</a>還使用感知損失、局部對抗目標與 latent 正則化來訓練表示。實際選壓縮率時，先拿未參與訓練的原圖做 \\(x\\to E(x)\\to D(E(x))\\)，檢查文字、臉部、小物件與紋理的重建。如果這一步已把細節丟掉，就從 encoder／decoder 或壓縮率開始調整。</p>"
+    },
+    {
+      "id": "latent-training",
+      "title": "訓練時，在乾淨 latent 上加噪",
+      "html": "<figure><a href=\"assets/frames/JbfcAaBT66U/frame-001034.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/JbfcAaBT66U/frame-001034.webp\" alt=\"Latent diffusion 的三項輸入與雜訊目標\" loading=\"lazy\"></a><figcaption>原圖經 encoder 得到乾淨 latent，接著加噪。去噪器同時收到帶噪 latent、時間與文字表示，學習預測所加的雜訊。 <a href=\"https://www.youtube.com/watch?v=JbfcAaBT66U&amp;t=1034s\" target=\"_blank\" rel=\"noopener\">原片 17:14</a></figcaption></figure><p>先訓練好 autoencoder，再固定它的參數。每筆圖文資料 \\((x,y)\\) 先形成 \\(z_0=E(x)\\)、文字特徵 \\(C=\\tau_{\\mathrm{text}}(y)\\)。沿用入門篇的 \\(\\bar\\alpha_t\\)，訓練對這樣產生：</p><p>\\[z_t=\\sqrt{\\bar\\alpha_t}\\,z_0+\\sqrt{1-\\bar\\alpha_t}\\,\\epsilon,\\qquad \\epsilon\\sim\\mathcal N(0,I).\\]</p><p>\\[L_{\\mathrm{latent}}=\\mathbb E_{x,y,t,\\epsilon}\\left[\\|\\epsilon-\\epsilon_\\theta(z_t,t,C)\\|_2^2\\right].\\]</p><p>這裡的 \\(\\epsilon\\) 是把 \\(z_0\\) 一次送到時間 \\(t\\) 的累積標準化雜訊，形狀與 \\(z_t\\) 相同。圖片重建損失訓練 encoder／decoder；這個雜訊誤差訓練 latent 去噪器。分兩段看目標，才容易找到該更新哪組參數。</p><p>若實作使用固定的 latent 縮放係數 \\(s_z\\)，就把模型的乾淨狀態定義為 \\(z_0=s_zE(x)\\)，生成結束後以 \\(D(z_0/s_z)\\) 解碼。訓練和生成共用相同尺度，雜訊 schedule 才對應到相同的訊號範圍。</p>"
+    },
+    {
+      "id": "text-attention",
+      "title": "文字從 cross attention 進入圖像特徵",
+      "html": "<figure><a href=\"assets/frames/JbfcAaBT66U/frame-000155.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/JbfcAaBT66U/frame-000155.webp\" alt=\"Latent Diffusion 的條件編碼與 cross attention 架構\" loading=\"lazy\"></a><figcaption>Latent Diffusion 圖中，右邊的條件編碼器把文字送進中間的去噪網路；左側 encoder 與 decoder 連接像素和 latent 空間。 <a href=\"https://www.youtube.com/watch?v=JbfcAaBT66U&amp;t=155s\" target=\"_blank\" rel=\"noopener\">原片 2:35</a></figcaption></figure><p>令某一層有 \\(N\\) 個圖像位置，特徵矩陣為 \\(H\\in\\mathbb R^{N\\times d_h}\\)；文字有 \\(M\\) 個 token，特徵為 \\(C\\in\\mathbb R^{M\\times d_c}\\)。用可學投影形成：</p><p>\\[Q=HW_Q\\in\\mathbb R^{N\\times d},\\quad K=CW_K\\in\\mathbb R^{M\\times d},\\quad V=CW_V\\in\\mathbb R^{M\\times d_v}.\\]</p><p>\\[A=\\operatorname{softmax}_{\\text{row}}\\!\\left(\\frac{QK^\\top}{\\sqrt d}\\right),\\qquad O=AV.\\]</p><p>\\(A\\) 的形狀是 \\(N\\times M\\)：每個圖像位置對文字各位置分配權重。輸出 \\(O\\) 是 \\(N\\times d_v\\)，可接回圖像網路。這樣，某個位置能依目前特徵，較多參考「貓」或「雪地」等文字訊號。</p><p>取最小的例子：只有一個圖像位置、兩個文字位置、\\(d=2\\)。令</p><p>\\[Q=(\\sqrt2\\log3,\\ 0),\\quad K=\\begin{pmatrix}1&amp;0\\\\0&amp;1\\end{pmatrix},\\quad V=\\begin{pmatrix}2&amp;0\\\\0&amp;4\\end{pmatrix}.\\]</p><p>除以 \\(\\sqrt2\\) 後的 logits 為 \\((\\log3,0)\\)，softmax 得到 \\((0.75,0.25)\\)。所以輸出是 \\(0.75(2,0)+0.25(0,4)=(1.5,1)\\)。文字特徵透過這個加權和，進入該圖像位置的後續計算。多頭 attention 再讓不同投影各自學習不同的關聯。</p><p>這裡的矩陣形狀依「每列是一個位置」書寫；完整條件化方法見 <a href=\"https://arxiv.org/html/2112.10752v2#S3.SS3\">LDM §3.3</a>。</p>"
+    },
+    {
+      "id": "latent-sampling",
+      "title": "生成時先完成 latent，再解碼",
+      "html": "<figure><a href=\"assets/frames/JbfcAaBT66U/frame-001085.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/JbfcAaBT66U/frame-001085.webp\" alt=\"文字條件 latent 去噪與最後解碼\" loading=\"lazy\"></a><figcaption>生成從隨機 latent 開始，每一步使用文字條件去噪，最後交給 decoder 回到像素空間。 <a href=\"https://www.youtube.com/watch?v=JbfcAaBT66U&amp;t=1085s\" target=\"_blank\" rel=\"noopener\">原片 18:05</a></figcaption></figure><p>生成時沒有原圖要編碼。先抽 \\(z_T\\sim\\mathcal N(0,I)\\)，再依選定的 sampler 把 \\(z_T\\) 更新到 \\(z_0\\)，最後算 \\(D(z_0)\\)。若使用前節的縮放係數 \\(s_z\\)，這一步就是 \\(D(z_0/s_z)\\)。一般流程只在最後需要完整解碼；若介面想顯示進度，也可以在少數步驟解碼目前的乾淨 latent 估計。</p><p>這些預覽能讓你觀察大致構圖如何形成。若直接解碼仍很吵的 \\(z_t\\)，影像外觀也會受噪聲影響。看生成過程時，先確認預覽用的是目前狀態 \\(z_t\\)，還是由它算出的 \\(\\hat z_0\\)，兩者對應不同的內容。</p><p>調整取樣步數時，一起指定 sampler、時間點與 seed。固定初始噪聲能讓同一構圖起點下的比較更容易；比較多樣性時，再換一組事先選好的 seeds，觀察同一句話能產生多少種合理構圖。</p>"
+    },
+    {
+      "id": "guidance",
+      "title": "同一個模型練習有條件與空條件",
+      "html": "<p>Classifier-free guidance（CFG）先在訓練時，隨機把一部分條件換成空條件 \\(\\varnothing\\)。同一個去噪模型因此同時練習「依這句話生成」與「依整體資料分布生成」。空條件可以是訓練時使用的空文字或指定 embedding。</p><p>在同一個帶噪狀態與時間點，取得兩個預測：</p><p>\\[\\epsilon_u=\\epsilon_\\theta(z_t,t,\\varnothing),\\qquad \\epsilon_c=\\epsilon_\\theta(z_t,t,C).\\]</p><p>常見的 guidance scale 寫法是：</p><p>\\[\\epsilon_{\\mathrm{guided}}=\\epsilon_u+s(\\epsilon_c-\\epsilon_u).\\]</p><table><thead><tr><th>設定</th><th>得到的預測</th><th>意義</th></tr></thead><tbody><tr><td>\\(s=0\\)</td><td>\\(\\epsilon_u\\)</td><td>空條件分支</td></tr><tr><td>\\(s=1\\)</td><td>\\(\\epsilon_c\\)</td><td>原本的有條件分支</td></tr><tr><td>\\(s&gt;1\\)</td><td>沿著兩分支差異繼續外推</td><td>放大條件帶來的影響</td></tr></tbody></table><p><a href=\"https://arxiv.org/html/2207.12598v1#S3.SS2\">CFG 原論文</a>寫成 \\((1+w)\\epsilon_c-w\\epsilon_u\\)，所以這裡的 \\(s=1+w\\)。讀到「沒有額外 guidance」時，原論文是 \\(w=0\\)，本頁則是 \\(s=1\\)。先代回公式，就能對齊不同文章的數字。</p><p>一般實作會評估兩個分支，可分開跑，也可沿 batch 維度合在一次呼叫裡。後者仍計算兩組輸入；推論成本以實際模型評估與量測時間比較。</p>"
+    },
+    {
+      "id": "guidance-update",
+      "title": "把 guidance 代回更新式，方向才完整",
+      "html": "<p>取兩個座標的預測 \\(\\epsilon_u=(0.2,-0.1)\\)、\\(\\epsilon_c=(0.5,-0.3)\\)。兩分支差異是 \\((0.3,-0.2)\\)。不同 \\(s\\) 會得到：</p><table><thead><tr><th>\\(s\\)</th><th>\\(\\epsilon_{\\mathrm{guided}}\\)</th></tr></thead><tbody><tr><td>0</td><td>(0.2, −0.1)</td></tr><tr><td>1</td><td>(0.5, −0.3)</td></tr><tr><td>3</td><td>(1.1, −0.7)</td></tr><tr><td>7</td><td>(2.3, −1.5)</td></tr></tbody></table><p>在入門篇的 DDPM 參數化中，這個預測要放進反向均值：</p><p>\\[\\mu_\\theta(z_t,t)=\\frac{1}{\\sqrt{\\alpha_t}}\\left(z_t-\\frac{\\beta_t}{\\sqrt{1-\\bar\\alpha_t}}\\epsilon_\\theta(z_t,t)\\right).\\]</p><p>令 \\(z_t=(0.4,-0.2)\\)、\\(\\alpha_t=0.8\\)、\\(\\beta_t=0.2\\)、\\(\\bar\\alpha_t=0.72\\)。固定目前狀態，實算結果是：</p><table><thead><tr><th>\\(s\\)</th><th>反向均值 \\(\\mu\\)</th></tr></thead><tbody><tr><td>0</td><td>(0.362698, −0.181349)</td></tr><tr><td>1</td><td>(0.235925, −0.096834)</td></tr><tr><td>3</td><td>(−0.017621, 0.072197)</td></tr><tr><td>7</td><td>(−0.524714, 0.410259)</td></tr></tbody></table><p>相對於 \\(s=1\\) 的條件均值，差值為：</p><p>\\[\\mu_{\\mathrm{guided}}-\\mu_c=-\\frac{\\beta_t(s-1)}{\\sqrt{\\alpha_t}\\sqrt{1-\\bar\\alpha_t}}(\\epsilon_c-\\epsilon_u).\\]</p><p>第一個噪聲預測座標隨 \\(s\\) 增加，但它在更新式前面有負號，因此第一個均值座標下降。解讀 guidance 方向時，沿著「預測量 → sampler 更新」把式子代完，就能看見真正改動的是哪個狀態。這個算例固定同一時間點；整條生成軌跡每一步還會重新評估模型。</p>"
+    },
+    {
+      "id": "guidance-range",
+      "title": "選強度時，同時看對齊、分布與像素範圍",
+      "html": "<p>較強的 guidance 會把取樣集中到更符合條件的方向，也可能讓輸出構圖變得相似。<a href=\"https://arxiv.org/html/2207.12598v1#S4.SS1\">CFG 的 ImageNet 64 × 64 實驗</a>裡，固定空條件比例 0.1，\\(w=0,0.1,0.2\\) 的 FID 分別為 1.80、1.55、2.04。換成本頁記號就是 \\(s=1,1.1,1.2\\)：最佳值出現在中間。這組結果提供一個可用的做法——掃過幾個強度，再依任務的評估目標選擇。</p><p>Imagen 還處理了強 guidance 下，乾淨圖片預測超出訓練像素範圍的問題。對使用 \\([-1,1]\\) 像素尺度的模型，dynamic thresholding 先求 \\(|\\hat x_0|\\) 的高百分位數，令閾值 \\(a\\) 至少為 1，再計算：</p><p>\\[\\hat x_0^{\\,\\mathrm{new}}=\\frac{\\operatorname{clip}(\\hat x_0,-a,a)}{a}.\\]</p><p>用四個數看一次操作。令 \\(\\hat x_0=(-0.5,0.2,1.4,4.0)\\)，為了容易手算，本例取絕對值的第 75 百分位，採線性插值：</p><p>\\[|\\hat x_0|_{\\mathrm{sorted}}=(0.2,0.5,1.4,4.0),\\quad a=1.4+0.25(4.0-1.4)=2.05.\\]</p><p>裁切再除以 2.05，得到 \\((-0.243902,0.097561,0.682927,1)\\)。若直接裁到 \\([-1,1]\\)，則得到 \\((-0.5,0.2,1,1)\\)，最後兩個位置會擠在相同值。百分位方案讓範圍跟著當次預測調整；實際百分位依模型設定選擇。</p><p>這段操作對應 <a href=\"https://arxiv.org/html/2205.11487v1#S2.SS3\">Imagen 的像素空間取樣</a>。若模型生成的是 latent，數值範圍依其表示與縮放規則處理；先看訓練尺度，再選擇相符的取樣操作。</p>"
+    },
+    {
+      "id": "consistent-parts",
+      "title": "各個位置如何形成同一張圖",
+      "html": "<p>局部之間的一致性，也可以靠反覆遮蔽來建立。這類模型先練習還原被蓋住的影像 token：每筆訓練資料隨機遮住不同位置與不同比例，模型從留下的圖片片段與指定條件推測完整內容。2025 年課程用 MaskGIT 舉例：如果多個尚未確定的位置同時作答，左上角可能畫一個頭，中間又畫另一個頭。於是模型可以先保留少數信心較高的 token，把其餘位置重新遮住，讓下一輪根據已確定的部分補圖。</p><figure><a href=\"assets/slides/genai-ml2025-generation/page-059.webp\"><img src=\"assets/slides/genai-ml2025-generation/page-059.webp\" alt=\"先保留少數高信心 token，其他位置重新遮蔽\" loading=\"lazy\"></a><figcaption>保留哪些位置，會成為下一輪的共同條件。課堂以每輪留下三個 token 示範逐步確定內容。（原投影片第 59 頁）</figcaption></figure><figure><a href=\"assets/slides/genai-ml2025-generation/page-060.webp\"><img src=\"assets/slides/genai-ml2025-generation/page-060.webp\" alt=\"下一輪依據已出現的頭部生成身體\" loading=\"lazy\"></a><figcaption>已確定的位置把後續選擇限制在更一致的範圍，讓多個位置能逐步協調。（原投影片第 60 頁）</figcaption></figure><p>讀這類生成方法時，直接查看每輪已經固定的內容，以及仍可修改的位置。文字、參考內容和已生成位置，都會改變模型這一輪能合理採取的選擇。這個觀點也能接回語音生成：粗層先提供內容，後面的細層再依它補上聲學細節。</p>"
+    },
+    {
+      "id": "controlled-comparison",
+      "title": "用固定題目比較生成設定",
+      "html": "<p>要比較 guidance 或 sampler，可以先挑一小組你在意的提示詞，例如「兩隻黑貓」「紅球在藍盒子左邊」「一隻穿雨衣的柯基犬」。每句都用同一組 seeds，固定模型版本、解析度與取樣步數，只改這次要比較的參數。</p><table><thead><tr><th>想改善的問題</th><th>直接檢查</th><th>適合一起看的數字</th></tr></thead><tbody><tr><td>物件、屬性或位置常錯</td><td>逐項標記物件、顏色綁定、數量、左右關係</td><td>成功率與同編碼器的圖文相似度</td></tr><tr><td>整批圖像外觀或種類偏離資料</td><td>同一參考集下的圖像樣本與特徵分布</td><td>相同流程計算的 FID</td></tr><tr><td>同一句話總是類似構圖</td><td>固定提示詞，對照多個 seeds</td><td>任務定義的多樣性統計</td></tr><tr><td>速度或顯存超出預算</td><td>分段計時、固定 batch 與硬體</td><td>文字編碼／去噪／解碼時間、峰值記憶體</td></tr></tbody></table><p>例如設 \\(s=1,3,7\\)，先看同一 seed 的三張圖：模型是否更常完成指定物件？顏色是否過度飽和？再看各設定在其他 seeds 的構圖變化。若把 \\(s\\) 與步數一起換，則把它當作整套設定比較，最後以相同時間預算挑選。</p><p>課堂的三段架構也提供除錯位置：條件綁錯可回看文字特徵與條件化；原圖經 autoencoder 已重建不好，可回看表示壓縮；生成 latent 合理、解碼後卻失真，可直接檢查 decoder 輸入尺度。</p>"
+    },
+    {
+      "id": "run-the-small-example",
+      "title": "把配對、引導與壓縮比例各算一次",
+      "html": "<p>下載<a href=\"experiments/diffusion_generation_examples.py\" download>本篇與入門篇共用的實驗程式</a>，在裝有 NumPy、Matplotlib 的 Python 環境執行：</p><pre><code>python experiments/diffusion_generation_examples.py</code></pre><p><a href=\"experiments/output/diffusion-generation/verified-examples.json\">已實跑的輸出</a>包含本篇的 CFG、cross attention、CLIP、FID、latent 尺寸與 thresholding 數字。它們使用固定的小向量與 Gaussian 例子，因此每一個值都能回到前面的式子核算。</p><p>可以從三個修改開始：</p><ol><li>把 CLIP 的兩句文字交換，檢查配對相似度改變、image-only FID 保持相同。</li><li>把 guidance scale 從 1 改到 3，先算雜訊差，再算反向均值差，觀察負號如何作用。</li><li>把 latent 通道從 4 改成 8，重算值數與儲存量；再說明哪些推論時間仍需要實際量測。</li></ol><p>接著可回到<a href=\"#/lesson/diffusion-basics\">Diffusion 入門</a>追蹤完整取樣式，或讀<a href=\"#/lesson/flow-matching\">Flow Matching</a>，看另一種連接噪聲與資料的訓練方式。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "在 DALL·E 2／unCLIP 的架構中，prior 主要生成哪種中間表示？",
+      "options": [
+        "512 × 512 的 RGB 像素",
+        "Stable Diffusion 的空間 autoencoder latent",
+        "CLIP image embedding",
+        "Inception 特徵的共變異數矩陣"
+      ],
+      "answer": 2,
+      "explanation": "prior 根據文字產生 CLIP image embedding，再由 diffusion decoder 生成圖片。課堂圖中的 AR 與 Diffusion 是 prior 的兩種候選方法。"
+    },
+    {
+      "question": "把 512 × 512 × 3 的 float32 張量換成 64 × 64 × 4，單一張量的值數與儲存量縮小多少倍？",
+      "options": [
+        "48 倍",
+        "64 倍",
+        "8 倍",
+        "192 倍"
+      ],
+      "answer": 0,
+      "explanation": "值數比例為 786,432 ÷ 16,384 = 48。兩者字寬相同，所以張量儲存量也相差 48 倍；高寬的位置數則相差 64 倍。整個推論流程的延遲依各模型計算與硬體量測。"
+    },
+    {
+      "question": "一個圖像位置對兩個文字位置的 attention 權重為 (0.75, 0.25)，兩個 value 是 (2, 0) 與 (0, 4)。輸出是多少？",
+      "options": [
+        "(2, 4)",
+        "(0.75, 0.25)",
+        "(1, 1.5)",
+        "(1.5, 1)"
+      ],
+      "answer": 3,
+      "explanation": "加權和為 0.75 × (2, 0) + 0.25 × (0, 4) = (1.5, 1)。這個向量接回該圖像位置的後續運算。"
+    },
+    {
+      "question": "保留完全相同的一批圖片，只把 caption 配對打亂。下列哪個結果符合本篇兩個評估方式的輸入？",
+      "options": [
+        "CLIP 配對分數與 FID 都必定維持相同",
+        "Image-only FID 相同，CLIP 配對分數可能改變",
+        "Image-only FID 必定變大，CLIP 配對分數相同",
+        "兩個分數都只取決於圖片像素平均"
+      ],
+      "answer": 1,
+      "explanation": "Image-only FID 使用圖片特徵集合的均值與共變異數，caption 置換不改變這個輸入。CLIP 配對分數逐組比較圖和文字，因此配對改變會影響相似度；本篇正交向量例子從 1 變為 0。"
+    },
+    {
+      "question": "取 \\(\\epsilon_u=0.2\\)、\\(\\epsilon_c=0.5\\)、\\(s=3\\)，用 \\(\\epsilon_u+s(\\epsilon_c-\\epsilon_u)\\) 得到多少？",
+      "options": [
+        "0.9",
+        "1.5",
+        "1.1",
+        "0.7"
+      ],
+      "answer": 2,
+      "explanation": "先算條件差 \\(0.5-0.2=0.3\\)，再得 \\(0.2+3(0.3)=1.1\\)。原論文的參數是 \\(w=s-1=2\\)。"
+    },
+    {
+      "question": "固定 \\(z_t,\\alpha_t,\\beta_t,\\bar\\alpha_t\\)，第一個座標的 \\(\\epsilon_c-\\epsilon_u>0\\)。把 \\(s\\) 從 1 增加，DDPM 反向均值的第一個座標如何改變？",
+      "options": [
+        "下降",
+        "上升",
+        "一定不變",
+        "只由最後的 decoder 決定"
+      ],
+      "answer": 0,
+      "explanation": "差值為 \\(-\\beta_t(s-1)(\\epsilon_c-\\epsilon_u)/(\\sqrt{\\alpha_t}\\sqrt{1-\\bar\\alpha_t})\\)。係數前有負號，因此這個座標的反向均值下降。"
+    },
+    {
+      "question": "對像素預測 (−0.5, 0.2, 1.4, 4.0) 使用本篇閾值 a=2.05 的 dynamic thresholding，第三個座標變成多少？",
+      "options": [
+        "1.4",
+        "2.05",
+        "1",
+        "約 0.682927"
+      ],
+      "answer": 3,
+      "explanation": "第三個值 1.4 位於裁切範圍內，接著除以 2.05，得到 0.682927。第四個值先裁到 2.05，再除以 2.05，得到 1。"
+    },
+    {
+      "question": "手上只有未附 caption 的圖片，想先完成本篇三段系統中的一項訓練。哪一項可以直接從這些圖片製作基本訓練對？",
+      "options": [
+        "文字到圖像 embedding 的 prior",
+        "圖片 autoencoder 的重建訓練",
+        "使用 caption 的 latent diffusion 訓練",
+        "Imagen 的文字條件超解析度訓練"
+      ],
+      "answer": 1,
+      "explanation": "Autoencoder 使用原圖作為輸入，也以同一張原圖作為重建目標。其餘選項的設定都明確使用 caption，因此要取得相應的圖文配對。"
+    }
+  ],
+  "related": [
+    "diffusion-basics",
+    "flow-matching",
+    "compression",
+    "fast-inference-workshop",
+    "vae",
+    "speech-representation"
+  ],
+  "updated": "2026-11-10",
+  "keywords": [
+    "文字生圖",
+    "Stable Diffusion",
+    "Latent Diffusion",
+    "DALL-E",
+    "DALL-E 2",
+    "unCLIP",
+    "Imagen",
+    "T5",
+    "CLIP",
+    "FID",
+    "Classifier-Free Guidance",
+    "CFG",
+    "cross attention",
+    "MaskGIT",
+    "超解析度",
+    "dynamic thresholding"
+  ]
+}

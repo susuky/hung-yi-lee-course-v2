@@ -1,0 +1,647 @@
+{
+  "id": "pong-policy-gradient-hw2018",
+  "title": "2018 Pong作業：從兩張畫面到一次策略更新",
+  "topic": "基礎與訓練",
+  "summary": "沿官方HW4-1的22頁與starter寫出Pong REINFORCE；實際跑128局訓練和30局測試，逐步看灰階差分、每分回報、梯度累加與分數曲線。",
+  "level": "進階",
+  "minutes": 120,
+  "prerequisites": [
+    "reinforcement-basics",
+    "backpropagation"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model",
+    "coding-agent"
+  ],
+  "status": "ready",
+  "updated": "2026-11-14",
+  "keywords": [
+    "Pong",
+    "Policy Gradient",
+    "REINFORCE",
+    "MLDS2018",
+    "HW4-1",
+    "Atari",
+    "reward normalization",
+    "frame difference",
+    "RMSprop"
+  ],
+  "related": [
+    "reinforcement-basics",
+    "ppo-policy-updates-2018",
+    "q-learning-dqn-2018",
+    "q-learning-advanced-2018",
+    "policy-gradient-supplement-2018"
+  ],
+  "sections": [
+    {
+      "id": "play-and-score",
+      "title": "球漏到右邊，程式收到 −1",
+      "html": "<p>Pong 畫面裡，我們控制右邊的綠色球拍。球穿過左邊對手，得到 +1；穿過自己的右邊，得到 −1。模型每次看畫面、選動作，環境回傳下一張畫面與分數。等一個完整遊戲結束，再回頭增加好動作的機率。</p>\n<p>2018 HW4-1 的目標很明確：<strong>用 Policy Gradient 控制 Pong，固定模型跑 30 局，平均遊戲分數要大於 3。</strong>接下來會從原始 RGB、兩張畫面的差、折扣回報，一路接到可執行的訓練與助教測試程式。</p>\n<figure><a href=\"assets/slides/mlds2018-hw4-1/slide-016.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/mlds2018-hw4-1/slide-016.webp\" width=\"1280\" height=\"960\" loading=\"eager\" decoding=\"async\" alt=\"作業要求Pong的30局平均分數大於3，使用Policy Gradient，不套Atari前處理與reward clipping\"></a><figcaption>評分看的是30局完整遊戲的原始分數平均。 <a href=\"sources/pdf/mlds2018-hw4-1.pdf#page=16\" target=\"_blank\" rel=\"noopener\">作業投影片第16頁</a></figcaption></figure>\n<p>本篇實際跑了 128 局訓練，保存每局曲線，再用原 <code>test.py</code> 的測試函式跑 30 局。你可以先沿著這次的輸出理解資料如何流動，再調整訓練預算。</p>"
+    },
+    {
+      "id": "three-clocks",
+      "title": "一次動作、得一分、打一局，各在數什麼",
+      "html": "<p>一場 Pong 裡會得失很多分，每一分之前又有很多次移動。把這三個單位記清楚，後面才能看懂「何時切回報、何時更新、測試平均幾次」。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Pong的決策、得分與遊戲單位\"><table><thead><tr><th scope=\"col\">單位</th><th scope=\"col\">發生什麼事</th><th scope=\"col\">本篇怎麼處理</th></tr></thead><tbody><tr><td>一次決策</td><td>呼叫一次 env.step(action)</td><td>存一筆輸入、動作與 reward</td></tr><tr><td>一分</td><td>reward 出現 +1 或 −1</td><td>倒算回報時，在這裡切開下一分</td></tr><tr><td>一局完整遊戲</td><td>其中一方到21分，環境結束</td><td>算整局權重，更新模型一次</td></tr><tr><td>一次評估</td><td>載入固定權重，玩30局</td><td>把30個原始遊戲分數取平均</td></tr></tbody></table></div>\n<p>「更新一次」發生在整局結束。得分時切開折扣累加，和更新模型的時點各有用途；我們會直接在迴圈中標出來。</p>"
+    },
+    {
+      "id": "starter-entry",
+      "title": "先沿著官方程式走一圈",
+      "html": "<p>官方 <a href=\"https://github.com/mldsta/mlds-2018-hw4\" target=\"_blank\" rel=\"noopener\">mlds-2018-hw4</a> 把訓練與測試入口分開。讀程式時，先從 <code>main.py</code> 走到 <code>Agent_PG</code>，再看 <code>test.py</code> 如何使用同一個 agent。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"官方程式入口\"><table><thead><tr><th scope=\"col\">檔案</th><th scope=\"col\">你會在這裡看到</th></tr></thead><tbody><tr><td>main.py</td><td>讀參數、建立 Pong 環境、呼叫 agent.train()</td></tr><tr><td>agent_dir/agent_pg.py</td><td>預處理範例與四個待完成的方法</td></tr><tr><td>environment.py</td><td>reset、step，以及回傳原始 reward 的位置</td></tr><tr><td>test.py</td><td>設定 seed、重設遊戲、呼叫 make_action、累加30局分數</td></tr><tr><td>argument.py</td><td>訓練與測試使用的參數入口</td></tr></tbody></table></div>\n<p>本地保留了<a href=\"sources/code/mlds2018-hw4/hw4/agent_dir/agent_pg.py\" target=\"_blank\" rel=\"noopener\">原始 agent_pg.py</a>與<a href=\"sources/code/mlds2018-hw4/hw4/test.py\" target=\"_blank\" rel=\"noopener\">原始 test.py</a>。實作則集中在<a href=\"experiments/pong_policy_gradient_hw2018.py\" target=\"_blank\" rel=\"noopener\">本篇實驗程式</a>，Notebook 逐格保留執行輸出。</p>"
+    },
+    {
+      "id": "four-methods",
+      "title": "四個方法，把一局遊戲接起來",
+      "html": "<figure><a href=\"assets/slides/mlds2018-hw4-1/slide-017.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/mlds2018-hw4-1/slide-017.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"官方要求實作初始化、遊戲設定、訓練與選動作四個方法\"></a><figcaption>模型設定放在初始化；每局記憶放在遊戲設定。 <a href=\"sources/pdf/mlds2018-hw4-1.pdf#page=17\" target=\"_blank\" rel=\"noopener\">作業投影片第17頁</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Agent PG四個方法\"><table><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">本篇做的事</th></tr></thead><tbody><tr><td>__init__(env, args)</td><td>建立6400→256→2的網路；測試模式載入權重</td></tr><tr><td>init_game_setting()</td><td>把上一張畫面設回 None</td></tr><tr><td>make_action(state, test)</td><td>預處理、算畫面差、抽樣、回傳環境動作編號</td></tr><tr><td>train()</td><td>收完一局，倒算回報與標準化，更新一次</td></tr></tbody></table></div>\n<p>助教的測試程式會依固定介面呼叫這些方法。想多放輔助函式，可以加在類別內；設定值則由 <code>args</code> 或物件欄位傳入。</p>"
+    },
+    {
+      "id": "raw-frames",
+      "title": "原始輸入是一張 210×160 的彩色圖",
+      "html": "<figure><a href=\"assets/slides/mlds2018-hw4-1/slide-009.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/mlds2018-hw4-1/slide-009.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"預處理的三個選擇：RGB或灰階、單張或差分、是否保留記分板\"></a><figcaption>助教把預處理拆成三個可獨立比較的選擇。 <a href=\"sources/pdf/mlds2018-hw4-1.pdf#page=9\" target=\"_blank\" rel=\"noopener\">作業投影片第9頁</a></figcaption></figure>\n<p>ALE 回傳 <code>(210, 160, 3)</code> 的 <code>uint8</code> 陣列，最後一維依序是 R、G、B。數字 210 是高度，160 是寬度；每個色彩通道在 0–255 之間。</p>\n<p>這次採用「灰階、移除記分板、兩張差分」：顏色先合成一個值，上下裁切成 160×160，再以 2×2 平均縮成 80×80。展平後，網路每次收到 6,400 個數。</p>\n<p>尺寸與動作定義可對照 <a href=\"https://ale.farama.org/environments/pong/\" target=\"_blank\" rel=\"noopener\">ALE 的 Pong 文件</a>；本次執行也把觀察值形狀、dtype 與環境設定寫進 results.json。</p>"
+    },
+    {
+      "id": "gray-values",
+      "title": "一個綠色像素，灰階值怎麼來",
+      "html": "<figure><a href=\"assets/slides/mlds2018-hw4-1/slide-010.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/mlds2018-hw4-1/slide-010.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"相同Pong遊戲畫面的RGB與灰階對照，球、球拍與背景仍可辨認\"></a><figcaption>轉成灰階後，幾何位置保留下來，三個色彩通道合成一個數。 <a href=\"sources/pdf/mlds2018-hw4-1.pdf#page=10\" target=\"_blank\" rel=\"noopener\">作業投影片第10頁</a></figcaption></figure>\n<p>沿用投影片權重：</p>\n\\[\nY=0.2126R+0.7152G+0.0722B.\n\\]\n<p>例如純綠色 <code>(0,255,0)</code> 會得到 \\(182.376\\)，除以 255 後為 \\(0.7152\\)。三個權重相加為 1，所以白色仍是 255、黑色仍是 0。</p>\n<p>程式先轉 <code>float32</code> 再相乘，接下來的縮圖與相減也沿用浮點數。</p>"
+    },
+    {
+      "id": "crop-and-downsample",
+      "title": "裁切、縮圖、相減，放在同一張圖看",
+      "html": "<figure><a href=\"assets/figures/pong-pg-hw2018/01-preprocessing.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/figures/pong-pg-hw2018/01-preprocessing.png\" width=\"1817\" height=\"632\" loading=\"lazy\" decoding=\"async\" alt=\"從原始RGB到加權灰階、80×80縮圖及相鄰畫面差分的四格實測圖\"></a><figcaption>實際遊戲的第200、201次決策後畫面。差分只有22個像素改變；灰階子圖各自拉開顯示對比，縮圖的實際數值範圍為0.327–0.626。</figcaption></figure><pre tabindex=\"0\"><code>def preprocess(obs):\n    gray = obs.astype(np.float32) @ np.array(\n        [.2126, .7152, .0722], dtype=np.float32\n    )\n    crop = gray[35:195, :]\n    small = crop.reshape(80, 2, 80, 2).mean(axis=(1, 3))\n    return (small / 255).reshape(-1)</code></pre>\n<p><code>35:195</code> 保留 160 列，寬度也是 160。<code>reshape(80,2,80,2)</code> 把每一小塊的兩列、兩欄分出來；沿第 1、3 軸平均，得到 80×80。</p>\n<p>這次的 2×2 平均是可重跑的具體選擇。若要比較別的縮圖法，保留其他設定，再看相同訓練預算下的曲線。</p>"
+    },
+    {
+      "id": "starter-shape",
+      "title": "原範例的註解寫灰階，陣列卻多出一維",
+      "html": "<p>官方 <code>prepro()</code> 的註解寫輸出為 <code>80×80×1</code>，但函式裡先用 <code>scipy.misc.imresize</code> 調整 RGB 大小，再做 <code>np.expand_dims(..., axis=2)</code>。這兩行之間沒有灰階轉換。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原範例輸入形狀推導\"><table><thead><tr><th scope=\"col\">運算</th><th scope=\"col\">實際形狀</th></tr></thead><tbody><tr><td>輸入 RGB</td><td>(210,160,3)</td></tr><tr><td>resize 到80×80，保留RGB</td><td>(80,80,3)</td></tr><tr><td>expand_dims(axis=2)</td><td>(80,80,1,3)</td></tr><tr><td>本篇灰階、縮圖、展平</td><td>(6400,)</td></tr></tbody></table></div>\n<p>Notebook 第 3 格用 RGB resize 接相同的 NumPy 操作，印出 <code>(80,80,1,3)</code>。舊 SciPy 文件也記載，三通道陣列在未指定 mode 時按 RGB 處理。舊函式已移除；這裡把灰階與縮圖明寫出來，輸入形狀就由每一行程式決定。</p>\n<p>來源：<a href=\"sources/code/mlds2018-hw4/hw4/agent_dir/agent_pg.py\" target=\"_blank\" rel=\"noopener\">原 prepro()</a>、<a href=\"https://docs.scipy.org/doc/scipy-1.1.0/reference/generated/scipy.misc.imresize.html\" target=\"_blank\" rel=\"noopener\">SciPy 1.1 imresize 文件</a>。</p>"
+    },
+    {
+      "id": "frame-difference",
+      "title": "兩張相減，球往哪裡走就留下痕跡",
+      "html": "<figure><a href=\"assets/slides/mlds2018-hw4-1/slide-011.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/mlds2018-hw4-1/slide-011.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"助教用S2減S1顯示球與球拍移動後的正負殘影\"></a><figcaption>相同背景抵消，離開的位置與新出現的位置留下不同符號。 <a href=\"sources/pdf/mlds2018-hw4-1.pdf#page=11\" target=\"_blank\" rel=\"noopener\">作業投影片第11頁</a></figcaption></figure>\n<p>定義 \\(x_t\\) 為第 \\(t\\) 張處理後的畫面，策略輸入是：</p>\n\\[\nd_t=x_t-x_{t-1}.\n\\]\n<p>球離開的地方變暗、抵達的地方變亮。模型因此同時看到目前位置附近的變化與移動方向。本次實際差分範圍約為 \\(-0.2993\\) 到 \\(0.2993\\)，背景大部分是 0。</p>\n<p>兩張畫面的距離是相鄰兩次 agent 決策；環境內部的 frame repeat 會讓一次動作跨過數個模擬畫面。</p>"
+    },
+    {
+      "id": "unsigned-subtraction",
+      "title": "100 減 180，為什麼程式會算出 176",
+      "html": "<p><code>uint8</code> 只能表示 0–255。直接用兩張 <code>uint8</code> 圖相減，負數會繞回這個範圍：</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"uint8和浮點差分\"><table><thead><tr><th scope=\"col\">運算方式</th><th scope=\"col\">結果</th></tr></thead><tbody><tr><td>uint8(100) − uint8(180)</td><td>176</td></tr><tr><td>float32(100) − float32(180)</td><td>−80</td></tr><tr><td>先除255，再用浮點數相減</td><td>約−0.3137255</td></tr></tbody></table></div>\n<p>因此轉成浮點數要發生在相減之前。這個錯誤在尺寸上看不出來，畫面也還有數值；真正改變的是移動殘影的正負方向。</p>"
+    },
+    {
+      "id": "reset-history",
+      "title": "新一局的第一張，差分設為零",
+      "html": "<p>一局結束後，上一張畫面屬於前一局。<code>init_game_setting()</code> 把它清掉，讓新遊戲的第一筆輸入有明確定義：</p><pre tabindex=\"0\"><code>def init_game_setting(self):\n    self.previous = None\n\ncurrent = preprocess(state)\ndelta = (\n    np.zeros_like(current)\n    if self.previous is None\n    else current - self.previous\n)\nself.previous = current</code></pre>\n<p>這次 128 局訓練呼叫了 128 次初始化；官方測試的 30 局也呼叫 30 次。每次 reset 後的第一筆都是零向量，第二筆才開始包含移動資訊。</p>"
+    },
+    {
+      "id": "two-actions",
+      "title": "網路的第 0 類，送進環境時要換成動作 2",
+      "html": "<p>Pong 的最小動作集合有 6 個編號。本篇採用投影片提到的 action space reduction，只保留環境動作 2、3，網路輸出兩個 logits。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"網路類別與ALE動作編號\"><table><thead><tr><th scope=\"col\">網路類別索引</th><th scope=\"col\">送給env.step的編號</th><th scope=\"col\">ALE的動作名稱</th><th scope=\"col\">畫面方向</th></tr></thead><tbody><tr><td>0</td><td>2</td><td>RIGHT</td><td>向上</td></tr><tr><td>1</td><td>3</td><td>LEFT</td><td>向下</td></tr></tbody></table></div>\n<p>環境沿用手把動作名稱 RIGHT／LEFT；短跑實測對應到 Pong 球拍的向上／向下移動。</p><p>先從兩類機率抽樣索引，再查 <code>ACTION_IDS=(2,3)</code>。訓練時保存索引 0 或 1，用來選出當時抽到的 log-prob；環境則收到編號 2 或 3。</p><pre tabindex=\"0\"><code>probabilities = logits.softmax(-1)\nindex = torch.multinomial(probabilities, 1, generator=generator)\naction = ACTION_IDS[int(index)]</code></pre>\n<p>這次測試也採樣動作，並固定抽樣器 seed 為 11037。評估紀錄裡寫明這個選擇，重跑時就能沿用同一套流程。</p>"
+    },
+    {
+      "id": "network-parameters",
+      "title": "6400→256→2，一共有多少參數",
+      "html": "<p>助教的參考架構是展平輸入、256 維隱藏層，再輸出動作分數。本篇用 ReLU 接起兩層 Linear：</p><pre tabindex=\"0\"><code>nn.Sequential(\n    nn.Linear(6400, 256),\n    nn.ReLU(),\n    nn.Linear(256, 2),\n)</code></pre><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Pong策略網路參數量\"><table><thead><tr><th scope=\"col\">層</th><th scope=\"col\">權重加偏差</th><th scope=\"col\">參數量</th></tr></thead><tbody><tr><td>第一層</td><td>6400×256+256</td><td>1,638,656</td></tr><tr><td>第二層</td><td>256×2+2</td><td>514</td></tr><tr><td>總計</td><td>1,638,656+514</td><td>1,639,170</td></tr></tbody></table></div>\n<p>輸出維度由保留的動作數決定。若輸入從差分改成兩張拼接，輸入維度會變成 12,800，第一層參數也會跟著增加；做比較時，把這項成本一起記下來。</p>"
+    },
+    {
+      "id": "fixed-policy-game",
+      "title": "收完整局，再改一次模型",
+      "html": "<figure><a href=\"assets/slides/mlds2018-hw4-1/slide-007.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/mlds2018-hw4-1/slide-007.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"REINFORCE流程：收集狀態動作回報、折扣與正規化、求梯度、更新後清除紀錄\"></a><figcaption>沿著這個順序做，一局資料就對應同一組採樣參數。 <a href=\"sources/pdf/mlds2018-hw4-1.pdf#page=7\" target=\"_blank\" rel=\"noopener\">作業投影片第7頁</a></figcaption></figure>\n<p>先固定目前權重，把一局玩完。每一步存下<strong>實際送入網路的差分、實際抽到的類別、環境回傳的 reward</strong>。這次 <code>make_action()</code> 在 inference mode 下採樣，收集階段不保存整局計算圖。</p>\n<p>一局結束後，使用剛才保存的輸入重新計算 log-prob。由於收集期間沒有更新權重，這些機率和當時使用的策略對得上。算完整局的 loss，才做一次 optimizer.step()。</p>\n<p>下一局重新建立輸入、動作與 reward 清單。若改成資料收一半就更新，後半段便來自另一組參數，整段程式的採樣假設也跟著改變。</p>"
+    },
+    {
+      "id": "score-events",
+      "title": "看三次失分，確認 reward 的方向",
+      "html": "<figure><a href=\"assets/figures/pong-pg-hw2018/05-score-events.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/figures/pong-pg-hw2018/05-score-events.png\" width=\"976\" height=\"1637\" loading=\"lazy\" decoding=\"async\" alt=\"前三次非零reward的前後畫面，左方得分從0到1、1到2、2到3，reward皆為−1\"></a><figcaption>實際第一局的第87、133、180次決策。每列左圖在動作前、右圖在動作後；右邊球拍漏球，左方分數增加。</figcaption></figure>\n<p>原 <code>environment.py</code> 的 reward 註解把「對手得分」寫成 +1。實際程式直接轉傳環境 reward，而這三組畫面清楚顯示：左方分數增加時，回傳 −1。ALE 官方文件也定義為自己得分 +1、對手得分 −1。</p>\n<p>這裡保存得分前後的畫面，是為了把「畫面發生什麼」和「模型拿到什麼數字」對上。後面倒算回報時，這個 −1 會往前傳到這一分之前的多次決策。</p>"
+    },
+    {
+      "id": "reset-at-points",
+      "title": "得一分，就把下一分的回報隔開",
+      "html": "<figure><a href=\"assets/slides/mlds2018-hw4-1/slide-012.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/mlds2018-hw4-1/slide-012.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"助教建議標準化reward、縮減動作空間，並在有人得分時重設折扣累加器\"></a><figcaption>Pong專用的提示位在最後一行：有人得分時，把往後累加的值清零。 <a href=\"sources/pdf/mlds2018-hw4-1.pdf#page=12\" target=\"_blank\" rel=\"noopener\">作業投影片第12頁</a></figcaption></figure>\n<p>倒著走 reward 陣列，遇到 +1 或 −1，先把累加器清零，再加上當前這一分。這樣一個回合內的動作會追到眼前這一分，下一球的結果從另一段重新算。</p><pre tabindex=\"0\"><code>running = 0.0\nfor t in reversed(range(len(rewards))):\n    if rewards[t] != 0:\n        running = 0.0\n    running = rewards[t] + gamma * running\n    returns[t] = running</code></pre>\n<p>這裡切開的是回報計算。訓練迴圈仍然收滿整個 21 分遊戲才更新；差分記憶則在新的一局開始時清除。</p>"
+    },
+    {
+      "id": "hand-return-table",
+      "title": "六步小例子，把折扣真的算一次",
+      "html": "<p>用容易手算的 \\(\\gamma=0.9\\)，考慮 reward 序列 \\([0,0,+1,0,0,-1]\\)。從第 6 步往前算，後半段是 \\([-0.81,-0.9,-1]\\)；遇到第 3 步的 +1，就切開後面的負分。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"六步reward折扣計算\"><table><thead><tr><th scope=\"col\">步驟</th><th scope=\"col\">reward</th><th scope=\"col\">每分切開的回報</th><th scope=\"col\">整局一路累加</th></tr></thead><tbody><tr><td>1</td><td>0</td><td>0.81</td><td>0.21951</td></tr><tr><td>2</td><td>0</td><td>0.90</td><td>0.24390</td></tr><tr><td>3</td><td>+1</td><td>1.00</td><td>0.27100</td></tr><tr><td>4</td><td>0</td><td>−0.81</td><td>−0.81</td></tr><tr><td>5</td><td>0</td><td>−0.90</td><td>−0.90</td></tr><tr><td>6</td><td>−1</td><td>−1.00</td><td>−1.00</td></tr></tbody></table></div>\n<p>例如整局一路累加時，第 3 步是 \\(1+0.9^3(-1)=0.271\\)，第 1 步再乘兩次 0.9，得到 0.21951。每分切開時，第 3 步保留 +1，第 1 步得到 \\(0.9^2=0.81\\)。</p><figure><a href=\"assets/figures/pong-pg-hw2018/02-point-returns.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/figures/pong-pg-hw2018/02-point-returns.png\" width=\"1367\" height=\"1007\" loading=\"lazy\" decoding=\"async\" alt=\"每分切開與整局累加的六步回報比較，下方顯示切開後回報標準化的正負權重\"></a><figcaption>綠線只追到眼前這一分；橘線把後面的失分也加進來。下圖再把綠線減平均、除標準差。</figcaption></figure>"
+    },
+    {
+      "id": "normalize-returns",
+      "title": "正規化後，用相對表現決定推哪個方向",
+      "html": "<figure><a href=\"assets/slides/mlds2018-hw4-1/slide-013.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/mlds2018-hw4-1/slide-013.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"同一段軌跡的即時reward、折扣回報與正規化後回報曲線\"></a><figcaption>原圖用三條曲線顯示：即時reward相同的步驟，最後拿到的更新權重可以不同。 <a href=\"sources/pdf/mlds2018-hw4-1.pdf#page=13\" target=\"_blank\" rel=\"noopener\">作業投影片第13頁</a></figcaption></figure>\n<p>本篇每局都先算 point-reset 回報 \\(G_t\\)，再做：</p>\n\\[\nw_t=\\frac{G_t-\\bar G}{\\sigma_G}.\n\\]\n<p>六步例子的平均為 0，母體標準差約 0.906661，因此權重是：</p>\n\\[\n\\begin{aligned}\nw=[&0.893388,\\ 0.992654,\\\\\n&1.102949,\\ -0.893388,\\\\\n&-0.992654,\\ -1.102949].\n\\end{aligned}\n\\]\n<p>正權重會提高抽到動作的機率，負權重會降低它。這次實作使用整局回報的 <code>std(ddof=0)</code>；損失函數接收的是 \\(w_t\\)。原始 reward 另存下來，用於遊戲分數與測試。</p>"
+    },
+    {
+      "id": "all-negative-weights",
+      "title": "整段都失分，也會出現正權重",
+      "html": "<p>只看兩個回報 \\([-0.9,-1.0]\\)：平均是 −0.95，標準差是 0.05，標準化後得到 \\([+1,-1]\\)。第一步會被增加機率，因為它在這一批裡相對較好。</p>\n<p>這個例子可以幫你讀懂訓練輸出：<strong>權重的正負取決於處理後的相對回報；測試分數仍由環境原始 reward 相加。</strong>看 loss 時追 \\(w_t\\)，看是否學會 Pong 時追完整遊戲分數。</p>\n<p>每局中心化與縮放是這份實作採用的更新方式。要比較 baseline 的效果，可以固定同一批資料，再檢查每個動作的梯度怎麼變，前一篇<a href=\"#/lesson/reinforcement-basics\">策略梯度講義</a>已有這類手算。</p>"
+    },
+    {
+      "id": "chosen-action-loss",
+      "title": "分類 loss 裡，要放當時真的抽到的動作",
+      "html": "<p>某一步網路輸出兩個 logits，採樣得到類別 0。訓練時取第 0 類的 log-prob，乘上那一步的權重：</p>\n\\[\nL=-\\sum_t w_t\\log \\pi_\\theta(a_t\\mid d_t).\n\\]\n<pre tabindex=\"0\"><code>log_chosen = logits.log_softmax(-1).gather(\n    1, action_index[:, None]\n).squeeze(1)\nloss = -(log_chosen * weights).sum()</code></pre>\n<p><code>action_index</code> 是保存下來的 0 或 1。動作採樣完成後，loss 沿著所選類別的 log-prob 回到網路；權重由整局 reward 算出，作為固定數字乘上去。</p>\n<p>負權重會讓某些 loss 項為負。沿著梯度往下看，就能看到所選動作的機率如何降低。</p>"
+    },
+    {
+      "id": "one-update",
+      "title": "權重 +1 和 −1，更新方向剛好相反",
+      "html": "<p>讓 logits 從 \\([0,0]\\) 開始，兩類機率都是 0.5，這一步抽到第 0 類。用學習率 0.1 的 SGD 做一次更新：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"單步策略梯度方向\"><table><thead><tr><th scope=\"col\">權重</th><th scope=\"col\">對logits的梯度</th><th scope=\"col\">更新後logits</th><th scope=\"col\">第0類的新機率</th></tr></thead><tbody><tr><td>+1</td><td>[−0.5,+0.5]</td><td>[+0.05,−0.05]</td><td>0.524979</td></tr><tr><td>−1</td><td>[+0.5,−0.5]</td><td>[−0.05,+0.05]</td><td>0.475021</td></tr></tbody></table></div><figure><a href=\"assets/figures/pong-pg-hw2018/03-one-policy-update.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/figures/pong-pg-hw2018/03-one-policy-update.png\" width=\"1217\" height=\"737\" loading=\"lazy\" decoding=\"async\" alt=\"初始機率0.5，正權重使選中動作升到約0.525，負權重使它降到約0.475\"></a><figcaption>Notebook第5格實際反向傳播並更新，兩組只改權重符號。</figcaption></figure>\n<p>例如 \\(w=+1\\)，梯度是 \\(p-y=[-0.5,+0.5]\\)。SGD 減掉梯度，選中動作的 logit 上升，另一個下降。完整 Pong 訓練使用 RMSprop，但每個 loss 項的方向沿用同一個關係。</p>"
+    },
+    {
+      "id": "chunked-backward",
+      "title": "切成 256 筆算梯度，整局仍只更新一次",
+      "html": "<p>一局有一千多次決策，把整局輸入一次送進網路會同時保留許多中間結果。這次每次處理 256 筆，在同一組參數上累加梯度：</p><pre tabindex=\"0\"><code>optimizer.zero_grad(set_to_none=True)\nfor start in range(0, len(inputs), 256):\n    stop = start + 256\n    x = torch.from_numpy(observations[start:stop])\n    idx = torch.from_numpy(indices[start:stop])\n    logits = self.model(x)\n    logp = logits.log_softmax(-1).gather(\n        1, idx[:, None]\n    ).squeeze(1)\n    w = torch.from_numpy(weights[start:stop])\n    loss = -(logp * w).sum()\n    loss.backward()\noptimizer.step()</code></pre>\n<p>每段 loss 用 <strong>sum</strong>，所有段落做完才 <code>step()</code>。梯度相加後，對應整局 loss 的梯度。若每段先取 mean，最後一段筆數通常較少，各筆資料的比例就會改變；如果每段都 step，後面幾段也會在不同參數上求梯度。</p>\n<p>實際程式保存 <code>loss_per_step</code> 方便讀數字，反向傳播仍使用整局的總和。</p>"
+    },
+    {
+      "id": "current-environment",
+      "title": "把 2018 的測試介面接到這次執行環境",
+      "html": "<p>原作業建立 <code>Pong-v0</code>。這次使用 ALE/Pong-v5，明寫 <code>frameskip=(2,5)</code> 與 <code>repeat_action_probability=0.25</code>，接回 Pong-v0 文件列出的主要動作重複設定。原始影像與 reward 直接回傳。</p>\n<p>Gymnasium 的 <code>reset()</code> 回傳 <code>(observation, info)</code>；<code>step()</code> 分開回傳 <code>terminated</code> 與 <code>truncated</code>。薄介面把它們接成舊測試使用的四個值：</p><pre tabindex=\"0\"><code>obs, reward, terminated, truncated, info = env.step(action)\ndone = terminated or truncated\nreturn obs, float(reward), bool(done), info</code></pre>\n<p>紀錄裡仍保存兩個結束旗標。本次 128 局訓練與 30 局測試都由遊戲正常結束，截斷次數為 0。介面細節對照 <a href=\"https://gymnasium.farama.org/api/env/\" target=\"_blank\" rel=\"noopener\">Gymnasium Env API</a>。</p>"
+    },
+    {
+      "id": "full-run-settings",
+      "title": "這次實際跑的設定",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Pong實驗設定\"><table><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">值</th></tr></thead><tbody><tr><td>輸入</td><td>灰階、裁切、80×80、相鄰畫面差分</td></tr><tr><td>網路</td><td>6400→256→2，ReLU</td></tr><tr><td>環境動作</td><td>2、3</td></tr><tr><td>折扣</td><td>γ=0.99，每分切開</td></tr><tr><td>更新權重</td><td>整局回報減平均、除母體標準差</td></tr><tr><td>optimizer</td><td>RMSprop，lr=0.0001，alpha=0.99</td></tr><tr><td>更新頻率</td><td>每完整遊戲一次</td></tr><tr><td>訓練預算</td><td>128局，175,177次agent決策</td></tr><tr><td>訓練seed</td><td>20180601；動作抽樣器20180602</td></tr><tr><td>測試</td><td>固定權重，30局；環境與抽樣器seed均為11037</td></tr></tbody></table></div>\n<p>執行環境是 Python 3.12.14、PyTorch 2.15.0 CPU、NumPy 2.5.4、Gymnasium 1.4.0、ale-py 0.12.1。Notebook 第 1 格會印出實際版本，results.json 也保存這些欄位。</p>"
+    },
+    {
+      "id": "train-result",
+      "title": "128 局之後，曲線還在初期",
+      "html": "<figure><a href=\"assets/figures/pong-pg-hw2018/04-training-and-evaluation.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/figures/pong-pg-hw2018/04-training-and-evaluation.png\" width=\"1517\" height=\"1217\" loading=\"lazy\" decoding=\"async\" alt=\"128局訓練的單局分數與最後30局平均，下方列出固定權重的30次測試，平均約−20.533\"></a><figcaption>上圖橫軸累計env.step次數，灰線是單局分數，綠線從第30局起顯示30局平均；下圖是另外執行的30局測試。</figcaption></figure>\n<p>這次訓練完成 175,177 次決策與 128 次 optimizer 更新。最後 30 局訓練平均為 −20.5333；載入保存權重後，另外 30 局測試平均也恰好是 −20.5333，單局落在 −21 到 −18。</p>\n<p>模型目前仍常讓對手先拿到 21 分。講義保留這個初期結果，接下來調整預算或演算法時，就有同一套前處理、模型與測試流程可以比較。</p>\n<p>原門檻是平均 <strong>大於 3</strong>。這次測試低於門檻，下一次實驗要追的是固定權重的 30 局分數如何變化。</p>"
+    },
+    {
+      "id": "original-reference",
+      "title": "助教的參考圖，橫軸一格是 1,000 局",
+      "html": "<figure><a href=\"assets/slides/mlds2018-hw4-1/slide-014.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/mlds2018-hw4-1/slide-014.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"助教參考曲線以1000局為單位，約6000局達到baseline，使用256隱藏單元且每局更新\"></a><figcaption>原圖文字寫約6000局；曲線與設定用來辨認訓練規模。 <a href=\"sources/pdf/mlds2018-hw4-1.pdf#page=14\" target=\"_blank\" rel=\"noopener\">作業投影片第14頁</a></figcaption></figure>\n<p>本次 128 局約為 6,000 局的 2.13%。先把數量級放在一起，才知道目前看到的是哪一段訓練過程。助教這頁同時列出 256 維隱藏層、每局更新與固定 seed。</p>\n<p>延長訓練前，先確認程式已對上你要比較的設定：差分符號、輸入尺度、回報切點、動作索引和更新頻率。這些項目在前面的手算與實測圖都能直接查看。</p>"
+    },
+    {
+      "id": "original-test",
+      "title": "原 test.py 怎麼得到那個平均分數",
+      "html": "<p>Notebook 第 9 格載入保存的官方 <code>test.py</code>，直接呼叫其中的 <code>test(agent, env, total_episodes=30)</code>。它的流程是：</p>\n<ol>\n<li>先呼叫一次 <code>env.seed(11037)</code>。</li>\n<li>每局做 <code>env.reset()</code> 與 <code>agent.init_game_setting()</code>。</li>\n<li>重複呼叫 <code>make_action(state, test=True)</code>，把環境 reward 加進本局分數。</li>\n<li>收滿30局，再取算術平均。</li>\n</ol>\n<p>介面把第一次 reset 的 seed 傳入 Gymnasium，後續 reset 讓環境亂數狀態繼續往前。測試 agent 載入 <code>policy.pt</code>，以 <code>eval()</code> 模式選動作；測試期間沒有 optimizer 更新。</p>\n<p>結果記錄了 41,425 次測試決策、30 次遊戲初始化。重新載入後，各參數與保存前的最大差為 0；官方函式印出的平均數和記錄的30個分數平均一致。</p>"
+    },
+    {
+      "id": "training-vs-test",
+      "title": "兩個 −20.5333，要看各自由哪些局算出來",
+      "html": "<p>本次「最後 30 局訓練平均」和「30 局測試平均」剛好一樣。前者取訓練第 99–128 局，中間仍持續更新；後者先固定第 128 次更新後的模型，再重新玩 30 局。</p>\n<p>查看 results.json 的 <code>training.episodes</code> 與 <code>evaluation.scores</code>，就能追到兩組數字各自的來源。畫學習曲線時用前者，報固定模型成績時用後者。</p>\n<p>本次測試的母體標準差約 0.670；最好的一局是 −18，最差是 −21。平均值旁邊放上範圍，可以看出這30局的分數都集中在失分較多的一側。</p>"
+    },
+    {
+      "id": "report-axes",
+      "title": "報告曲線的橫軸，助教指定 time steps",
+      "html": "<figure><a href=\"assets/slides/mlds2018-hw4-1/slide-018.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/mlds2018-hw4-1/slide-018.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"原報告要求模型說明、以time steps和最後30局平均畫曲線，另做一種改進並與vanilla比較\"></a><figcaption>這一頁是報告要求；原作業把HW4-1、4-2、4-3合計限制在6頁中文報告。 <a href=\"sources/pdf/mlds2018-hw4-1.pdf#page=18\" target=\"_blank\" rel=\"noopener\">作業投影片第18頁</a></figcaption></figure>\n<p>第14頁的參考圖用局數，第18頁的報告要求橫軸用 time steps。本篇每呼叫一次 <code>env.step()</code> 就加一，畫出累計決策次數；縱軸是最近30個完整遊戲分數的平均。</p>\n<p>例如第30局打完時，才有第一個完整30局平均；圖上的位置要放在前30局累計步數，而不是填在第1局。環境內部的模擬幀數另有計數，若用它當橫軸，就要把單位標清楚。</p>\n<p>原報告還要寫模型、選一個第8頁的改進方法、畫改進後曲線並比較 vanilla。模型、資料處理、預算與評估方式一起列出，讀者才知道差異從哪個改動而來。</p>"
+    },
+    {
+      "id": "improve-one-thing",
+      "title": "下一個實驗，固定預算比較一個改動",
+      "html": "<p>想延續這份作業，可以從助教第8頁列的 variance reduction、Natural Policy Gradient、TRPO、PPO 選一條路。若先做 PPO，前一篇<a href=\"#/lesson/ppo-policy-updates-2018\">PPO講義</a>已拆過 ratio、clipping 與舊 log-prob。</p>\n<p>比較時固定前處理、網路與環境決策預算，記錄每種方法做了多少次參數更新。PPO 會重用同一批資料，更新次數可能比 REINFORCE 多；把決策數和更新數並列，就能讀懂多花的計算換到了什麼。</p>\n<p>先用這次的原始結果作為起點，改一個設定、重跑、保存另一份曲線，再填入「改動、預算、30局測試平均」三欄。圖上若還停在 −20 左右，就繼續看完整遊戲分數與實際打球畫面。</p>"
+    },
+    {
+      "id": "follow-along",
+      "title": "打開 Notebook，沿著同一筆資料走到更新",
+      "html": "<p><a href=\"notebooks/20261114-pong-pg-hw2018.ipynb\" target=\"_blank\" rel=\"noopener\">Pong PG Notebook</a>共有13個已執行程式格。第1–5格先跑輸入、形狀、六步回報與單步梯度；第6–9格接起環境、agent、訓練和官方測試；第10–13格畫圖與保存結果。</p>\n<p>在本專案目錄重跑整份實驗：</p><pre tabindex=\"0\"><code>.\\.qa\\torch-env\\Scripts\\python.exe experiments\\pong_policy_gradient_hw2018.py</code></pre>\n<p>要改訓練局數，調整第1格的 <code>TRAIN_GAMES</code>；要追每分切開的影響，從第4格的六步例子開始。每次整份執行會更新本實驗的 Notebook、圖與結果。</p>\n<p>本次的<a href=\"experiments/output/pong-pg-hw2018/results.json\" target=\"_blank\" rel=\"noopener\">逐局結果</a>包含完整訓練曲線、測試分數與設定；<a href=\"experiments/output/pong-pg-hw2018/policy.pt\" target=\"_blank\" rel=\"noopener\">模型權重</a>可以接回第9格的評估。讀到某個數字時，直接回對應格查看輸入與輸出。</p>"
+    },
+    {
+      "id": "historical-submission",
+      "title": "原作業最後要交哪些東西",
+      "html": "<p>2018 年的 HW4-1 和 HW4-2 共用程式框架。當時提交要求包含 <code>agent_pg.py</code>、<code>agent_dqn.py</code>、兩個模型權重與 <code>report.pdf</code>；需要額外參數或權重下載方式時，在指定檔案與 README 補上。</p>\n<p>投影片第20–21頁保存了當年的 7月6日截止時間、套件版本與每項測試10分鐘的執行規定。現在沿著這份教材跟做時，最有用的交付方式是把可載入模型、測試命令、原始分數和比較曲線放在一起。</p>\n<p>完整原文件：<a href=\"sources/pdf/mlds2018-hw4-1.pdf\" target=\"_blank\" rel=\"noopener\">22頁作業PDF</a>、<a href=\"sources/slides/mlds2018-hw4-1.pptx\" target=\"_blank\" rel=\"noopener\">官方PowerPoint</a>、<a href=\"sources/code/mlds2018-hw4/hw4/README.md\" target=\"_blank\" rel=\"noopener\">官方README</a>。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "本篇控制Pong哪一邊的球拍？",
+      "options": [
+        "左邊",
+        "右邊",
+        "兩邊一起",
+        "只控制球"
+      ],
+      "answer": 1,
+      "explanation": "ALE的Pong由agent控制右邊球拍。實際失分圖中右邊漏球，左邊分數增加，reward為−1。"
+    },
+    {
+      "question": "30局平均正好等於3，是否達到原作業寫的門檻？",
+      "options": [
+        "達到",
+        "尚未，門檻是大於3",
+        "看單局最高分",
+        "等於128局平均即可"
+      ],
+      "answer": 1,
+      "explanation": "投影片第16頁寫over 3；本篇的判定也使用mean > 3。"
+    },
+    {
+      "question": "一次完整遊戲裡，每得失一分就做什麼？",
+      "options": [
+        "立刻更新參數",
+        "倒算回報時切開後面一分的累加",
+        "重新建立網路",
+        "把整局分數歸零"
+      ],
+      "answer": 1,
+      "explanation": "Pong的point-reset提示用於折扣回報；參數仍在完整遊戲結束後更新一次。"
+    },
+    {
+      "question": "本次128局訓練，optimizer.step執行幾次？",
+      "options": [
+        "128",
+        "175177",
+        "256",
+        "30"
+      ],
+      "answer": 0,
+      "explanation": "每一完整遊戲收滿後更新一次，所以128局對應128次更新。"
+    },
+    {
+      "question": "原始RGB觀察值的形狀是？",
+      "options": [
+        "(80,80,1)",
+        "(210,160,3)",
+        "(160,210)",
+        "(6400,3)"
+      ],
+      "answer": 1,
+      "explanation": "ALE與本次實際輸出都記錄(210,160,3)，dtype為uint8。"
+    },
+    {
+      "question": "灰階權重為0.2126、0.7152、0.0722，純綠色除255後得到多少？",
+      "options": [
+        "0.2126",
+        "0.3333",
+        "0.7152",
+        "1.0"
+      ],
+      "answer": 2,
+      "explanation": "RGB=(0,255,0)得到182.376；再除255就是0.7152。"
+    },
+    {
+      "question": "gray[35:195,:]保留幾列？",
+      "options": [
+        "159",
+        "160",
+        "195",
+        "35"
+      ],
+      "answer": 1,
+      "explanation": "Python切片不包含195，195−35=160列。"
+    },
+    {
+      "question": "160×160以2×2平均縮圖，最後展平的長度是？",
+      "options": [
+        "1600",
+        "3200",
+        "6400",
+        "25600"
+      ],
+      "answer": 2,
+      "explanation": "縮圖為80×80，展平後有6400個數。"
+    },
+    {
+      "question": "RGB resize成(80,80,3)後，expand_dims(axis=2)得到什麼？",
+      "options": [
+        "(80,80,1)",
+        "(80,80,3,1)",
+        "(80,80,1,3)",
+        "(1,80,80,3)"
+      ],
+      "answer": 2,
+      "explanation": "新軸插在原本索引2的位置，原色彩通道往後移，因此是(80,80,1,3)。"
+    },
+    {
+      "question": "uint8的100減180，為什麼得到176？",
+      "options": [
+        "取絕對值",
+        "負數繞回0–255的範圍",
+        "自動灰階化",
+        "先除255"
+      ],
+      "answer": 1,
+      "explanation": "100−180=−80，uint8模256後為176。先轉浮點數即可保留−80。"
+    },
+    {
+      "question": "本篇差分是？",
+      "options": [
+        "上一張減目前",
+        "目前減上一張",
+        "兩張取最大",
+        "兩張平方相加"
+      ],
+      "answer": 1,
+      "explanation": "d_t=x_t−x_(t−1)，離開與新出現的位置因此留下相反符號。"
+    },
+    {
+      "question": "新一局第一張畫面進來時，本篇送入網路的是？",
+      "options": [
+        "上一局最後一張",
+        "零向量",
+        "全1向量",
+        "隨機噪音"
+      ],
+      "answer": 1,
+      "explanation": "init_game_setting把previous清成None；第一筆差分以zeros_like定義。"
+    },
+    {
+      "question": "網路抽到類別1時，ACTION_IDS=(2,3)會回傳哪個環境動作？",
+      "options": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ],
+      "answer": 3,
+      "explanation": "類別索引1查表得到ACTION_IDS[1]=3；計算loss仍保存類別1。"
+    },
+    {
+      "question": "第一層6400→256含偏差，有多少參數？",
+      "options": [
+        "1638400",
+        "1638656",
+        "1639170",
+        "514"
+      ],
+      "answer": 1,
+      "explanation": "6400×256+256=1,638,656。"
+    },
+    {
+      "question": "整個6400→256→2網路含偏差，有多少參數？",
+      "options": [
+        "1639170",
+        "1638656",
+        "12802",
+        "6402"
+      ],
+      "answer": 0,
+      "explanation": "第一層1,638,656，加第二層256×2+2=514，共1,639,170。"
+    },
+    {
+      "question": "收集整局時固定權重，結束後重算log-prob，有什麼作用？",
+      "options": [
+        "讓log-prob對上採樣時使用的策略",
+        "把reward改為0",
+        "跳過反向傳播",
+        "增加動作種類"
+      ],
+      "answer": 0,
+      "explanation": "採樣期間參數未變，重算所選動作log-prob仍對應同一組策略參數。"
+    },
+    {
+      "question": "實測圖中左方分數由0變1，回傳的reward是？",
+      "options": [
+        "+1",
+        "−1",
+        "0",
+        "21"
+      ],
+      "answer": 1,
+      "explanation": "agent在右邊，左方對手得分時收到−1。原程式的註解方向寫反，實際reward直接來自環境。"
+    },
+    {
+      "question": "倒算回報時遇到非零reward，累加器歸零應放在哪裡？",
+      "options": [
+        "加上當前reward之前",
+        "加上當前reward之後",
+        "整局更新之後",
+        "每一步都歸零"
+      ],
+      "answer": 0,
+      "explanation": "先清除後面一分的值，再做running=r_t+gamma*running，才保留當前這一分。"
+    },
+    {
+      "question": "reward=[0,0,+1,0,0,−1]，γ=0.9且每分切開，第1步回報為多少？",
+      "options": [
+        "0.81",
+        "0.21951",
+        "1",
+        "−0.81"
+      ],
+      "answer": 0,
+      "explanation": "第1步距離第3步的+1兩次折扣，因此是0.9²=0.81。"
+    },
+    {
+      "question": "相同序列若整局一路累加，第3步回報是多少？",
+      "options": [
+        "1",
+        "−1",
+        "0.271",
+        "0.9"
+      ],
+      "answer": 2,
+      "explanation": "1+0.9³×(−1)=1−0.729=0.271。"
+    },
+    {
+      "question": "六步point-reset回報的平均與母體標準差約為？",
+      "options": [
+        "0、0.906661",
+        "1、0",
+        "−1、1",
+        "0.9、0.81"
+      ],
+      "answer": 0,
+      "explanation": "正負回報對稱所以平均0；平方平均開根號約0.90666054。"
+    },
+    {
+      "question": "回報[-0.9,-1.0]標準化後為？",
+      "options": [
+        "[-1,-1]",
+        "[+1,−1]",
+        "[−1,+1]",
+        "[0,0]"
+      ],
+      "answer": 1,
+      "explanation": "平均−0.95、標準差0.05，減平均除標準差得到[+1,−1]。"
+    },
+    {
+      "question": "策略loss中gather選的是哪個類別？",
+      "options": [
+        "當時真的抽到的類別",
+        "現在最大機率的類別",
+        "環境動作編號直接當索引",
+        "所有類別平均"
+      ],
+      "answer": 0,
+      "explanation": "actions保存網路的類別索引；gather取出當時採樣動作的log-prob。"
+    },
+    {
+      "question": "logits=[0,0]、選第0類、權重+1時，梯度為？",
+      "options": [
+        "[−0.5,+0.5]",
+        "[+0.5,−0.5]",
+        "[0,0]",
+        "[1,1]"
+      ],
+      "answer": 0,
+      "explanation": "p−y=[0.5,0.5]−[1,0]=[−0.5,+0.5]。"
+    },
+    {
+      "question": "上題以SGD學習率0.1更新後，第0類機率約為？",
+      "options": [
+        "0.475021",
+        "0.5",
+        "0.524979",
+        "1"
+      ],
+      "answer": 2,
+      "explanation": "logits變成[0.05,−0.05]，softmax第0類約0.524979。"
+    },
+    {
+      "question": "把權重改成−1，對所選動作的效果是？",
+      "options": [
+        "降低它的機率",
+        "仍然提高機率",
+        "梯度必為0",
+        "只改環境reward"
+      ],
+      "answer": 0,
+      "explanation": "loss梯度反向，更新後第0類機率約0.475021。"
+    },
+    {
+      "question": "每256筆累加梯度，如何保留整局loss總和的更新？",
+      "options": [
+        "每段sum、backward後最後只step一次",
+        "每段mean且立即step",
+        "每段先清梯度",
+        "只用最後一段"
+      ],
+      "answer": 0,
+      "explanation": "在同一組參數上，把各段loss總和的梯度相加，最後做一次更新。"
+    },
+    {
+      "question": "若最後一段只有20筆，每段各取mean再相加，會如何？",
+      "options": [
+        "每筆權重比例改變",
+        "與整局sum完全相同",
+        "只改輸入尺寸",
+        "讓30局平均固定為0"
+      ],
+      "answer": 0,
+      "explanation": "最後一段每筆會乘1/20，前段每筆乘1/256，造成不同相對權重。"
+    },
+    {
+      "question": "本次訓練175177次env.step，對應幾次參數更新？",
+      "options": [
+        "175177",
+        "128",
+        "6000",
+        "30"
+      ],
+      "answer": 1,
+      "explanation": "env.step是決策數；本篇以完整遊戲為更新單位，共128次。"
+    },
+    {
+      "question": "本次官方30局測試的平均是多少？",
+      "options": [
+        "+3.0",
+        "+20.5333",
+        "−20.5333",
+        "−0.6700"
+      ],
+      "answer": 2,
+      "explanation": "原test函式直接執行的30局平均為−20.533333333333335。"
+    },
+    {
+      "question": "原test.py把seed=11037設定在何處？",
+      "options": [
+        "30局迴圈之前一次",
+        "每次動作之前",
+        "每個reward之後",
+        "只在模型初始化之後每局重設"
+      ],
+      "answer": 0,
+      "explanation": "env.seed先設一次；介面在第一次reset傳入，後續reset讓亂數狀態繼續。"
+    },
+    {
+      "question": "「最後30局訓練平均」和「30局測試平均」各用哪些資料？",
+      "options": [
+        "同一組30局",
+        "前者來自持續更新的訓練，後者來自固定權重的新30局",
+        "前者是loss，後者是logits",
+        "兩者都只用最後一局"
+      ],
+      "answer": 1,
+      "explanation": "本次兩個平均恰好相同，但training.episodes和evaluation.scores保存了不同的遊戲紀錄。"
+    },
+    {
+      "question": "原報告第18頁指定曲線橫軸與縱軸為？",
+      "options": [
+        "局數、單步reward",
+        "time steps、最近30局平均reward",
+        "epoch、分類準確率",
+        "參數量、loss"
+      ],
+      "answer": 1,
+      "explanation": "本篇以累計env.step為橫軸，完整30局移動平均從第30局才開始出現。"
+    },
+    {
+      "question": "助教第14頁參考圖的訓練規模約為多少局？",
+      "options": [
+        "128",
+        "30",
+        "6000",
+        "175177"
+      ],
+      "answer": 2,
+      "explanation": "投影片寫約6000 episodes達到baseline，橫軸單位為1000 episodes。"
+    },
+    {
+      "question": "比較PPO和這份REINFORCE時，除了遊戲分數還應並列什麼？",
+      "options": [
+        "決策預算與參數更新次數",
+        "只有檔名長度",
+        "只看最後一個loss",
+        "只看最好的單局"
+      ],
+      "answer": 0,
+      "explanation": "PPO可能重用同一批互動資料做多次更新，決策成本與更新成本要各自記錄。"
+    },
+    {
+      "question": "本次128局訓練與30局測試，有多少局因時間限制被truncated？",
+      "options": [
+        "0",
+        "30",
+        "128",
+        "158"
+      ],
+      "answer": 0,
+      "explanation": "執行紀錄保留terminated與truncated，兩批全由遊戲正常結束。"
+    }
+  ],
+  "sources": [
+    {
+      "id": "mlds2018-hw4-1",
+      "title": "MLDS2018 HW4-1 Policy Gradient官方投影片",
+      "kind": "slides",
+      "year": 2018,
+      "url": "https://docs.google.com/presentation/d/1bsXDirSx0hS0fJJQU2p1SeTG9ayMN_s_JBP2B8XQoMk/edit",
+      "read": "22頁PDF、22頁PowerPoint文字與備註完整閱讀；全部頁面contact sheets與採用10頁原尺寸圖逐一檢視。"
+    },
+    {
+      "id": "mlds2018-hw4-starter",
+      "title": "MLDS2018 HW4官方starter",
+      "kind": "code",
+      "year": 2018,
+      "url": "https://github.com/mldsta/mlds-2018-hw4",
+      "read": "README、agent.py、agent_pg.py、argument.py、environment.py、main.py、requirement.txt、test.py全文；本篇直接載入官方test函式。"
+    },
+    {
+      "id": "ale-pong",
+      "title": "Arcade Learning Environment：Pong",
+      "kind": "reference",
+      "year": 2026,
+      "url": "https://ale.farama.org/environments/pong/",
+      "read": "Pong目標、動作編號、RGB觀察值、v0與v5的frame-skip及sticky-action設定。"
+    },
+    {
+      "id": "gymnasium-env-api",
+      "title": "Gymnasium Env API",
+      "kind": "reference",
+      "year": 2026,
+      "url": "https://gymnasium.farama.org/api/env/",
+      "read": "reset、seed、step、terminated與truncated定義。"
+    },
+    {
+      "id": "scipy-imresize-1-1",
+      "title": "SciPy 1.1 imresize文件",
+      "kind": "reference",
+      "year": 2018,
+      "url": "https://docs.scipy.org/doc/scipy-1.1.0/reference/generated/scipy.misc.imresize.html",
+      "read": "RGB陣列的預設mode、輸出尺寸、deprecated與移除版本，對照原prepro函式。"
+    },
+    {
+      "id": "pong-pg-hw2018-experiment",
+      "title": "Pong Policy Gradient實跑與官方測試",
+      "kind": "code",
+      "year": 2026,
+      "url": "experiments/pong_policy_gradient_hw2018.py",
+      "read": "13個已執行code cells；128完整訓練遊戲、175177次決策、128次更新；官方test函式30局，5張圖。"
+    }
+  ]
+}

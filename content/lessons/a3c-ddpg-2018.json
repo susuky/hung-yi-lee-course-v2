@@ -1,0 +1,737 @@
+{
+  "id": "a3c-ddpg-2018",
+  "title": "A3C 與 DDPG：把梯度交回中央，讓 actor 學會連續動作",
+  "topic": "基礎與訓練",
+  "summary": "從原課的五條回報路徑，走到 entropy、A3C 的舊梯度與 DDPG 四處改動；逐步算完兩筆 replay，再實跑 6,500 次連續控制互動。",
+  "level": "進階",
+  "minutes": 145,
+  "prerequisites": [
+    "actor-critic",
+    "q-learning-dqn-2018",
+    "backpropagation"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "updated": "2026-11-14",
+  "keywords": [
+    "Actor-Critic",
+    "A3C",
+    "asynchronous",
+    "entropy",
+    "deterministic policy gradient",
+    "DPG",
+    "DDPG",
+    "continuous control",
+    "target network",
+    "replay buffer",
+    "Polyak averaging",
+    "GAN"
+  ],
+  "sources": [
+    {
+      "id": "j82QLgfhFiY",
+      "title": "DRL Lecture 6: Actor-Critic",
+      "year": 2018,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=j82QLgfhFiY",
+      "read": "全片 34:15.27；creator 繁中 704 段全文，855–879 秒另以 CPU small 重聽 7 段，覆蓋唯一 4.94 秒字幕空檔。37 張候選原幀均逐張以 640×480 原尺寸檢視。正文採用 21 張原片幀。"
+    },
+    {
+      "id": "ml2020-ac",
+      "title": "MLDS2018：Actor-Critic 官方課件",
+      "year": 2018,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/AC.pdf",
+      "pdf": "sources/pdf/ml2020-ac.pdf",
+      "read": "18 頁文字與公式全文；第 4、11、12 頁原尺寸補看，其他主圖逐一對照原片。"
+    },
+    {
+      "id": "mlds2018-ac-pptx",
+      "title": "MLDS2018：Actor-Critic 原始投影片與講者備註",
+      "year": 2018,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/AC.pptx",
+      "read": "本地 sources/slides/mlds2018-ac.pptx；18 張文字、18 份講者備註及連結全文，存 sources/text/mlds2018-ac-pptx.json。"
+    },
+    {
+      "id": "a3c-1602.01783v2",
+      "title": "Asynchronous Methods for Deep Reinforcement Learning",
+      "year": 2016,
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1602.01783v2",
+      "pdf": "sources/papers/math-actor-a3c-1602.01783v2.pdf",
+      "read": "第 3–4 頁與第 14 頁 Algorithm S3；核對 local snapshot、n-step rollout、共享骨幹、entropy 與非同步梯度。"
+    },
+    {
+      "id": "sixth-dpg-silver2014",
+      "title": "Deterministic Policy Gradient Algorithms",
+      "year": 2014,
+      "kind": "paper",
+      "url": "https://proceedings.mlr.press/v32/silver14.html",
+      "pdf": "sources/papers/sixth-dpg-silver2014.pdf",
+      "read": "第 2–5 頁；核對 on-policy 定理、Jacobian 方向、off-policy 近似、critic action gradient 與 replay 的語意；第 5 頁原尺寸檢視。"
+    },
+    {
+      "id": "sixth-ddpg-1509.02971v5",
+      "title": "Continuous Control with Deep Reinforcement Learning",
+      "year": 2016,
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1509.02971v5",
+      "pdf": "sources/papers/sixth-ddpg-1509.02971v5.pdf",
+      "read": "第 2–5、11 頁；核對 Algorithm 1、兩個 target、Polyak 更新、探索、無噪聲評估與原論文網路設定；第 5 頁原尺寸檢視。"
+    },
+    {
+      "id": "sixth-gan-ac-1610.01945v3",
+      "title": "Connecting Generative Adversarial Networks and Actor-Critic Methods",
+      "year": 2016,
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1610.01945v3",
+      "pdf": "sources/papers/sixth-gan-ac-1610.01945v3.pdf",
+      "read": "第 2–5 頁；核對梯度路徑、分數來源、特定 MDP 對應，以及原課表格三種顏色的含義。"
+    },
+    {
+      "id": "a3c-ddpg2018-numerics",
+      "title": "A3C 與 DDPG：手算、梯度與連續控制實作",
+      "year": 2026,
+      "kind": "code",
+      "url": "experiments/a3c_ddpg2018.py",
+      "read": "18 格 Notebook 真實執行；八張實算圖、完整 results.json、6,500 次環境互動與 6,100 次 DDPG 更新。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "two-gradient-routes",
+      "title": "先認出這堂課的兩條梯度路徑",
+      "html": "<p>前一篇 Actor-Critic 已經會用價值估計替 actor 打分數。這堂 2018 年的課，繼續把它往兩個方向推：多個 worker 能否同時收經驗？動作是一個連續數值時，能否直接告訴 actor「往這邊改」？</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"ac-routes\"><table><caption id=\"ac-routes\">A3C 與 DDPG，梯度從哪裡來、往哪裡送</caption><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">actor 收到的訊號</th><th scope=\"col\">這篇會走完的更新</th></tr></thead><tbody><tr><th scope=\"row\">A3C</th><td>用 advantage 加權動作的 log probability 梯度</td><td>local worker 算完，再加到中央當前參數</td></tr><tr><th scope=\"row\">DDPG</th><td>critic 對 action 的斜率，接上 actor 的 Jacobian</td><td>replay → critic → actor → 兩份 target</td></tr></tbody></table></div><p>兩條路徑各有自己的圖和手算。後半的 <a href=\"notebooks/20261114-a3c-ddpg2018.ipynb\">Notebook</a> 還會真的訓練一個連續控制器；18 格程式的輸出、八張圖和最後權重都已保留。想先補一步 TD error、n-step 與共享網路的反傳，可以接回 <a href=\"#/lesson/actor-critic\">Actor-Critic 基礎篇</a>。</p>"
+    },
+    {
+      "id": "five-returns",
+      "title": "同一個動作，後面可以長出五種回報",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-000290.webp\" alt=\"同一狀態與動作往後分出五條路徑，累積回報分別為 100、3、1、2、負 10\" width=\"640\" height=\"480\" loading=\"eager\"><figcaption>左邊的狀態與第一個動作相同，差異發生在後續路徑。把這些回報取條件平均，就得到這個狀態動作的 Q 值。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=290s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 4:50</a></figcaption></figure><p>這張圖先處理一個很實際的問題：今天選這個動作拿到 100，明天可能拿到 −10。Policy gradient 若每次直接乘上抽到的累積回報，更新幅度就會跟著那次經歷晃動。</p><div class=\"math-block\">\\[\\begin{aligned}\nQ^\\pi(s,a)&=\\mathbb E[G_t\\mid s,a],\\\\\nG_t&=\\sum_{k=0}^{T-t}\\gamma^k r_{t+k}.\n\\end{aligned}\\]</div><p>圖上的五個回報沒有附機率。跟做例把它們各設為 1/5：平均為 19.2，變異數為 1,654.16。若獨立抽五次再平均，樣本平均的變異數降到 330.832；抽 25 次則為 66.1664。這也說明老師為什麼想用一個學到的 Q，整合過去累積的經驗。</p>"
+    },
+    {
+      "id": "conditional-q",
+      "title": "把抽中的 G，換成條件平均 Q",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-000490.webp\" alt=\"原課把 G 減 baseline 的權重替換為 Q 減 V\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>紅框圈出 actor 梯度前面的權重。下方用 Q 接住 G 的條件平均，上方用 V 接住狀態 baseline，合起來就是 advantage。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=490s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 8:10</a></figcaption></figure><p>當狀態和動作固定，score 梯度也固定。這時把隨機的 G 換成精確 Q，保留條件期望，同時把後續路徑造成的隨機性平均掉。實作中的 critic 則從資料學這個平均。</p><div class=\"math-block\">\\[\\begin{aligned}\nA^\\pi(s,a)&=Q^\\pi(s,a)-V^\\pi(s),\\\\\ng_t&=A^\\pi(s_t,a_t)\\,\n\\nabla_\\theta\\log\\pi_\\theta(a_t\\mid s_t).\n\\end{aligned}\\]</div><p>這個式子裡，score 梯度決定「怎麼改參數，會提高這個動作的機率」；advantage 決定這次要沿那個方向走多遠，或把方向反過來。</p>"
+    },
+    {
+      "id": "one-value-network",
+      "title": "只估 V，也能算出一步 advantage",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-000635.webp\" alt=\"Q 的期望式被一次觀察的 reward 加下一狀態 V 取代，最後減目前 V\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>黑箭頭把 Q−V 改寫成 r+V(next)−V(current)。這一頁省略折扣；下面的計算把 γ 寫回來。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=635s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 10:35</a></figcaption></figure><div class=\"math-block\">\\[\\begin{aligned}\n\\delta_t&=r_t+\\gamma V^\\pi(s_{t+1})\\\\\n&\\quad-V^\\pi(s_t),\\\\\n\\mathbb E[\\delta_t\\mid s,a]&=A^\\pi(s,a).\n\\end{aligned}\\]</div><p>最後一行使用精確的 V<sup>π</sup>。一次觀察只取到其中一種 reward 與 next state，因此每次算出的 δ 仍會不同。老師在原片把這個做法整理成「只學一個 state-value network」。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"ac-td-two-outcomes\"><table><caption id=\"ac-td-two-outcomes\">同一個 (s,a) 的兩種結果；γ=0.9、V(s)=5</caption><thead><tr><th scope=\"col\">機率</th><th scope=\"col\">r</th><th scope=\"col\">V(s′)</th><th scope=\"col\">r+γV(s′)</th><th scope=\"col\">δ</th></tr></thead><tbody><tr><th scope=\"row\">0.25</th><td>2</td><td>4</td><td>5.6</td><td>0.6</td></tr><tr><th scope=\"row\">0.75</th><td>−1</td><td>8</td><td>6.2</td><td>1.2</td></tr></tbody></table></div><p>完整平均是 Q=0.25×5.6+0.75×6.2=6.05，所以 advantage=6.05−5=1.05。把兩種 δ 取加權平均，也剛好得到 1.05。這個等式把畫面上的期望符號與實際抽到的一筆轉移接在一起。</p>"
+    },
+    {
+      "id": "value-policy-loop",
+      "title": "一輪資料，先估值，再改策略",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-000868.webp\" alt=\"Actor-Critic 從策略互動、學 V 到更新 actor 的循環\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>右邊用這輪互動資料估目前策略的 V；左邊拿這個 V 計算 advantage，推動 actor。actor 改變後，下一輪會收集新的經驗。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=868s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 14:28</a></figcaption></figure><p>V 上面的 π 指的是它正在評估的策略。策略換了，未來選動作的方式也換了，因此 critic 要隨著新經驗繼續學。A3C 的 worker 就把這個循環各自跑起來，再把梯度交回共用模型。</p><p>原課這裡只寫一步 δ。A3C 論文會讓 worker 累積一小段 rollout，從尾端的 V 往回算 n-step return；稍後的三步例子會把這段補齊。</p>"
+    },
+    {
+      "id": "shared-trunk",
+      "title": "共享前半部，分出 policy 與 value",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-001025.webp\" alt=\"狀態先經過共享 network，再分到動作機率和單一 V 輸出\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>綠色骨幹共用同一份狀態特徵。上面的 policy head 回答選左、選右或開火的機率；下面的 value head 回答從這裡繼續玩的期望分數。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1025s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 17:05</a></figcaption></figure><p>共享骨幹同時收到 policy loss 與 value loss 的梯度。Policy head 保留動作的區別，value head 則輸出一個狀態分數。若你想逐項追共享層的梯度，<a href=\"#/lesson/actor-critic\">前篇的共享網路算例</a> 已經把兩個 head 如何加回同一組參數算完。</p><p>這堂課接著加一個很便宜的訊號：直接讀 policy 輸出的 entropy，讓探索也參與梯度。</p>"
+    },
+    {
+      "id": "entropy-distribution",
+      "title": "Entropy 推的是整個動作分布",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-001105.webp\" alt=\"共享 actor critic 架構下方加上 output entropy 正則化\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>下方的 entropy 直接由上方 policy head 的機率計算。分布太集中時，這一項會鼓勵保留其他動作的機會。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1105s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 18:25</a></figcaption></figure><div class=\"math-block\">\\[\\begin{aligned}\nH(\\pi(\\cdot\\mid s))\n&=-\\sum_a\\pi(a\\mid s)\\log\\pi(a\\mid s),\\\\\ng_t&=A_t\\nabla_\\theta\\log\\pi_\\theta(a_t\\mid s_t)\\\\\n&\\quad+\\beta\\nabla_\\theta H(\\pi_\\theta(\\cdot\\mid s_t)).\n\\end{aligned}\\]</div><p>β 控制探索這一項有多用力。β 增加時，策略會更願意留住不同動作；reward 的梯度則繼續把機率往高回報動作推。兩者相加後的方向，可以直接算。原 A3C 的做法與 entropy 目的可對照 <a href=\"sources/papers/math-actor-a3c-1602.01783v2.pdf#page=4\">論文第 4 頁</a>。</p>"
+    },
+    {
+      "id": "entropy-numbers",
+      "title": "p 已經是 0.99，下一步卻往下走",
+      "html": "<p>設兩個動作的 Q 為 1 與 0.7，p 是選到高分動作的機率。把 p 寫成 sigmoid(z)，β 設為 0.2。這個小目標可以整個微分：</p><div class=\"math-block\">\\[\\begin{aligned}\nF(p)&=0.7+0.3p+0.2H(p),\\\\\n\\frac{dF}{dz}\n&=p(1-p)\\\\&\\quad\\cdot\\left[0.3+0.2\\log\\frac{1-p}{p}\\right].\n\\end{aligned}\\]</div><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"ac-entropy-gradients\"><table><caption id=\"ac-entropy-gradients\">p=0.99 時，兩股梯度如何相加</caption><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">對 logit z 的梯度</th></tr></thead><tbody><tr><th scope=\"row\">reward</th><td>0.002970</td></tr><tr><th scope=\"row\">0.2×entropy</th><td>−0.00909834</td></tr><tr><th scope=\"row\">合計</th><td>−0.00612834</td></tr></tbody></table></div><p>所以這一步會降低 p。若 learning rate=0.5，p 從 0.99 變成約 0.98996962。這個加了 entropy 的目標，其最適機率為 sigmoid(0.3/0.2)=0.817574；高分動作仍然最常被選到，另一個動作也持續有機會。</p><figure><img src=\"assets/figures/a3c-ddpg-2018/01-entropy.png\" alt=\"左圖顯示 entropy 正則目標在 p 約 0.8176 達最高，右圖拆出兩種 logit 梯度\" width=\"1620\" height=\"645\" loading=\"lazy\"><figcaption>左邊的峰值對應 reward 與 entropy 的折衷。右邊到 p=0.99 時，橘色的 entropy 梯度幅度大於灰色 reward 梯度，合計變成負值。</figcaption></figure>"
+    },
+    {
+      "id": "shadow-clones",
+      "title": "讓影分身各自去玩",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-001160.webp\" alt=\"原課以鳴人的影分身說明多個 worker 同時累積經驗\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>每個分身都能累積自己的經驗，回來後讓同一個模型一起受益。老師用這個比喻帶出 A3C 的多 worker 設計。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1160s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 19:20</a></figcaption></figure><p>一個 worker 的連續經驗常常很相似：剛看到同一片地圖，下一步仍在附近。讓多個 worker 各有一份環境，它們就能同時走不同路線、遇到不同局面。原 A3C 用這種平行互動與小段梯度累積，取代 DQN 以大型 replay 打散時間相關性的做法。</p><p>Asynchronous 的意思是 worker 完成自己的那一小段後，就能交回梯度。讀流程時要一直記住兩份參數：worker 手上的 local snapshot，以及持續接收其他梯度的 global model。</p>"
+    },
+    {
+      "id": "copy-local-snapshot",
+      "title": "先複製中央參數，再收自己的資料",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-001220.webp\" alt=\"中央 global network 把 θ1 複製給各個 worker，每個 worker 連到自己的 environment\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>藍色箭頭往下，表示複製參數。下方各個 environment 是分開的互動過程；worker 可以從不同局面開始。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1220s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 20:20</a></figcaption></figure><p>worker 先拿到當時的 policy 與 value 參數，用這一份副本採樣動作，並在同一份副本上算梯度。中央則繼續接受其他 worker 的更新。這樣 worker 收資料時可以持續跑，完成一段後才交換參數與梯度。</p><div class=\"math-block\">\\[\\begin{aligned}\n\\theta_{\\text{local}}&\\leftarrow\\theta_{\\text{global}},\\\\\na_t&\\sim\\pi_{\\theta_{\\text{local}}}(\\cdot\\mid s_t).\n\\end{aligned}\\]</div><p>原論文的 <a href=\"sources/papers/math-actor-a3c-1602.01783v2.pdf#page=14\">Algorithm S3</a> 會收集最多 t<sub>max</sub> 步，遇到任務終止則提前結束。尾端若還能繼續玩，就用 local V 作 bootstrap；真正終止時，尾端未來回報取零。</p>"
+    },
+    {
+      "id": "local-three-step",
+      "title": "worker 的三步資料，從後面往回算",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-001248.webp\" alt=\"worker 複製 θ1、採樣資料，並在本地計算梯度\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>左邊新增 sampling 與 compute gradients。這時 worker 正在算的是自己手上那份 θ1 的導數。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1248s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 20:48</a></figcaption></figure><p>用一筆三步紀錄把這個動作做完：reward=(0,1,−0.2)，γ=0.9，尾端尚未終止且 V=0.5。從後往前，每次用 R←r+γR，得到 R=(1.1025,1.225,0.25)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"ac-local-rollout\"><table><caption id=\"ac-local-rollout\">三個狀態各有一個 logit，清楚看見每一步的梯度</caption><thead><tr><th scope=\"col\">步</th><th scope=\"col\">a / p(a=1)</th><th scope=\"col\">V</th><th scope=\"col\">R−V</th><th scope=\"col\">logit 的上升梯度</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>1 / 0.6</td><td>0.4</td><td>0.7025</td><td>0.281</td></tr><tr><th scope=\"row\">2</th><td>0 / 0.4</td><td>0.7</td><td>0.525</td><td>−0.21</td></tr><tr><th scope=\"row\">3</th><td>1 / 0.75</td><td>0.2</td><td>0.05</td><td>0.0125</td></tr></tbody></table></div><div class=\"math-block\">\\[\\begin{aligned}\ng_{z_t}&=(R_t-V_t)(a_t-p_t),\\\\\n\\frac{\\partial L_V}{\\partial V_t}&=V_t-R_t.\n\\end{aligned}\\]</div><p>表格的第一列是 0.7025×(1−0.6)=0.281。value loss 在跟做例取半平方誤差，三步梯度是 (−0.7025,−0.525,−0.05)。這裡先把每個狀態的參數拆開看；換成共享神經網路時，每筆導數會經過同一個骨幹累積。Notebook 用 sum 累積這段 rollout，並以 autograd 核對。</p>"
+    },
+    {
+      "id": "add-current-global",
+      "title": "中央收到的是梯度",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-001280.webp\" alt=\"worker 把本地算出的 Δθ 送給中央，中央加上 ηΔθ\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>藍色箭頭改往上，送回的是更新方向。圖中的 η 決定中央沿這個方向走多遠。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1280s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 21:20</a></figcaption></figure><p>假設 worker 回報的是讓目標上升的 g<sub>local</sub>，中央做的是：</p><div class=\"math-block\">\\[\\begin{aligned}\\theta_{\\text{global,new}}&=\\theta_{\\text{global,now}}\\\\&\\quad+\\eta g_{\\text{local}}.\\end{aligned}\\]</div><p>程式若以 loss 最小化來寫，對應方向就是 −∇L。worker 回傳後，下一段開始時再複製一次中央參數。</p><figure><img src=\"assets/frames/j82QLgfhFiY/frame-001318.webp\" alt=\"中央 θ1 已被其他 worker 更新成 θ2，仍要加上這個 worker 的舊梯度\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>右上方把 θ1 劃掉、改成 θ2：其他 worker 已經更新過中央。這份稍晚送達的梯度，要加在現在的 θ2 上。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1318s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 21:58</a></figcaption></figure><p>因此中央的基準是「收到訊息當下的參數」。若把 worker 本地更新完的整份權重覆寫回去，其他 worker 在這段時間完成的更新就會被蓋掉。</p>"
+    },
+    {
+      "id": "stale-direction",
+      "title": "舊梯度到站時，方向可能已經變了",
+      "html": "<p>把 RL 先換成一個一維目標，就能看清楚時間差。設 J(θ)=−(θ−1)<sup>2</sup>/2，最高點在 θ=1。worker 在 θ=0 算出梯度 +1，等它送達時，中央已經走到 1.2。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"ac-stale-number\"><table><caption id=\"ac-stale-number\">learning rate=0.3，同一個到站時間的三種更新</caption><thead><tr><th scope=\"col\">操作</th><th scope=\"col\">更新後 θ</th><th scope=\"col\">J(θ)</th></tr></thead><tbody><tr><th scope=\"row\">收到舊梯度，加到當前中央</th><td>1.2+0.3×1=1.5</td><td>−0.125</td></tr><tr><th scope=\"row\">在中央當前位置重算梯度</th><td>1.2+0.3×(−0.2)=1.14</td><td>−0.0098</td></tr><tr><th scope=\"row\">把 worker 本地權重覆寫回來</th><td>0+0.3×1=0.3</td><td>−0.245</td></tr></tbody></table></div><p>更新前的 J 是 −0.02。這個例子裡，舊梯度把中央繼續推過峰頂；重新計算的梯度則把它拉回來。worker 的 rollout 長度、交換頻率與 learning rate，會一起影響這種時間差。</p><figure><img src=\"assets/figures/a3c-ddpg-2018/02-stale-gradient.png\" alt=\"worker 在 θ0 的正梯度，套到中央 θ1.2 後把參數推到 1.5，當前梯度則推回 1.14\" width=\"1440\" height=\"705\" loading=\"lazy\"><figcaption>灰點是 worker 算梯度的位置，黑點是梯度送達時的中央位置。橘色箭頭保留了舊方向；藍點顯示當前梯度會往峰頂靠近。</figcaption></figure>"
+    },
+    {
+      "id": "worker-clocks",
+      "title": "非同步，要同時看兩個時鐘",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"ac-worker-clocks\"><table><caption id=\"ac-worker-clocks\">資料與參數各自停在哪一刻</caption><thead><tr><th scope=\"col\">位置</th><th scope=\"col\">用哪份參數</th><th scope=\"col\">何時前進</th></tr></thead><tbody><tr><th scope=\"row\">worker 收資料、算 score 與 V</th><td>這一段開始時複製的 local snapshot</td><td>rollout 達到 tmax，或任務終止</td></tr><tr><th scope=\"row\">中央套用梯度</th><td>梯度送達當下的 global parameters</td><td>每次收到一份梯度</td></tr><tr><th scope=\"row\">worker 開始下一段</th><td>重新取得 global snapshot</td><td>上一段梯度已交回後</td></tr></tbody></table></div><p>多個 worker 提供不同經驗，非同步讓它們依各自速度往前走。若你的實作改成等全部 worker 收齊一批，再一起平均與更新，就改成同步批次的排程。把這個等待點畫出來，便能讀懂自己的程式採哪一種做法。</p><p>剛才的三步紀錄與一維梯度圖，是用指定資料和事件順序核對計算。接下來會把另一條路徑 DDPG 接成完整神經網路訓練。</p>"
+    },
+    {
+      "id": "action-slope",
+      "title": "連續動作：讓 critic 告訴 actor 往哪邊走",
+      "html": "<figure><img src=\"assets/slides/ml2020-ac/page-012.webp\" alt=\"Q 對連續 action 的曲線，對照提高動作機率與沿曲線斜率調整 action\" width=\"1440\" height=\"1080\" loading=\"lazy\"><figcaption>上半部用分數調整某個動作出現的機率；下半部利用 Q 的參數，直接求 action 往哪個方向移動會讓分數上升。 <a href=\"sources/pdf/ml2020-ac.pdf#page=12\">官方課件第 12 頁</a></figcaption></figure><p>想像 action 是施力大小，0.2 與 0.21 都能執行。critic 若是一個可微函數 Q(s,a)，除了回答這個 action 的分數，也能回答「把 a 往右改一點，分數會上升還是下降」。</p><div class=\"math-block\">\\[a_{\\text{new}}=a+\\eta\\nabla_a Q(s,a).\\]</div><p>這是一小步局部改善。圖裡有好幾個峰，起點與沿路的曲線形狀會影響最後走到哪裡。下一步把 action 改由 actor 輸出，就能讓同一組參數為不同狀態提出動作。</p>"
+    },
+    {
+      "id": "actor-as-solver",
+      "title": "actor 把求高分動作這件事學起來",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-001438.webp\" alt=\"原課用棋靈王區分只評分和提供方向，下方 actor 由狀態輸出連續 action\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>下方的 actor 接收 s、輸出 a。畫面把它放在 argmax 的位置，表示學一個能直接提出高分動作的函數。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1438s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 23:58</a></figcaption></figure><p>老師用《棋靈王》打比方：critic 除了評價這步棋，也可以把「往哪裡調」的訊息送回 actor。寫成函數就是 a=μ<sub>θ</sub>(s)，同一個 s 會得到同一個動作；探索時再另外加噪聲。</p><p>這個想法把每次都求解 argmax 的工作，攤到 actor 的訓練過程裡。actor 收到很多狀態上的改善方向後，學會一次 forward 就輸出動作。連續動作的其他 argmax 做法，可接 <a href=\"#/lesson/q-learning-continuous-actions-2018\">Q-learning 連續動作篇</a>。</p>"
+    },
+    {
+      "id": "chain-rule",
+      "title": "鏈式法則：Q → action → actor 參數",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-001580.webp\" alt=\"狀態先進 actor 產生 action，再和狀態一起進 Q network\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>兩個綠色 a 是同一個值：左邊 actor 的輸出，接到右邊 critic 的 action 輸入。這條連線就是導數要走回去的路。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1580s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 26:20</a></figcaption></figure><p>先固定 critic 的參數 w。把 actor 的 action Jacobian 記為 J<sub>μ</sub>，把 Q 對 action 的梯度記為 q<sub>a</sub>：</p><div class=\"math-block\">\\[\\begin{aligned}\nJ_\\mu(s)&=\\frac{\\partial\\mu_\\theta(s)}{\\partial\\theta},\\\\\nq_a(s)&=\\left.\\nabla_a Q_w(s,a)\\right|_{a=\\mu_\\theta(s)},\\\\\ng_\\theta(s)&=J_\\mu(s)^\\top q_a(s).\n\\end{aligned}\\]</div><p>若 actor 有 p 個參數、action 有 m 個分量，這裡的 J<sub>μ</sub> 是 m×p，q<sub>a</sub> 是 m×1，乘完就是 p×1 的參數更新方向。每個狀態提供一個方向，batch 再取平均。這個乘法可對照 <a href=\"sources/papers/sixth-dpg-silver2014.pdf#page=3\">DPG 論文第 3–4 頁</a>。</p>"
+    },
+    {
+      "id": "two-state-gradient",
+      "title": "兩個狀態，一次算完 θ 的更新",
+      "html": "<p>取 μ<sub>θ</sub>(s)=θ<sub>0</sub>+θ<sub>1</sub>s，θ=(0.1,0.2)。兩個狀態 s=(−1,2)，critic 曲線設為 Q=3−(a−c)<sup>2</sup>，各自的峰在 c=(−0.5,1)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"ac-dpg-chain-numbers\"><table><caption id=\"ac-dpg-chain-numbers\">逐筆把 action 導數接回共享的兩個參數</caption><thead><tr><th scope=\"col\">s</th><th scope=\"col\">a</th><th scope=\"col\">∂Q/∂a</th><th scope=\"col\">∂a/∂(θ0,θ1)</th><th scope=\"col\">參數梯度</th></tr></thead><tbody><tr><th scope=\"row\">−1</th><td>−0.1</td><td>−0.8</td><td>(1,−1)</td><td>(−0.8,0.8)</td></tr><tr><th scope=\"row\">2</th><td>0.5</td><td>1</td><td>(1,2)</td><td>(1,2)</td></tr></tbody></table></div><p>平均上升梯度是 (0.1,1.4)。以 learning rate=0.1 更新，θ 變成 (0.11,0.34)，兩個 action 變成 (−0.23,0.79)。固定 critic 的平均分數則由 2.795 升到 2.9415。Notebook 也用 autograd 與有限差分算同一個梯度。</p><figure><img src=\"assets/figures/a3c-ddpg-2018/03-dpg-chain.png\" alt=\"同一組 actor 參數更新後，兩個狀態的 action 都沿各自的 Q 曲線靠近峰值\" width=\"1590\" height=\"630\" loading=\"lazy\"><figcaption>左邊 action 要往負方向移，右邊要往正方向移。共享參數透過不同狀態的 Jacobian，把兩種要求一起變成 (0.1,1.4) 的平均梯度。</figcaption></figure>"
+    },
+    {
+      "id": "freeze-critic",
+      "title": "固定 Q 的權重，保留對 action 的導數",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-001605.webp\" alt=\"Q network 標為 Fixed，actor 參數沿 Q 輸出的 gradient ascent 更新\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>紅色 Fixed 標在 Q 的參數上；actor 到 action、再進 Q 的連線仍然接著。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1605s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 26:45</a></figcaption></figure><p>這段用 PyTorch 寫，關鍵是讓 critic 的參數暫時不更新，同時讓輸入 action 保留計算圖：</p><pre tabindex=\"0\"><code>for parameter in critic.parameters():\n    parameter.requires_grad_(False)\n\nactor_loss = -critic(states, actor(states)).mean()\nactor_optimizer.zero_grad()\nactor_loss.backward()\nactor_optimizer.step()\n\nfor parameter in critic.parameters():\n    parameter.requires_grad_(True)</code></pre><p>前面的雙狀態例子，在這種接法下仍得到 (0.1,1.4)。若把 actor 的 action detach，或把整個 critic forward 放進 no_grad，Q 的輸出便失去回到 actor 參數的導數路徑。Notebook 同時列出這三種接法的 requires_grad，讀者可以直接逐格比較。</p>"
+    },
+    {
+      "id": "critic-value-and-slope",
+      "title": "Q 值相差 0.02，導數可以差多少？",
+      "html": "<p>actor 沿著 critic 的斜率走，因此局部斜率很關鍵。用一個小例子看：固定狀態，原曲線是 Q(a)=3−(a−0.5)<sup>2</sup>，另一條估計多了 0.02 sin(80a)。</p><div class=\"math-block\">\\[\\begin{aligned}\n\\widetilde Q(a)&=Q(a)+0.02\\sin(80a),\\\\\n\\widetilde Q'(a)&=Q'(a)+1.6\\cos(80a).\n\\end{aligned}\\]</div><p>兩條曲線的值最多相差 0.02，導數卻可以相差 1.6。在 a=0.45，原值 2.9975、估計值約 2.977664；原斜率 +0.1、估計斜率約 −0.104742，actor 得到的方向相反。</p><figure><img src=\"assets/figures/a3c-ddpg-2018/04-critic-slope.png\" alt=\"Q 加上小幅高頻波紋後，在 a0.45 的 action 斜率翻轉\" width=\"1575\" height=\"630\" loading=\"lazy\"><figcaption>左圖把很小的值差放大來看；右圖看同一組曲線的導數。DDPG 的 actor 直接使用右邊這種訊號，因此 critic 的局部形狀會影響動作如何改變。</figcaption></figure><p>這個例子也給了讀訓練曲線的方法：除了 critic loss，再看 actor 真正執行後的回報。若分數模型與實際表現開始分開走，就追 actor 所在動作附近的 Q 曲線。</p>"
+    },
+    {
+      "id": "alternating-actor-critic",
+      "title": "讓 actor 與 critic 交替追上彼此",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-001660.webp\" alt=\"互動後先學 Q，再固定 Q 更新 actor，接著換新 actor 與環境互動\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>右邊綠框學的是目前策略之下的 Q；左邊藍框利用固定 Q 的梯度改善 actor。更新後的 actor 又會收集不同經驗。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1660s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 27:40</a></figcaption></figure><p>這個循環有兩個更新目標：critic 把預測靠向觀察到的 reward 與後續估值；actor 則提出讓目前 critic 給高分的動作。兩個網路交替前進，讓新動作的經驗繼續修正 Q。</p><p>老師接著把 replay 與 target network 接回來，形成 DDPG。這裡最容易漏掉的是 action 的來源：critic 讀取當時真正執行的動作，actor 則在同一個狀態重新算目前的動作。</p>"
+    },
+    {
+      "id": "replay-state-objective",
+      "title": "回放舊狀態，讓現在的 actor 重新作答",
+      "html": "<p>在一批固定 replay 狀態 s<sub>1</sub>…s<sub>B</sub> 上，先固定 critic 參數 w，actor 最大化的是：</p><div class=\"math-block\">\\[\\begin{aligned}\nJ_{\\mathcal D}(\\theta;w)&=\\frac1B\\sum_{i=1}^B q_i,\\\\\nq_i&=Q_w(s_i,\\mu_\\theta(s_i)).\n\\end{aligned}\\]</div><p>這個 batch 目標的梯度，可以沿剛才的鏈式法則精確求出。buffer 抽到哪些狀態，這一批就在哪些地方給 actor 改善方向。舊經驗裡存的 action，留在 critic 的訓練分支使用。</p><p>DPG 定理使用真正的 Q<sup>μ</sup>，並依目前策略的折扣造訪權重加總各狀態的梯度。DDPG 的實作改用 replay 狀態與學到的 Q，形成對回報改善的近似更新；這也把資料涵蓋範圍與 critic 的斜率品質帶進了訓練。<a href=\"sources/papers/sixth-dpg-silver2014.pdf#page=5\">DPG 第 5 頁</a> 明確寫出 off-policy 近似，<a href=\"sources/papers/sixth-ddpg-1509.02971v5.pdf#page=5\">DDPG Algorithm 1</a> 則把它放進 minibatch 迴圈。</p>"
+    },
+    {
+      "id": "keep-dqn-loop",
+      "title": "從熟悉的 Q-learning 迴圈開始改",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-001695.webp\" alt=\"Q-learning 原流程包含探索、經驗回放、max target、Q 回歸與定期複製 target\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>這個骨架已經有 buffer 與 target Q。原課在下一頁圈出四個位置，把連續動作的 actor 放進去。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1695s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 28:15</a></figcaption></figure><p>先保留整條資料流：選動作、拿 reward、記錄轉移、抽一批 replay、算 target、更新 Q。DDPG 再加入一個 online actor，以及它自己的 target 副本。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"ac-four-networks\"><table><caption id=\"ac-four-networks\">訓練時同時保留的四個函數</caption><thead><tr><th scope=\"col\">函數</th><th scope=\"col\">用途</th><th scope=\"col\">更新方式</th></tr></thead><tbody><tr><th scope=\"row\">online actor μθ</th><td>提出目前的動作</td><td>沿 online Q 的 action 梯度更新</td></tr><tr><th scope=\"row\">online critic Qw</th><td>評分狀態與動作</td><td>對固定 target 做回歸</td></tr><tr><th scope=\"row\">target actor μ̄</th><td>替 next state 提出 target action</td><td>跟隨 online actor</td></tr><tr><th scope=\"row\">target critic Q̄</th><td>評分 target action</td><td>跟隨 online critic</td></tr></tbody></table></div>"
+    },
+    {
+      "id": "ddpg-change-one",
+      "title": "改動一：actor 選動作，再加探索",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-001808.webp\" alt=\"原課在第一個黑圈把基於 Q 的動作選擇改為基於 actor π\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>看黑圈 1：動作選擇的位置換成 actor。旁邊仍保留 exploration，因為收資料要能試到目前策略以外的動作。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1808s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 30:08</a></figcaption></figure><div class=\"math-block\">\\[a_t=\\operatorname{clip}\\bigl(\\mu_\\theta(s_t)+\\epsilon_t\\bigr).\\]</div><p>例如 actor 輸出 0.8，這次噪聲是 0.5，而環境允許的範圍是 [−1,1]，真正送進環境的 action 就是 1。buffer 也保存這個 1，因為後來的 reward 與 next state 都由它造成。</p><p>原課說可以加入探索，PPTX 備註也寫了加噪聲。DDPG 原論文為有慣性的物理任務使用時間相關的 Ornstein–Uhlenbeck 噪聲；這份小型控制實作使用逐步獨立的 Gaussian noise，標準差由 0.25 線性降到 0.06。評估時直接執行 actor 的動作。</p>"
+    },
+    {
+      "id": "ddpg-change-two",
+      "title": "改動二：target 裡也放一個 actor",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-001858.webp\" alt=\"原課黑圈2把 max target Q 改成 target Q 評分 target actor 的動作\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>右邊最內層先由帶帽子的 actor 對 next state 選動作，再由帶帽子的 Q 評分。兩個帽子都屬於 target 副本。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1858s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 30:58</a></figcaption></figure><div class=\"math-block\">\\[\\begin{aligned}\n\\bar a_i'&=\\bar\\mu(s_i'),\\\\\ny_i&=r_i+\\gamma(1-d_i)\\bar Q(s_i',\\bar a_i').\n\\end{aligned}\\]</div><p>d=1 表示任務真正終止，這時未來項歸零。原課這頁把 γ 與終止旗標省略，跟做本會完整保留。算 y 的整條分支固定下來，再讓 online critic 向它靠近。</p><p>這也讓兩份 target 各有明確工作：target actor 決定查詢哪個 action，target critic 決定那個 action 的後續分數。</p>"
+    },
+    {
+      "id": "ddpg-change-three",
+      "title": "改動三：critic 學舊動作，actor 算新動作",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-001965.webp\" alt=\"原課黑圈3新增更新 actor，最大化 Q(si,pi(si))\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>黑圈 3 的 Q 裡，action 寫成 π(sᵢ)。同一批狀態重新經過 actor，才能把導數接回現在的 actor 參數。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1965s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 32:45</a></figcaption></figure><div class=\"math-block\">\\[\\begin{aligned}\nL_Q(w)&=\\frac1B\\sum_i e_i^2,\\\\e_i&=Q_w(s_i,a_i)-y_i,\\\\L_\\mu(\\theta)&=-\\frac1B\\sum_i q_i,\\\\q_i&=Q_w(s_i,\\mu_\\theta(s_i)).\n\\end{aligned}\\]</div><p>critic loss 裡的 a<sub>i</sub> 是 replay 裡記錄的行為；actor loss 裡的 μ<sub>θ</sub>(s<sub>i</sub>) 是現在的 actor 新算出的動作。actor loss 前面加負號，讓一般的梯度下降等同於把 Q 往上推。</p><p>接下來的兩筆手算會先完成 critic 更新，再用更新後的 online critic 算 actor 梯度，和 Notebook 的訓練順序一致。</p>"
+    },
+    {
+      "id": "ddpg-change-four",
+      "title": "改動四：兩份 target 一起跟上",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-001976.webp\" alt=\"原課黑圈4除了複製 target Q，也加入複製 target actor\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>最下面多了一行：每 C 步也把 actor 複製給 target actor。原課用定期完整複製來說明兩份 target 的更新位置。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1976s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 32:56</a></figcaption></figure><p>DDPG 原論文使用每步的平滑更新，常稱為 Polyak update。用 τ 表示這次往 online 權重靠近的比例：</p><div class=\"math-block\">\\[\\begin{aligned}\n\\bar\\theta&\\leftarrow(1-\\tau)\\bar\\theta+\\tau\\theta,\\\\\n\\bar w&\\leftarrow(1-\\tau)\\bar w+\\tau w.\n\\end{aligned}\\]</div><p>假設 online 一直固定為 1，target 從 0 開始。τ=0.1 時，十步後 target=1−0.9<sup>10</sup>≈0.651322。若採每五步完整複製，前四步保持 0，第五步直接成為 1。</p><figure><img src=\"assets/figures/a3c-ddpg-2018/06-target-tracking.png\" alt=\"定期完整複製與每步 Polyak 更新，追蹤固定 online 參數的曲線\" width=\"1440\" height=\"615\" loading=\"lazy\"><figcaption>橘線等到第 5 步才跳上去；藍線每一步前進一部分。這個更新要各自套到 actor 與 critic 的 target 參數。</figcaption></figure><p>來源對照：<a href=\"sources/pdf/ml2020-ac.pdf#page=17\">課件第 17 頁</a> 是每 C 步複製；<a href=\"sources/papers/sixth-ddpg-1509.02971v5.pdf#page=5\">DDPG Algorithm 1</a> 是 τ 的平滑更新。完整控制實作採 τ=0.02。</p>"
+    },
+    {
+      "id": "manual-targets",
+      "title": "兩筆 replay：先把 target 算出來",
+      "html": "<p>把四個網路縮成可以手算的函數。actor 只有一個參數，critic 有四個係數：</p><div class=\"math-block\">\\[\\begin{aligned}\n\\mu_\\theta(s)&=\\theta s,\\\\\nQ_w(s,a)&=w_0+w_s s+w_a a+w_{aa}a^2.\n\\end{aligned}\\]</div><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"ac-manual-parameters\"><table><caption id=\"ac-manual-parameters\">這次更新前的 online 與 target 參數</caption><thead><tr><th scope=\"col\">函數</th><th scope=\"col\">參數</th></tr></thead><tbody><tr><th scope=\"row\">online actor</th><td>θ=0.4</td></tr><tr><th scope=\"row\">target actor</th><td>θ̄=0.3</td></tr><tr><th scope=\"row\">online critic</th><td>w=(0.2,0.5,1,−0.5)</td></tr><tr><th scope=\"row\">target critic</th><td>w̄=(0.1,0.4,0.8,−0.25)</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"ac-manual-replay\"><table><caption id=\"ac-manual-replay\">抽到的兩筆轉移；γ=0.9</caption><thead><tr><th scope=\"col\">筆</th><th scope=\"col\">s</th><th scope=\"col\">a</th><th scope=\"col\">r</th><th scope=\"col\">s′</th><th scope=\"col\">d</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>0.5</td><td>0.1</td><td>0.2</td><td>0.25</td><td>0</td></tr><tr><th scope=\"row\">2</th><td>−0.5</td><td>−0.4</td><td>−0.3</td><td>0</td><td>1</td></tr></tbody></table></div><p>第一筆的 target action 是 0.3×0.25=0.075。代進 target critic：</p><div class=\"math-block\">\\[\\begin{aligned}\n\\bar Q(0.25,0.075)\n&=0.1+0.4(0.25)\\\\&\\quad+0.8(0.075)\\\\\n&\\quad-0.25(0.075)^2\\\\\n&=0.25859375,\\\\\ny_1&=0.2+0.9(0.25859375)\\\\\n&=0.432734375,\\\\\ny_2&=-0.3.\n\\end{aligned}\\]</div><p>第二筆雖然也能把 next state 送進兩個 target，終止旗標會把整個 future 項乘成零，因此留下實際 reward −0.3。</p>"
+    },
+    {
+      "id": "manual-critic",
+      "title": "critic 動一步：把誤差分到四個係數",
+      "html": "<p>online critic 對兩筆舊動作的預測是 0.545 與 −0.53。手算用半平均平方誤差，L=Σ(Q−y)<sup>2</sup>/(2B)，B=2；因此每筆對 w 的貢獻，是誤差乘上特徵 (1,s,a,a<sup>2</sup>)，再除以 B。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"ac-manual-critic-gradient\"><table><caption id=\"ac-manual-critic-gradient\">critic learning rate=0.1</caption><thead><tr><th scope=\"col\">係數</th><th scope=\"col\">loss 梯度</th><th scope=\"col\">更新後</th></tr></thead><tbody><tr><th scope=\"row\">w0</th><td>−0.0588671875</td><td>0.20588671875</td></tr><tr><th scope=\"row\">ws</th><td>0.08556640625</td><td>0.491443359375</td></tr><tr><th scope=\"row\">wa</th><td>0.05161328125</td><td>0.994838671875</td></tr><tr><th scope=\"row\">waa</th><td>−0.017838671875</td><td>−0.4982161328125</td></tr></tbody></table></div><p>總 loss 由 0.01637589 降到 0.01503845。兩筆預測更新為約 0.54611010 與 −0.51748501：第二筆朝 target 前進很多，第一筆卻微微往反方向移。原因就在共享的四個係數，同一步要同時回應兩筆資料。</p><figure><img src=\"assets/figures/a3c-ddpg-2018/05-ddpg-one-update.png\" alt=\"左圖比較 replay action 和當前 actor action，右圖比較兩筆 Q 更新前後與 target\" width=\"1605\" height=\"630\" loading=\"lazy\"><figcaption>左邊兩組 action 分別進入 critic 與 actor 的訓練分支。右邊第一筆的 Q 小幅上升、第二筆的 Q 上升較多；加總後的平方誤差下降。</figcaption></figure><p>若把 loss 改為一般 MSE、保持相同 learning rate，梯度會整體多一個 2。這份手算清楚保留 1/2；後面的神經網路訓練則使用一般 MSE。</p>"
+    },
+    {
+      "id": "manual-actor-target",
+      "title": "換 actor 動一步，再把 target 往前拉",
+      "html": "<p>critic 更新完，把它固定。當前 actor 在 s=(0.5,−0.5) 的動作是 (0.2,−0.2)，actor 的上升梯度為：</p><div class=\"math-block\">\\[\\begin{aligned}\ng_\\theta\n&=\\frac12\\sum_i\n\\bigl(w_a+2w_{aa}\\theta s_i\\bigr)s_i\\\\\n&=-0.0996432265625,\\\\\n\\theta_{\\text{new}}\n&=0.4+0.1g_\\theta\\\\\n&=0.39003567734375.\n\\end{aligned}\\]</div><p>這個梯度用的是剛更新的 w，也在 actor 當前輸出的 action 上評估。最後以 τ=0.2 同時更新兩份 target：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"ac-manual-new-targets\"><table><caption id=\"ac-manual-new-targets\">兩個 target 的更新結果</caption><thead><tr><th scope=\"col\">參數</th><th scope=\"col\">新值</th></tr></thead><tbody><tr><th scope=\"row\">θ̄</th><td>0.31800713546875</td></tr><tr><th scope=\"row\">w̄0</th><td>0.12117734375</td></tr><tr><th scope=\"row\">w̄s</th><td>0.418288671875</td></tr><tr><th scope=\"row\">w̄a</th><td>0.838967734375</td></tr><tr><th scope=\"row\">w̄aa</th><td>−0.2996432265625</td></tr></tbody></table></div><p>例如 θ̄=0.8×0.3+0.2×0.39003567734375。至此，一批資料從 target、critic、actor 到兩個 target 的更新已經完整走完。<a href=\"experiments/output/a3c-ddpg-2018/results.json\">結果表</a> 保留每個中間量，Notebook 同時用解析式與 autograd 核對。</p>"
+    },
+    {
+      "id": "continuous-control-task",
+      "title": "真的訓練一個小型連續控制器",
+      "html": "<p>把位置 x 拉回 0，但施力也有成本。action a 的範圍為 [−1,1]，環境規則如下：</p><div class=\"math-block\">\\[\\begin{aligned}\nx_{t+1}&=0.75x_t+0.5a_t,\\\\\nr_t&=-\\bigl(x_{t+1}^2+0.05a_t^2\\bigr).\n\\end{aligned}\\]</div><p>每局 12 步，γ=0.95。actor 的觀察是 (x,剩餘步數/12)，所以同一個位置在剛開局與快結束時，可以得到不同動作。訓練初始位置從 [−0.6,0.6] 均勻抽樣，評估則固定用這個區間上的 41 個等距起點。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"ac-control-config\"><table><caption id=\"ac-control-config\">這次實跑的設定</caption><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">設定</th></tr></thead><tbody><tr><th scope=\"row\">online actor</th><td>2→32→32→1；隱藏層 ReLU、輸出 tanh；1,185 參數</td></tr><tr><th scope=\"row\">online critic</th><td>(state,action) 共 3 維→64→64→1；4,481 參數</td></tr><tr><th scope=\"row\">前 400 次互動</th><td>在 [−1,1] 均勻抽 action</td></tr><tr><th scope=\"row\">之後的探索</th><td>actor+Gaussian noise，標準差 0.25 線性降至 0.06，再裁切</td></tr><tr><th scope=\"row\">replay / minibatch</th><td>容量 10,000；每次抽 64 筆，允許重複抽到</td></tr><tr><th scope=\"row\">更新</th><td>critic MSE 後接 actor；Adam learning rate 為 0.002 / 0.001</td></tr><tr><th scope=\"row\">target</th><td>actor 與 critic 各一份；每步 τ=0.02</td></tr><tr><th scope=\"row\">評估</th><td>每 500 次互動評一次；全程無探索噪聲</td></tr></tbody></table></div><p>例如 x=0.4、a=−0.5，下一個位置是 0.05，reward=−(0.05<sup>2</sup>+0.05×0.5<sup>2</sup>)=−0.015。小環境的好處是每一筆轉移都可以這樣算回去。</p>"
+    },
+    {
+      "id": "training-all-checkpoints",
+      "title": "6,500 次互動，整條曲線都留下",
+      "html": "<figure><img src=\"assets/figures/a3c-ddpg-2018/07-ddpg-training.png\" alt=\"左圖顯示 DDPG 每500次環境互動的無噪聲評估，右圖比較學到的第一步 action 與模型控制器\" width=\"1680\" height=\"660\" loading=\"lazy\"><figcaption>左邊保留所有 checkpoint，後半段的起伏也完整呈現。右邊固定剩餘 12 步：負位置施正向力、正位置施負向力，學到的動作接近已知模型所給的參考。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"ac-control-returns\"><table><caption id=\"ac-control-returns\">固定 41 個起點的平均折扣回報；數值越大越好</caption><thead><tr><th scope=\"col\">策略 / 時點</th><th scope=\"col\">平均回報</th></tr></thead><tbody><tr><th scope=\"row\">全程 action=0</th><td>−0.152132235</td></tr><tr><th scope=\"row\">actor 初始化後</th><td>−0.151572789</td></tr><tr><th scope=\"row\">第 1,000 次互動後</th><td>−0.013186078</td></tr><tr><th scope=\"row\">第 5,500 次互動後</th><td>−0.012220087</td></tr><tr><th scope=\"row\">第 6,000 次互動後</th><td>−0.015710331</td></tr><tr><th scope=\"row\">第 6,500 次互動後</th><td>−0.014645887</td></tr><tr><th scope=\"row\">已知模型的有限期控制參考</th><td>−0.011977852</td></tr></tbody></table></div><p>這次總共收集 6,500 筆轉移，完成 541 局，最後一局走了 8 步；暖身後共有 6,100 次 critic 更新與 6,100 次 actor 更新。後半段的回報上下起伏，最後一個 checkpoint 也比第 5,500 次時低。讀曲線時同時看進步幅度和變動，才能知道這組 learning rate、噪聲與 target 速度實際跑成什麼樣子。</p><p>完整序列保存在 <a href=\"experiments/output/a3c-ddpg-2018/results.json\">results.json</a> 的 ddpg_training.history，最後權重保存在 <a href=\"experiments/output/a3c-ddpg-2018/actor.pt\">actor.pt</a> 與 <a href=\"experiments/output/a3c-ddpg-2018/critic.pt\">critic.pt</a>。</p>"
+    },
+    {
+      "id": "rollout-against-critic",
+      "title": "把一局真的走完，再讀 critic 的分數",
+      "html": "<figure><img src=\"assets/figures/a3c-ddpg-2018/08-control-and-critic.png\" alt=\"五個起點的實際控制路徑，以及 critic Q 值與同一策略實際折扣回報的比較\" width=\"1680\" height=\"660\" loading=\"lazy\"><figcaption>左邊五條軌跡都快速靠近 0，零附近仍留有小幅偏移。右邊對每個固定起點把 12 步走完，直接對照 critic 的起點估值。</figcaption></figure><p>這個環境的轉移確定，評估時 actor 也不加噪聲，因此同一個起點可直接走完，取得這個策略的折扣回報。以最後 actor 的動作查詢 Q(s,μ(s))，這 41 個起點的 value RMSE 約 0.00635132，平均 Q−實際回報約 −0.00624221，顯示這次 critic 整體偏低。</p><p>訓練最後一批的 critic MSE 約 0.0000072674，它量的是抽到的 replay 預測與 bootstrap target 的距離。右圖則檢查固定起點上，預測值與整局回報的關係。把這兩個量留下，後續改探索噪聲或 target 速度時，就有具體比較對象。</p>"
+    },
+    {
+      "id": "reference-controller",
+      "title": "參考控制器的數字從哪裡來？",
+      "html": "<p>這個任務的成本都是二次式，可以用已知環境方程從最後一步往回算。令剩 h 步的最小折扣成本為 P<sub>h</sub>x<sup>2</sup>，P<sub>0</sub>=0。環境係數記成 A=0.75、B=0.5，施力成本 R=0.05。</p><div class=\"math-block\">\\[\\begin{aligned}\nc_h&=1+\\gamma P_{h-1},\\\\\nd_h&=R+B^2c_h,\\\\\nK_h&=\\frac{ABc_h}{d_h},\\\\\nP_h&=\\frac{A^2Rc_h}{d_h},\\\\\na_h^*(x)&=-K_hx.\n\\end{aligned}\\]</div><p>只剩一步時，K<sub>1</sub>=1.25、P<sub>1</sub>=0.09375；12 步時 K<sub>12</sub>≈1.267497590、P<sub>12</sub>≈0.0950623192。在這組固定起點上，參考控制器最大的動作幅度約 0.760499，整段都落在允許範圍內。把 −P<sub>12</sub>x<sup>2</sup> 對 41 個起點平均，就得到 −0.011977852。</p><p>這個參考使用已知的 A、B 與成本公式。DDPG 訓練時透過互動收集 (s,a,r,s′)，再用 replay 與梯度學 actor；參考解只出現在評估和圖裡。這讓我們能直接量出學到的策略離這個小任務的最適解還有多遠。</p>"
+    },
+    {
+      "id": "gan-connection",
+      "title": "接回 GAN：沿著另一個網路的梯度學",
+      "html": "<figure><img src=\"assets/frames/j82QLgfhFiY/frame-001995.webp\" alt=\"原課整理 GAN 與 Actor-Critic 的訓練方法，列出 freezing、target networks、replay 與 entropy\" width=\"640\" height=\"480\" loading=\"lazy\"><figcaption>這張表把兩個研究方向常用的方法放在一起。綠色是作者當時整理到的有效做法，黃色表示當時尚未展示改善，紅色表示該設定不適用。 <a href=\"https://www.youtube.com/watch?v=j82QLgfhFiY&amp;t=1995s\" target=\"_blank\" rel=\"noopener noreferrer\">原片 33:15</a></figcaption></figure><p>原課最後接到 GAN。最直接的共同點在反傳路徑：generator 產生樣本，discriminator 提供對樣本的導數；DDPG actor 產生動作，critic 提供對動作的導數。更新產生端時，評分端的參數先固定。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"ac-gan-roles\"><table><caption id=\"ac-gan-roles\">分數從哪裡學，導數又往哪裡回去</caption><thead><tr><th scope=\"col\">位置</th><th scope=\"col\">GAN</th><th scope=\"col\">DDPG</th></tr></thead><tbody><tr><th scope=\"row\">產生端輸出</th><td>樣本 G(z)</td><td>動作 μ(s)</td></tr><tr><th scope=\"row\">評分端</th><td>D 對樣本評分</td><td>Q 對狀態動作評分</td></tr><tr><th scope=\"row\">評分端的訓練資料</th><td>真實與生成樣本</td><td>reward、next state 與 target 值</td></tr><tr><th scope=\"row\">送回產生端的訊號</th><td>對樣本的導數</td><td>對 action 的導數</td></tr></tbody></table></div><p>這個連結的用途是互相借鏡訓練方法。<a href=\"sources/papers/sixth-gan-ac-1610.01945v3.pdf#page=2\">Pfau 與 Vinyals 的論文第 2–4 頁</a> 也把資訊流畫在一起，並用特定的單步 MDP 建立更精確的對應。</p>"
+    },
+    {
+      "id": "run-and-change",
+      "title": "打開 Notebook，改一項就能再走一次",
+      "html": "<p>從 <a href=\"notebooks/20261114-a3c-ddpg2018.ipynb\">A3C／DDPG 跟做 Notebook</a> 由上往下執行即可。實跑環境是 Python 3.12.14、NumPy 2.5.4、PyTorch 2.15.0+cpu；手算使用 float64，神經網路訓練使用 float32。也可以在已有 NumPy、PyTorch、Matplotlib 的環境，從專案根目錄執行完整程式：</p><pre tabindex=\"0\"><code>python experiments/a3c_ddpg2018.py</code></pre><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"ac-change-one\"><table><caption id=\"ac-change-one\">選一項改動，先預測，再看輸出</caption><thead><tr><th scope=\"col\">改哪個設定</th><th scope=\"col\">先預測什麼</th></tr></thead><tbody><tr><th scope=\"row\">ENTROPY_BETA：0.2→0.05</th><td>p=0.99 時的總梯度，會往哪個方向？</td></tr><tr><th scope=\"row\">STALE_GLOBAL：1.2→0.8</th><td>舊梯度與目前梯度是否同方向？</td></tr><tr><th scope=\"row\">DPG_CENTRES 的第二個中心</th><td>兩個狀態提出的共享參數方向如何改變？</td></tr><tr><th scope=\"row\">MANUAL_DONE 的第一筆也設 1</th><td>target 如何變，critic 四個梯度如何跟著變？</td></tr><tr><th scope=\"row\">TRAIN 的 noise_start / noise_end</th><td>固定 41 個起點的回報曲線與 value RMSE 怎麼變？</td></tr></tbody></table></div><p>圖、表、題解中的數字都能對照這份 <a href=\"experiments/output/a3c-ddpg-2018/results.json\">數值結果</a>。原片保留在各張圖的時間連結，需要重聽老師的比喻或切換投影片時，直接跳到那一段。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "跟做例把 G=(1,−10,2,3,100) 各設為 1/5，Q 等於多少？",
+      "options": [
+        "19.2",
+        "20",
+        "100",
+        "1"
+      ],
+      "answer": 0,
+      "explanation": "五個回報相加為 96，除以 5 得到 19.2。這個等機率分布是跟做例的設定；原課畫面列出五種可能回報。"
+    },
+    {
+      "question": "上述單次回報的變異數為 1,654.16。獨立抽五次取平均，平均值的變異數是多少？",
+      "options": [
+        "1,654.16",
+        "66.1664",
+        "330.832",
+        "8,270.8"
+      ],
+      "answer": 2,
+      "explanation": "獨立同分布樣本的平均，其變異數為單次變異數除以樣本數：1,654.16/5=330.832。"
+    },
+    {
+      "question": "r=2、γ=0.9、V(s′)=4、V(s)=5，一步 TD error 是多少？",
+      "options": [
+        "5.6",
+        "0.6",
+        "1.05",
+        "−1.4"
+      ],
+      "answer": 1,
+      "explanation": "δ=2+0.9×4−5=0.6。5.6 是更新 V(s) 時使用的 target。"
+    },
+    {
+      "question": "同一個 (s,a) 的 δ 有 0.25 機率為 0.6、0.75 機率為 1.2，其平均是多少？",
+      "options": [
+        "0.9",
+        "1.8",
+        "6.05",
+        "1.05"
+      ],
+      "answer": 3,
+      "explanation": "0.25×0.6+0.75×1.2=1.05。對照 Q=6.05、V=5，也得到 Q−V=1.05。"
+    },
+    {
+      "question": "共享骨幹的 Actor-Critic，policy head 與 value head 各輸出什麼？",
+      "options": [
+        "動作分布與一個狀態分數",
+        "兩個相同的動作分布",
+        "兩份 replay action",
+        "兩個 reward 的真實值"
+      ],
+      "answer": 0,
+      "explanation": "policy head 表示各動作的機率；value head 估計從該狀態繼續依策略行動的期望回報。共享骨幹會收到兩個 head 的梯度。"
+    },
+    {
+      "question": "二動作 Q=(0.7,1)、β=0.2，最大化 reward+βH 的高分動作機率約是多少？",
+      "options": [
+        "0.5",
+        "0.99",
+        "0.817574",
+        "0.2"
+      ],
+      "answer": 2,
+      "explanation": "對 p 微分後，0.3+0.2 log((1−p)/p)=0，因此 p=sigmoid(1.5)≈0.817574。"
+    },
+    {
+      "question": "p=0.99 時，reward 對 logit 的梯度為 0.00297，加權 entropy 梯度為 −0.00909834。上升更新會怎麼改 p？",
+      "options": [
+        "保持不變",
+        "提高到 1",
+        "先變成 0.5",
+        "稍微降低"
+      ],
+      "answer": 3,
+      "explanation": "相加為 −0.00612834，logit 下降，sigmoid 機率也下降。learning rate=0.5 時，新 p 約 0.98996962。"
+    },
+    {
+      "question": "把同一個例子的 β 從 0.2 改為 0.05，在 p=0.99 處更新方向如何改變？",
+      "options": [
+        "仍然下降，幅度相同",
+        "變成提高 p",
+        "梯度一定為零",
+        "直接把 p 改成 0.05"
+      ],
+      "answer": 1,
+      "explanation": "entropy 的未加權梯度約 −0.04549169。新總梯度為 0.00297−0.05×0.04549169≈0.00069542，變成正值。"
+    },
+    {
+      "question": "worker 的三步 reward=(0,1,−0.2)，γ=0.9，尾端 V=0.5 且尚未終止。第一步的 n-step return 是多少？",
+      "options": [
+        "1.1025",
+        "1.225",
+        "0.25",
+        "0.738"
+      ],
+      "answer": 0,
+      "explanation": "從後往前算：R3=−0.2+0.9×0.5=0.25；R2=1+0.9×0.25=1.225；R1=0+0.9×1.225=1.1025。"
+    },
+    {
+      "question": "第二步 a=0、p(a=1)=0.4、advantage=0.525，對這個 Bernoulli logit 的上升梯度是多少？",
+      "options": [
+        "0.315",
+        "0.21",
+        "−0.21",
+        "−0.525"
+      ],
+      "answer": 2,
+      "explanation": "Bernoulli score 對 logit 是 a−p。0.525×(0−0.4)=−0.21，這會提高實際選到的 action 0 的機率。"
+    },
+    {
+      "question": "第三步 V=0.2、return=0.25，value loss 採半平方誤差，其對 V 的梯度是多少？",
+      "options": [
+        "0.05",
+        "−0.05",
+        "−0.1",
+        "0.45"
+      ],
+      "answer": 1,
+      "explanation": "半平方誤差的梯度是 V−R=−0.05。梯度下降會把 V 往 0.25 拉近。"
+    },
+    {
+      "question": "若同一筆三步紀錄在第三步真正結束，尾端 bootstrap 改為 0，第一步 return 變成多少？",
+      "options": [
+        "1.1025",
+        "0.9",
+        "−0.2",
+        "0.738"
+      ],
+      "answer": 3,
+      "explanation": "R3=−0.2；R2=1+0.9×(−0.2)=0.82；R1=0.9×0.82=0.738。"
+    },
+    {
+      "question": "worker 在 local θ=0 算出上升梯度 1，送達時 global θ=1.2、η=0.3。依原課非同步流程，中央更新成多少？",
+      "options": [
+        "1.5",
+        "0.3",
+        "1.14",
+        "1"
+      ],
+      "answer": 0,
+      "explanation": "把回報的梯度加在當前中央參數：1.2+0.3×1=1.5。"
+    },
+    {
+      "question": "在上一題中，直接把 worker 本地更新後的 θ=0.3 覆寫到中央，會發生什麼事？",
+      "options": [
+        "完整保留其他 worker 的更新",
+        "等同於在 1.2 重算梯度",
+        "蓋掉中央在這段時間累積的其他更新",
+        "自動取得平均梯度"
+      ],
+      "answer": 2,
+      "explanation": "本地 0.3 是由舊的 0 出發算得。中央的 1.2 已包含其他 worker 的進展，整份覆寫會把這些進展蓋掉。"
+    },
+    {
+      "question": "J(θ)=−(θ−1)²/2。在 θ=1.2 重新算梯度並以 η=0.3 上升，新 θ 是多少？",
+      "options": [
+        "1.5",
+        "1.14",
+        "0.3",
+        "0.84"
+      ],
+      "answer": 1,
+      "explanation": "J′(1.2)=1−1.2=−0.2，新 θ=1.2−0.06=1.14，J 由 −0.02 提高到 −0.0098。"
+    },
+    {
+      "question": "同一個目標下，worker 仍在 θ=0 算梯度，但送達時中央為 0.8。舊梯度與當前梯度的方向如何？",
+      "options": [
+        "一正一負",
+        "都為零",
+        "都為負",
+        "都為正"
+      ],
+      "answer": 3,
+      "explanation": "舊梯度為 1，當前梯度為 1−0.8=0.2。兩者同向，但幅度不同；梯度延遲的影響與中央當時的位置有關。"
+    },
+    {
+      "question": "μθ(s)=θ0+θ1s，θ=(0.1,0.2)。在 s=2 時 actor 輸出多少？",
+      "options": [
+        "0.5",
+        "0.2",
+        "1",
+        "0.3"
+      ],
+      "answer": 0,
+      "explanation": "0.1+0.2×2=0.5。這個 action 再送進 Q(s,a)，由 Q 對 action 的導數接回 θ。"
+    },
+    {
+      "question": "兩筆參數上升梯度為 (−0.8,0.8) 與 (1,2)。batch 取平均後是多少？",
+      "options": [
+        "(0.2,2.8)",
+        "(−0.9,−0.6)",
+        "(0.1,1.4)",
+        "(1,1)"
+      ],
+      "answer": 2,
+      "explanation": "逐項平均：(−0.8+1)/2=0.1，(0.8+2)/2=1.4。"
+    },
+    {
+      "question": "θ=(0.1,0.2)，上升梯度=(0.1,1.4)，learning rate=0.1。新 θ 是哪一組？",
+      "options": [
+        "(0,−1.2)",
+        "(0.11,0.34)",
+        "(0.2,1.6)",
+        "(0.09,0.06)"
+      ],
+      "answer": 1,
+      "explanation": "θnew=θ+0.1g=(0.11,0.34)。兩個狀態 s=(−1,2) 的 action 隨之成為 (−0.23,0.79)。"
+    },
+    {
+      "question": "更新 actor 時，哪一種 PyTorch 接法保留 Q 對 actor 的導數？",
+      "options": [
+        "把 actor(states) detach",
+        "把整個 Q forward 放進 no_grad",
+        "把 replay action 當成 actor 的輸出",
+        "critic 參數 requires_grad=False，仍計算 critic(states, actor(states))"
+      ],
+      "answer": 3,
+      "explanation": "凍結 critic 的參數後，Q 對輸入 action 的導數仍存在。action 又來自 actor，所以反傳可以走回 actor 參數。"
+    },
+    {
+      "question": "Q 的估計誤差是 0.02 sin(80a)，它造成的 action 導數誤差最大幅度是多少？",
+      "options": [
+        "1.6",
+        "0.02",
+        "80",
+        "0.00025"
+      ],
+      "answer": 0,
+      "explanation": "微分後是 0.02×80 cos(80a)=1.6 cos(80a)，最大絕對值為 1.6。"
+    },
+    {
+      "question": "在這個波紋例子的 a=0.45，原 Q′=0.1，估計 Q′≈−0.104742。兩個 critic 對 action 的建議如何？",
+      "options": [
+        "都往右",
+        "都往左",
+        "一個往右、一個往左",
+        "都停在原地"
+      ],
+      "answer": 2,
+      "explanation": "沿梯度上升時，正導數增加 action，負導數減少 action。兩條值很接近的曲線，在這個位置有相反的局部方向。"
+    },
+    {
+      "question": "DDPG 更新 actor 時，replay 中的狀態 si 應配哪一個 action 求梯度？",
+      "options": [
+        "當時存下來的 ai",
+        "目前 actor 新算出的 μθ(si)",
+        "target actor 的 μ̄(si)",
+        "每次任意取 0"
+      ],
+      "answer": 1,
+      "explanation": "actor 目標是目前 Qw(si,μθ(si)) 的平均。舊的 ai 用在 critic 對那筆實際轉移的回歸。"
+    },
+    {
+      "question": "固定 batch 的狀態和 critic 參數時，actor step 精確微分的是哪個目標？",
+      "options": [
+        "這批 reward 的總和",
+        "所有未來策略的最大回報",
+        "replay action 的平均",
+        "這批 Qw(si,μθ(si)) 的平均"
+      ],
+      "answer": 3,
+      "explanation": "這個固定 batch、固定 critic 的目標可直接用鏈式法則求導。DDPG 再以 replay 與估計 Q 的更新近似推動策略回報改善。"
+    },
+    {
+      "question": "actor 輸出 0.8、探索噪聲 0.5，環境 action 範圍為 [−1,1]。replay 應保存哪個 action？",
+      "options": [
+        "1",
+        "0.8",
+        "1.3",
+        "0.5"
+      ],
+      "answer": 0,
+      "explanation": "真正送進環境的是 clip(0.8+0.5)=1。reward 與 next state 對應這個 action，因此 buffer 也記錄 1。"
+    },
+    {
+      "question": "DDPG 的下一步 target 使用哪兩個函數？",
+      "options": [
+        "online actor 與 online critic",
+        "online actor 與 target critic",
+        "target actor 與 target critic",
+        "target actor 與 online critic"
+      ],
+      "answer": 2,
+      "explanation": "先由 target actor 對 s′ 輸出動作，再交給 target critic 評分：y=r+γ(1−d)Q̄(s′,μ̄(s′))。"
+    },
+    {
+      "question": "手算第一筆的 r=0.2、γ=0.9、target Q=0.25859375，且未終止。y 是多少？",
+      "options": [
+        "0.25859375",
+        "0.432734375",
+        "0.45859375",
+        "0.2"
+      ],
+      "answer": 1,
+      "explanation": "0.2+0.9×0.25859375=0.432734375。"
+    },
+    {
+      "question": "手算第二筆 r=−0.3、d=1，target Q 對 next state 輸出 0.1，y 應是多少？",
+      "options": [
+        "−0.21",
+        "0.1",
+        "0",
+        "−0.3"
+      ],
+      "answer": 3,
+      "explanation": "真正終止時 (1−d)=0，future 項消失，target 留下這次的 reward −0.3。"
+    },
+    {
+      "question": "Qw(s,a)=0.2+0.5s+a−0.5a²。第一筆 s=0.5、a=0.1，online Q 是多少？",
+      "options": [
+        "0.545",
+        "0.55",
+        "0.432734375",
+        "0.2"
+      ],
+      "answer": 0,
+      "explanation": "0.2+0.5×0.5+0.1−0.5×0.1²=0.545。"
+    },
+    {
+      "question": "兩筆誤差 Q−y 為 0.112265625 與 −0.23，loss 採半平均平方誤差。對共用 bias w0 的梯度是多少？",
+      "options": [
+        "−0.117734375",
+        "0.1711328125",
+        "−0.0588671875",
+        "0.112265625"
+      ],
+      "answer": 2,
+      "explanation": "bias 的特徵都是 1，所以梯度為兩筆誤差的平均：(0.112265625−0.23)/2=−0.0588671875。"
+    },
+    {
+      "question": "把半平均平方誤差改成一般 MSE、保持相同 learning rate，critic 梯度如何改變？",
+      "options": [
+        "不變",
+        "全部乘以 2",
+        "全部除以 2",
+        "方向反轉"
+      ],
+      "answer": 1,
+      "explanation": "拿掉前面的 1/2，微分平方產生的 2 就留下來。loss 尺度與 learning rate 要一起讀。"
+    },
+    {
+      "question": "手算更新後總 critic loss 下降，但第一筆 Q 從 0.545 升為 0.54611010，離其 target 稍遠。原因是？",
+      "options": [
+        "target 偷換了",
+        "actor 在第一筆加入噪聲",
+        "終止旗標把第一筆設為 1",
+        "兩筆資料共享同一組 critic 係數"
+      ],
+      "answer": 3,
+      "explanation": "共享參數的一步更新同時回應兩筆誤差。第二筆的改善較大，整批 loss 仍由 0.01637589 降到 0.01503845。"
+    },
+    {
+      "question": "更新 critic 後，actor θ=0.4、上升梯度=−0.0996432265625、learning rate=0.1，新 θ 是多少？",
+      "options": [
+        "0.39003567734375",
+        "0.40996432265625",
+        "0.3",
+        "−0.0996432265625"
+      ],
+      "answer": 0,
+      "explanation": "0.4+0.1×(−0.0996432265625)=0.39003567734375。這個梯度在當前 actor action=(0.2,−0.2) 上計算。"
+    },
+    {
+      "question": "target θ̄=0.3、online θ=0.39003567734375、τ=0.2。Polyak 更新後 θ̄ 是多少？",
+      "options": [
+        "0.39003567734375",
+        "0.07800713546875",
+        "0.31800713546875",
+        "0.24"
+      ],
+      "answer": 2,
+      "explanation": "0.8×0.3+0.2×0.39003567734375=0.31800713546875。"
+    },
+    {
+      "question": "online 固定為 1、target 起始為 0、τ=0.1。十次 Polyak 更新後 target 約是多少？",
+      "options": [
+        "0.1",
+        "0.651322",
+        "1",
+        "0.9"
+      ],
+      "answer": 1,
+      "explanation": "target_k=1−(1−τ)^k，因此第十步為 1−0.9^10≈0.6513215599。"
+    },
+    {
+      "question": "控制實作共有 6,500 次互動，前 400 次只收資料。之後每步更新 actor 與 critic 各一次，各完成幾次更新？",
+      "options": [
+        "6,500",
+        "400",
+        "6,900",
+        "6,100"
+      ],
+      "answer": 3,
+      "explanation": "6,500−400=6,100。replay 仍保存暖身資料，因此這次 buffer 最終共有 6,500 筆。"
+    },
+    {
+      "question": "控制任務 x=0.4、a=−0.5，x′=0.75x+0.5a、r=−(x′²+0.05a²)，reward 是多少？",
+      "options": [
+        "−0.015",
+        "−0.05",
+        "0.015",
+        "−0.1725"
+      ],
+      "answer": 0,
+      "explanation": "x′=0.3−0.25=0.05。成本為 0.0025+0.0125=0.015，因此 reward=−0.015。"
+    },
+    {
+      "question": "這個 12 步控制任務的觀察，為何加入剩餘步數？",
+      "options": [
+        "讓 action 自動加噪聲",
+        "為了讓 replay 有固定長度",
+        "讓狀態包含有限局長所需的時間資訊",
+        "用來取代 reward"
+      ],
+      "answer": 2,
+      "explanation": "同一位置但剩餘步數不同，後續可累積的成本也不同。把時間資訊放進 state，actor 與 critic 就能依剩餘局長作答。"
+    },
+    {
+      "question": "只剩一步時，A=0.75、B=0.5、施力成本 R=0.05，參考控制增益 K1=AB/(R+B²) 等於多少？",
+      "options": [
+        "0.75",
+        "1.25",
+        "0.375",
+        "0.09375"
+      ],
+      "answer": 1,
+      "explanation": "K1=0.375/(0.05+0.25)=1.25。0.09375 是該步的最小成本係數 P1。"
+    },
+    {
+      "question": "原課最後 GAN／Actor-Critic 方法表的黃色，在該篇整理文中表示什麼？",
+      "options": [
+        "數學上禁止使用",
+        "只適用目前的模型",
+        "必須提高 learning rate",
+        "作者當時尚未展示該做法能改善訓練"
+      ],
+      "answer": 3,
+      "explanation": "表格是當時文獻與實驗的整理：綠色表示已展示改善、黃色尚未展示、紅色為該設定不適用。講義用它理解兩個領域如何互相借鏡。"
+    }
+  ],
+  "related": [
+    "actor-critic",
+    "q-learning-dqn-2018",
+    "q-learning-continuous-actions-2018",
+    "ppo-policy-updates-2018",
+    "reinforcement-basics",
+    "gradient-optimization",
+    "q-learning-2018"
+  ]
+}

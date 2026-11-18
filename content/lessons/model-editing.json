@@ -1,0 +1,536 @@
+{
+  "id": "model-editing",
+  "title": "模型編輯：更新一項知識，要改到多大的範圍",
+  "topic": "模型訓練與調整",
+  "summary": "把一項新知識接到具體輸入與輸出，從因果追蹤走到ROME的完整推導、舊知識代價與連續編輯，再實際訓練兩個步長，讀懂MEND式編輯器如何學習更新規則。",
+  "level": "進階",
+  "minutes": 105,
+  "order": 36,
+  "keywords": [
+    "Model Editing",
+    "模型編輯",
+    "ROME",
+    "Rank-One Model Editing",
+    "MEND",
+    "IKE",
+    "Hypernetwork",
+    "Reliability",
+    "Generalization",
+    "Locality",
+    "因果追蹤"
+  ],
+  "prerequisites": [
+    "gradient-optimization",
+    "attention-basics"
+  ],
+  "routes": [
+    "train-small-model",
+    "local-llm"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "ml2025-edit-video",
+      "title": "李宏毅：人工智慧的微創手術 — 淺談 Model Editing",
+      "url": "https://www.youtube.com/watch?v=9HPsz7F0mJg",
+      "year": 2025,
+      "kind": "video",
+      "read": "完整重讀1045段作者繁中字幕（00:00–44:56），抽取49張1280×720原生幀並逐張實看，涵蓋評估、IKE、因果追蹤、key/value、ROME及hypernetwork/MEND。 官方列的 PPTX 文字、公式與講者備註已另行全讀，對照紀錄：sources/notes/root-ml2025-pptx-row-review-20261112.json。"
+    },
+    {
+      "id": "ml2025-edit",
+      "title": "Model Editing 官方投影片",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2025-course-data/edit.pdf",
+      "year": 2025,
+      "kind": "slides",
+      "pdf": "sources/pdf/ml2025-edit.pdf",
+      "read": "34頁全文及全部頁面圖像；公式以ROME附錄A與MEND第3節、附錄D交叉對照。PDF封面標2025/05/04，官方春季課表列5/2。"
+    },
+    {
+      "id": "rome-original-2022",
+      "title": "ROME 原論文：第3.1節與附錄A",
+      "url": "https://arxiv.org/html/2202.05262v5",
+      "year": 2022,
+      "kind": "paper",
+      "read": "第3.1節key/value取得與KL目標、附錄A完整最小平方推導；C為未中心化二階矩陣，W採舊最小平方解的條件。"
+    },
+    {
+      "id": "mend-original-2021",
+      "title": "MEND 原論文：第3.1節與附錄D",
+      "url": "https://arxiv.org/html/2110.11309v2",
+      "year": 2021,
+      "kind": "paper",
+      "read": "第3.1–3.2節與Algorithm 1/2、附錄D：單位置外積、逐位置轉換再加總、編輯器參數與編輯後損失。"
+    },
+    {
+      "id": "morning-modelupdates2026-code",
+      "title": "本篇CPU訓練與矩陣算例",
+      "url": "experiments/morning-modelupdates2026-examples.py",
+      "kind": "code",
+      "read": "ROME方向、ridge、局部key與兩次編輯；PyTorch實際外積梯度與兩參數編輯器500步訓練，結果保存在experiments/output/morning-modelupdates2026/results.json。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "what-to-change",
+      "title": "把公司總部改成高雄，還有哪些答案要一起看",
+      "html": "<p>假設模型原本知道虛構的「海灣公司」總部在臺南，現在你要把這項設定改成高雄。直接問「海灣公司總部在哪裡？」時，它應回答高雄；成立年份等其他資訊則希望留下來。</p><figure><a href=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/0240.webp\"><img src=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/0240.webp\" alt=\"模型編輯的可靠性、泛化與局部性測試\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>原片把原問句、同義改寫與其他知識分開問。三組結果一起看，才能描述這次更新到達的範圍。 <a href=\"https://www.youtube.com/watch?v=9HPsz7F0mJg&amp;t=240s\">原片 4:00</a>。</figcaption></figure><table><thead><tr><th>檢查</th><th>海灣公司的例子</th><th>希望看到什麼</th></tr></thead><tbody><tr><td>Reliability 可靠性</td><td>總部在哪裡？</td><td>原問句答高雄</td></tr><tr><td>Generalization 泛化</td><td>主要辦公室位在哪座城市？</td><td>換句話仍答高雄</td></tr><tr><td>Locality 局部性</td><td>公司在哪一年成立？</td><td>保留原本答案</td></tr></tbody></table><p>還可以反過來問「哪家公司總部在高雄？」或再走一步問「該總部所在的城市位於臺灣哪一區？」。前者看反向關係，後者看新知識是否能接上既有背景。這些問題會在後面的矩陣例子裡變成不同的輸入方向。</p><p>本篇依2025年主課影片展開，影片提到的是當年的HW8。若要在GPT2-XL跟做完整編輯、讀tokenizer與生成分數，接著看<a href=\"#/lesson/model-editing-workshop\">2026模型編輯作業篇</a>。這裡把重點放在更新本身如何求出、如何影響其他輸入。</p>"
+    },
+    {
+      "id": "context-edit",
+      "title": "先把新設定放進上下文，讓模型看見怎麼使用",
+      "html": "<p>最直接的做法，是在問題前放入新資訊。IKE（In-context Knowledge Editing）進一步放進幾種示範，讓模型看出新資訊應如何影響答案。</p><figure><a href=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/0550.webp\"><img src=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/0550.webp\" alt=\"IKE使用copy、update與retain示範\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>三種示範分別處理直接讀取新事實、將新事實接到相關問題，以及保留其他答案。圖中的人物與政治資訊屬於論文當時的示範資料。 <a href=\"https://www.youtube.com/watch?v=9HPsz7F0mJg&amp;t=550s\">原片 9:10</a>。</figcaption></figure><p>沿用虛構公司，可以把示範寫成這種形式：</p><pre><code>新設定：青禾公司的總部搬到臺中。\n問：青禾公司總部在哪裡？\n答：臺中。\n\n新設定：北灣公司總部搬到高雄。\n問：北灣公司的主要辦公城市是哪裡？\n答：高雄。\n\n新設定：遠山公司總部搬到臺南。\n原資料：遠山公司成立於2008年。\n問：遠山公司成立於哪一年？\n答：2008年。\n\n新設定：海灣公司的總部搬到高雄。\n問：海灣公司總部在哪裡？\n答：</code></pre><p>前三組把直接套用、改寫問法和保留其他欄位都示範出來。最後一組才是這次要回答的問題；模型參數維持原樣，新設定存在這次提供的上下文裡。</p><p>如果想把新關係寫進權重，接著就要決定動哪個模組、沿哪個方向改。ROME先定位一段與該事實查詢有關的計算，再求出一次小矩陣更新。</p>"
+    },
+    {
+      "id": "causal-tracing",
+      "title": "先把主體資訊擾亂，再逐一放回乾淨狀態",
+      "html": "<p>原片以「The Space Needle is in…」為例。模型原本續寫Seattle，課堂的編輯目標則指定為Taipei；這個反事實設定用來觀察寫入是否成功。</p><p>ROME的causal tracing先跑乾淨問題，保存各層狀態與Seattle的機率。接著擾亂主體文字的embedding，再把其中一個位置的乾淨hidden state放回這次受擾的計算，讓後面的網路繼續跑。</p><figure><a href=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/0930.webp\"><img src=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/0930.webp\" alt=\"乾淨計算與主體embedding受擾的計算並列\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>右側主體起始表示被擾亂；後續測試會將左側某個位置的乾淨狀態補回右側，再看答案如何恢復。 <a href=\"https://www.youtube.com/watch?v=9HPsz7F0mJg&amp;t=930s\">原片 15:30</a>。</figcaption></figure><figure><a href=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/1035.webp\"><img src=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/1035.webp\" alt=\"GPT2-XL中不同token與層被恢復後的Seattle機率\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>橫軸是層，縱軸是token；顏色是放回該位置後的p(Seattle)。主體最後一個token le*在中間層有明顯恢復區，句尾在較後層也有恢復區。 <a href=\"https://www.youtube.com/watch?v=9HPsz7F0mJg&amp;t=1035s\">原片 17:15</a>。</figcaption></figure><p>這張圖回答的是「在這個受擾查詢裡，恢復哪個位置能把答案帶回來」。沿著層與token掃過，就能挑出值得進一步研究的模組。接下來的ROME把操作集中在主體最後一個token附近、選定中間層MLP的輸出投影。</p><p>做這種比較時，乾淨問題、擾動位置與後續生成條件維持一致，才看得出補回哪個狀態造成差異。圖中的深色是答案機率的恢復，讀圖時可直接對到右側色條。</p>"
+    },
+    {
+      "id": "find-key-value",
+      "title": "key 從前向計算取得，value 則用新答案找出來",
+      "html": "<p>選定MLP後，ROME把它最後的線性映射看成一個key–value關係：輸入activation是key \\(k\\)，經過權重矩陣後送出的向量是value \\(v\\)。這兩個向量都由模型內部的計算定義。</p><figure><a href=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/1260.webp\"><img src=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/1260.webp\" alt=\"MLP最後線性映射的輸入k與希望的新輸出v\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>下方k*送進選定矩陣W，上方v*進入後續網路，最後引出指定的新答案。 <a href=\"https://www.youtube.com/watch?v=9HPsz7F0mJg&amp;t=1260s\">原片 21:00</a>。</figcaption></figure><p><strong>取得 \\(k^*\\)：</strong>將主體放進不同前文，從選定層、主體最後一個token讀出MLP內部的輸入activation，再平均。前文會改變表示，平均能把多種上下文一起納入這個查詢方向。</p><p><strong>尋找 \\(v^*\\)：</strong>固定模型其他權重，把這個位置暫時換成可調向量 \\(z\\)。調整 \\(z\\)，讓後續網路更傾向輸出新答案；同時以一般主體描述上的分布變化約束改動。ROME論文使用新答案的負對數機率與KL項來求這個向量。</p><p>例如課堂要讓最後文字由Seattle轉向Taipei，\\(v^*\\)會是一串浮點數，後面的層與輸出頭再把它轉成詞彙機率。找到這個內部目標後，下一步才讓權重本身實現 \\(k^*\\mapsto v^*\\)。</p>"
+    },
+    {
+      "id": "linear-memory",
+      "title": "先把一層縮成 y=Wk，讓尺寸都對得上",
+      "html": "<p>下面用無偏置線性映射 \\(y=Wk\\) 展開。\\(W\\)有 \\(d_{\\rm out}\\) 列、\\(d_{\\rm in}\\) 欄；輸入是 \\(d_{\\rm in}\\) 維，輸出是 \\(d_{\\rm out}\\) 維。</p>\\[\\begin{gathered}W\\in\\mathbb R^{d_{\\rm out}\\times d_{\\rm in}},\\\\k\\in\\mathbb R^{d_{\\rm in}},\\qquad v\\in\\mathbb R^{d_{\\rm out}}.\\end{gathered}\\]<p>原權重 \\(W\\)已經服務許多舊輸入。把它們一個一個排成欄：</p>\\[K=[k_1\\ k_2\\ \\cdots\\ k_n].\\]<p>現在加一個更新 \\(\\Delta W\\)。新key需要的補量是：</p>\\[r=v^*-Wk^*.\\]<p>所以這次要做到 \\(\\Delta Wk^*=r\\)。另一方面，對所有舊key造成的輸出改動排成矩陣，就是 \\(\\Delta WK\\)。我們可以用其中每個元素的平方和，計算這次碰到多少舊輸出。</p><figure><a href=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/1370.webp\"><img src=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/1370.webp\" alt=\"新key寫入新value，其他key希望維持原輸出\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>左側的新關係要改，右側其他key的映射則希望盡量留下來。下一節將這兩個要求寫成同一個最佳化問題。 <a href=\"https://www.youtube.com/watch?v=9HPsz7F0mJg&amp;t=1370s\">原片 22:50</a>。</figcaption></figure>"
+    },
+    {
+      "id": "rank-one-update",
+      "title": "滿足一筆新要求，同時讓舊輸出少動一些",
+      "html": "<p>用 \\(\\|\\cdot\\|_F^2\\) 表示矩陣中所有元素的平方和，這個目標可以寫成：</p>\\[\\begin{gathered}\\min_{\\Delta W}\\frac12\\|\\Delta WK\\|_F^2,\\\\\\text{條件：}\\Delta Wk^*=r.\\end{gathered}\\]<p>把 \\(C=KK^\\mathsf T\\) 代入，舊輸出代價也等於 \\(\\operatorname{tr}(\\Delta WC\\Delta W^\\mathsf T)\\)。trace是對角元素相加，剛好把每個輸出維度的改動平方都加總。</p><figure><a href=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/1740.webp\"><img src=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/1740.webp\" alt=\"ROME的C、殘差、分母與rank-one更新完整式\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>原片把C=KKᵀ、殘差與正規化分母放在一起。下文採原論文附錄A的平方誤差定義，將每一步推導展開。 <a href=\"https://www.youtube.com/watch?v=9HPsz7F0mJg&amp;t=1740s\">原片 29:00</a>。</figcaption></figure><p>先取 \\(C\\)正定、\\(k^*\\ne0\\)，結果為：</p>\\[\\begin{aligned}z&=C^{-1}k^*,\\\\\\Delta W&=\\frac{r z^\\mathsf T}{z^\\mathsf Tk^*},\\\\W_{\\rm new}&=W+\\Delta W.\\end{aligned}\\]<p>分子是「輸出補量」乘上「輸入方向」的外積，形狀剛好為 \\(d_{\\rm out}\\times d_{\\rm in}\\)。非零更新的rank為1；若新目標本來就成立，\\(r=0\\)，更新直接是0。</p><p>可以先代回條件核對：\\(\\Delta Wk^*=r(z^\\mathsf Tk^*)/(z^\\mathsf Tk^*)=r\\)。分母讓指定key剛好補足所缺的量。</p>"
+    },
+    {
+      "id": "derive-the-update",
+      "title": "C 的反方向為什麼出現在公式裡",
+      "html": "<p>把條件放進Lagrangian。用向量 \\(\\lambda\\)分別對應每個輸出維度：</p>\\[\\begin{aligned}\\mathcal L={}&\\frac12\\operatorname{tr}(\\Delta WC\\Delta W^\\mathsf T)\\\\&-\\lambda^\\mathsf T(\\Delta Wk^*-r).\\end{aligned}\\]<p>對 \\(\\Delta W\\)微分並令它為0：</p>\\[\\begin{aligned}\\Delta WC-\\lambda(k^*)^\\mathsf T&=0,\\\\\\Delta W&=\\lambda(k^*)^\\mathsf TC^{-1}.\\end{aligned}\\]<p>\\(C\\)是對稱矩陣，因此最後一項就是 \\(\\lambda(C^{-1}k^*)^\\mathsf T\\)。再用 \\(\\Delta Wk^*=r\\)求出倍率：</p>\\[\\begin{aligned}\\lambda\\big((k^*)^\\mathsf TC^{-1}k^*\\big)&=r,\\\\\\lambda&=\\frac{r}{(k^*)^\\mathsf TC^{-1}k^*}.\\end{aligned}\\]<p>把它放回去，就是上一節的rank-one式。這段推導的作用很實際：\\(C\\)描述舊輸入在哪些方向有較大的量；乘上 \\(C^{-1}\\)後，更新會較少沿那些昂貴方向走，再由分母調整到剛好滿足新要求。</p><p>實作可以解方程 \\(Cz=k^*\\)，直接取得需要的 \\(z\\)。下文的小例子使用 <code>np.linalg.solve(C, k)</code>，接著算外積。</p>"
+    },
+    {
+      "id": "try-edit",
+      "title": "先從單位矩陣開始，看看誰會一起改",
+      "html": "<p>令 \\(W=C=I\\)，新key為 \\(k^*=(1,0)^\\mathsf T\\)，目標由 \\((1,0)^\\mathsf T\\) 改成 \\((1,1)^\\mathsf T\\)。這次所缺的補量是 \\((0,1)^\\mathsf T\\)。</p>\\[\\begin{gathered}\\Delta W=\\begin{bmatrix}0&0\\\\1&0\\end{bmatrix},\\\\W_{\\rm new}=\\begin{bmatrix}1&0\\\\1&1\\end{bmatrix}.\\end{gathered}\\]<table><thead><tr><th>輸入</th><th>更新前</th><th>更新後</th></tr></thead><tbody><tr><td>(1,0)，指定key</td><td>(1,0)</td><td>(1,1)</td></tr><tr><td>(0,1)</td><td>(0,1)</td><td>(0,1)</td></tr><tr><td>(1,1)</td><td>(1,1)</td><td>(1,2)</td></tr></tbody></table><p>第二個輸入在第一座標為0，因此沒有接到這次更新；第三個輸入含有第一個方向，輸出便一起多了 \\((0,1)\\)。改一個rank-one矩陣，影響範圍會沿著那個輸入方向延伸。</p><div data-lab=\"rank-one-edit\"></div><p>試著把互動中的目標第二維改成2，再看指定key與混合key各移動多少。接下來改用一份有方向偏好的 \\(C\\)，就能看到ROME如何在可行方向之間挑選。</p>"
+    },
+    {
+      "id": "weighted-directions",
+      "title": "同樣寫進新答案，0.2／0.8 比 0.5／0.5 少碰舊輸出",
+      "html": "<p>現在改用兩個舊key：第一個是 \\((2,0)^\\mathsf T\\)，第二個是 \\((0,1)^\\mathsf T\\)。第一個方向的輸入量較大，權重同樣動一點，舊輸出會被放大兩倍。</p>\\[\\begin{gathered}W=I,\\qquad K=\\begin{bmatrix}2&0\\\\0&1\\end{bmatrix},\\\\C=KK^\\mathsf T=\\begin{bmatrix}4&0\\\\0&1\\end{bmatrix},\\\\k^*=\\begin{bmatrix}1\\\\1\\end{bmatrix},\\quad v^*=\\begin{bmatrix}2\\\\1\\end{bmatrix}.\\end{gathered}\\]<p>原本 \\(Wk^*=(1,1)^\\mathsf T\\)，因此只需將第一個輸出補1：</p>\\[\\begin{aligned}r&=(1,0)^\\mathsf T,\\\\z=C^{-1}k^*&=(1/4,1)^\\mathsf T,\\\\z^\\mathsf Tk^*&=5/4.\\end{aligned}\\]\\[\\begin{aligned}\\Delta W&=\\begin{bmatrix}0.2&0.8\\\\0&0\\end{bmatrix},\\\\W_{\\rm new}&=\\begin{bmatrix}1.2&0.8\\\\0&1\\end{bmatrix}.\\end{aligned}\\]<p>若把舊方向視為同樣昂貴，改用 \\(C=I\\)，第一列的更新就會平均分成 \\((0.5,0.5)\\)。兩種更新代入 \\((1,1)\\) 都得到新答案 \\((2,1)\\)；把它們放回同一組舊key，成本才分出高下。</p><table><thead><tr><th>更新第一列</th><th>舊key \\((2,0)\\) 的改動</th><th>舊key \\((0,1)\\) 的改動</th><th>總平方成本</th></tr></thead><tbody><tr><td>\\((0.2,0.8)\\)</td><td>\\((0.4,0)\\)</td><td>\\((0.8,0)\\)</td><td>\\(0.4^2+0.8^2=0.8\\)</td></tr><tr><td>\\((0.5,0.5)\\)</td><td>\\((1,0)\\)</td><td>\\((0.5,0)\\)</td><td>\\(1^2+0.5^2=1.25\\)</td></tr></tbody></table><figure><a href=\"assets/experiments/morning-modelupdates2026/rome-geometry.png\"><img src=\"assets/experiments/morning-modelupdates2026/rome-geometry.png\" alt=\"滿足新key的更新直線與舊輸出成本橢圓\" loading=\"lazy\" width=\"769\" height=\"806\"></a><figcaption>橫、縱軸是更新第一列的兩個元素。直線 a+b=1 保證新key補足1；橢圓是舊成本4a²+b²。加權解落在成本0.8的位置，平均分配則是1.25。</figcaption></figure><p>參數本身的平方改動量則相反：\\(0.2^2+0.8^2=0.68\\)，比平均分配的0.5大。這裡的目標是保留舊<strong>輸出</strong>，所以會接受較大的參數移動，換取較低的舊輸出成本。</p>"
+    },
+    {
+      "id": "why-c-and-w",
+      "title": "原本的舊答案 V 為什麼沒有出現在更新式裡",
+      "html": "<p>前面直接要求目前輸出 \\(WK\\) 少變。ROME原論文附錄A從另一個寫法出發：把每個舊key的希望答案排成 \\(V\\)，並假設原本的 \\(W\\) 是這些舊映射的最小平方解。</p>\\[\\begin{gathered}\\min_W\\|WK-V\\|_F^2,\\\\(WK-V)K^\\mathsf T=0.\\end{gathered}\\]<p>第二行是最小平方的常態方程。把原來的殘差記成 \\(E=WK-V\\)。更新後的誤差展開成原誤差、改動量，以及兩者的交叉項：</p>\\[\\begin{aligned}\n&\\|(W+\\Delta W)K-V\\|_F^2\\\\\n&=\\|E\\|_F^2+\\|\\Delta WK\\|_F^2\\\\\n&\\quad+2\\langle E,\\Delta WK\\rangle_F.\n\\end{aligned}\\]<p>由常態方程，最後一項為0。因此在這個條件下，最小化對舊答案 \\(V\\) 的誤差，等價於最小化這次的輸出改動。\\(V\\) 已透過求出 \\(W\\) 的過程影響結果。</p><p>程式另存了一組有舊殘差的例子：</p>\\[\\begin{gathered}K=\\begin{bmatrix}1&0&1\\\\0&1&1\\end{bmatrix},\\\\V=\\begin{bmatrix}1&0&2\\\\0&1&2\\end{bmatrix},\\\\W_{\\rm LS}=\\begin{bmatrix}4/3&1/3\\\\1/3&4/3\\end{bmatrix}.\\end{gathered}\\]<p>原誤差平方為 \\(2/3\\)。若加上上一節的 \\(\\Delta W\\)，這組 \\(K\\) 的改動成本是1.68，更新後對 \\(V\\) 的誤差便是 \\(2/3+1.68=2.3466667\\)。這次換了 \\(K\\)，所以成本也隨之改變。</p><p>實際使用現成權重時，可以明確採用「保留目前輸出」的目標 \\(\\|\\Delta WK\\|_F^2\\)。若要進一步把它解讀成保留一組指定舊答案 \\(V\\) 的最小平方推導，便檢查 \\(W\\) 與這組 \\(K,V\\) 是否符合上面的關係。</p>"
+    },
+    {
+      "id": "invertible-and-ridge",
+      "title": "C 要涵蓋哪些方向，ridge 又多付了哪一種成本",
+      "html": "<p>\\(C=KK^\\mathsf T\\) 使用原始key，沒有先減平均。它是未中心化的二階量；若改成 \\(KK^\\mathsf T/n\\)，整體縮放會在單次更新的分子、分母中抵消。實跑將 \\(C\\) 換成 \\(10C\\)，得到同一個更新。</p><p>對任意向量 \\(a\\)：</p>\\[a^\\mathsf TCa=\\|K^\\mathsf Ta\\|_2^2.\\]<p>當所有舊key合起來張成整個輸入空間，非零 \\(a\\) 都會得到正值，\\(C\\) 就正定且可逆。樣本數夠多還要看方向，例如：</p>\\[\\begin{gathered}K=\\begin{bmatrix}1&2&3\\\\2&4&6\\end{bmatrix},\\\\C=\\begin{bmatrix}14&28\\\\28&56\\end{bmatrix}.\\end{gathered}\\]<p>三個key都在同一直線上，\\(C\\) 的rank只有1。它們沒有提供另一個方向的保留成本。</p><p>若改用 \\(C+\\rho I\\)，\\(\\rho&gt;0\\)，等於把參數改動量也放進目標：</p>\\[\\min_{\\Delta W}\\frac12\\|\\Delta WK\\|_F^2+\\frac{\\rho}{2}\\|\\Delta W\\|_F^2.\\]<p>條件仍是 \\(\\Delta Wk^*=r\\)。沿用前面的 \\(C=\\operatorname{diag}(4,1)\\)，結果如下：</p><table><thead><tr><th>\\(\\rho\\)</th><th>更新第一列</th><th>舊輸出平方成本</th><th>參數平方改動</th></tr></thead><tbody><tr><td>0</td><td>(0.2, 0.8)</td><td>0.800000</td><td>0.680000</td></tr><tr><td>1</td><td>(2/7, 5/7)</td><td>0.836735</td><td>0.591837</td></tr><tr><td>10</td><td>(0.44, 0.56)</td><td>1.088000</td><td>0.507200</td></tr><tr><td>100</td><td>(0.492683, 0.507317)</td><td>1.228316</td><td>0.500107</td></tr></tbody></table><p>\\(\\rho\\) 愈大，解愈接近平均分配。新key每次都精確到位；被交換的是舊輸出成本與參數改動量。選 \\(\\rho\\) 時，就把這兩欄和實際保留題一起看。</p>"
+    },
+    {
+      "id": "nearby-keys",
+      "title": "一筆編輯也會改到附近的問法，改多少可以直接算",
+      "html": "<p>對任意輸入 \\(x\\)，把rank-one更新乘上去：</p>\\[\\Delta Wx=r\\frac{(k^*)^\\mathsf TC^{-1}x}{(k^*)^\\mathsf TC^{-1}k^*}.\\]<p>所有受影響的輸出都沿著 \\(r\\) 這個方向；前面的純量決定大小與正負。若 \\(x\\) 和 \\(k^*\\) 在 \\(C^{-1}\\) 定義的內積下正交，這次改動就為0。</p><p>用一條小曲線模擬相近問法的表示：</p>\\[x(t)=k^*+t(1,-1)^\\mathsf T.\\]<p>這組數值實驗希望每種問法都在原輸出 \\(W_0x(t)\\) 上補同一個 \\(r=(1,0)^\\mathsf T\\)。加權解的第一列是 \\((0.2,0.8)\\)，所以它實際補的是：</p>\\[0.2(1+t)+0.8(1-t)=1-0.6t.\\]<table><thead><tr><th>\\(t\\)</th><th>第一個輸出的目標誤差</th></tr></thead><tbody><tr><td>−0.30</td><td>+0.18</td></tr><tr><td>−0.15</td><td>+0.09</td></tr><tr><td>0</td><td>0</td></tr><tr><td>+0.15</td><td>−0.09</td></tr><tr><td>+0.30</td><td>−0.18</td></tr></tbody></table><figure><a href=\"assets/experiments/morning-modelupdates2026/rome-paraphrase-ridge.png\"><img src=\"assets/experiments/morning-modelupdates2026/rome-paraphrase-ridge.png\" alt=\"相近key的編輯誤差，以及ridge的保留成本變化\" loading=\"lazy\" width=\"1455\" height=\"712\"></a><figcaption>左圖的t=0是原編輯key，其餘點是明確指定的新測試輸入；右圖把ridge下的舊輸出成本與參數改動量並列。這組資料可逐點重算。</figcaption></figure><p>平均分配的 \\((0.5,0.5)\\) 沿這條曲線剛好都補1，因此本組相近key誤差為0，但它對舊key的成本是1.25。選擇兩種規則時，舊知識與新問法的評分會給出不同偏好。</p><p>這些key是二維人工輸入。在語言模型中，可用實際改寫問題讀出對應activation，再檢查它們沿哪些方向變動。這也說明了為什麼原問句與改寫問句要分開記錄。</p>"
+    },
+    {
+      "id": "second-edit",
+      "title": "第二次編輯為什麼把第一次的答案推走",
+      "html": "<p>接著在同一個 \\(W_0=I\\)、\\(C=\\operatorname{diag}(4,1)\\) 上安排兩個要求：</p>\\[\\begin{gathered}k_1=(1,1)^\\mathsf T,\\quad v_1=(2,1)^\\mathsf T,\\\\k_2=(1,-1)^\\mathsf T,\\quad v_2=(1,-2)^\\mathsf T.\\end{gathered}\\]<p>第一次完成後：</p>\\[W_1=\\begin{bmatrix}1.2&0.8\\\\0&1\\end{bmatrix}.\\]<p>此時第二個key得到 \\(W_1k_2=(0.4,-1)^\\mathsf T\\)，距離新目標的殘差是 \\(r_2=(0.6,-1)^\\mathsf T\\)。用這個<strong>當下殘差</strong>再算一次更新：</p>\\[\\begin{aligned}\\Delta W_2&=\\begin{bmatrix}0.12&-0.48\\\\-0.2&0.8\\end{bmatrix},\\\\W_{1\\to2}&=\\begin{bmatrix}1.32&0.32\\\\-0.2&1.8\\end{bmatrix}.\\end{aligned}\\]<p>第二題現在正確；第一題卻變成：</p>\\[W_{1\\to2}k_1=(1.64,1.6)^\\mathsf T.\\]<p>第一題漂移量 \\((-0.36,0.6)^\\mathsf T\\) 正好等於 \\(-0.6r_2\\)。這個 \\(-0.6\\) 來自兩個key在保留幾何下的重疊：</p>\\[\\frac{k_2^\\mathsf TC^{-1}k_1}{k_2^\\mathsf TC^{-1}k_2}=\\frac{1/4-1}{1/4+1}=-0.6.\\]<p>雖然 \\(k_1^\\mathsf Tk_2=0\\)，加上 \\(C^{-1}\\) 後的內積變成 \\(-0.75\\)。因此這組保留成本下，第二次更新會沿著第一個key產生作用。</p>"
+    },
+    {
+      "id": "edit-order-and-merge",
+      "title": "交換順序，或把兩份獨立更新相加，結果都不同",
+      "html": "<p>沿用同一對要求，將第一次、第二次對調，最後得到：</p>\\[W_{2\\to1}=\\begin{bmatrix}1.2&0.8\\\\-0.32&1.32\\end{bmatrix}.\\]<p>這時第一題精確到位，第二題變成 \\((0.4,-1.64)^\\mathsf T\\)。最近一次的硬條件得到滿足，較早的要求則承受後續更新的影響。</p><p>還有一種做法：兩個編輯各自從 \\(W_0\\) 出發算出更新，再把它們相加。第二份更新使用的殘差來自 \\(W_0k_2\\)，所以得到：</p>\\[\\begin{aligned}W_{\\rm add}\n&=W_0+\\Delta W_1^{(0)}+\\Delta W_2^{(0)},\\\\W_{\\rm add}\n&=\\begin{bmatrix}1.2&0.8\\\\-0.2&1.8\\end{bmatrix}.\\end{aligned}\\]<p>兩個輸出分別是 \\((2,1.6)\\) 與 \\((0.4,-2)\\)，各有一個維度偏離。這和<a href=\"#/lesson/model-merging\">模型合併篇</a>的共同起點相呼應：共同起點讓更新可以相加，效果則要由合併後的輸出來評分。</p><table><thead><tr><th>方法</th><th>第一題誤差平方</th><th>第二題誤差平方</th><th>舊key改動成本</th></tr></thead><tbody><tr><td>先1再2</td><td>0.4896</td><td>0</td><td>1.312</td></tr><tr><td>先2再1</td><td>0</td><td>0.4896</td><td>1.312</td></tr><tr><td>兩份獨立更新相加</td><td>0.36</td><td>0.36</td><td>1.6</td></tr><tr><td>同時滿足兩題</td><td>0</td><td>0</td><td>2.5</td></tr></tbody></table><figure><a href=\"assets/experiments/morning-modelupdates2026/editing-sequence.png\"><img src=\"assets/experiments/morning-modelupdates2026/editing-sequence.png\" alt=\"兩種編輯順序、獨立更新相加與聯合解的輸出誤差\" loading=\"lazy\" width=\"1348\" height=\"745\"></a><figcaption>同一組key與目標，因為殘差計算時使用的權重不同，得到不同矩陣。表格保留每題的平方誤差，較容易看出是哪一題被後續操作推走。</figcaption></figure><p>下一節直接求表格最後一列，看看同時固定兩項新關係要付多少代價。</p>"
+    },
+    {
+      "id": "joint-constraints",
+      "title": "把兩個新要求一起寫進方程，代價變成多少",
+      "html": "<p>把兩個新key排成 \\(K_*\\)，目標排成 \\(V_*\\)：</p>\\[\\begin{gathered}K_*=\\begin{bmatrix}1&1\\\\1&-1\\end{bmatrix},\\\\V_*=\\begin{bmatrix}2&1\\\\1&-2\\end{bmatrix}.\\end{gathered}\\]<p>這次同時要求 \\(W_{\\rm joint}K_*=V_*\\)。兩個key獨立，剛好把二維輸入空間定滿，所以唯一解為：</p>\\[\\begin{aligned}W_{\\rm joint}&=V_*K_*^{-1},\\\\&=\\begin{bmatrix}1.5&0.5\\\\-0.5&1.5\\end{bmatrix}.\\end{aligned}\\]<p>相對 \\(W_0=I\\)，更新為 \\(\\bigl[\\begin{smallmatrix}0.5&0.5\\\\-0.5&0.5\\end{smallmatrix}\\bigr]\\)。代入舊key \\((2,0)\\) 與 \\((0,1)\\)，輸出分別移動 \\((1,-1)\\) 與 \\((0.5,0.5)\\)，平方成本合計：</p>\\[1^2+(-1)^2+0.5^2+0.5^2=2.5.\\]<p>這組聯合條件精確保住兩項新要求，舊輸出付出的成本也較高。前一節依序更新的成本1.312較低，是因為最後只保證當次的硬條件。</p><p>若改用 \\(C=I\\)，這對key在該度量下互相正交；第二次更新對第一題的交叉因子為0。實跑的順序編輯因此也得到這個聯合解。是否互相干擾，要一起看key與所用的保留幾何。</p><p>多筆模型知識編輯會進一步處理大量key、近似保留與多層分配。作業篇的<a href=\"#/lesson/model-editing-workshop\">MEMIT單層解與實際模型流程</a>可接著讀；本節先把兩個硬條件的線性問題完整算完。</p>"
+    },
+    {
+      "id": "gradient-outer-product",
+      "title": "單一位置的梯度，本來就可以拆成兩個向量",
+      "html": "<p>現在換一條路：先用新答案算一般訓練梯度，再學著把梯度改成更適合的編輯。MEND利用的起點很簡單。對線性層 \\(a=Wx\\)，把後面網路傳回的梯度記為 \\(\\delta=\\partial L/\\partial a\\)。</p>\\[\\begin{aligned}a_i&=\\sum_jW_{ij}x_j,\\\\\\frac{\\partial L}{\\partial W_{ij}}&=\\delta_i x_j,\\\\\\nabla_WL&=\\delta x^\\mathsf T.\\end{aligned}\\]<p>每個矩陣元素都由「該輸出的回傳梯度」乘上「該輸入分量」得到。一個位置就形成一個外積。</p><p>這次程式真的讓PyTorch算一次：取 \\(W=I\\)、\\(x=(2,-1)^\\mathsf T\\)、目標 \\(y=(-1,-5)^\\mathsf T\\)，損失為 \\(\\tfrac12\\|Wx-y\\|^2\\)。</p>\\[\\begin{aligned}a&=(2,-1)^\\mathsf T,\\\\\\delta=a-y&=(3,4)^\\mathsf T,\\\\L&=\\tfrac12(3^2+4^2)=12.5.\\end{aligned}\\]\\[\\nabla_WL=\\begin{bmatrix}6&-3\\\\8&-4\\end{bmatrix}.\\]<p>autograd得到的矩陣與 \\(\\delta x^\\mathsf T\\) 完全一致，最大元素差為0。第二列是第一列的 \\(4/3\\) 倍，因此rank是1。</p><p>也可以保留原有的<a href=\"experiments/inference_and_editing_examples.py\">有限差分例子</a>：逐一將權重加減一小量，查看損失變化率。新的<a href=\"experiments/morning-modelupdates2026-examples.py\">CPU程式</a>則直接保存實際backward結果與外積，兩種方式都能對到同一個導數。</p>"
+    },
+    {
+      "id": "many-positions",
+      "title": "一整段文字要把各位置加起來，rank 可以上升",
+      "html": "<p>一個batch裡有多筆資料，一段文字又有多個token。對同一個權重矩陣，每個位置都貢獻自己的外積：</p>\\[\\nabla_WL=\\sum_t\\delta_t x_t^\\mathsf T.\\]<p>例如兩個位置分別貢獻：</p>\\[\\begin{gathered}G_1=\\begin{bmatrix}1&0\\\\0&0\\end{bmatrix},\\\\G_2=\\begin{bmatrix}0&0\\\\0&1\\end{bmatrix},\\\\G_1+G_2=I.\\end{gathered}\\]<p>每一項rank是1，總和rank是2。程式也保存了這組結果。</p><p>MEND保留每個位置的 \\((x_t,\\delta_t)\\)，先逐位置送入編輯網路，得到 \\((\\tilde x_t,\\tilde\\delta_t)\\)，再組成外積、加總：</p>\\[\\widetilde G=\\sum_t\\tilde\\delta_t\\tilde x_t^\\mathsf T.\\]<p>編輯網路若帶非線性，先加總再轉換會得到另一種運算。保留逐位置因子，才是論文使用的流程；每項更新都很小，總更新仍可由多個獨立方向組成。</p>"
+    },
+    {
+      "id": "learn-an-editor",
+      "title": "固定原模型，讓另一個模型學會怎麼改它",
+      "html": "<p>把原模型參數記為 \\(\\theta\\)，編輯器的參數記為 \\(\\phi\\)。編輯器收到「這一題要改成什麼答案」，產生一份更新 \\(e_\\phi\\)，原模型再用 \\(\\theta+e_\\phi\\) 回答。輸出另一個網路參數的網路，稱為hypernetwork。</p><figure><a href=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/2050.webp\"><img src=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/2050.webp\" alt=\"編輯模型產生e，加入待編輯模型θ\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>綠色模型產生更新，藍色模型用更新後的參數回答。訓練訊號來自最終回答，因此不需要逐一標示每個權重該改多少。 <a href=\"https://www.youtube.com/watch?v=9HPsz7F0mJg&amp;t=2050s\">原片 34:10</a>。</figcaption></figure><p>一筆編輯訓練資料可以包含三組問題：</p><table><thead><tr><th>用途</th><th>虛構公司例子</th></tr></thead><tbody><tr><td>產生編輯</td><td>海灣總部在哪裡？新答案：高雄。</td></tr><tr><td>評分新關係</td><td>海灣主要辦公室位在哪座城市？目標：高雄。</td></tr><tr><td>評分保留行為</td><td>遠山公司成立於哪一年？維持原模型的回答分布。</td></tr></tbody></table><figure><a href=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/2190.webp\"><img src=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/2190.webp\" alt=\"訓練編輯器與使用編輯器的資料流程\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>左側用編輯題與保留題調整φ；右側收到新的編輯要求後，由已學會的編輯器產生更新。 <a href=\"https://www.youtube.com/watch?v=9HPsz7F0mJg&amp;t=2190s\">原片 36:30</a>。</figcaption></figure><p>MEND在原編輯問答上取得梯度，讓編輯器產生新權重；再用等價或改寫問答評分新關係，用獨立保留問題衡量分布變化。論文的訓練目標為：</p>\\[\\begin{aligned}L_{\\rm edit}&=-\\log p_{\\theta+e_\\phi}(y'_e\\mid x'_e),\\\\L_{\\rm loc}&=\\operatorname{KL}(p_\\theta\\|p_{\\theta+e_\\phi}),\\\\L_\\phi&=c_eL_{\\rm edit}+L_{\\rm loc}.\\end{aligned}\\]<p>KL的兩個分布都條件於同一個保留輸入 \\(x_{\\rm loc}\\)，方向是原模型到編輯後模型。固定 \\(\\theta\\)，更新的是 \\(\\phi\\)；梯度從編輯後的回答，沿著 \\(e_\\phi\\) 回到編輯器。</p><p>每一筆訓練編輯都從固定原模型出發，這讓編輯器反覆練習「面對新要求時如何產生一次更新」。連續累積更新的效果，則另外依實際編輯順序測量。</p>"
+    },
+    {
+      "id": "mend-factor-network",
+      "title": "MEND 把巨大矩陣轉換，縮成逐位置的因子轉換",
+      "html": "<p>一個 \\(1024\\times1024\\) 梯度有1,048,576個元素。若展平後用完整線性層，映射到同樣長度，單是權重數就會到：</p>\\[1024^4=1{,}099{,}511{,}627{,}776.\\]<p>約1.1兆個權重。逐位置的外積卻只需要兩個1024維向量，輸入合計2048個數。</p><figure><a href=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/2610.webp\"><img src=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/2610.webp\" alt=\"MEND轉換梯度的兩個因子再組回矩陣\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>左下用兩個向量表示一項梯度；右邊先轉換這對向量，再用外積形成新的更新。 <a href=\"https://www.youtube.com/watch?v=9HPsz7F0mJg&amp;t=2610s\">原片 43:30</a>。</figcaption></figure><p><a href=\"https://arxiv.org/html/2110.11309v2\">MEND第3.1節</a>把兩個因子串接，送進帶殘差連接、低秩權重的小MLP，再拆回兩個向量。它的兩個連續區塊可以逐步修正原因子；最後仍依上一節的方式，逐位置外積後加總。</p><p>形狀相同的待編輯矩陣共用編輯網路；各層另有自己的縮放與位移，讓共用規則能因層而調整。形成 \\(\\widetilde G_\\ell\\) 後，使用該層學得的純量步長：</p>\\[W_{\\ell,\\rm new}=W_\\ell-\\alpha_\\ell\\widetilde G_\\ell.\\]<p>減號沿用梯度下降的記法。若把整份更新記成 \\(e_\\ell\\)，則 \\(e_\\ell=-\\alpha_\\ell\\widetilde G_\\ell\\)，再寫成 \\(W_\\ell+e_\\ell\\)。這兩種表示可以直接換算。</p><p>前面的 \\(\\delta x^\\mathsf T\\) 讓這個設計有可追算的起點：編輯器讀到的是「哪些輸入觸發了這次誤差、後面要求怎麼調整」，再由編輯後的效果學會修改這些因子。</p>"
+    },
+    {
+      "id": "train-two-step-sizes",
+      "title": "先讓只有兩個參數的編輯器真的學一次",
+      "html": "<p>課堂也提出較簡單的版本：先算一般梯度，再替各個方向學步長。這個版本適合把整個訓練流程攤開來算。</p><figure><a href=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/2420.webp\"><img src=\"assets/frames/morning-modelupdates2026/9HPsz7F0mJg/2420.webp\" alt=\"以梯度為起點學習各方向的更新尺度\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>課堂先從調整梯度、學習步長切入，接著才進到大型梯度如何用兩個因子表示。 <a href=\"https://www.youtube.com/watch?v=9HPsz7F0mJg&amp;t=2420s\">原片 40:20</a>。</figcaption></figure><p>本機例子固定 \\(W_0=I\\)、\\(k=(1,1)^\\mathsf T\\)、舊key \\(K=\\operatorname{diag}(2,1)\\)。每筆新要求指定一個殘差 \\(r\\)，目標為 \\(v=W_0k+r\\)。64筆訓練殘差由seed 4401的標準常態產生，另外64筆測試殘差用seed 5501產生。</p><p>在原權重上，新題平方損失的梯度為：</p>\\[G=(W_0k-v)k^\\mathsf T=-rk^\\mathsf T.\\]<p>編輯器只學兩個欄方向的步長 \\(\\alpha=(a,b)\\)：</p>\\[\\begin{aligned}\\Delta W&=-G\\operatorname{diag}(a,b),\\\\&=r(a,b).\\end{aligned}\\]<p>每筆 \\(r\\) 產生自己的矩陣更新，兩個步長則由所有訓練編輯共用。訓練設定為float64、Adam、learning rate 0.03、500次更新，初始步長 \\((0.1,0.1)\\)。原矩陣沒有加入optimizer，實跑前後最大變化為0。</p><p>這裡的編輯器是課堂步長概念的兩參數實作。它接收梯度並學尺度；上一節的MEND則用因子網路學習更豐富的轉換。</p>"
+    },
+    {
+      "id": "two-step-objective",
+      "title": "兩個步長的最佳值，訓練前就能手算",
+      "html": "<p>編輯器的目標把新題誤差與舊輸出改動一起平均：</p>\\[\\begin{aligned}L(a,b)={}&\\tfrac12\\operatorname{mean}\\|W_{\\rm new}k-v\\|^2\\\\&+\\tfrac{\\beta}{2}\\operatorname{mean}\\|\\Delta WK\\|_F^2.\\end{aligned}\\]<p>本次 \\(\\beta=0.1\\)。因為 \\(k=(1,1)\\)，實際補量是 \\((a+b)r\\)；新題還剩 \\((a+b-1)r\\)。舊key則將兩個方向加權成 \\(4a^2+b^2\\)。令 \\(q=\\operatorname{mean}\\|r\\|^2\\)，便得到：</p>\\[L=\\frac q2\\left[(a+b-1)^2+\\beta(4a^2+b^2)\\right].\\]<p>對 \\(a,b\\) 微分。當 \\(\\beta&gt;0\\) 時，兩個一階條件是：</p>\\[\\begin{aligned}a+b-1+4\\beta a&=0,\\\\a+b-1+\\beta b&=0.\\end{aligned}\\]<p>相減得到 \\(b=4a\\)，再代回：</p>\\[\\begin{aligned}a&=\\frac1{5+4\\beta}=\\frac5{27},\\\\b&=\\frac4{5+4\\beta}=\\frac{20}{27}.\\end{aligned}\\]<p>兩者合計 \\(25/27\\)，所以每個新目標還留下 \\(2/27\\) 的殘差。這正是本次目標允許的取捨：少補一點新答案，換取較低的舊輸出改動。</p><figure><a href=\"assets/experiments/morning-modelupdates2026/learned-editor.png\"><img src=\"assets/experiments/morning-modelupdates2026/learned-editor.png\" alt=\"兩個可學步長的訓練軌跡與不同測試方向的結果\" loading=\"lazy\" width=\"1420\" height=\"683\"></a><figcaption>步長從(0.1,0.1)走向閉式解(5/27,20/27)。測試分成原本的key方向與改成(1,0)的方向，兩種結果分開呈現。</figcaption></figure><p>500次更新後，實際學得 \\((0.1851851851853,\\ 0.7407407407436)\\)，與手算解吻合。訓練目標從0.555342降到0.063777；結果檔每10步保存一次，共51個狀態，能看到它如何接近這個解。</p><p>若強制兩個方向共用同一個步長 \\(a=b=s\\)，手算則得到 \\(s=2/(4+5\\beta)=4/9\\)。下一節也把這個較受限制的編輯器列入比較。</p>"
+    },
+    {
+      "id": "editor-test-results",
+      "title": "換成沒看過的新答案，兩參數規則表現如何",
+      "html": "<p>下面使用seed 5501的64筆獨立測試殘差。key仍是訓練時的 \\((1,1)\\)，每筆新答案不同；測試資料沒有用來調整步長。</p><table><thead><tr><th>編輯規則</th><th>新題平均平方誤差</th><th>舊輸出平均平方改動</th><th>合併目標</th></tr></thead><tbody><tr><td>學得兩個步長</td><td>0.010648</td><td>1.331050</td><td>0.071877</td></tr><tr><td>兩欄都用0.5</td><td>0</td><td>2.425838</td><td>0.121292</td></tr><tr><td>共用最佳步長4/9</td><td>0.023959</td><td>1.916712</td><td>0.107815</td></tr><tr><td>ROME硬條件</td><td>約0</td><td>1.552536</td><td>0.077627</td></tr></tbody></table><p>「合併目標」沿用 \\(\\tfrac12\\) 新題誤差加 \\(0.1/2\\) 舊改動。ROME使用 \\((0.2,0.8)\\) 的方向，精確滿足每筆新目標；學得步長為 \\((5/27,20/27)\\)，略微縮小整份更新，所以新題有小量殘差、舊改動較少。</p><p>若任務要求新key必須精確到位，這張表中可選硬條件解。若採用本次的加權目標，兩個可學步長得到最低分。用哪一欄決定方法，應對應你想完成的更新。</p><p>共用最佳步長4/9已經針對相同目標最佳化，但它把兩個方向綁在一起。兩參數版本可以讓第一個昂貴方向少動、第二個方向多動，因此同時降低新題誤差與舊改動。</p>"
+    },
+    {
+      "id": "editor-key-shift",
+      "title": "只換輸入方向，學到的規則就露出盲點",
+      "html": "<p>保留同一批64筆測試殘差，將key改成 \\(k'=(1,0)^\\mathsf T\\)，目標仍按 \\(v'=W_0k'+r\\) 產生。兩個步長維持剛才的值。</p><p>這時梯度只有第一欄非零：</p>\\[\\begin{aligned}G'&=-r(1,0),\\\\\\Delta W'&=r(a,0),\\\\\\Delta W'k'&=ar.\\end{aligned}\\]<p>編輯器以前習慣把大部分更新放在第二欄；現在第二個輸入分量是0，那一欄幫不上忙。它只補上 \\(a=5/27\\) 的殘差比例。</p><table><thead><tr><th>編輯規則</th><th>新題平均平方誤差</th><th>舊輸出平均平方改動</th></tr></thead><tbody><tr><td>學得兩個步長</td><td>1.288456</td><td>0.266210</td></tr><tr><td>兩欄都用0.5</td><td>0.485168</td><td>1.940670</td></tr><tr><td>共用最佳步長4/9</td><td>0.598972</td><td>1.533369</td></tr><tr><td>依新key重算ROME</td><td>約0</td><td>7.762682</td></tr></tbody></table><p>學得規則的新題誤差從0.010648升到1.288456；低舊成本來自更新很小。ROME則為新方向重算更新，精確補足 \\(r\\)，但這個方向也正是舊key \\((2,0)\\) 使用的方向，保留成本因而大幅提高。</p><p>這組測試把兩種泛化分開了：同方向的新答案，以及新輸入方向。若預期編輯各式各樣的事實，訓練編輯器時就要讓key方向也有變化，再保留未見過的key與目標組合做測試。這裡先把固定方向訓練的實際結果完整留下來。</p>"
+    },
+    {
+      "id": "run-editing-example",
+      "title": "從數字表回到可以重跑的程式",
+      "html": "<p>在專案根目錄執行：</p><pre><code>.qa\\torch-env\\Scripts\\python.exe experiments\\morning-modelupdates2026-examples.py</code></pre><p>程式使用NumPy、PyTorch與Matplotlib，執行合併篇與本篇的共同CPU實驗。這次紀錄為Python 3.12.14、NumPy 2.5.4、PyTorch 2.15.0+cpu，使用2個CPU執行緒；程式內部記錄的運算與繪圖時間約3.85秒。</p><table><thead><tr><th>檔案</th><th>可查看什麼</th></tr></thead><tbody><tr><td><a href=\"experiments/output/morning-modelupdates2026/results.json\">results.json</a></td><td>單次ROME、ridge、相近key、順序編輯、實際梯度與兩組測試結果</td></tr><tr><td><a href=\"experiments/output/morning-modelupdates2026/data-and-models.npz\">data-and-models.npz</a></td><td>實際產生的資料與訓練／測試殘差</td></tr><tr><td><a href=\"experiments/morning-modelupdates2026-examples.py\">完整程式</a></td><td>資料生成、500步編輯器訓練、結果保存與10張圖的繪製</td></tr></tbody></table><p>讀程式可以從 <code>rome_update</code> 開始：先算殘差，解 \\(Cz=k\\)，做外積，再除以 \\(z^\\mathsf Tk\\)。接著看編輯器迴圈：每一筆殘差都由原矩陣產生梯度，再用共用步長形成一份暫時編輯後的矩陣，計算新題與舊key成本。</p><p>想動手改一項設定，可以把 \\(\\beta\\) 改成0.5，先用 \\(a=1/(5+4\\beta)\\)、\\(b=4/(5+4\\beta)\\) 預測 \\((1/7,4/7)\\)，再跑一次比對。測試key改成 \\((0,1)\\) 時，也可以先推算只剩第二欄作用，看看程式結果是否符合你的預測。</p>"
+    },
+    {
+      "id": "evaluate-an-edit",
+      "title": "真正評估一次知識更新時，保留逐題結果",
+      "html": "<p>回到海灣公司總部的例子。可以先整理二十筆要更新的事實，每筆各留原問句、兩個改寫問句、反向問題與後續問題；再放進一組主題接近、答案應維持的題目，例如其他公司的總部與同公司的成立年份。</p><table><thead><tr><th>問題組</th><th>記錄項目</th><th>若表現退步，接著看什麼</th></tr></thead><tbody><tr><td>原編輯問句</td><td>新答案機率、是否生成目標答案</td><td>key／value取得與當次寫入殘差</td></tr><tr><td>改寫問句</td><td>每種問法的答對率與變化</td><td>不同前文下的表示方向、訓練編輯的涵蓋範圍</td></tr><tr><td>反向與後續問題</td><td>新關係是否能接到其他推論</td><td>相關計算是否也受到適當更新</td></tr><tr><td>相近保留題</td><td>答案變化、分布KL、原答對題保留率</td><td>保留資料、更新幾何與成本權重</td></tr><tr><td>先前已編輯的題目</td><td>每次追加編輯後的逐題成績</td><td>key間交叉影響與編輯順序</td></tr></tbody></table><p>先記原模型，再以相同問題與生成設定測編輯後模型。若連續更新很多項知識，就像前面的兩題表格，每加一筆都回頭測舊編輯。平均分旁邊保留逐題變化，才知道是不是某幾項新知識被後續更新推走。</p><p>語言模型的目標答案可能含多個token；如何切出目標token、計算teacher-forced分數，以及如何對照實際生成，已在<a href=\"#/lesson/model-editing-workshop\">模型編輯作業篇</a>展開。把那些可執行評分接到本篇的矩陣視角，就能由錯在哪一題，追到更新的哪一部分。</p>"
+    },
+    {
+      "id": "choose-an-edit",
+      "title": "看到哪一種問題，就回到哪一個環節",
+      "html": "<p>如果新資訊只需要在一段對話裡生效，可以先用IKE式示範，讓原問句、改寫與保留題都出現在上下文設計中。需要改權重時，先決定要動的模組與內部key/value，再選更新規則。</p><p>ROME把一筆指定key的要求寫成硬條件，舊key決定更新方向的成本。前面的0.8與1.25告訴我們，權重移動量和輸出移動量會選出不同的解；\\(-0.6\\) 的交叉因子則讓順序干擾可以直接計算。</p><p>學習式編輯器把更新規則交給資料。這次只學兩個步長，就能在既定方向上接近手算最佳值；換成另一個方向，失敗也很明顯。MEND把這個想法擴成逐位置的因子網路，訓練資料與測試問題因此成為方法的一部分。</p><p>實作時可以沿著這條線往回查：原問句有沒有寫入、其他問法的表示如何變動、舊題在哪個方向被碰到、下一筆更新又把誰推走。每一層都有對應的題目與數字，便能決定接著改表示、成本、訓練編輯資料，或多筆更新的處理方式。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "把公司總部改成高雄後，原問句答對、改寫問句答錯，成立年份則維持正確。最直接暴露的是哪個問題？",
+      "options": [
+        "可靠性失敗：原問句沒有被更新",
+        "泛化不足：更新沒有穩定延伸到同義問法",
+        "局部性失敗：無關知識被改變"
+      ],
+      "answer": 1,
+      "explanation": "原問句已答對，因此這筆更新通過指定問題的可靠性測試。錯在同義問法，下一步應檢查編輯對不同上下文與主詞表示的泛化。成立年份保留則是這一題局部性測試的結果。"
+    },
+    {
+      "question": "沿用二維互動的 W=C=I、k*=(1,0)，把目標 v* 改成 (1,2)。更新後輸入 (1,1) 得到什麼？",
+      "options": [
+        "(1,1)",
+        "(1,2)",
+        "(1,3)"
+      ],
+      "answer": 2,
+      "explanation": "r=(0,2)，所以 ΔW=[[0,0],[2,0]]，Wnew=[[1,0],[2,1]]。乘上 (1,1) 得 (1,3)。目標輸入與混合輸入都含第一個方向，因此都受到更新影響。"
+    },
+    {
+      "question": "MEND 訓練編輯模型時，哪一組損失最貼近課堂的目標？",
+      "options": [
+        "只讓參數更新的數值越大越好",
+        "只要求原模型重現舊答案",
+        "讓編輯後模型回答新問題，並保留無關問題的行為"
+      ],
+      "answer": 2,
+      "explanation": "編輯模型經由編輯後的原模型接收梯度。新答案的損失推動更新成功，保留項則限制更新影響的範圍；兩者共同決定編輯規則。"
+    },
+    {
+      "question": "單一位置的 x=(2,−1)、回傳梯度δ=(3,4)，權重矩陣的梯度是哪一組？",
+      "options": [
+        "[[6,−3],[8,−4]]",
+        "[[6,8],[−3,−4]]",
+        "[[5,2],[6,3]]"
+      ],
+      "answer": 0,
+      "explanation": "y=Wx 使用欄向量記法，梯度是δxᵀ。第一列為3×(2,−1)，第二列為4×(2,−1)。"
+    },
+    {
+      "question": "兩個位置各自的梯度都是rank one，合計後的梯度可能是什麼？",
+      "options": [
+        "一定仍是rank one",
+        "可能有兩個獨立方向，例如兩項相加得到I",
+        "一定變成零矩陣"
+      ],
+      "answer": 1,
+      "explanation": "外積項(1,0)ᵀ(1,0)與(0,1)ᵀ(0,1)各自rank one，兩者相加是2×2單位矩陣，rank為2。"
+    },
+    {
+      "question": "IKE把新設定放進哪裡，讓本次回答使用新資訊？",
+      "options": [
+        "本次提供的上下文與示範",
+        "所有MLP權重的每一列",
+        "訓練資料原檔的每一個舊標籤"
+      ],
+      "answer": 0,
+      "explanation": "IKE利用上下文的新事實及copy／update／retain示範。原模型參數維持原樣，這次提供的文字引導回答如何使用新資訊。"
+    },
+    {
+      "question": "因果追蹤熱圖中，某一格p(Seattle)明顯恢復，對應哪個操作？",
+      "options": [
+        "把整個模型重新訓練到Seattle",
+        "在主體受擾的計算中，放回該層、該token的乾淨狀態，再跑後續網路",
+        "直接把Seattle加入最終輸出字串"
+      ],
+      "answer": 1,
+      "explanation": "每一格固定同一個受擾查詢，只改變補回乾淨狀態的位置。顏色記錄後續得到的答案機率，能定位哪些狀態對這個恢復過程有作用。"
+    },
+    {
+      "question": "ROME中的k*與v*，哪個描述符合本篇流程？",
+      "options": [
+        "兩者都是直接輸入的城市名稱字串",
+        "k*由選定位置的activation取得，v*是經由後續答案損失求出的內部向量",
+        "k*是最後一層所有詞的機率，v*是學習率"
+      ],
+      "answer": 1,
+      "explanation": "主體在不同前文下的內部表示用來取得k*。v*則被調整到讓後續模型更傾向新答案，並搭配保留分布的條件；找到v*後再求權重更新。"
+    },
+    {
+      "question": "W有3列、5欄，輸入key是5維。更新式r zᵀ的尺寸應如何安排？",
+      "options": [
+        "r為5維、z為3維，得到5×3",
+        "r與z都是5維，得到5×5",
+        "r為3維、z為5維，得到3×5"
+      ],
+      "answer": 2,
+      "explanation": "r是輸出需要補的量，所以有3維；z=C⁻¹k位於輸入空間，有5維。外積r zᵀ得到與W相同的3×5矩陣。"
+    },
+    {
+      "question": "新目標本來就滿足v*=Wk*，這次rank-one公式會得到什麼？",
+      "options": [
+        "殘差r=0，更新為零矩陣",
+        "一定增加一個新的獨立方向",
+        "分母必定變成0"
+      ],
+      "answer": 0,
+      "explanation": "在C正定且k*非零的條件下，分母為正。分子r zᵀ因r=0而為0，已成立的關係不需要補量。"
+    },
+    {
+      "question": "C=diag(4,1)、k*=(1,1)、r=(1,0)，更新第一列是哪一組？",
+      "options": [
+        "(0.8,0.2)",
+        "(0.5,0.5)",
+        "(0.2,0.8)"
+      ],
+      "answer": 2,
+      "explanation": "解Cz=k*得到z=(1/4,1)，分母zᵀk*=5/4。第一列便是(1/4,1)/(5/4)=(0.2,0.8)，把較少改動放在舊成本較高的第一方向。"
+    },
+    {
+      "question": "更新第一列為(0.2,0.8)，舊key是(2,0)與(0,1)。舊輸出平方改動合計多少？",
+      "options": [
+        "0.68",
+        "0.8",
+        "1.25"
+      ],
+      "answer": 1,
+      "explanation": "兩個舊key的輸出改動分別是(0.4,0)與(0.8,0)。平方和為0.16+0.64=0.8。0.68是參數元素本身的平方和。"
+    },
+    {
+      "question": "為什麼加權解的參數平方改動0.68比平均分配的0.5大，卻在本次目標中更好？",
+      "options": [
+        "這裡最小化的是舊輸出改動，經K放大後的成本為0.8，比1.25低",
+        "所有矩陣的參數平方和都相同",
+        "平均分配沒有滿足新key"
+      ],
+      "answer": 0,
+      "explanation": "兩者都滿足新key。K使第一方向的參數變化對舊輸出產生兩倍作用；加權解接受較大的參數移動，換取較低的輸出成本。"
+    },
+    {
+      "question": "將C整體換成10C，保留單次ROME公式其餘設定，會發生什麼？",
+      "options": [
+        "更新變成10倍",
+        "更新變成1/10",
+        "更新相同，C⁻¹造成的1/10在分子與分母抵消"
+      ],
+      "answer": 2,
+      "explanation": "新的z是原z的1/10，外積分子與正規化分母同時乘1/10。這也解釋了KKᵀ與KKᵀ/n在這個單次公式中的整體尺度關係。"
+    },
+    {
+      "question": "三個二維舊key為(1,2)、(2,4)、(3,6)，C為何仍不可逆？",
+      "options": [
+        "三個向量都在同一直線上，K與C的rank只有1",
+        "二維空間至少要四個key",
+        "所有key的元素都必須為正負各半"
+      ],
+      "answer": 0,
+      "explanation": "樣本數是3，但只有一個獨立方向。垂直於該方向的輸入沒有被這批key涵蓋，因此C存在零特徵值。"
+    },
+    {
+      "question": "用C+ρI取代C，對應在哪個目標上增加項目？",
+      "options": [
+        "在舊輸出成本上加ρ倍參數改動平方",
+        "把新目標v*改成ρv*",
+        "將所有舊key的答案刪去"
+      ],
+      "answer": 0,
+      "explanation": "tr(ΔW(C+ρI)ΔWᵀ)=||ΔWK||²_F+ρ||ΔW||²_F。新key的硬條件保持原樣，增加的是對參數改動量的懲罰。"
+    },
+    {
+      "question": "舊目標V能在平方誤差展開後消去交叉項，使用了哪個關係？",
+      "options": [
+        "每一個舊輸出都必須零誤差",
+        "(WK−V)Kᵀ=0，也就是W為該組舊映射的最小平方解",
+        "K的所有元素都相等"
+      ],
+      "answer": 1,
+      "explanation": "常態方程使原殘差與ΔWK的Frobenius內積為0。原誤差可以非零，例如正文的2/3；更新後總誤差仍可分成原誤差與改動成本。"
+    },
+    {
+      "question": "相近key x(t)=(1,1)+t(1,−1)，加權更新第一列(0.2,0.8)，希望補量為1。t=0.3時誤差是多少？",
+      "options": [
+        "+0.18",
+        "0",
+        "−0.18"
+      ],
+      "answer": 2,
+      "explanation": "實際補量為1−0.6t=0.82，減去希望的1得到−0.18。原key t=0精確到位，相近key的輸出仍取決於它的變動方向。"
+    },
+    {
+      "question": "k1=(1,1)、k2=(1,−1)，C=diag(4,1)。第二次更新對第一個key的交叉因子是多少？",
+      "options": [
+        "0，因為兩key的普通內積是0",
+        "−0.6",
+        "1"
+      ],
+      "answer": 1,
+      "explanation": "本次內積使用C⁻¹=diag(1/4,1)。分子1/4−1=−3/4，分母1/4+1=5/4，比值為−3/5。"
+    },
+    {
+      "question": "第二次編輯殘差r2=(0.6,−1)，交叉因子−0.6。第一個key的輸出被推動多少？",
+      "options": [
+        "(−0.36,0.6)",
+        "(0.6,−1)",
+        "(−1,1)"
+      ],
+      "answer": 0,
+      "explanation": "直接相乘：−0.6×(0.6,−1)=(−0.36,0.6)。第一題原本是(2,1)，因此變成(1.64,1.6)。"
+    },
+    {
+      "question": "聯合解相對I的更新為[[0.5,0.5],[−0.5,0.5]]，舊key仍為(2,0)與(0,1)。成本是多少？",
+      "options": [
+        "0.5",
+        "1.312",
+        "2.5"
+      ],
+      "answer": 2,
+      "explanation": "兩個舊輸出分別移動(1,−1)與(0.5,0.5)，平方和是1+1+0.25+0.25=2.5。聯合解同時精確固定兩項新關係。"
+    },
+    {
+      "question": "兩份編輯都從同一個W0獨立求出，與「先編第一筆，再編第二筆」為何可能不同？",
+      "options": [
+        "第二筆使用的當下殘差不同，因此更新量可能不同",
+        "相同起點一定使兩種做法相同",
+        "順序更新不會讀取新目標"
+      ],
+      "answer": 0,
+      "explanation": "獨立編輯的第二筆以W0k2求殘差；順序編輯則以W1k2求殘差。正文的兩份獨立更新相加各題誤差平方為0.36；先1再2則為0.4896與0。"
+    },
+    {
+      "question": "一段序列使用MEND時，哪個操作順序符合論文？",
+      "options": [
+        "先把所有梯度矩陣加總，再假定只剩一個外積",
+        "保留每個位置的因子，逐位置轉換、外積，再相加",
+        "只保留最後一個token的梯度，固定忽略其餘位置"
+      ],
+      "answer": 1,
+      "explanation": "每個位置的輸入與回傳梯度是一對因子。MEND分別轉換各對因子，形成pseudo-gradient外積後加總；含非線性的轉換對這個順序敏感。"
+    },
+    {
+      "question": "訓練MEND編輯器時，原參數θ與編輯器參數φ如何處理？",
+      "options": [
+        "θ與φ都在每筆資料後永久累積改動",
+        "固定φ，只訓練θ",
+        "固定原θ，損失穿過暫時編輯後的模型，更新φ"
+      ],
+      "answer": 2,
+      "explanation": "每筆訓練編輯都從固定原模型出發，φ學會由新要求產生更新。最終回答的損失經由更新eφ回傳到編輯器。"
+    },
+    {
+      "question": "MEND的locality KL，在同一保留輸入上使用哪個方向？",
+      "options": [
+        "KL(原模型分布 || 編輯後分布)",
+        "只比較兩個模型參數的絕對值",
+        "KL(新答案文字 || 舊key向量)"
+      ],
+      "answer": 0,
+      "explanation": "原模型給出保留行為的參考分布，編輯後模型的分布與它比較。這項損失直接反映保留輸入上的回答分布變化。"
+    },
+    {
+      "question": "將1024×1024梯度展平，再用完整線性層映射到同大小，需要多少個權重？",
+      "options": [
+        "2048",
+        "1024²",
+        "1024⁴，約1.1兆"
+      ],
+      "answer": 2,
+      "explanation": "輸入、輸出各有1024²個元素，完整線性映射的權重數為兩者相乘。逐位置外積的兩個因子則合計2048個數，MEND從這個結構縮小編輯網路。"
+    },
+    {
+      "question": "若MEND使用Wnew=W−αG̃，而另一段程式寫Wnew=W+e，e應如何定義？",
+      "options": [
+        "e=αG̃",
+        "e=−αG̃",
+        "e=W"
+      ],
+      "answer": 1,
+      "explanation": "e代表完整加到權重上的改動，所以吸收梯度下降的減號與步長，等於−αG̃。"
+    },
+    {
+      "question": "兩參數步長例子的C=diag(4,1)，一階條件相減後為何得到b=4a？",
+      "options": [
+        "兩方向舊輸出成本分別為4a²與b²；β>0時，最適解使4βa=βb",
+        "因為所有新key第二分量都是4",
+        "因為Adam強制第二個參數為第一個的4倍"
+      ],
+      "answer": 0,
+      "explanation": "兩個偏導式都包含a+b−1，相減後剩4βa−βb=0。比例來自目標函數的幾何，程式沒有強制這個比例。"
+    },
+    {
+      "question": "將β改為0.5，公式a=1/(5+4β)、b=4/(5+4β)預測哪一組最佳步長？",
+      "options": [
+        "(1/7,4/7)",
+        "(1/5,4/5)",
+        "(1/2,1/2)"
+      ],
+      "answer": 0,
+      "explanation": "分母為5+4×0.5=7。保留成本權重增加後，兩個步長都縮小，新題的剩餘殘差比例為1−5/7=2/7。"
+    },
+    {
+      "question": "β=0.1時，學得a=5/27、b=20/27。同方向新題會留下多少比例的殘差？",
+      "options": [
+        "25/27",
+        "2/27",
+        "0"
+      ],
+      "answer": 1,
+      "explanation": "實際補量是(a+b)r=(25/27)r，與希望補的r相差(2/27)r。這是本次加權目標允許的新題誤差。"
+    },
+    {
+      "question": "測試表中學得步長的合併目標最低，ROME的新題誤差約0。若工作要求新key精確到位，哪一欄最直接決定選擇？",
+      "options": [
+        "先看新題誤差是否到0，再比較符合條件方法的保留成本",
+        "只看訓練步數是否相同",
+        "只看參數總數"
+      ],
+      "answer": 0,
+      "explanation": "硬性要求應先作為選擇條件。這組數字中ROME符合精確寫入；學得規則以小量新題誤差換取較低舊成本，適合本次軟性加權目標。"
+    },
+    {
+      "question": "訓練key是(1,1)，測試換成(1,0)後，學得步長只補上5/27的殘差。原因是什麼？",
+      "options": [
+        "測試殘差被偷偷拿去訓練",
+        "新梯度的第二欄為0，原本較大的第二步長無法發揮作用",
+        "原矩陣I在訓練時被改成零矩陣"
+      ],
+      "answer": 1,
+      "explanation": "G′=−r(1,0)，乘兩欄步長後是r(a,0)。再乘新key，只剩ar=(5/27)r。原矩陣全程固定，這次失敗來自編輯規則對輸入方向的依賴。"
+    }
+  ],
+  "related": [
+    "model-merging",
+    "gradient-optimization",
+    "attention-basics",
+    "svd-low-rank",
+    "least-squares-workshop",
+    "model-editing-workshop"
+  ],
+  "updated": "2026-11-11"
+}

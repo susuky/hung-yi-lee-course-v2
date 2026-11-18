@@ -1,0 +1,954 @@
+{
+  "id": "speaker-verification-2020",
+  "title": "說話者驗證：新聲音來了，門檻該放哪裡？",
+  "topic": "語音與語言",
+  "summary": "從註冊聲音、cosine與EER走到i-vector、x-vector、GE2E和關鍵字對抗。用200位真實說話者特徵，實跑共同分類訓練與兩條分支，追一筆0.9983的假冒分數，也算清楚把FPR壓到1%時本人被拒的代價。",
+  "level": "進階",
+  "minutes": 110,
+  "prerequisites": [
+    "asr-overview-2020"
+  ],
+  "routes": [
+    "speech",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "updated": "2026-11-14",
+  "order": 24.8,
+  "keywords": [
+    "speaker verification",
+    "speaker identification",
+    "speaker diarization",
+    "EER",
+    "FPR",
+    "FNR",
+    "i-vector",
+    "d-vector",
+    "x-vector",
+    "TDNN",
+    "statistics pooling",
+    "GE2E",
+    "NetVLAD",
+    "GhostVLAD",
+    "attention",
+    "gradient reversal",
+    "text-dependent",
+    "text-independent",
+    "calibration",
+    "VoxCeleb"
+  ],
+  "sections": [
+    {
+      "id": "a-voice-at-the-door",
+      "title": "新聲音來了，系統怎麼認得你？",
+      "html": "<p>你先留三句聲音。隔天再說一句，系統把這句話和先前留下的聲音比較，決定「像不像同一個人」。這就是 speaker verification：<strong>把兩邊的聲音變成可比較的表示，算出分數，再用一道門檻做決定。</strong></p>\n<p>問題很快會變得有趣。換了一句話、換了收音環境，分數會移動；註冊時多留幾句，中心也會改變。後面的實驗會真的訓練一個小模型，讓它處理從沒參與訓練的說話者，並追一筆 cosine 高達 0.9983 的假冒配對。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-000370.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-000370.webp\" width=\"960\" height=\"720\" alt=\"上方聲音標為 Enrollment，下方標為 Evaluation，模型輸出分數並與門檻比較\" loading=\"eager\" decoding=\"async\"></a><figcaption>先保存註冊聲音，之後把查詢聲音送進同一套比較流程。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=370s\" target=\"_blank\" rel=\"noopener\">原片 06:10</a>）</figcaption></figure><p>原課約 36 分鐘，依序介紹任務、EER、i-vector／d-vector／x-vector，再走到端到端訓練與文字無關的說話者表示。本文把原圖、必要公式和可重跑的數字接在一起；遇到想看老師現場說明的地方，可從圖下時間回到影片。</p>"
+    },
+    {
+      "id": "which-question",
+      "title": "你要問「誰」，還是「是不是同一個人」？",
+      "html": "<p>閉集合的 speaker identification 像點名：模型已認識 A、B、C，輸入一段聲音後選一個名字。Verification 的輸入則包含一個聲稱的身分，或對應的註冊聲音，輸出是接受或拒絕。兩種任務會共用聲音特徵，但最後的比較方式不同。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-000235.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-000235.webp\" width=\"960\" height=\"720\" alt=\"A、B、C 三位訓練說話者的聲音，經多類分類模型輸出 B\" loading=\"lazy\" decoding=\"async\"></a><figcaption>分類模型在已知名單中選人。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=235s\" target=\"_blank\" rel=\"noopener\">原片 03:55</a>）</figcaption></figure><p>還有 diarization：一段會議錄音中，哪一段是誰在說？原課先把聲音切成片段，再把相似片段分群，標成 no.1、no.2、no.3；這些編號先表示同一群聲音，實際姓名可另外接入。說話者人數可以預先給定，也可以由方法估計。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-000775.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-000775.webp\" width=\"960\" height=\"720\" alt=\"會議波形以紅色虛線切段，下方依序標 no.1、no.2、no.1、no.3\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一個人再次說話，會回到相同群號。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=775s\" target=\"_blank\" rel=\"noopener\">原片 12:55</a>）</figcaption></figure><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"三種問題對照\"><table><caption>三種問題對照</caption><thead><tr><th scope=\"col\">任務</th><th scope=\"col\">一筆輸入</th><th scope=\"col\">想得到什麼</th></tr></thead><tbody><tr><td>Identification</td><td>一段聲音</td><td>已知名單中的說話者</td></tr><tr><td>Verification</td><td>查詢聲音＋註冊聲音</td><td>是否接受這個身分</td></tr><tr><td>Diarization</td><td>多人長錄音</td><td>誰在何時說話的分段／群號</td></tr></tbody></table></div>"
+    },
+    {
+      "id": "score-and-threshold",
+      "title": "分數越高，越容易通過",
+      "html": "<p>模型先輸出一個 scalar。假設分數越高，表示越像同一位說話者，門檻設為 \\(\\tau\\)。本篇程式採用「相等也接受」的規則，這會在處理同分的試驗時派上用場。</p><div class=\"math\">\\[\\operatorname{accept}(s;\\tau)=\\mathbf 1[s\\geq\\tau]\\]</div><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-000280.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-000280.webp\" width=\"960\" height=\"720\" alt=\"兩段聲音送入模型，輸出 scalar，再依高於或低於 threshold 分成 Same 與 Different\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先固定分數方向，再談門檻。原圖畫大於／小於；實驗明訂相等時接受。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=280s\" target=\"_blank\" rel=\"noopener\">原片 04:40</a>）</figcaption></figure><p>例如分數 0.72：門檻 0.70 時通過，改成 0.80 就被拒。調門檻會同時改變本人和假冒者的通過數，所以我們要分開記錄這兩群。</p>"
+    },
+    {
+      "id": "two-errors",
+      "title": "本人被擋下，和假冒者闖過",
+      "html": "<p>把每一筆「query 對某個註冊身分」當成一次試驗。正例是本人對自己的註冊聲音；反例是別人對這個身分。這裡的假冒配對，是把另一人的真實聲音拿來聲稱這個身分。TP 與 FN 合起來是全部正例，FP 與 TN 合起來是全部反例。</p><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"四種結果\"><table><caption>四種結果</caption><thead><tr><th scope=\"col\">實際關係</th><th scope=\"col\">接受</th><th scope=\"col\">拒絕</th></tr></thead><tbody><tr><td>同一位說話者</td><td>TP：本人通過</td><td>FN：本人被拒</td></tr><tr><td>不同說話者</td><td>FP：假冒者通過</td><td>TN：假冒者被拒</td></tr></tbody></table></div><div class=\"math\">\\[\\begin{aligned}\\mathrm{FNR}&amp;=\\frac{\\mathrm{FN}}{\\mathrm{TP}+\\mathrm{FN}}\\\\[3pt]\\mathrm{FPR}&amp;=\\frac{\\mathrm{FP}}{\\mathrm{FP}+\\mathrm{TN}}\\end{aligned}\\]</div><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-000415.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-000415.webp\" width=\"960\" height=\"720\" alt=\"投影片寫出 False Negative 與 False Positive 的意義，右下圖以兩種錯誤率為座標\" loading=\"lazy\" decoding=\"async\"></a><figcaption>本人被拒與假冒通過各自有一個分母。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=415s\" target=\"_blank\" rel=\"noopener\">原片 06:55</a>）</figcaption></figure><p>若有 100 次本人查詢，拒了 20 次，FNR 就是 20%。若另有 1,000 次假冒查詢，放行 20 次，FPR 是 2%。兩邊都錯 20 次，比例會因各自的試驗數不同而不同。</p>"
+    },
+    {
+      "id": "sweep-the-threshold",
+      "title": "把門檻慢慢往下放",
+      "html": "<p>門檻高到所有聲音都過不了時，FPR=0、FNR=1。往下放，先有高分聲音通過，假冒者也可能混進來。當全部聲音都通過，FPR=1、FNR=0。沿著每一個可用門檻算一次，就得到一條錯誤率曲線。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-000505.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-000505.webp\" width=\"960\" height=\"720\" alt=\"門檻 1.0 與 0.8 的四格表並排，曲線上標出對應位置\" loading=\"lazy\" decoding=\"async\"></a><figcaption>門檻從 1.0 放到 0.8，本人通過 30 次，同時也放進 23 次假冒者。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=505s\" target=\"_blank\" rel=\"noopener\">原片 08:25</a>）</figcaption></figure><p>用十個分數做一遍更容易看清楚。正例是 0.91、0.80、0.70、0.60、0.45，反例是 0.85、0.65、0.55、0.40、0.20。門檻 0.65 時，正例通過三個、反例通過兩個，因此 TP=3、FN=2、FP=2、TN=3，兩種錯誤率恰好都是 40%。</p><pre tabindex=\"0\"><code>positive = [.91, .80, .70, .60, .45]\nnegative = [.85, .65, .55, .40, .20]\nthreshold = .65\n# score &gt;= threshold -&gt; TP=3, FN=2, FP=2, TN=3</code></pre><p>這十個分數與每個門檻的完整計數都在 <a href=\"experiments/output/speaker-verification-2020/arithmetic.json\">arithmetic.json</a>。</p>"
+    },
+    {
+      "id": "classroom-eer",
+      "title": "把原課的 EER 表算到最後",
+      "html": "<p>EER（equal error rate）取 FPR 與 FNR 相交時的錯誤率。原課的圖畫在約 0.40。原表門檻 0.6 那格印成 FP=34、TN=67，合起來有 101 個反例；下表維持其他列使用的 100 個反例，保留 FP=34，把 TN 改成 66。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-000595.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-000595.webp\" width=\"960\" height=\"720\" alt=\"六個門檻的 TP、FP、FN、TN 表，右側曲線紅點標 EER=0.40\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原圖保留。重算時使用一致的正、反例總數。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=595s\" target=\"_blank\" rel=\"noopener\">原片 09:55</a>）</figcaption></figure><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"以各 100 個正例與反例重算\"><table><caption>以各 100 個正例與反例重算</caption><thead><tr><th scope=\"col\">門檻</th><th scope=\"col\">TP</th><th scope=\"col\">FN</th><th scope=\"col\">FP</th><th scope=\"col\">TN</th><th scope=\"col\">FNR</th><th scope=\"col\">FPR</th></tr></thead><tbody><tr><td>1.0</td><td>0</td><td>100</td><td>0</td><td>100</td><td>100%</td><td>0%</td></tr><tr><td>0.8</td><td>30</td><td>70</td><td>23</td><td>77</td><td>70%</td><td>23%</td></tr><tr><td>0.6</td><td>50</td><td>50</td><td>34</td><td>66</td><td>50%</td><td>34%</td></tr><tr><td>0.4</td><td>78</td><td>22</td><td>52</td><td>48</td><td>22%</td><td>52%</td></tr><tr><td>0.2</td><td>84</td><td>16</td><td>76</td><td>24</td><td>16%</td><td>76%</td></tr><tr><td>0.0</td><td>100</td><td>0</td><td>100</td><td>0</td><td>0%</td><td>100%</td></tr></tbody></table></div><p>交點落在 (FPR,FNR)=(0.34,0.50) 與 (0.52,0.22) 之間。令沿這條線走的比例為 \\(a\\)，讓兩個座標相等：</p><div class=\"math\">\\[\\begin{aligned}0.34+0.18a&amp;=0.50-0.28a\\\\a&amp;=\\frac{0.16}{0.46}\\\\\\mathrm{EER}&amp;\\approx0.402609\\end{aligned}\\]</div><p>因此這組表的線性內插 EER 約為 40.26%，與課堂圖上四捨五入的 0.40 對得上。</p>"
+    },
+    {
+      "id": "ties-and-operating-points",
+      "title": "內插出交點後，還要挑一個實際門檻",
+      "html": "<p>分數有限，而且會同分。若正例是 0.8、0.5，反例是 0.5、0.2，門檻放在 0.8 時，FPR=0、FNR=50%；放到 0.5，兩筆 0.5 一起通過，立刻變成 FPR=50%、FNR=0。兩點連線的 EER 是 25%，實際的確定性門檻則落在這些可達的計數點上。</p><figure><a href=\"assets/diagrams/speaker-verification-2020/01-eer-and-ties.png\"><img src=\"assets/diagrams/speaker-verification-2020/01-eer-and-ties.png\" width=\"1719\" height=\"678\" alt=\"左圖是重算後 40.261% 的課堂交點，右圖是同分一起移動後內插得到 25% 的例子\" loading=\"lazy\" decoding=\"async\"></a><figcaption>圓點是實際計數位置，連線用來計算內插交點。</figcaption></figure><p>程式做兩項記錄：一個是曲線內插的 EER；另一個是 FPR 與 FNR 最接近的實際分數邊界。若差距相同，先選平均錯誤率較小者，再選較高門檻。測試時使用的是這個實際門檻。所有同分試驗始終一起移動。</p>\n<p>評估時把 score 轉成 float64，再建立略高於最高分的「全拒絕」起點；這讓起點、同分規則與保存的 CSV 使用一致的比較運算。</p>"
+    },
+    {
+      "id": "development-enrollment-evaluation",
+      "title": "訓練模型的人，和來註冊的人分開",
+      "html": "<p>原課的三個階段很值得記住。Development 先用一群人的聲音學會抽特徵；enrollment 把新使用者的聲音存成表示；evaluation 再拿新聲音與註冊表示比較。重點是後兩個階段的人，可以是 development 沒見過的身分。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-001000.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-001000.webp\" width=\"960\" height=\"720\" alt=\"Development、Enrollment、Evaluation 三階段完整圖，左上註明後兩階段說話者未出現在第一階段\" loading=\"lazy\" decoding=\"async\"></a><figcaption>註冊時新增向量，驗證時比較向量。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=1000s\" target=\"_blank\" rel=\"noopener\">原片 16:40</a>）</figcaption></figure><p>本篇實驗另外留一群校準說話者，用來設定門檻。120 位訓練者負責更新模型；40 位校準者決定門檻；最後 40 位測試者只在訓練結束後計分。三群的 speaker ID 互不重疊。</p>\n<p>同一位測試者的 enrollment 與 query 當然要共享身分，這正是本人試驗的定義；它們使用不同句子。資料先按人切開，再在每人之內分出註冊與查詢句子。</p>"
+    },
+    {
+      "id": "what-an-embedding-does",
+      "title": "把一整段聲音放進同一個座標空間",
+      "html": "<p>錄音長短不一，直接比較每個時間點很麻煩。Embedding 網路 \\(f_\\theta\\) 把一段聲音 \\(x\\) 變成固定長度向量。兩句話就能在同一個向量空間比較角度。</p><div class=\"math\">\\[\\begin{aligned}z&amp;=f_\\theta(x)\\\\e&amp;=\\frac{z}{\\|z\\|_2}\\\\s(e_1,e_2)&amp;=\\frac{e_1^\\top e_2}{\\|e_1\\|_2\\|e_2\\|_2}\\end{aligned}\\]</div><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-000865.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-000865.webp\" width=\"960\" height=\"720\" alt=\"兩段聲音各經 Some Method 變成 Speaker Embedding，與上方整體驗證模型對照\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先把每段聲音壓成固定長度的向量，之後再比較。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=865s\" target=\"_blank\" rel=\"noopener\">原片 14:25</a>）</figcaption></figure><p>兩個向量若都已正規化成單位長度，cosine 就是內積。方向越接近，分數越高。向量維度是模型設計的一部分；本篇實驗用 32 維，後面會看到原論文採用的其他大小。</p>"
+    },
+    {
+      "id": "average-enrollment",
+      "title": "三句註冊聲音，存成一個中心",
+      "html": "<p>一次註冊有 K 句話時，可以先抽出每句的單位向量，再取平均。比較時對平均向量再做一次 L2 正規化，就得到一個單位長度的註冊中心。</p><div class=\"math\">\\[\\begin{aligned}\\bar e_s&amp;=\\frac1K\\sum_{k=1}^{K}e_{s,k}\\\\c_s&amp;=\\frac{\\bar e_s}{\\|\\bar e_s\\|_2}\\\\\\operatorname{score}(x,s)&amp;=e_x^\\top c_s\\end{aligned}\\]</div><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-000955.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-000955.webp\" width=\"960\" height=\"720\" alt=\"三階段架構右側提出 Having multiple enrollment utterances，註冊向量與查詢向量送入相似度比較\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把多句註冊聲音合成一個代表方向。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=955s\" target=\"_blank\" rel=\"noopener\">原片 15:55</a>）</figcaption></figure><p>平均讓不同句子共同決定方向。若某一句向量長度特別大，先平均 raw vector 就會讓它取得較大權重；先把每句正規化，則是每句等權參與。後面的 (3,0)、(0,1) 小例會把這個差異算出來。</p>"
+    },
+    {
+      "id": "where-the-voices-come-from",
+      "title": "想辨認新說話者，訓練時要先遇過夠多變化",
+      "html": "<p>人一變，口音、聲線、說話速度都會變；同一個人換一句話、換麥克風，聲音也會變。資料的用途，是讓網路在這些變化之間找出能重複辨識說話者的線索。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-001090.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-001090.webp\" width=\"960\" height=\"720\" alt=\"投影片劃掉私人 Google 資料集，列出公開 VoxCeleb 與 VoxCeleb2 的句數和人數\" loading=\"lazy\" decoding=\"async\"></a><figcaption>課堂接著介紹能取得的公開資料。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=1090s\" target=\"_blank\" rel=\"noopener\">原片 18:10</a>）</figcaption></figure><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"論文當時記載的資料規模\"><table><caption>論文當時記載的資料規模</caption><thead><tr><th scope=\"col\">資料</th><th scope=\"col\">說話者</th><th scope=\"col\">聲音數量</th><th scope=\"col\">來源定位</th></tr></thead><tbody><tr><td>Google，GE2E 文字無關實驗</td><td>約18,000</td><td>約3,600萬句</td><td><a href=\"sources/papers/speaker-verification2020-wan2018.pdf#page=4\">Wan §3.2</a></td></tr><tr><td>VoxCeleb1</td><td>1,251</td><td>VoxCeleb2 論文彙整為153,516句</td><td><a href=\"sources/papers/speaker-verification2020-chung2018.pdf#page=2\">Chung Table 1</a></td></tr><tr><td>VoxCeleb2</td><td>6,112</td><td>1,128,246句</td><td><a href=\"sources/papers/speaker-verification2020-chung2018.pdf#page=2\">Chung Tables 1–2</a></td></tr></tbody></table></div><p>VoxCeleb 的自動蒐集流程把臉部辨識與嘴型／聲音同步接起來，找出影片中正在說話的人，再保留對應語音。VoxCeleb2 的 development 有 5,994 位，與用於評估的 VoxCeleb1 身分分開。本篇沿用既有 2023 HW4 的 40 維 Mel 特徵，再從其 600 位有標籤說話者中固定抽出 200 位。</p>\n<p>原始蒐集方式見 <a href=\"sources/papers/speaker-verification2020-nagrani2017.pdf#page=2\">Nagrani §4</a> 與 <a href=\"sources/papers/speaker-verification2020-chung2018.pdf#page=2\">Chung §3</a>；本篇抽樣清單則完整保留在 <a href=\"experiments/output/speaker-verification-2020/dataset.json\">dataset.json</a>。</p>"
+    },
+    {
+      "id": "ivector-supervector",
+      "title": "i-vector：讓許多 Gaussian 的變化用少量座標表示",
+      "html": "<p>i-vector 從統計模型出發。先用背景 GMM 描述各種聲學特徵，把每個 Gaussian 的 mean 串成一條長向量，稱為 supervector。原課示意圖使用 33 維特徵、512 個 Gaussian，所以串起來有 \\(33\\times512=16{,}896\\) 維，最後以 400 維 i-vector 表示。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-001135.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-001135.webp\" width=\"960\" height=\"720\" alt=\"i-vector 流程圖由 33 維特徵、512 個 Gaussian 與 33乘512 維 supervector，走到 400 維向量\" loading=\"lazy\" decoding=\"async\"></a><figcaption>圖上的數字是這張示意圖的設定。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=1135s\" target=\"_blank\" rel=\"noopener\">原片 18:55</a>）</figcaption></figure><div class=\"math\">\\[M=m+Tw\\]</div><p>\\(m\\) 是共同背景的 mean supervector；\\(T\\) 是從訓練資料學到的總變異方向；\\(w\\) 是這段錄音在那些方向上的座標。\\(T\\) 的列數對應高維 supervector，欄數對應較短的 \\(w\\)。Dehak 論文把它稱為 identity vector，同時明確把 speaker 與 channel 的變化放進 total variability space。</p>\n<p>比較錄音時，可以再用 LDA、WCCN 等方法處理錄音條件的變化。原論文的實驗使用 60 維特徵、2,048 個 Gaussian 與 400 個 total factors；這些設定與課堂示意圖分開記。來源：<a href=\"sources/papers/speaker-verification2020-dehak2011.pdf#page=2\">Dehak §III-A、Eq.2</a>、<a href=\"sources/papers/speaker-verification2020-dehak2011.pdf#page=5\">§IV-B</a>。</p>"
+    },
+    {
+      "id": "ivector-posterior",
+      "title": "用 soft counts 把一段錄音變成 i-vector",
+      "html": "<p>每一框不必硬分給某個 Gaussian。先由背景模型算責任 \\(r_{t,c}\\)，再加總第 c 群分到多少框，以及它相對背景 mean 的位移。</p><div class=\"math\">\\[\\begin{aligned}N_c&amp;=\\sum_t r_{t,c}\\\\\\widetilde F_c&amp;=\\sum_t r_{t,c}(x_t-m_c)\\end{aligned}\\]</div><p>給 \\(w\\) 一個標準常態先驗後，固定 \\(T\\) 與殘差 covariance \\(\\Sigma_c\\)，posterior 仍是 Gaussian。先算 precision \\(L\\) 與右側向量 \\(h\\)，再解一個小型線性系統：</p><div class=\"math\">\\[\\begin{aligned}L&amp;=I+\\sum_cN_cT_c^\\top\\Sigma_c^{-1}T_c\\\\h&amp;=\\sum_cT_c^\\top\\Sigma_c^{-1}\\widetilde F_c\\\\\\widehat w&amp;=L^{-1}h\\end{aligned}\\]</div><p>\\(T_c\\) 是第 c 個 Gaussian 對應的那一塊矩陣。Notebook 固定兩個 Gaussian、每群兩維、兩個 latent 座標：\\(N=(2,1)\\)，\\(\\widetilde F_1=(0.8,0.2)\\)，\\(\\widetilde F_2=(-0.2,0.6)\\)。完整 T 與對角 covariance 如下，也保留在 Notebook 第 4 節。</p><div class=\"math\">\\[\\begin{aligned}T_1&amp;=\\begin{bmatrix}1&amp;0\\\\0.5&amp;0.5\\end{bmatrix}\\\\T_2&amp;=\\begin{bmatrix}0&amp;1\\\\-0.5&amp;0.5\\end{bmatrix}\\\\\\Sigma_1&amp;=\\operatorname{diag}(0.5,0.25)\\\\\\Sigma_2&amp;=\\operatorname{diag}(0.5,1)\\end{aligned}\\]</div><div class=\"math\">\\[\\begin{aligned}L&amp;=\\begin{bmatrix}7.25&amp;1.75\\\\1.75&amp;5.25\\end{bmatrix}\\\\h&amp;=\\begin{bmatrix}1.7\\\\0.3\\end{bmatrix}\\\\\\widehat w&amp;=\\begin{bmatrix}0.24\\\\-0.022857\\end{bmatrix}\\end{aligned}\\]</div><p>把 \\(\\widehat w\\) 乘回 L，就會回到 h。這個例子固定背景模型與 T，集中看「給定統計量後怎麼抽向量」。公式來源：<a href=\"sources/papers/speaker-verification2020-dehak2011.pdf#page=2\">Dehak Eq.3–6</a>；矩陣與 posterior covariance 在 <a href=\"experiments/output/speaker-verification-2020/arithmetic.json\">i-vector 實算紀錄</a>。</p>"
+    },
+    {
+      "id": "dvector-classifier",
+      "title": "d-vector：先練點名，再拿中間表示來比聲音",
+      "html": "<p>d-vector 的想法很直接：拿已知說話者的聲音練一個分類器，讓 DNN 回答這個短聲音片段屬於誰。分類要成功，中間的 hidden representation 就得保留說話者線索。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-001225.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-001225.webp\" width=\"960\" height=\"720\" alt=\"短 audio segment 進入 DNN、黃色 hidden layer 與 speaker output layer\" loading=\"lazy\" decoding=\"async\"></a><figcaption>訓練時，用說話者分類把中間表示練起來。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=1225s\" target=\"_blank\" rel=\"noopener\">原片 20:25</a>）</figcaption></figure><p>Variani 2014 的輸入是 40 維 log filterbank，對當前框串上左邊 30 框、右邊 10 框，總共 41 框。這讓網路看到一小段上下文。訓練時對每框做說話者分類；抽特徵時，取最後 hidden layer 的輸出。</p>\n<p>這個分類任務給的是學習訊號。等新使用者註冊時，保留下來的 hidden vector 能直接用於比較，新使用者不需要在原分類表中有一個輸出格。來源：<a href=\"sources/papers/speaker-verification2020-variani2014.pdf#page=2\">Variani §3.1–3.3</a>。</p>"
+    },
+    {
+      "id": "dvector-across-time",
+      "title": "同一張網路滑過整句，再把表示合起來",
+      "html": "<p>原課把整句分成許多短片段，每個片段經過相同的 DNN，抽出黃色向量，再沿時間平均。圖上的五個 DNN 共用參數；它們表示同一個函數在不同時間位置使用。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-001360.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-001360.webp\" width=\"960\" height=\"720\" alt=\"五個聲音片段分別通過共享 DNN，黃色 hidden vectors 在上方平均成 d-vector\" loading=\"lazy\" decoding=\"async\"></a><figcaption>將不同時間位置的說話者線索合成一句話的表示。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=1360s\" target=\"_blank\" rel=\"noopener\">原片 22:40</a>）</figcaption></figure><p>原論文 §3.2 還有一個重要順序：每框 hidden output 先做 L2 正規化，再累積成 utterance 表示；多句 enrollment 的 d-vector 再平均。這讓我們在實作時明確決定，長度資訊要在哪一步被移除。</p>\n<p>課堂接著提醒早期 d-vector 與 i-vector 的表現相近。Variani 的乾淨聲音條件、四句 enrollment 中，i-vector 加 t-norm 的 EER 是 2.83%，d-vector raw score 是 4.54%；其他噪音或低誤拒條件又會出現不同的曲線位置。讀這組結果時，連著看它的註冊句數、噪音與 scoring 設定。來源：<a href=\"sources/papers/speaker-verification2020-variani2014.pdf#page=3\">Variani §4、Tables 1–2</a>。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-001405.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-001405.webp\" width=\"960\" height=\"720\" alt=\"d-vector 平均架構上方加上 d-vector and i-vector are only comparable 的文字\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原課對早期結果的定位，接著引出把整句一起訓練的 x-vector。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=1405s\" target=\"_blank\" rel=\"noopener\">原片 23:25</a>）</figcaption></figure>"
+    },
+    {
+      "id": "normalization-and-statistics",
+      "title": "先平均還是先正規化，差在哪裡？",
+      "html": "<p>用兩句註冊向量 \\((3,0)\\)、\\((0,1)\\)，以及 query \\(q=(1,1)/\\sqrt2\\) 試一次。直接平均得到 \\((1.5,0.5)\\)，方向偏向第一句；先把兩句各自變成單位向量，再平均，方向就變成 \\((1,1)\\)。</p><div class=\"math\">\\[\\begin{aligned}u_{\\rm raw}&amp;=\\frac{(3,0)+(0,1)}2\\\\\nu_{\\rm unit}&amp;=\\frac{(1,0)+(0,1)}2\\\\\n\\cos(q,u_{\\rm raw})&amp;\\approx0.894427\\\\\n\\cos(q,u_{\\rm unit})&amp;=1\\end{aligned}\\]</div><p>另一個問題是「只存平均會漏掉什麼」。兩組音框 A={(1,0),(3,2)}、B={(0,1),(4,1)} 的平均都是 (2,1)，但用母體分母計算的標準差分別是 (1,1)、(2,0)。A 在兩維都會動，B 只在第一維變動。</p><figure><a href=\"assets/diagrams/speaker-verification-2020/02-pooling-and-normalization.png\"><img src=\"assets/diagrams/speaker-verification-2020/02-pooling-and-normalization.png\" width=\"1720\" height=\"649\" alt=\"左圖兩組框共享平均但標準差不同，右圖比較兩種正規化順序得到 0.894427 與 1 的 cosine\" loading=\"lazy\" decoding=\"async\"></a><figcaption>平均、散布、向量方向，分別保留不同資訊。</figcaption></figure><p>下面的 statistics pooling 就把平均與標準差一起交給後面的網路。兩個小例都能在 Notebook 第 3 節逐項重算。</p>"
+    },
+    {
+      "id": "xvector-whole-utterance",
+      "title": "x-vector：用整句的結果訓練說話者表示",
+      "html": "<p>d-vector 先用片段練分類，再把片段表示平均。x-vector 把「整句如何合起來」也放進分類訓練：框網路先產生一串 hidden vectors，statistics pooling 合成固定長度表示，後面再接句子層網路與 speaker classifier。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-001495.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-001495.webp\" width=\"960\" height=\"720\" alt=\"x-vector 把每框 DNN 輸出做 statistical pooling，圖中標 mean、variance，再經 DNN 與說話者分類\" loading=\"lazy\" decoding=\"async\"></a><figcaption>整句的分類 loss 能一路傳回每一框的網路。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=1495s\" target=\"_blank\" rel=\"noopener\">原片 24:55</a>）</figcaption></figure><p>投影片寫 mean／variance；Snyder 原論文 §2.3 與 Table 1 的實作使用 <strong>mean 與 standard deviation</strong>。本篇跟著原論文，把每一維的平均 \\(\\mu_d\\) 與標準差 \\(\\sigma_d\\) 串在一起：</p><div class=\"math\">\\[\\begin{aligned}\\mu_d&amp;=\\frac1T\\sum_{t=1}^{T}h_{t,d}\\\\\n\\sigma_d&amp;=\\sqrt{\\frac1T\\sum_{t=1}^{T}(h_{t,d}-\\mu_d)^2}\\\\\nv&amp;=[\\,\\mu;\\sigma\\,]\\end{aligned}\\]</div><p>只要 T 是有效音框數，長句、短句都會變成相同長度的 \\(v\\)。本篇小模型在 variance 內加 \\(10^{-5}\\)，讓開根號在接近零時有平順的數值運算。來源：<a href=\"sources/papers/speaker-verification2020-snyder2018.pdf#page=2\">Snyder §2.3</a>。</p>"
+    },
+    {
+      "id": "which-xvector-layer",
+      "title": "抽的是 affine segment6，再往後才是分類器",
+      "html": "<p>原課用綠色向量標出 x-vector。查到原論文後，可以把抽取位置說得更精確：取 <strong>segment6 的 affine 輸出，位於非線性之前</strong>；segment7 與最後 speaker softmax 留在分類訓練路徑。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-001540.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-001540.webp\" width=\"960\" height=\"720\" alt=\"statistical pooling 後的句子層網路與綠色 x-vector，右側接 output layer\" loading=\"lazy\" decoding=\"async\"></a><figcaption>課堂用一個綠色節點表示要抽出的聲音向量。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=1540s\" target=\"_blank\" rel=\"noopener\">原片 25:40</a>）</figcaption></figure><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"原 x-vector 網路的主要尺寸\"><table><caption>原 x-vector 網路的主要尺寸</caption><thead><tr><th scope=\"col\">位置</th><th scope=\"col\">輸入／輸出</th><th scope=\"col\">用途</th></tr></thead><tbody><tr><td>frame1–5</td><td>每框 24 維特徵，最後得到 1,500 維框表示</td><td>共享參數，累積至 15 框 context</td></tr><tr><td>statistics pooling</td><td>1,500 維 mean＋1,500 維 std</td><td>整句變成 3,000 維</td></tr><tr><td>segment6</td><td>3,000→512</td><td>抽出 affine embedding</td></tr><tr><td>segment7＋softmax</td><td>512→512→訓練說話者數</td><td>提供分類學習訊號</td></tr></tbody></table></div><p>原系統接著用 LDA、長度正規化與 PLDA 評分。本篇的小模型保留框網路、mean/std pooling 與 affine embedding 這條結構，縮成 32 維 embedding，再用 cosine，比較完整的註冊與門檻流程。來源：<a href=\"sources/papers/speaker-verification2020-snyder2018.pdf#page=2\">Snyder Table 1、§2.4</a>。</p>"
+    },
+    {
+      "id": "attention-pooling",
+      "title": "有些音框，可以多聽一點",
+      "html": "<p>平均池化讓每框等權。Attention pooling 先替每框打一個分數，再用 softmax 分配權重。聲音裡的短暫靜音、背景聲或不同音素，便能對最後表示有不同程度的影響。</p><div class=\"math\">\\[\\begin{aligned}a_t&amp;=g_\\phi(h_t)\\\\\n\\alpha_t&amp;=\\frac{\\exp(a_t)}{\\sum_j\\exp(a_j)}\\\\\ne&amp;=\\sum_t\\alpha_th_t\\end{aligned}\\]</div><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-001585.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-001585.webp\" width=\"960\" height=\"720\" alt=\"上半部 attention 圖把最後層輸出拆成 Part a 與 Part b，下半部是 NetVLAD 聚合架構\" loading=\"lazy\" decoding=\"async\"></a><figcaption>上圖的 Part b 決定權重，Part a 提供被加權的內容。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=1585s\" target=\"_blank\" rel=\"noopener\">原片 26:25</a>）</figcaption></figure><p>Chowdhury 的 divided-layer 版本把最後 LSTM 輸出分成兩半：一半產生 attention score，另一半被加權相加。這樣權重與內容各有自己的表示。用小例 \\(h_1=(1,0),h_2=(0,2),h_3=(-1,0)\\)，energy 設成 \\((0,\\log2,0)\\)，得到權重 \\((1/4,1/2,1/4)\\)，最後向量就是 \\((0,1)\\)。</p>\n<p>該論文在「OK Google／Hey Google」的四種 enrollment→verification 組合取平均，3 層 LSTM baseline EER 為 1.72%，加入 divided attention 與滑窗權重池化後為 1.48%。來源：<a href=\"sources/papers/speaker-verification2020-chowdhury2018.pdf#page=2\">Chowdhury §3</a>、<a href=\"sources/papers/speaker-verification2020-chowdhury2018.pdf#page=4\">Tables 1–3</a>。</p>"
+    },
+    {
+      "id": "netvlad-residuals",
+      "title": "NetVLAD：除了平均，也記住「偏離哪個中心」",
+      "html": "<p>NetVLAD 先準備 K 個群中心 \\(c_k\\)。每個框表示 \\(x_t\\) 對所有中心做 soft assignment，再把「框與中心的差」按權重累加。每一群都留下自己的 residual 向量，最後再串起來。</p><div class=\"math\">\\[\\begin{aligned}a_{t,k}&amp;=\\frac{\\exp(w_k^\\top x_t+b_k)}\n{\\sum_j\\exp(w_j^\\top x_t+b_j)}\\\\\nV_k&amp;=\\sum_t a_{t,k}(x_t-c_k)\\end{aligned}\\]</div><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-001630.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-001630.webp\" width=\"960\" height=\"720\" alt=\"NetVLAD 圖由聲譜經共享 CNN，將局部特徵分配到群，再串接聚合向量\" loading=\"lazy\" decoding=\"async\"></a><figcaption>一個群接住一類局部特徵，residual 記錄它們相對中心往哪裡偏。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=1630s\" target=\"_blank\" rel=\"noopener\">原片 27:10</a>）</figcaption></figure><p>若每框是 D 維，K 群的 residual 合起來就是 K×D 個數字。群中心、assignment 參數與前面的特徵網路都可以跟著訓練；Xie 的模型再用 L2 正規化與全連接層產生 512 維表示。</p>\n<p>Notebook 用三個二維框 \\((0.8,0.2),(1.2,0.1),(-1,3)\\)，先放兩個中心 \\((1,0),(0,1)\\)。這組小例把 assignment logit 固定為 \\(-2\\|x_t-c_k\\|_2^2\\)，再跨群做 softmax。第三框幾乎全分給第二群，對它的 residual 貢獻約為 \\((-1,2)\\)，一下子就主導了這一群。來源：<a href=\"sources/papers/speaker-verification2020-xie2019.pdf#page=3\">Xie Eq.1、§3</a>；完整逐框貢獻在 <a href=\"experiments/output/speaker-verification-2020/arithmetic.json\">NetVLAD 小例</a>。</p>"
+    },
+    {
+      "id": "ghost-cluster",
+      "title": "Ghost cluster 把不想留下的殘差引走",
+      "html": "<p>GhostVLAD 多放幾個群參與 assignment，但輸出時只串接 real clusters 的 residual。特徵若把權重放進 ghost，它在 real clusters 留下的貢獻就會縮小。</p>\n<p>沿用上一節三個框，再加一個 ghost center \\((-1,3)\\)。第三框分到 ghost 的權重約為 0.9999546；留給第二個 real cluster 的權重降到 0.0000454。第二個 real cluster 的 residual 因此從約 \\((-0.918908,1.922546)\\) 變成 \\((0.081047,-0.077363)\\)。</p><figure><a href=\"assets/diagrams/speaker-verification-2020/08-ghost-assignment.png\"><img src=\"assets/diagrams/speaker-verification-2020/08-ghost-assignment.png\" width=\"1394\" height=\"678\" alt=\"左圖三框分配到兩個 real clusters，右圖加入 ghost 後第三框幾乎全部移向 ghost\" loading=\"lazy\" decoding=\"async\"></a><figcaption>兩邊使用相同框向量；右邊多了一個參與競爭、輸出時捨去的群。小於 0.00005 的權重在圖中四捨五入為 0.0000。</figcaption></figure><p>這個小例固定中心，讓 assignment 的效果能直接跟算。論文的中心與網路一起學習。Xie 在 VoxCeleb2 development 訓練、原始 VoxCeleb1 試驗列表測試，NetVLAD＋softmax 的 EER 為 3.57%，GhostVLAD＋softmax 為 3.22%。同表 GhostVLAD＋AM-Softmax 是 3.23%，實際數字保留各自的 loss 設定。來源：<a href=\"sources/papers/speaker-verification2020-xie2019.pdf#page=3\">Xie §2</a>、<a href=\"sources/papers/speaker-verification2020-xie2019.pdf#page=4\">Table 2</a>。</p>"
+    },
+    {
+      "id": "train-the-comparison",
+      "title": "既然最後要比聲音，訓練時就練這件事",
+      "html": "<p>先練 speaker classifier，再抽 embedding，已經能得到有用表示。接著可以把任務往最後一步靠近：訓練資料直接模擬註冊與查詢，讓相似度分數也參與 loss。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-001720.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-001720.webp\" width=\"960\" height=\"720\" alt=\"投影片提問能否共同學習 speaker embedding 與 similarity computation\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把最後要做的比對放進訓練目標。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=1720s\" target=\"_blank\" rel=\"noopener\">原片 28:40</a>）</figcaption></figure><p>這時訓練單位由一個聲音片段，變成一組聲音：K 句 enrollment，加上一句 query。先決定它們應該匹配或不匹配，再讓共享 encoder、平均中心與分數函數一起接受梯度。</p>"
+    },
+    {
+      "id": "positive-tuples",
+      "title": "正例：同一人，K 句註冊加另一句查詢",
+      "html": "<p>先選一位說話者 i，從他的聲音中抽 K 句當 enrollment，再抽<strong>另一句</strong>當 query。這一組的目標是通過。查詢句與註冊句來自同一個人，但在這組訓練中使用不同錄音。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-001765.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-001765.webp\" width=\"960\" height=\"720\" alt=\"Positive Examples 由說話者 i 的 K 句註冊聲音與另外一句測試聲音組成\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同身分、不同句子，讓模型練跨句比較。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=1765s\" target=\"_blank\" rel=\"noopener\">原片 29:25</a>）</figcaption></figure><p>用 K=3 想像，就是三句「已知是你的聲音」，再拿你說的第四句來測試。這比讓一段錄音和它自己比較，更接近真的註冊後驗證。</p>"
+    },
+    {
+      "id": "negative-tuples",
+      "title": "反例：註冊同一人，查詢換別人",
+      "html": "<p>反例仍用說話者 i 的 K 句 enrollment，query 改從另一位 j 取出。此時目標是讓分數下降。註冊端維持同一個人，模型學到的是「這句新聲音是否符合這個中心」。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-001810.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-001810.webp\" width=\"960\" height=\"720\" alt=\"Negative Examples 保留說話者 i 的 K 句註冊聲音，測試句改由說話者 j 提供\" loading=\"lazy\" decoding=\"async\"></a><figcaption>反例只改查詢者，讓分數學會區分身分。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=1810s\" target=\"_blank\" rel=\"noopener\">原片 30:10</a>）</figcaption></figure><p>一個批次裡有多人多句時，能組出許多這樣的正、反比較。GE2E 稍後會把它們整理成一張相似度矩陣，每句都輪流當 query，批次中的其他人提供反例中心。</p>"
+    },
+    {
+      "id": "shared-encoder-and-score",
+      "title": "每個方塊都用同一張網路",
+      "html": "<p>K 句 enrollment 和 query 都通過同一組參數 \\(\\theta\\)。註冊向量平均成中心，query 向量與它算 cosine，再接一個可學習的 scale 和 bias。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-001880.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-001880.webp\" width=\"960\" height=\"720\" alt=\"K 句註冊聲音與查詢聲音經共享 Network，註冊向量平均後送入 Similarity\" loading=\"lazy\" decoding=\"async\"></a><figcaption>多個 Network 方塊表示同一個 encoder 重複使用。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=1880s\" target=\"_blank\" rel=\"noopener\">原片 31:20</a>）</figcaption></figure><div class=\"math\">\\[\\begin{aligned}u&amp;=\\cos(e_q,c_s)\\\\z&amp;=wu+b\\\\p(\\mathrm{same})&amp;=\\sigma(z)\\end{aligned}\\]</div><p>正例希望 p 接近 1，反例希望 p 接近 0。當 w 為正時，cosine 越高，p 也越高；若以 p=0.5 為門檻，對應的 cosine 邊界就是 \\(-b/w\\)。Heigold 的端到端模型用這種分數，把驗證的錯誤送回 encoder。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-001900.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-001900.webp\" width=\"960\" height=\"720\" alt=\"查詢聲音來自不同說話者，平均中心和查詢向量的 Similarity 分數以向下箭頭表示\" loading=\"lazy\" decoding=\"async\"></a><figcaption>反例的梯度希望降低分數。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=1900s\" target=\"_blank\" rel=\"noopener\">原片 31:40</a>）</figcaption></figure><p>來源：<a href=\"sources/papers/speaker-verification2020-heigold2016.pdf#page=3\">Heigold 模型與負 log-likelihood 目標</a>。</p>"
+    },
+    {
+      "id": "tuple-bce",
+      "title": "把正、反兩組真的算成 loss",
+      "html": "<p>註冊單位向量取 \\((1,0)\\)、\\((0.6,0.8)\\)，平均中心為 \\((0.8,0.4)\\)。正例 query 是 \\((0.8,0.6)\\)，反例是 \\((-0.8,0.6)\\)。算 cosine 後，再用 \\(w=4,b=-1\\) 轉成機率。</p><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"兩組 enrollment-query 比較\"><table><caption>兩組 enrollment-query 比較</caption><thead><tr><th scope=\"col\">query</th><th scope=\"col\">cosine</th><th scope=\"col\">logit=4cos−1</th><th scope=\"col\">sigmoid</th></tr></thead><tbody><tr><td>正例 (0.8,0.6)</td><td>0.983870</td><td>2.935480</td><td>0.949573</td></tr><tr><td>反例 (−0.8,0.6)</td><td>−0.447214</td><td>−2.788854</td><td>0.057929</td></tr></tbody></table></div><div class=\"math\">\\[\\ell(y,p)=-y\\log p-(1-y)\\log(1-p)\\]</div><p>兩筆 BCE 取平均得到 0.055709。這時 cosine 的接受邊界是 0.25，正例通過，反例被拒。實算對 w 的梯度為 −0.037760，對 b 的梯度為 0.003751；梯度下降會依這些方向調整分數。</p>\n<p>這段依 Heigold 的負 log likelihood 寫成 BCE。下一節的 GE2E 使用多個說話者中心上的 softmax，loss 會讀整列分數。數字可從 <a href=\"experiments/output/speaker-verification-2020/arithmetic.json\">tuple_bce</a> 重算。</p>"
+    },
+    {
+      "id": "ge2e-batch",
+      "title": "GE2E：每句聲音，同時看自己的中心與別人的中心",
+      "html": "<p>取 N 位說話者、每人 M 句聲音，得到 \\(e_{j,i}\\)：第 j 個人的第 i 句單位向量。先把每人的 M 句平均成中心 \\(c_j\\)。對一個 query，它會產生 N 個分數，分別問「像不像這一位」。</p><div class=\"math\">\\[c_j=\\frac1M\\sum_{i=1}^{M}e_{j,i}\\]</div><p>本篇正式訓練一批放 8 人、每人 4 句，總共 32 句。每一句都能當 query；它對自己的那個中心是一個正匹配，對其他 7 個中心是反匹配。這樣一次 forward 產生的表示，就能參與很多組比較。</p>\n<p>學習目標從 120 個訓練身分的固定 classifier，換成這一批 8 個中心之間的相對分數。原論文的 GE2E 架構與定義見 <a href=\"sources/papers/speaker-verification2020-wan2018.pdf#page=2\">Wan §2.1、Eq.4–10</a>。</p>"
+    },
+    {
+      "id": "leave-query-out",
+      "title": "自己的中心，先把這一句拿出來",
+      "html": "<p>若 query 也包含在自己的中心裡，中心會往它的方向移動，正例分數因此比較容易變高。GE2E 在計算自己那一類的分數時，用其他 M−1 句組成中心；其他人的中心照常使用全部 M 句。</p><div class=\"math\">\\[\\begin{aligned}c_j^{(-i)}&amp;=\\frac1{M-1}\\sum_{m\\neq i}e_{j,m}\\\\\nu_{j,i,k}&amp;=\\begin{cases}\n\\cos(e_{j,i},c_j^{(-i)}),&amp;k=j\\\\\n\\cos(e_{j,i},c_k),&amp;k\\neq j\n\\end{cases}\\\\\nS_{j,i,k}&amp;=w u_{j,i,k}+b\\end{aligned}\\]</div><p>用三人、每人兩句的小例看左上角：第一人的兩句是 \\((1,0)\\) 與 \\((0.6,0.8)\\)。把 query 拿出來後，兩句之間的 cosine 是 0.6；若連 query 一起平均，query 對中心的 cosine 會升到約 0.8944。</p><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"六句小例的原始向量：逐句L2正規化後再比較\"><table><caption>六句小例的原始向量：逐句L2正規化後再比較</caption><thead><tr><th scope=\"col\">說話者</th><th scope=\"col\">第一句</th><th scope=\"col\">第二句</th></tr></thead><tbody><tr><td>1</td><td>(1,0)</td><td>(0.6,0.8)</td></tr><tr><td>2</td><td>(0,1)</td><td>(0.1,0.9)</td></tr><tr><td>3</td><td>(−1,0)</td><td>(−0.8,−0.6)</td></tr></tbody></table></div><p>小例固定 \\(w=10,b=-5\\)。下圖列出同一批向量在「排除query」與「包含query」時的 cosine 矩陣；loss 則用 \\(10\\cos-5\\) 計算，讓中心選擇的影響直接出現。</p><figure><a href=\"assets/diagrams/speaker-verification-2020/03-ge2e-leave-query-out.png\"><img src=\"assets/diagrams/speaker-verification-2020/03-ge2e-leave-query-out.png\" width=\"1010\" height=\"707\" alt=\"六句聲音對三個中心的 cosine；左邊同類中心排除 query，右邊把 query 放回同類中心\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每列是一句 query，每欄是一位說話者。這組固定向量的平均 GE2E loss，左邊為 0.405505，右邊為 0.073932。</figcaption></figure><p>第二列尤其清楚：正確做法下，query 1b 對自己另一句的分數 0.6，比對 speaker 2 中心的 0.832 還低，loss 會要求網路處理這個困難比較。把 query 放回自己的中心後，自己的分數升到 0.894，這個比較就容易多了。來源：<a href=\"sources/papers/speaker-verification2020-wan2018.pdf#page=2\">Wan Eq.8–9</a>。</p>"
+    },
+    {
+      "id": "ge2e-loss-gradient",
+      "title": "一整列分數進 softmax，再往正確中心靠近",
+      "html": "<p>對 query \\(e_{j,i}\\)，正確類別是 j。GE2E softmax loss 將正確分數拉高，同時看見其餘 N−1 個分數：</p><div class=\"math\">\\[\\begin{aligned}\\ell_{j,i}&amp;=-S_{j,i,j}+\\log\\sum_{k=1}^{N}\\exp S_{j,i,k}\\\\\nL&amp;=\\frac1{NM}\\sum_{j,i}\\ell_{j,i}\\end{aligned}\\]</div><p>原論文寫總和；程式採每句平均，所以改批次大小時 loss 尺度較容易對照。上節六句的總 loss 是 2.433030，平均為 0.405505。將輸入向量各座標擾動 \\(10^{-6}\\)，以中央差分對照 autograd，最大差為 \\(1.77\\times10^{-10}\\)。</p>\n<p>所有類別共用的 b 會在 softmax 消去：</p><div class=\"math\">\\[\\begin{aligned}p_k&amp;=\\frac{\\exp(wu_k+b)}{\\sum_l\\exp(wu_l+b)}\\\\\n&amp;=\\frac{\\exp(wu_k)}{\\sum_l\\exp(wu_l)}\\end{aligned}\\]</div><p>因此 b 的理論梯度為零；float64 小例算出約 −8.33×10⁻¹⁷。w 則控制類別之間的分數差，本篇用 softplus 保持它為正。真正的 float32 訓練中 b 有微小漂移，最後為 −5.014395；共同偏移仍會在 softmax 中消去。驗證時我們直接用 cosine 與校準門檻。</p>\n<p>作者另提供了原版公式的更正，這裡採更正版 Eq.6：<a href=\"sources/papers/speaker-verification2020-wan2018.pdf#page=2\">Wan v5 第2頁</a>、<a href=\"https://google.github.io/speaker-id/publications/GE2E/\" target=\"_blank\" rel=\"noopener\">GE2E 作者更正頁</a>。</p>"
+    },
+    {
+      "id": "text-dependent-independent",
+      "title": "固定口令，和讓使用者自由說",
+      "html": "<p>Text-dependent verification 會規定註冊與驗證時說什麼，例如固定喚醒詞或口令；text-independent 則讓使用者自由說，模型要跨越文字內容來比對說話者。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-001990.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-001990.webp\" width=\"960\" height=\"720\" alt=\"共享網路與相似度架構上方標示 Text-dependent v.s. Text-independent\" loading=\"lazy\" decoding=\"async\"></a><figcaption>變的是語音內容的限制，後面仍然需要註冊與查詢的比較。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=1990s\" target=\"_blank\" rel=\"noopener\">原片 33:10</a>）</figcaption></figure><p>固定短語讓發音內容比較接近；自由說話則會遇到不同音素、句長與語氣。原課用「芝麻開門」說明前者，再轉到如何減少 embedding 裡的文字訊息。</p>\n<p>設計實驗時，註冊與查詢的文字條件要一併記錄。Chowdhury 論文甚至把 OK→OK、OK→Hey、Hey→OK、Hey→Hey 分開列，讓同一模型在不同內容組合下的分數可比較。</p>"
+    },
+    {
+      "id": "word-adversary",
+      "title": "讓辨識關鍵字的頭變強，讓聲音向量少洩漏關鍵字",
+      "html": "<p>原課在 embedding 後面接一個 discriminator，試著讀出文字；encoder 的方向則是讓它讀不準，同時保留辨認說話者需要的線索。Yun 論文把這個想法做成關鍵字分類：實驗分別有 2、3、4 個 keyword 類別。</p><figure><a href=\"assets/frames/z3yvxvyP-lE/frame-002035.webp\"><img src=\"assets/frames/z3yvxvyP-lE/frame-002035.webp\" width=\"960\" height=\"720\" alt=\"embedding 上方接 Discriminator 輸出 text，網路旁標 Fool discriminator，下方仍保留聲音相似度比較\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一個表示要保留說話者線索，同時減少關鍵字線索。（<a href=\"https://www.youtube.com/watch?v=z3yvxvyP-lE&amp;t=2035s\" target=\"_blank\" rel=\"noopener\">原片 33:55</a>）</figcaption></figure><div class=\"math\">\\[\\begin{aligned}L_{\\rm encoder}&amp;=L_{\\rm speaker}-\\gamma L_{\\rm keyword}\\\\\nL_{\\rm word\\ head}&amp;=L_{\\rm keyword}\\end{aligned}\\]</div><p>論文先在 LibriSpeech 的 2,400 位說話者上預訓練，再用 CHiME 的關鍵字資料微調，24 位做訓練／驗證，10 位新說話者做評估。每人五句註冊，測試又分成註冊時使用的關鍵字與其他關鍵字。在兩個 keyword 的設定中，其他關鍵字的 EER 從 \\(\\gamma=0\\) 的 9.89% 降到 \\(\\gamma=0.4\\) 的 4.76%。</p>\n<p>關鍵字頭用 CE；說話者端用 cosine triplet。下面的可重跑小例照這個梯度方向實作。來源：<a href=\"sources/papers/speaker-verification2020-yun2019.pdf#page=3\">Yun §3.2.2–4.1</a>、<a href=\"sources/papers/speaker-verification2020-yun2019.pdf#page=4\">Table 2</a>。</p>"
+    },
+    {
+      "id": "reverse-the-gradient",
+      "title": "同一個 CE，到了 encoder 端把方向反過來",
+      "html": "<p>Notebook 用四個二維輸入 \\((1,1),(1,-1),(-1,1),(-1,-1)\\)，keyword 標籤依序是 0、1、0、1。用 \\(x=(x_1,x_2)^\\top\\) 表示每筆輸入，embedding 為 \\(z=Wx\\)，keyword logits 為 \\(Dz\\)。第一筆當 anchor、第二筆當同人的 positive、第三筆當別人的 negative；第四筆也參與 keyword CE。</p><div class=\"math\">\\[\\begin{aligned}W&amp;=\\begin{bmatrix}1&amp;0.8\\\\0.2&amp;1\\end{bmatrix}\\\\D&amp;=\\begin{bmatrix}0.7&amp;-0.2\\\\-0.3&amp;0.6\\end{bmatrix}\\end{aligned}\\]</div><p>由這些矩陣得到四個 embedding，speaker loss 使用前三個向量的 cosine：</p><div class=\"math\">\\[\\begin{aligned}L_{\\rm speaker}&amp;=\\max\\{0,\\delta\\\\&amp;\\quad-\\cos(e_a,e_p)+\\cos(e_a,e_n)\\}\\end{aligned}\\]</div><p>這是原論文 triplet 式加上常數 \\(\\delta\\) 的 hinge 寫法，梯度相同。小例用 \\(\\delta=0.3\\)，得到 speaker loss 0.972673、keyword CE 0.778870。Encoder 的梯度等於前者梯度減去 0.4 倍後者梯度。</p><figure><a href=\"assets/diagrams/speaker-verification-2020/09-adversarial-gradients.png\"><img src=\"assets/diagrams/speaker-verification-2020/09-adversarial-gradients.png\" width=\"1714\" height=\"612\" alt=\"左圖為 speaker triplet 對 encoder 矩陣的梯度，中圖為負0.4倍 keyword 梯度，右圖是兩者相加\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每一格都對應 encoder 的同一個參數；右圖逐格等於左圖加中圖。</figcaption></figure><pre tabindex=\"0\"><code>z = encoder(x)\nspeaker_loss = triplet(z)\nword_logits = word_head(Reverse.apply(z, 0.4))\nloss = speaker_loss + F.cross_entropy(word_logits, keyword)\nloss.backward()</code></pre><p>Reverse 的 forward 原樣傳遞 z；backward 把通往 encoder 的 keyword 梯度乘 −0.4。Word head 自己收到的 CE 梯度維持原方向，繼續學關鍵字。獨立拆開兩條梯度再相加，與這段程式的最大差為 8.89×10⁻¹⁶；word head 的差為零。</p>"
+    },
+    {
+      "id": "real-voices-and-splits",
+      "title": "真的訓練一次：先把 200 位說話者分好",
+      "html": "<p>這次沿用專案內已下載的 2023 HW4 聲音特徵。完整有標籤資料包含 600 位說話者、56,666 個特徵檔；本篇固定亂數種子 20261115，抽出 200 位，按身分切成三組，再從每人抽句子。</p><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"本篇固定的資料切分\"><table><caption>本篇固定的資料切分</caption><thead><tr><th scope=\"col\">用途</th><th scope=\"col\">說話者</th><th scope=\"col\">每人取用</th><th scope=\"col\">特徵檔總數</th></tr></thead><tbody><tr><td>訓練</td><td>120</td><td>24句</td><td>2,880</td></tr><tr><td>校準</td><td>40</td><td>5句註冊候選＋8句query</td><td>520</td></tr><tr><td>測試</td><td>40</td><td>5句註冊候選＋8句query</td><td>520</td></tr><tr><td>合計</td><td>200</td><td>主實驗取前3句註冊候選</td><td>3,920</td></tr></tbody></table></div><p>主實驗 K=3；K=1、3、5 的比較共用同一批八句 query，只改註冊端取幾句。提供的 metadata 有 speaker ID 與重新命名的檔名，分割依這些身分與檔案進行；原始 recording／session ID 並未隨資料提供。</p>\n<p>原作業的資料入口與完整分類練習可接著看 <a href=\"#/lesson/speaker-identification-workshop\">說話者辨識工作坊</a>。本篇的 200 個 ID、3,920 個檔名、每句原始長度與裁切位置，則保存在 <a href=\"experiments/output/speaker-verification-2020/dataset.json\">dataset.json</a>。課程來源是 <a href=\"https://speech.ee.ntu.edu.tw/~hylee/ml/2023-spring.php\" target=\"_blank\" rel=\"noopener\">2023 Machine Learning</a> 的 <a href=\"https://speech.ee.ntu.edu.tw/~hylee/ml/ml2023-course-data/HW04.pdf\" target=\"_blank\" rel=\"noopener\">HW4 說明</a>。</p>"
+    },
+    {
+      "id": "features-and-masks",
+      "title": "40 維 Mel，先只用訓練者估計正規化",
+      "html": "<p>每個檔案是一串 40 維 Mel 特徵。先取中央最多 256 框，所選句子的有效長度介於 225 到 256；訓練時再從快取隨機裁出連續 128 框，校準與測試使用整段快取。</p>\n<p>40 維各自的平均與標準差，只由訓練組的有效音框計算，共 737,246 框。40 個標準差介於 2.418682 與 2.833992。把這組統計量固定後，再套到三組資料。</p><div class=\"math\">\\[\\widetilde x_{t,d}=\\frac{x_{t,d}-\\mu_d^{\\rm train}}{\\sigma_d^{\\rm train}}\\]</div><p>不等長聲音在同一個 batch 中會補零。程式在正規化後把無效位置歸零，每層卷積及 ReLU 後再套一次 length mask，pooling 的分母也只數有效框。這樣 padding 長度不會被算成額外的聲音。</p><pre tabindex=\"0\"><code>x = (raw - train_mean[None, :, None]) / train_std[None, :, None]\nvalid = torch.arange(x.shape[-1])[None, :] &lt; lengths[:, None]\nx = x * valid[:, None, :]\n# 每層卷積與 ReLU 之後，再乘相同的 valid mask</code></pre><p>快取保留在 <a href=\"experiments/output/speaker-verification-2020/features.pt\">features.pt</a>；重新抽樣可在 Notebook 將 <code>REBUILD_DATA=True</code>。當切分或每人句數改變，正規化統計也會隨新的訓練組重算。</p>"
+    },
+    {
+      "id": "tiny-tdnn",
+      "title": "31,688 個參數，就能把整個流程跑通",
+      "html": "<p>小模型保留 x-vector 的主要結構：共享框網路、mean/std pooling、affine embedding，再接訓練用 classifier。三層一維卷積沿時間移動，輸出 48 維框表示。</p><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"本篇 TinyTDNN 的形狀\"><table><caption>本篇 TinyTDNN 的形狀</caption><thead><tr><th scope=\"col\">階段</th><th scope=\"col\">設定</th><th scope=\"col\">一筆聲音的輸出</th></tr></thead><tbody><tr><td>Conv1＋ReLU</td><td>40→48，kernel=5，dilation=1</td><td>48×T</td></tr><tr><td>Conv2＋ReLU</td><td>48→48，kernel=3，dilation=2</td><td>48×T</td></tr><tr><td>Conv3＋ReLU</td><td>48→48，kernel=3，dilation=3</td><td>48×T</td></tr><tr><td>Mean＋population std</td><td>只用有效框，variance加10⁻⁵</td><td>96</td></tr><tr><td>Affine segment6</td><td>Linear(96,32)</td><td>32維embedding</td></tr><tr><td>分類分支</td><td>ReLU→Linear(32,32)→ReLU→Linear(32,120)</td><td>120個logits</td></tr></tbody></table></div><p>卷積的有效 context 為 \\(1+4+4+6=15\\) 框。包含 classifier 的模型有 31,688 個參數，抽取 embedding 的部分有 26,672 個。做驗證時，取 segment6 的 affine 輸出並做 L2 正規化；分類訓練則繼續往後走。</p>\n<p>原 x-vector 的五層框網路、512 維 embedding 與 PLDA 設定已列在前面。這裡使用三層、32 維與 cosine，把算力花在完整訓練、註冊與新身分的評估上。</p>"
+    },
+    {
+      "id": "two-training-routes",
+      "title": "先走同一段，再比較 CE 與 GE2E",
+      "html": "<p>若兩張網路一開始就不同，很難知道後來的差距從哪裡來。這次先用 120 類 speaker CE 做 800 次更新，保存共同權重，再複製成兩個分支，各走 400 次。</p><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"固定的更新預算\"><table><caption>固定的更新預算</caption><thead><tr><th scope=\"col\">階段</th><th scope=\"col\">目標</th><th scope=\"col\">步數</th><th scope=\"col\">Adam learning rate</th></tr></thead><tbody><tr><td>共同起點</td><td>120類speaker CE</td><td>800</td><td>0.001</td></tr><tr><td>CE分支</td><td>繼續120類speaker CE</td><td>400</td><td>0.0005</td></tr><tr><td>GE2E分支</td><td>每批8個中心的GE2E</td><td>400</td><td>0.0005</td></tr></tbody></table></div><p>兩個分支重新建立 Adam，讀到相同的 8人×4句 batch，也使用相同的 128 框裁切起點。模型初始化種子為 20261116，共同訓練取樣種子為 20261117，兩分支取樣皆為 20261118。Gradient norm 上限設為 5，CPU 使用四個執行緒。</p>\n<p>整份 Notebook 實際執行 1,600 次更新；從初始模型走到任一最終分支，各累計 1,200 次。800／400 的預算事先固定，訓練期間只記錄訓練 batch；最後一次更新完成後，才計算校準與測試結果。所有設定與 trace 在 <a href=\"experiments/output/speaker-verification-2020/config.json\">config.json</a>、<a href=\"experiments/output/speaker-verification-2020/training.json\">training.json</a>。</p>"
+    },
+    {
+      "id": "watch-training",
+      "title": "訓練曲線在回答各自的問題",
+      "html": "<p>CE 模型要從 120 個固定訓練身分中選人；GE2E 的每一句 query，要從當批八個中心中找自己的那位。因此圖上的 accuracy 會有不同分母。</p><figure><a href=\"assets/diagrams/speaker-verification-2020/04-training-two-routes.png\"><img src=\"assets/diagrams/speaker-verification-2020/04-training-two-routes.png\" width=\"1718\" height=\"663\" alt=\"左圖是 CE、右圖是 GE2E；兩圖的實線表示各自 loss，灰色虛線表示各自 batch accuracy\" loading=\"lazy\" decoding=\"async\"></a><figcaption>垂直線是共同起點結束的位置。分支使用同一批聲音與裁切，目標函數分別是120類分類與8個中心比較。</figcaption></figure><p>CE 最後 100 步的平均 loss 為 3.719608、120 類 accuracy 為 8.125%；GE2E 最後 100 步的平均 loss 為 1.358685、八中心 accuracy 為 45%。它們各自告訴我們，模型在目前的訓練目標上走到了哪裡。</p>\n<p>兩條路徑的共同評量放在下一節：對同一群新說話者，用相同註冊句與 query 做驗證。本機這次完整的 1,600 次更新約花 24.5 秒；權重都已保存，可直接重算評估。</p>"
+    },
+    {
+      "id": "new-speaker-results",
+      "title": "換成沒參與訓練的人，再看分數",
+      "html": "<p>每組 40 位說話者，每人有八句 query。每一句都對 40 個註冊中心算分數，因此共有 \\(40\\times8\\times40=12{,}800\\) 筆配對，其中 320 筆是本人、12,480 筆是假冒。</p><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"K=3，同一批新身分的內插EER\"><table><caption>K=3，同一批新身分的內插EER</caption><thead><tr><th scope=\"col\">表示／訓練階段</th><th scope=\"col\">校準EER</th><th scope=\"col\">測試EER</th></tr></thead><tbody><tr><td>原Mel的mean/std</td><td>34.6875%</td><td>37.8125%</td></tr><tr><td>隨機初始化TDNN</td><td>38.6378%</td><td>39.3990%</td></tr><tr><td>共同CE 800步</td><td>28.2372%</td><td>27.8285%</td></tr><tr><td>再做CE 400步</td><td>26.1538%</td><td>24.3750%</td></tr><tr><td>再做GE2E 400步</td><td>23.5817%</td><td>21.8029%</td></tr></tbody></table></div><p>原 Mel 的 mean/std 是一個直接的起點：沿時間取 40 維平均與 40 維標準差，組成 80 維表示。隨機網路在這次資料上較差；分類訓練後，測試 EER 降到 27.8285%。從共同權重再走 400 步，CE 到 24.3750%，GE2E 到 21.8029%，相差約 2.57 個百分點。</p>\n<p>這張表對應固定的 200 位抽樣、模型大小與更新預算。讀者可以保留切分與預算，只換一個訓練選擇，再用同一流程比較。原始結果在 <a href=\"experiments/output/speaker-verification-2020/evaluation.json\">evaluation.json</a>，全部句子向量在 <a href=\"experiments/output/speaker-verification-2020/embeddings.npz\">embeddings.npz</a>。</p>"
+    },
+    {
+      "id": "read-score-distributions",
+      "title": "看見兩群分數在哪裡重疊",
+      "html": "<p>下面把測試組的本人分數與假冒分數分開畫。理想情況是本人集中在右邊、假冒集中在左邊；重疊區越大，一道門檻越容易同時碰到兩種錯誤。</p><figure><a href=\"assets/diagrams/speaker-verification-2020/05-new-speaker-scores.png\"><img src=\"assets/diagrams/speaker-verification-2020/05-new-speaker-scores.png\" width=\"1720\" height=\"678\" alt=\"最終 CE 與 GE2E 兩種表示的本人、假冒分數分布，以及各自的錯誤率曲線\" loading=\"lazy\" decoding=\"async\"></a><figcaption>分布圖的兩類各自正規化為density，方便比較形狀；實際配對數是320比12,480。</figcaption></figure><p>留意隨機模型也可能給出很高的 cosine。分數整體靠近 1，表示方向集中；辨識能力要看本人與假冒之間的相對位置。訓練後的曲線與分布，才讓這個分離程度變得可量化。</p>\n<p>同一句 query 會出現在 40 筆配對中，同一個中心也會被很多句 query 重複比較。這些配對方便逐筆計數；12,800 是比較次數，原始 query 則有 320 句。</p>"
+    },
+    {
+      "id": "freeze-a-threshold",
+      "title": "在校準組選一次，帶到測試組使用",
+      "html": "<p>EER 描述整條曲線，而實際系統要固定一個門檻。GE2E、K=3 在校準組選到的分數邊界是 0.8817051649。接下來不動它，直接判斷測試組。</p><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"同一門檻0.8817051649，接受score≥門檻\"><table><caption>同一門檻0.8817051649，接受score≥門檻</caption><thead><tr><th scope=\"col\">資料</th><th scope=\"col\">TP</th><th scope=\"col\">FN</th><th scope=\"col\">FP</th><th scope=\"col\">TN</th><th scope=\"col\">FNR</th><th scope=\"col\">FPR</th></tr></thead><tbody><tr><td>校準</td><td>245</td><td>75</td><td>2,943</td><td>9,537</td><td>23.4375%</td><td>23.5817%</td></tr><tr><td>測試</td><td>239</td><td>81</td><td>2,358</td><td>10,122</td><td>25.3125%</td><td>18.8942%</td></tr></tbody></table></div><p>測試組的兩種錯誤率分開了：本人拒絕率約 25.31%，假冒通過率約 18.89%。它們使用的是同一道校準門檻。前一節的 21.8029% 則是沿測試曲線內插得到的 EER，計算方式和這張表的固定門檻計數各有用途。</p>\n<p>要重現某個實際決定，讀 <a href=\"experiments/output/speaker-verification-2020/final_ge2e-test-trials.csv\">final_ge2e-test-trials.csv</a> 的 score 與 <code>accept_at_calibration_threshold</code>。要比較分數排序，讀同一批配對掃出的錯誤率曲線。</p>"
+    },
+    {
+      "id": "the-price-of-one-percent",
+      "title": "把假冒通過率壓到1%，本人會付出多少代價？",
+      "html": "<p>另一種需求是先限制假冒者通過的比例。程式在校準曲線上，挑出 FPR≤1% 的最低可用門檻，得到 0.9852842689；再把同一道門檻帶到測試組。</p><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"校準組FPR≤1%的門檻\"><table><caption>校準組FPR≤1%的門檻</caption><thead><tr><th scope=\"col\">資料</th><th scope=\"col\">本人通過／總數</th><th scope=\"col\">假冒通過／總數</th><th scope=\"col\">FNR</th><th scope=\"col\">FPR</th></tr></thead><tbody><tr><td>校準</td><td>29／320</td><td>124／12,480</td><td>90.9375%</td><td>0.9936%</td></tr><tr><td>測試</td><td>22／320</td><td>112／12,480</td><td>93.1250%</td><td>0.8974%</td></tr></tbody></table></div><p><strong>測試組擋下了 12,368 筆假冒配對，同時也擋下 298 筆本人配對。</strong>這個模型在嚴格門檻附近的分數重疊，讓使用者很容易被拒。若產品希望本人少重試，接下來最該追的是這個操作點的 FNR，以及增加註冊聲音或改善表示後它能下降多少。</p>\n<p>讀數字時連同分母看：112／12,480 是 0.8974%，298／320 是 93.125%。固定 FPR 的目標會把注意力移到曲線的特定區域，後續實驗可以直接針對那個區域比較。</p>"
+    },
+    {
+      "id": "more-enrollment",
+      "title": "多留幾句聲音，中心怎麼變？",
+      "html": "<p>現在讓每人分別留一句、三句、五句，八句 query 保持完全相同。每個 K 使用自己的校準組重選門檻；下表先比較測試曲線的 EER。</p><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"相同query，增加註冊句數\"><table><caption>相同query，增加註冊句數</caption><thead><tr><th scope=\"col\">表示</th><th scope=\"col\">K=1</th><th scope=\"col\">K=3</th><th scope=\"col\">K=5</th></tr></thead><tbody><tr><td>Mel mean/std</td><td>39.7516%</td><td>37.8125%</td><td>37.1875%</td></tr><tr><td>CE最終模型</td><td>30.3125%</td><td>24.3750%</td><td>23.4375%</td></tr><tr><td>GE2E最終模型</td><td>26.7949%</td><td>21.8029%</td><td>20.9295%</td></tr></tbody></table></div><figure><a href=\"assets/diagrams/speaker-verification-2020/06-enrollment-and-threshold.png\"><img src=\"assets/diagrams/speaker-verification-2020/06-enrollment-and-threshold.png\" width=\"1719\" height=\"663\" alt=\"左圖比較K為1、3、5時三種表示的測試EER，右圖比較GE2E兩種校準門檻的FPR與FNR\" loading=\"lazy\" decoding=\"async\"></a><figcaption>增加註冊句數改變中心；右邊則固定K=3，單獨看門檻選擇的代價。</figcaption></figure><p>GE2E 從一句增加到三句，EER 下降約 4.99 個百分點；三句再到五句，下降約 0.87 個百分點。這次最明顯的收穫出現在前幾句。若改用新的 query、或把相同錄音重複當成多句，實驗條件也會跟著改變，所以這裡固定保留原八句 query 與五個不同的註冊檔。</p>"
+    },
+    {
+      "id": "highest-impostor",
+      "title": "這筆假冒配對，分數比本人還高",
+      "html": "<p>程式把測試組全部假冒配對排序，選最高分的一筆。Query 的 speaker ID 是 <code>id06408</code>，被錯配的註冊中心屬於 <code>id00464</code>。同一句 query 對兩個中心的分數如下：</p><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"全資料索引 3736（從 0 起算，屬測試組）的兩個比較\"><table><caption>全資料索引 3736（從 0 起算，屬測試組）的兩個比較</caption><thead><tr><th scope=\"col\">註冊中心</th><th scope=\"col\">三句註冊的全資料索引（從 0 起算）</th><th scope=\"col\">cosine</th><th scope=\"col\">門檻0.881705</th></tr></thead><tbody><tr><td>本人id06408</td><td>3725、3726、3727</td><td>0.994529</td><td>通過</td></tr><tr><td>另一人id00464</td><td>3777、3778、3779</td><td>0.998317</td><td>通過</td></tr></tbody></table></div><figure><a href=\"assets/diagrams/speaker-verification-2020/07-impostor-case.webp\"><img src=\"assets/diagrams/speaker-verification-2020/07-impostor-case.webp\" width=\"1718\" height=\"1113\" alt=\"四格圖依序顯示 query、第一句本人註冊、第一句假冒註冊的 40 維 Mel 圖，右下兩柱比較 query 與各三句註冊中心的 cosine\" loading=\"lazy\" decoding=\"async\"></a><figcaption>所有Mel面板使用共同色階。query取自原1850框的中央797:1053；圖上的全資料索引可回查 dataset.json。</figcaption></figure><p>兩筆驗證都通過，假冒中心甚至得到更高 cosine。這裡的 0.998317 是向量角度分數，後面會用幾何式把它算回來。Mel 圖讓我們追到輸入檔與裁切位置；錯誤本身由模型輸出的向量與固定門檻判定。</p>\n<p>完整選例規則、三句註冊索引與各自分數在 <a href=\"experiments/output/speaker-verification-2020/case-study.json\">case-study.json</a>。Notebook 最後一格從保存權重重新 forward 這四段聲音，得到 0.9983172417，與完整 batch 保存值相差約 5.96×10⁻⁸。</p>"
+    },
+    {
+      "id": "why-the-center-can-score-higher",
+      "title": "平均中心的分數，為什麼高過每一句？",
+      "html": "<p>這三句假冒註冊聲音，個別對 query 的 cosine 是 0.952338、0.967632、0.990801。最高只有約 0.9908，平均後的中心卻到 0.998317。原因在最後一次單位長度正規化。</p>\n<p>令 query 與每句註冊向量都已是單位長度，先平均得到 \\(\\bar e\\)，再除以它的長度：</p><div class=\"math\">\\[\\begin{aligned}\\bar e&amp;=\\frac1K\\sum_k e_k\\\\\nq^\\top c&amp;=\\frac{q^\\top\\bar e}{\\|\\bar e\\|_2}\\\\\n&amp;=\\frac{\\frac1K\\sum_k q^\\top e_k}{\\|\\bar e\\|_2}\\end{aligned}\\]</div><p>分子是個別 cosine 的平均，這筆約為 0.970257；平均向量的長度約為 0.971893。相除後就是約 0.998317。三句向量偏離 query 的方向可以互相抵消，平均後留下的方向反而更貼近 query。</p>\n<p>所以檢查註冊品質時，可以同時看每句分數、平均向量長度與最後中心分數。保存的 <a href=\"experiments/output/speaker-verification-2020/embeddings.npz\">embeddings.npz</a> 足以重算這三項。這筆結果也解釋了，為什麼只挑一張最高分的 Mel 圖來看，會漏掉多句合成中心的幾何效果。</p>"
+    },
+    {
+      "id": "notebook-walkthrough",
+      "title": "照著Notebook走，從十個分數到真實錯配",
+      "html": "<p><a href=\"notebooks/20261114-speaker-verification2020.ipynb\">開啟可重跑Notebook</a>。整份包含 37 個 cell，其中 19 個程式格，已有完整執行輸出。依下面順序讀，前半先把機制算清楚，後半再把相同問題放到真實特徵上。</p><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"Notebook閱讀順序\"><table><caption>Notebook閱讀順序</caption><thead><tr><th scope=\"col\">小節</th><th scope=\"col\">會得到什麼</th></tr></thead><tbody><tr><td>1–2</td><td>說話者切分、正規化、EER與同分計數</td></tr><tr><td>3–5</td><td>mean/std與L2順序、i-vector posterior、NetVLAD／ghost</td></tr><tr><td>6–8</td><td>TinyTDNN、GE2E中心與梯度、keyword gradient reversal</td></tr><tr><td>9</td><td>共同800步與兩分支各400步的實際訓練</td></tr><tr><td>10–11</td><td>新身分的EER、固定門檻與K=1/3/5</td></tr><tr><td>12–14</td><td>最高分假冒配對、九張圖、保存權重重算</td></tr></tbody></table></div><p>預設 <code>REBUILD_DATA=False</code> 讀取現有特徵快取；<code>TRAIN_MODELS=True</code> 會按固定預算重新訓練。若要先沿著現有權重追分數，把後者改成 <code>False</code>，仍然可以重新做註冊、評估與最後一筆 forward。</p>\n<p>核心實作在 <a href=\"experiments/speaker_verification2020.py\">speaker_verification2020.py</a>；小例、圖與結果彙整在 <a href=\"experiments/speaker_verification2020_mechanisms.py\">speaker_verification2020_mechanisms.py</a>。讀到某個數字想往下追，Notebook 的對應格會呼叫這兩個檔案中的函數。</p>"
+    },
+    {
+      "id": "run-from-saved-weights",
+      "title": "先用四段聲音，重現最後那個分數",
+      "html": "<p>在專案根目錄執行下面程式，就能只讀快取與最終 GE2E 權重，重算 query 與三句錯配註冊聲音。這和 Notebook 最後一格走相同路徑。</p><pre tabindex=\"0\"><code>import json\nimport torch\nfrom experiments import speaker_verification2020 as sv\n\ndata, manifest = sv.load_data()\nx = sv.normalized_features(data)\ncase = json.loads((sv.OUT / &#x27;case-study.json&#x27;).read_text())\nmodel, saved = sv.restore(&#x27;final-ge2e-model.pt&#x27;)\nids = [case[&#x27;query_index&#x27;]] + case[&#x27;claimed_enrollment_indices&#x27;]\nwith torch.no_grad():\n    z = model.embedding(x[ids], data[&#x27;lengths&#x27;][ids])\n    e = torch.nn.functional.normalize(z, dim=-1)\n    center = torch.nn.functional.normalize(e[1:].mean(0), dim=0)\n    score = float(e[0] @ center)\nprint(score, case[&#x27;threshold&#x27;], score &gt;= case[&#x27;threshold&#x27;])</code></pre><p>本次執行環境為 Python 的 Torch CPU 環境，Torch 2.15.0+cpu、NumPy 2.5.4、Matplotlib 3.11.2。專案內使用 <code>.qa/torch-env/Scripts/python.exe</code>；已有這些依賴的其他環境也能開啟 Notebook。</p>\n<p>找檔案時按用途看：</p><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"實驗輸出\"><table><caption>實驗輸出</caption><thead><tr><th scope=\"col\">要追什麼</th><th scope=\"col\">保存檔</th></tr></thead><tbody><tr><td>資料與設定</td><td><a href=\"experiments/output/speaker-verification-2020/dataset.json\">dataset.json</a>、<a href=\"experiments/output/speaker-verification-2020/config.json\">config.json</a>、<a href=\"experiments/output/speaker-verification-2020/features.pt\">features.pt</a></td></tr><tr><td>最終網路</td><td><a href=\"experiments/output/speaker-verification-2020/final-ce-model.pt\">final-ce-model.pt</a>、<a href=\"experiments/output/speaker-verification-2020/final-ge2e-model.pt\">final-ge2e-model.pt</a></td></tr><tr><td>向量與全部配對</td><td><a href=\"experiments/output/speaker-verification-2020/embeddings.npz\">embeddings.npz</a>、<a href=\"experiments/output/speaker-verification-2020/trials.npz\">trials.npz</a></td></tr><tr><td>錯誤率與選例</td><td><a href=\"experiments/output/speaker-verification-2020/evaluation.json\">evaluation.json</a>、<a href=\"experiments/output/speaker-verification-2020/case-study.json\">case-study.json</a></td></tr><tr><td>逐筆查詢</td><td><a href=\"experiments/output/speaker-verification-2020/final_ce-test-trials.csv\">CE配對CSV</a>、<a href=\"experiments/output/speaker-verification-2020/final_ge2e-test-trials.csv\">GE2E配對CSV</a></td></tr><tr><td>小例與完整彙整</td><td><a href=\"experiments/output/speaker-verification-2020/arithmetic.json\">arithmetic.json</a>、<a href=\"experiments/output/speaker-verification-2020/results.json\">results.json</a></td></tr></tbody></table></div>"
+    },
+    {
+      "id": "read-paper-results",
+      "title": "讀論文結果時，把註冊與評分設定一起帶著",
+      "html": "<p>原課一口氣提了許多表示方法。回到論文，每個 EER 都有自己的資料、註冊句數與 scoring。下面保留同一篇內的比較，方便看清楚作者當時改了什麼。</p><div class=\"table-wrap table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"原論文中的具體比較\"><table><caption>原論文中的具體比較</caption><thead><tr><th scope=\"col\">論文／條件</th><th scope=\"col\">同篇結果</th><th scope=\"col\">一起閱讀的設定</th></tr></thead><tbody><tr><td>Variani 2014，乾淨聲音、四句註冊</td><td>i-vector＋t-norm 2.83%；d-vector 4.54%</td><td>496位訓練、150位新身分；<a href=\"sources/papers/speaker-verification2020-variani2014.pdf#page=3\">Tables 1–2</a></td></tr><tr><td>Heigold v1，22M訓練資料、同表DNN</td><td>raw score：softmax 2.69%；end-to-end 2.04%</td><td>句子數、註冊數與模型大小列於<a href=\"sources/papers/speaker-verification2020-heigold2016.pdf#page=4\">實驗表</a></td></tr><tr><td>Wan，文字無關的同一評估</td><td>softmax 4.06%；TE2E 4.13%；GE2E 3.55%</td><td>18,000位訓練、1,000位新評估者；<a href=\"sources/papers/speaker-verification2020-wan2018.pdf#page=4\">§3.2與Table 3</a></td></tr><tr><td>Xie，VoxCeleb2 dev訓練／VoxCeleb1原列表</td><td>NetVLAD＋softmax 3.57%；GhostVLAD＋softmax 3.22%</td><td>相同ThinResNet路徑與loss；<a href=\"sources/papers/speaker-verification2020-xie2019.pdf#page=4\">Table 2</a></td></tr><tr><td>Yun，兩keyword、測試其他keyword</td><td>γ=0時9.89%；γ=0.4時4.76%</td><td>五句註冊、24／10位微調與評估身分；<a href=\"sources/papers/speaker-verification2020-yun2019.pdf#page=4\">Table 2</a></td></tr></tbody></table></div><p>例如 x-vector 原論文的 SITW 結果，未擴增時 acoustic i-vector 為 9.29%、x-vector 為 9.40%；對 x-vector extractor 與 PLDA 都做資料擴增後到 6.00%，再加入 VoxCeleb 訓練到 4.16%。這組過程把資料與訓練選擇的影響攤開，比只記一個方法名稱更有用。來源：<a href=\"sources/papers/speaker-verification2020-snyder2018.pdf#page=3\">Snyder Table 2</a>。</p>\n<p>本篇的小型 TDNN 則提供一個完整、固定且能重跑的比較起點：從同一份權重與同一批聲音出發，直接觀察 loss、註冊中心和操作門檻如何影響結果。</p>"
+    },
+    {
+      "id": "your-next-controlled-change",
+      "title": "下一次先改一件事，讓差異有地方可追",
+      "html": "<p>先從註冊句數 K 開始：保存模型，保留相同八句 query，分別用前一、三、五句建中心。除了 EER，把同一批本人的分數、假冒分數，以及固定校準門檻的 FPR／FNR 一起列出，就能看見改善來自哪裡。</p>\n<p>接著可把 GE2E 的每人句數 M 從 4 改成 2 或 6。設定位於核心程式的 <code>CONFIG['utterances_per_speaker']</code>；它會改變每個 query 自己中心所剩的 M−1 句，也會改變一批的總句數。保留 8 位說話者、原始身分切分與 400 次分支更新，記錄新的批次大小與計算時間，再重跑。</p>\n<p>如果你的目標是降低本人被拒的比例，就把校準 FPR≤1% 那個操作點放在結果表第一列。這次的 298／320 次本人拒絕提供了很清楚的起點：下一個改動要改善多少，才能讓更多本人順利通過？</p>\n<p>這堂課的路線到此接起來了：先把一段聲音變成向量，讓多句聲音形成註冊中心，再用和任務一致的 loss 練比較；最後用新說話者的實際分數決定門檻。要練資料前處理與分類訓練，可接 <a href=\"#/lesson/speaker-identification-workshop\">說話者辨識工作坊</a>；想把框序列的聲學模型往下讀，可接 <a href=\"#/lesson/asr-hmm-2020\">HMM語音辨識</a>。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "你已留三句註冊聲音，現在要判斷新的一句是否屬於你。這是哪個任務？",
+      "options": [
+        "Speaker identification：只輸出已知名單中的名字",
+        "Speaker diarization：把多人錄音分段並標出發言群號",
+        "語音辨識：把說出的聲音轉成文字",
+        "Speaker verification：比較query與聲稱身分的註冊表示"
+      ],
+      "answer": 3,
+      "explanation": "Verification 的一次試驗包含query與一個註冊身分，最後由分數和門檻決定接受或拒絕。"
+    },
+    {
+      "question": "本人試驗100次拒絕20次，假冒試驗1,000次通過20次。FNR與FPR各是多少？",
+      "options": [
+        "兩者都是20%",
+        "FNR=20%，FPR=2%",
+        "兩者都是20/1,100",
+        "FNR=2%，FPR=20%"
+      ],
+      "answer": 1,
+      "explanation": "FNR用全部本人試驗當分母，20/100；FPR用全部假冒試驗當分母，20/1,000。"
+    },
+    {
+      "question": "接受規則是score≥門檻。只把門檻往下移，原有分數固定，會發生什麼？",
+      "options": [
+        "FPR不增、FNR不減",
+        "FPR與FNR都一定下降",
+        "通過的試驗數不減，FPR不減、FNR不增",
+        "只有本人試驗會改變"
+      ],
+      "answer": 2,
+      "explanation": "門檻下降會讓原本沒過的高分試驗逐漸通過，新增者可能是本人，也可能是假冒者。"
+    },
+    {
+      "question": "正例分數.91/.80/.70/.60/.45，反例.85/.65/.55/.40/.20。門檻.65時的TP、FN、FP、TN是？",
+      "options": [
+        "3、2、1、4",
+        "4、1、3、2",
+        "3、2、2、3",
+        "2、3、2、3"
+      ],
+      "answer": 2,
+      "explanation": "三個正例至少.65；反例.85與.65都通過，因為相等也接受。"
+    },
+    {
+      "question": "原課門檻0.6列出FP=34、TN=67；重算時固定100個反例且保留FP=34，TN應為多少？",
+      "options": [
+        "66",
+        "34",
+        "67",
+        "100"
+      ],
+      "answer": 0,
+      "explanation": "同一群反例要滿足FP+TN=100，所以TN=100−34=66。原圖仍保留原印數字，重算表明列修正。"
+    },
+    {
+      "question": "在(FPR,FNR)=(.34,.50)與(.52,.22)之間線性內插，EER約多少？",
+      "options": [
+        "50%",
+        "43%",
+        "40.2609%",
+        "34%"
+      ],
+      "answer": 2,
+      "explanation": "令.34+.18a=.50−.28a，得a=.16/.46；代回任一座標得.4026087。"
+    },
+    {
+      "question": "正例.8/.5、反例.5/.2。門檻從.8降到.5時，兩筆同為.5的試驗怎麼處理？",
+      "options": [
+        "隨機丟棄其中一筆",
+        "兩筆一起通過",
+        "依輸入檔案順序逐筆決定",
+        "先讓正例通過，下一個門檻才處理反例"
+      ],
+      "answer": 1,
+      "explanation": "門檻的決定只讀分數；相同分數必須得到相同決定。這個例子的兩個實際點是FPR0/FNR50%與FPR50%/FNR0。"
+    },
+    {
+      "question": "同分小例的內插EER為25%。實際使用門檻.8時，錯誤率是哪一組？",
+      "options": [
+        "兩者都是0%",
+        "FPR=25%，FNR=25%",
+        "FPR=0%，FNR=50%",
+        "FPR=50%，FNR=0%"
+      ],
+      "answer": 2,
+      "explanation": "門檻.8只接受正例.8，所以沒有假冒者通過，但兩個本人試驗拒絕一個。"
+    },
+    {
+      "question": "這次120/40/40位說話者的切分，哪一組設定符合實驗？",
+      "options": [
+        "先混合所有句子，再隨機按句子切三組",
+        "120位訓練，40位校準門檻，另40位最後測試",
+        "同40位同時更新模型、選門檻與測試",
+        "把同一人的註冊句放訓練、query放測試"
+      ],
+      "answer": 1,
+      "explanation": "先按speaker ID分組；校準與測試的人都沒參與模型更新。每位新使用者的註冊與query再在自己的句子中分開。"
+    },
+    {
+      "question": "本篇如何用三句註冊聲音建立供cosine使用的中心？",
+      "options": [
+        "每句embedding先L2正規化，平均後再把中心L2正規化",
+        "把三句embedding串成96維後直接和32維query內積",
+        "只保留向量長度最大的那句",
+        "三句raw waveform逐點相加，直接當中心"
+      ],
+      "answer": 0,
+      "explanation": "每句等權提供一個方向；平均向量再正規化，使query與中心能以單位向量內積計算cosine。"
+    },
+    {
+      "question": "註冊向量(3,0)/(0,1)，query=(1,1)/√2。先平均raw向量與先各自正規化的cosine分別約為？",
+      "options": [
+        "0.894427與1",
+        "兩者都是0.5",
+        "兩者都是1",
+        "1與0.894427"
+      ],
+      "answer": 0,
+      "explanation": "raw平均是(1.5,.5)，偏向第一句；先正規化後平均是(.5,.5)，與query同方向。"
+    },
+    {
+      "question": "Xie的GhostVLAD實驗使用VoxCeleb2 development訓練。這個development有多少位說話者？",
+      "options": [
+        "40位",
+        "5,994位",
+        "1,251位",
+        "6,112位"
+      ],
+      "answer": 1,
+      "explanation": "VoxCeleb2全資料有6,112位，分成5,994位development與118位test。論文使用development訓練，再依指定VoxCeleb1列表評估。"
+    },
+    {
+      "question": "課堂i-vector示意圖是33維特徵、512個Gaussian。mean supervector長度是多少？",
+      "options": [
+        "33",
+        "545",
+        "16,896",
+        "400"
+      ],
+      "answer": 2,
+      "explanation": "把512個33維mean串起來，得到33×512=16,896；圖中的400是後面i-vector的維度。"
+    },
+    {
+      "question": "小例L=[[7.25,1.75],[1.75,5.25]]，h=(1.7,.3)。i-vector posterior mean約為？",
+      "options": [
+        "(1.7,.3)",
+        "(0.24,−0.022857)",
+        "(0.022857,−0.24)",
+        "(7.25,5.25)"
+      ],
+      "answer": 1,
+      "explanation": "解Lw=h得到這組座標；第一列7.25×.24+1.75×(−.022857)≈1.7，第二列約.3。"
+    },
+    {
+      "question": "i-vector裡的N_c=Σ_t r_{t,c}，代表什麼？",
+      "options": [
+        "第c位說話者的句子數",
+        "第c個Gaussian分到的soft音框數",
+        "i-vector第c維的平方",
+        "一個固定必為整數的Gaussian編號"
+      ],
+      "answer": 1,
+      "explanation": "每框以responsibility分配到各Gaussian，N_c把這些份額加總，因此可為非整數。"
+    },
+    {
+      "question": "Variani的d-vector輸入使用40維特徵，當前框加左30與右10框，串起來幾維？",
+      "options": [
+        "40維",
+        "1,640維",
+        "1,600維",
+        "1,200維"
+      ],
+      "answer": 1,
+      "explanation": "總框數是30+1+10=41，41×40=1,640。"
+    },
+    {
+      "question": "d-vector圖中五個時間位置各畫一個DNN，參數如何使用？",
+      "options": [
+        "五個位置共用同一組參數",
+        "只有第一個位置參與訓練",
+        "依句長臨時建立新參數",
+        "每個位置獨立學一張不同網路"
+      ],
+      "answer": 0,
+      "explanation": "它是同一個函數沿時間滑動，抽出每框hidden表示，再沿時間聚合。"
+    },
+    {
+      "question": "原x-vector最後一層有1,500維框表示，mean與standard deviation串接後幾維？",
+      "options": [
+        "1,500乘以句子框數",
+        "512維",
+        "3,000維",
+        "1,500維"
+      ],
+      "answer": 2,
+      "explanation": "每一維各存一個mean和一個std，因此2×1,500=3,000，句子長短不會改變這個輸出大小。"
+    },
+    {
+      "question": "原x-vector抽取哪個位置作為embedding？",
+      "options": [
+        "每一框輸入的最大值",
+        "最後speaker softmax的機率",
+        "Segment7的所有分類權重",
+        "Segment6的affine輸出，位於非線性之前"
+      ],
+      "answer": 3,
+      "explanation": "原論文指定segment6的affine輸出；segment7與speaker softmax繼續提供訓練訊號。"
+    },
+    {
+      "question": "Attention的energy=(0,log2,0)，權重是多少？",
+      "options": [
+        "(1/4,1/2,1/4)",
+        "(0,1,0)",
+        "(1/3,1/3,1/3)",
+        "(1/2,0,1/2)"
+      ],
+      "answer": 0,
+      "explanation": "取exp得到(1,2,1)，除以總和4。配合(1,0)/(0,2)/(−1,0)，加權向量為(0,1)。"
+    },
+    {
+      "question": "NetVLAD有K個real clusters，每框D維。串接各群residual後，在後續投影前有幾個數？",
+      "options": [
+        "只有K",
+        "K×D",
+        "K+D",
+        "只有D"
+      ],
+      "answer": 1,
+      "explanation": "每群留下D維的加權residual，K群依序串接。"
+    },
+    {
+      "question": "Ghost cluster如何改變NetVLAD輸出？",
+      "options": [
+        "參與soft assignment競爭，輸出時只保留real clusters的residual",
+        "完全不參與assignment，只增加零向量",
+        "將聲音標成另一個訓練說話者",
+        "把所有real clusters的權重強制設為1"
+      ],
+      "answer": 0,
+      "explanation": "特徵若把權重分到ghost，在real clusters留下的貢獻便減少；ghost自己的residual不進最後串接。"
+    },
+    {
+      "question": "K=3的正例tuple應取哪四句？",
+      "options": [
+        "同一句錄音複製四次",
+        "同一人的三句enrollment，加另一句query",
+        "任意四句，只要長度相同",
+        "三位不同人的enrollment，加第四人的query"
+      ],
+      "answer": 1,
+      "explanation": "正例練同身分跨句比較，query與enrollment使用不同錄音。"
+    },
+    {
+      "question": "反例tuple與正例相比，哪個設定符合原課？",
+      "options": [
+        "將enrollment改成三位不同的人",
+        "三句enrollment維持同一人，query換成另一人",
+        "只把query音量改小",
+        "把正例標籤保留為same"
+      ],
+      "answer": 1,
+      "explanation": "反例的註冊端仍是一個明確身分；查詢者改為別人，目標是降低相似分數。"
+    },
+    {
+      "question": "分數p=sigmoid(4cos−1)，以p=.5為接受邊界。cosine邊界是多少？",
+      "options": [
+        "4",
+        "0.25",
+        "−0.25",
+        "0.5"
+      ],
+      "answer": 1,
+      "explanation": "sigmoid的.5出現在logit=0，所以4cos−1=0，cos=.25。"
+    },
+    {
+      "question": "正例機率.949573、反例機率.057929，兩筆BCE平均約多少？",
+      "options": [
+        "0.503751",
+        "0.949573",
+        "0.055709",
+        "2.433030"
+      ],
+      "answer": 2,
+      "explanation": "計算−[log(.949573)+log(1−.057929)]/2，約為.055709。"
+    },
+    {
+      "question": "GE2E一批8人、每人4句，會有幾個query，每個query比較幾個中心？",
+      "options": [
+        "32個query，只比較自己的中心",
+        "32個query，各比較8個中心",
+        "8個query，各比較32個中心",
+        "4個query，各比較120個中心"
+      ],
+      "answer": 1,
+      "explanation": "每一句都輪流當query；當批每人提供一個中心，所以分數矩陣有32列、8欄。"
+    },
+    {
+      "question": "某人的兩句單位向量是(1,0)與(.6,.8)。用第一句當query並排除自身後，正例cosine是多少？",
+      "options": [
+        "1",
+        "0.6",
+        "0.894427",
+        "0"
+      ],
+      "answer": 1,
+      "explanation": "自己的中心只剩另一句，兩個單位向量內積就是.6；把query也平均進去時才會升到約.894427。"
+    },
+    {
+      "question": "M=4時，GE2E某句query對其他人的中心應平均幾句？",
+      "options": [
+        "0句，負例不使用中心",
+        "3句，所有中心一律刪一筆",
+        "1句，只留最高分者",
+        "其他人的全部4句"
+      ],
+      "answer": 3,
+      "explanation": "只在自己的中心排除該query。其他人的句子不含這個query，保留全部M句。"
+    },
+    {
+      "question": "把同一個b加到一列softmax的所有類別分數上，會怎樣？",
+      "options": [
+        "只改變GE2E的負例機率",
+        "正確類別的機率必定增加",
+        "各類機率不變，b的理論梯度為零",
+        "所有機率加總變成exp(b)"
+      ],
+      "answer": 2,
+      "explanation": "分子分母都乘exp(b)，互相消去。浮點實算可能留極小梯度，理論式對共同偏移不敏感。"
+    },
+    {
+      "question": "六句GE2E小例總loss為2.433030，程式取每句平均後約多少？",
+      "options": [
+        "14.598180",
+        "2.433030",
+        "0.405505",
+        "0.073932"
+      ],
+      "answer": 2,
+      "explanation": "2.433030除以6得到.405505；.073932是把query放回自己中心後的另一個結果。"
+    },
+    {
+      "question": "固定要求說『芝麻開門』來註冊與驗證，屬於哪種文字條件？",
+      "options": [
+        "無監督聲音分群",
+        "Text-dependent",
+        "Text-independent",
+        "Speaker diarization"
+      ],
+      "answer": 1,
+      "explanation": "Text-dependent會限制說話內容；text-independent讓使用者自由說，表示需要跨越文字變化比較身分。"
+    },
+    {
+      "question": "Keyword head最小化CE；encoder想保留speaker線索並減少keyword資訊。梯度方向應如何安排？",
+      "options": [
+        "兩邊都只最小化keyword CE",
+        "Encoder與keyword head都把CE梯度反轉",
+        "只更新keyword head，encoder永遠不更新",
+        "Encoder用speaker梯度減γ倍keyword梯度，keyword head照CE下降"
+      ],
+      "answer": 3,
+      "explanation": "Gradient reversal只反轉通往encoder的keyword梯度；head自己繼續學會讀keyword，形成對抗訓練。"
+    },
+    {
+      "question": "某個encoder參數的speaker梯度=.170451，keyword梯度=−.158772，γ=.4。合成梯度約多少？",
+      "options": [
+        "0.233960",
+        "0.011679",
+        "−0.233960",
+        "0.106942"
+      ],
+      "answer": 0,
+      "explanation": "依g_speaker−.4g_keyword，得到.170451−.4×(−.158772)=.233960。"
+    },
+    {
+      "question": "本篇用哪一群音框估計40維特徵的mean/std？",
+      "options": [
+        "所有校準與測試音框",
+        "只用每句補零的位置",
+        "訓練組737,246個有效音框",
+        "每筆query自己重新估計一組全域統計"
+      ],
+      "answer": 2,
+      "explanation": "全域正規化統計只從訓練者取得，固定後套到其他組；length mask排除padding。"
+    },
+    {
+      "question": "不等長聲音補零後，TinyTDNN如何讓pooling依有效長度計算？",
+      "options": [
+        "直接用固定256當所有句子的分母",
+        "每層卷積後套length mask，pooling只用有效框",
+        "只在存檔時記length，forward不使用",
+        "把padding視為新的聲音內容一起平均"
+      ],
+      "answer": 1,
+      "explanation": "正規化與各層卷積後都遮掉無效位置，mean/std的加總與分母對應實際有效框。"
+    },
+    {
+      "question": "三層卷積kernel/dilation依序為(5,1)、(3,2)、(3,3)，receptive field有幾框？",
+      "options": [
+        "128框",
+        "15框",
+        "30框",
+        "11框"
+      ],
+      "answer": 1,
+      "explanation": "步幅都是1，context為1+(5−1)×1+(3−1)×2+(3−1)×3=15。"
+    },
+    {
+      "question": "共同訓練800步，再分成CE與GE2E各400步。Notebook總更新數與每條最終路徑更新數是？",
+      "options": [
+        "總共1,600次；每條路徑1,200次",
+        "總共1,200次；每條800次",
+        "總共800次；每條400次",
+        "總共2,400次；每條1,600次"
+      ],
+      "answer": 0,
+      "explanation": "共同800次只執行一次，之後兩分支各400，總計800+400+400；每個最終模型沿共同800再走400。"
+    },
+    {
+      "question": "CE最後accuracy=8.125%，GE2E=45%。這兩個accuracy各在選什麼？",
+      "options": [
+        "兩者都在同一個40人測試組選人",
+        "CE在8個中心，GE2E在120個身分",
+        "CE在120個固定身分選人；GE2E在當批8個中心選人",
+        "兩者都是固定門檻的假冒通過率"
+      ],
+      "answer": 2,
+      "explanation": "它們是各自訓練任務的accuracy。共同驗證評量使用同一群新身分的EER與固定門檻錯誤率。"
+    },
+    {
+      "question": "40人各8句query，每句比較40個中心，會有多少本人與假冒試驗？",
+      "options": [
+        "320個本人、320個假冒",
+        "12,800個本人、320個假冒",
+        "40個本人、320個假冒",
+        "320個本人、12,480個假冒"
+      ],
+      "answer": 3,
+      "explanation": "每句query有1個本人中心和39個其他中心；40×8=320，320×39=12,480。"
+    },
+    {
+      "question": "同樣K=3，最終CE測試EER24.3750%，GE2E21.8029%。相差約幾個百分點？",
+      "options": [
+        "0.0257個百分點",
+        "10.55個百分點",
+        "21.80個百分點",
+        "2.57個百分點"
+      ],
+      "answer": 3,
+      "explanation": "直接相減24.3750−21.8029≈2.5721個百分點；這裡使用百分點描述兩個百分率的差。"
+    },
+    {
+      "question": "GE2E校準門檻.881705帶到測試組，FP=2,358/12,480、FN=81/320。FPR與FNR約多少？",
+      "options": [
+        "0.8974%與93.125%",
+        "25.3125%與18.8942%",
+        "18.8942%與25.3125%",
+        "兩者都是21.8029%"
+      ],
+      "answer": 2,
+      "explanation": "固定門檻直接由計數求兩個比例；21.8029%是另沿測試曲線計算的內插EER。"
+    },
+    {
+      "question": "嚴格門檻下測試FP=112/12,480、FN=298/320，哪個敘述對應這次結果？",
+      "options": [
+        "假冒通過93.125%，本人拒絕0.8974%",
+        "本人有298筆通過",
+        "假冒通過約0.8974%，本人拒絕93.125%",
+        "兩種錯誤都低於1%"
+      ],
+      "answer": 2,
+      "explanation": "112/12,480≈.008974，298/320=.93125。本人只通過22筆，嚴格門檻在這個模型上有很高拒絕代價。"
+    },
+    {
+      "question": "比較K=1/3/5時，哪個設定讓差異主要對應註冊端？",
+      "options": [
+        "保留同八句query，只增加前幾句不同的註冊聲音",
+        "把同一註冊檔複製五次",
+        "每次K改變都換一批更容易的query",
+        "同時改模型大小和說話者切分"
+      ],
+      "answer": 0,
+      "explanation": "本篇預留五句註冊聲音，K增加時取更多不同檔案，query保持相同；每個K的校準門檻另外重算。"
+    },
+    {
+      "question": "最高分假冒配對的0.998317，在程式中是什麼量？",
+      "options": [
+        "單位query向量與單位註冊中心的內積，也就是cosine",
+        "身份正確的機率估計值",
+        "原Mel圖的像素相等比例",
+        "模型分類120人的accuracy"
+      ],
+      "answer": 0,
+      "explanation": "驗證路徑把兩邊L2正規化後算內積，再和校準門檻比較。這筆中心屬於另一人，仍得到很高角度相似度。"
+    },
+    {
+      "question": "個別cosine平均約.970257，平均向量長度約.971893。正規化中心的cosine約多少？",
+      "options": [
+        "0.9430",
+        "1.942150",
+        "0.970257",
+        "0.998317"
+      ],
+      "answer": 3,
+      "explanation": "q·c=(q·平均向量)/平均向量長度，因此約.970257/.971893=.998317。"
+    },
+    {
+      "question": "想保留原快取與權重，重算評估及最後一筆forward，Notebook開關應怎麼設？",
+      "options": [
+        "REBUILD_DATA=False，TRAIN_MODELS=False",
+        "TRAIN_MODELS=True才可讀保存權重",
+        "兩個都True",
+        "REBUILD_DATA=True，TRAIN_MODELS=False"
+      ],
+      "answer": 0,
+      "explanation": "第一個False讀現有特徵與切分，第二個False讀保存的訓練紀錄和權重；後面的evaluate與單筆forward仍可執行。"
+    },
+    {
+      "question": "GE2E每批維持8人，把每人句數M由4改2，新的batch句數與自己的中心句數是多少？",
+      "options": [
+        "每批16句；自己的中心2句",
+        "每批32句；自己的中心仍4句",
+        "每批8句；自己的中心0句",
+        "每批16句；自己的中心只剩另1句"
+      ],
+      "answer": 3,
+      "explanation": "總句數是N×M=8×2=16；自己的中心排除query，所以用M−1=1句。其他人的中心使用完整2句。"
+    }
+  ],
+  "sources": [
+    {
+      "id": "z3yvxvyP-lE",
+      "title": "[DLHLP 2020] Speaker Verification",
+      "year": 2020,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=z3yvxvyP-lE",
+      "read": "全片36:07.490，77段medium ASR完整補轉並核讀；1738–1778與1940–2010秒另轉10段補讀。50張候選原幀逐張原尺寸檢視，涵蓋片頭至片尾。"
+    },
+    {
+      "id": "dlhlp2020-spring",
+      "title": "DLHLP 2020：官方課程目錄",
+      "year": 2020,
+      "kind": "course",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/dlhlp/2020-spring.php",
+      "read": "完整官方頁核對Speaker Verification原片、Speaker(v3)投影片及同列教材。"
+    },
+    {
+      "id": "dlhlp2020-speaker-v3",
+      "title": "Speaker Verification（v3）：官方投影片",
+      "year": 2020,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/DLHLP20/Speaker%20(v3).pdf",
+      "pdf": "sources/pdf/dlhlp2020-speaker-v3.pdf",
+      "read": "31頁PDF與31頁PPTX全文；14頁非空notes沿各slide relationships對應後完整核讀，並以原片畫面確認公式與圖示。"
+    },
+    {
+      "id": "speaker-verification2020-dehak2011",
+      "title": "Front-End Factor Analysis for Speaker Verification",
+      "year": 2011,
+      "kind": "paper",
+      "url": "https://sls.csail.mit.edu/publications/2011/Dehak_IEEE_May2011.pdf",
+      "pdf": "sources/papers/speaker-verification2020-dehak2011.pdf",
+      "read": "11頁全文；第2頁Eq.2–6原尺寸核對total variability、soft statistics與i-vector posterior，保留原論文的60維／2048 Gaussian實驗條件。"
+    },
+    {
+      "id": "speaker-verification2020-variani2014",
+      "title": "Deep Neural Networks for Small Footprint Text-Dependent Speaker Verification",
+      "year": 2014,
+      "kind": "paper",
+      "url": "https://research.google.com/pubs/archive/41939.pdf",
+      "pdf": "sources/papers/speaker-verification2020-variani2014.pdf",
+      "read": "5頁全文；第2頁原尺寸核對逐框L2正規化與41框context；全文核對註冊句數、i-vector與d-vector結果條件。"
+    },
+    {
+      "id": "speaker-verification2020-snyder2018",
+      "title": "X-Vectors: Robust DNN Embeddings for Speaker Recognition",
+      "year": 2018,
+      "kind": "paper",
+      "url": "https://danielpovey.com/files/2018_icassp_xvectors.pdf",
+      "pdf": "sources/papers/speaker-verification2020-snyder2018.pdf",
+      "read": "5頁全文；第2頁原尺寸核對mean/std、Table1與affine segment6；結果連同augmentation、PLDA及VoxCeleb條件整理。"
+    },
+    {
+      "id": "speaker-verification2020-heigold2016",
+      "title": "End-to-End Text-Dependent Speaker Verification",
+      "year": 2016,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/1509.08062",
+      "pdf": "sources/papers/speaker-verification2020-heigold2016.pdf",
+      "read": "本機PDF為2015年9月v1，共5頁完整讀取；核對enrollment平均、cosine scale/bias、BCE與不同訓練規模的實驗條件。"
+    },
+    {
+      "id": "speaker-verification2020-wan2018",
+      "title": "Generalized End-to-End Loss for Speaker Verification",
+      "year": 2018,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/1710.10467v5",
+      "pdf": "sources/papers/speaker-verification2020-wan2018.pdf",
+      "read": "5頁全文，使用含更正的v5；第2頁原尺寸核對Eq.6、8、9，並讀文字相關／無關的全部實驗設定。"
+    },
+    {
+      "id": "speaker-verification2020-ge2e-errata",
+      "title": "GE2E：作者更正頁",
+      "year": 2020,
+      "kind": "paper",
+      "url": "https://google.github.io/speaker-id/publications/GE2E/",
+      "read": "完整作者頁及更正Eq.3／Eq.6兩張原圖；GE2E softmax採−S_own+logsumexp，TE2E更正式另行區別。"
+    },
+    {
+      "id": "speaker-verification2020-chowdhury2018",
+      "title": "Attention-Based Models for Text-Dependent Speaker Verification",
+      "year": 2018,
+      "kind": "paper",
+      "url": "https://wangquan.me/files/research/attention_ICASSP_2018.pdf",
+      "pdf": "sources/papers/speaker-verification2020-chowdhury2018.pdf",
+      "read": "5頁全文；核對basic/divided attention、sliding-window pooling，及OK／Hey四種註冊查詢組合的平均EER。"
+    },
+    {
+      "id": "speaker-verification2020-xie2019",
+      "title": "Utterance-level Aggregation for Speaker Recognition in the Wild",
+      "year": 2019,
+      "kind": "paper",
+      "url": "https://www.robots.ox.ac.uk/~vgg/publications/2019/Xie19a/xie19a.pdf",
+      "pdf": "sources/papers/speaker-verification2020-xie2019.pdf",
+      "read": "5頁全文；第3頁原尺寸核對NetVLAD與GhostVLAD，結果保留VoxCeleb2 dev訓練、VoxCeleb1評估、softmax/AM-Softmax條件。"
+    },
+    {
+      "id": "speaker-verification2020-yun2019",
+      "title": "An End-to-End Text-independent Speaker Verification Framework with a Keyword Adversarial Network",
+      "year": 2019,
+      "kind": "paper",
+      "url": "https://www.isca-archive.org/interspeech_2019/yun19_interspeech.pdf",
+      "pdf": "sources/papers/speaker-verification2020-yun2019.pdf",
+      "read": "5頁全文；第3頁原尺寸核對triplet符號、keyword adversary與兩端更新方向；第4頁完整核對2/3/4 keyword實驗與TK/NTK條件。"
+    },
+    {
+      "id": "speaker-verification2020-nagrani2017",
+      "title": "VoxCeleb: A Large-scale Speaker Identification Dataset",
+      "year": 2017,
+      "kind": "paper",
+      "url": "https://www.isca-archive.org/interspeech_2017/nagrani17_interspeech.pdf",
+      "pdf": "sources/papers/speaker-verification2020-nagrani2017.pdf",
+      "read": "5頁全文，核對自動資料蒐集流程、原始VoxCeleb統計與1211／40身分驗證切分。"
+    },
+    {
+      "id": "speaker-verification2020-chung2018",
+      "title": "VoxCeleb2: Deep Speaker Recognition",
+      "year": 2018,
+      "kind": "paper",
+      "url": "https://robots.ox.ac.uk/~vgg/publications/2018/Chung18a/chung18a.pdf",
+      "pdf": "sources/papers/speaker-verification2020-chung2018.pdf",
+      "read": "5頁全文，核對Table1的VoxCeleb1更新數字、VoxCeleb2的5994／118切分及資料蒐集設定。"
+    },
+    {
+      "id": "speaker-verification2020-hw4-2023",
+      "title": "Machine Learning 2023 HW4：Speaker Identification",
+      "year": 2023,
+      "kind": "course",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2023-course-data/HW04.pdf",
+      "read": "沿用專案已完整取得的官方HW4特徵與來源紀錄，核對600位／56666有標籤特徵。實驗逐檔讀取固定3920筆，完整記錄抽樣ID、裁切及訓練正規化統計。"
+    }
+  ],
+  "related": [
+    "speaker-identification-workshop",
+    "asr-overview-2020",
+    "asr-hmm-2020",
+    "meta-learning-speech-2021",
+    "tts-beyond-tacotron-2020",
+    "audio-bert-pretraining-2020",
+    "audio-bert-models-2020"
+  ]
+}

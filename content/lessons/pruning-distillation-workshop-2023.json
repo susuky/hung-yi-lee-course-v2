@@ -1,0 +1,1247 @@
+{
+  "id": "pruning-distillation-workshop-2023",
+  "title": "把食物分類器壓到 60,000 參數：蒸餾、剪枝與真正省下的成本",
+  "topic": "模型訓練與調整",
+  "summary": "從 2023 HW13 的 Food-11 作業出發，算清參數與蒸餾方向，重播官方剪枝程式，實測遮罩、通道刪減和不同初始化，接上樂透彩券與重新訓練的研究脈絡。",
+  "level": "實作",
+  "minutes": 150,
+  "prerequisites": [
+    "image-classification-workshop",
+    "pytorch-training-loop"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "keywords": [
+    "HW13",
+    "Food-11",
+    "network compression",
+    "knowledge distillation",
+    "pruning",
+    "Lottery Ticket",
+    "Supermask",
+    "60,000"
+  ],
+  "sources": [
+    {
+      "id": "IV8jgKf9ToE",
+      "title": "ML2023 HW13 Network Compression 助教完整影片",
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=IV8jgKf9ToE",
+      "read": "完整19:57.778；medium CPU int8、4threads、無prompt轉錄37段全文。50候選原幀（49定時＋07:43計分表），27張逐張原尺寸檢視；正式採用圖由published-assets列出。",
+      "year": 2023
+    },
+    {
+      "id": "utk3EnAUh-g",
+      "title": "Network Compression (1)：Pruning 完整先備課",
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=utk3EnAUh-g",
+      "read": "完整29:31.056；創作者字幕802段全讀。60張定時候選及5張接觸表全檢，23張原尺寸逐張檢視。採用範圍涵蓋動機、importance、mask與結構、Lottery Ticket、Supermask、WANN與Rethinking。",
+      "year": 2021
+    },
+    {
+      "id": "ml2023-hw13-official-pdf",
+      "title": "ML2023 HW13 官方投影片",
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2023-course-data/HW13.pdf",
+      "read": "22頁文字與連結完整閱讀；題目、規則、評分、報告與交件資訊均對照原片。",
+      "pdf": "sources/pdf/ml2023-hw13-slides.pdf",
+      "year": 2023
+    },
+    {
+      "id": "ml2023-hw13-prereq-pdf",
+      "title": "Tiny ML／Network Compression 官方投影片",
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2021-course-data/tiny_v7.pdf",
+      "read": "37頁文字與連結完整閱讀；本篇採用先備第一片對應的p1–14，後半內容已在compression講義。",
+      "pdf": "sources/pdf/ml2021-tiny-v7.pdf",
+      "year": 2021
+    },
+    {
+      "id": "ml2023-hw13-pruning-notebook",
+      "title": "官方 Report Q3 剪枝 Notebook",
+      "kind": "code",
+      "url": "https://colab.research.google.com/drive/1Wy4EemeVnP7xUD8bMn-725j0qeJ3AplB",
+      "read": "全部4cells（3code/1markdown）讀完，無保存輸出。LeNet與原amount=.2迴圈直接執行；另設.35變體；原檔保存sources/notebooks/ml2023-hw13-pruning-official.ipynb。"
+    },
+    {
+      "id": "ml2023-hw13-main-colab",
+      "title": "官方主 Colab 的原連結",
+      "kind": "code",
+      "url": "https://colab.research.google.com/drive/1rW8tgC9QpNmvOo-e7MXI2LH1ojFXjsmu",
+      "read": "2026-11-12公開下載與Drive讀取均404。本文依完整影片重建可見起始架構；完整主Colab版本未取得，另行標明公開改版的來源與差異。"
+    },
+    {
+      "id": "ml2023-hw13-public-archive",
+      "title": "shenjiekoh 公開保存的 HW13 Notebook（內文列教材作者 Chen-Wei Ke）",
+      "kind": "code",
+      "url": "https://github.com/shenjiekoh/ml-spring2023/blob/main/HW13/hw13.ipynb",
+      "read": "全部30cells的markdown、code與文字輸出全讀；300epochs的600筆train/valid紀錄全讀。重用cell17學生架構；保留其T20、教師eval註解、batch排程差異，未認定為官方原本同版本。",
+      "year": 2023
+    },
+    {
+      "id": "ml2023-hw13-public-data",
+      "title": "公開改版連出的 Food-11 HW13 資料包",
+      "kind": "dataset",
+      "url": "https://dl.dropboxusercontent.com/s/v97fi9xrwp9b964/food11-hw13.tar.gz",
+      "read": "完整1,203,384,032bytes資料包已取得與索引；三split張數9993/4432/2218。取出教師與seed202313每類20張train/valid及11evaluation，公開清單列出451張路徑。教師122state欄位嚴格載入。"
+    },
+    {
+      "id": "ml2023-hw13-torchvision-v010",
+      "title": "torchvision v0.10.0 ResNet 原碼",
+      "kind": "code",
+      "url": "https://raw.githubusercontent.com/pytorch/vision/v0.10.0/torchvision/models/resnet.py",
+      "read": "389行全讀，抽取conv helper、BasicBlock、Bottleneck、ResNet建構11類教師；使用公開Food-11 checkpoint，未下載ImageNet預訓練。"
+    },
+    {
+      "id": "ml2023-hw13-pruning-tutorial",
+      "title": "PyTorch Pruning Tutorial",
+      "kind": "documentation",
+      "url": "https://docs.pytorch.org/tutorials/intermediate/pruning_tutorial.html",
+      "read": "保存的403行教學原碼全讀；weight_orig/mask/pre-hook、remove、迭代/局部/全域/structured核對。另讀本機2.15的_compute_nparams_toprune與L1Unstructured.compute_mask，核Python round與排名。"
+    },
+    {
+      "id": "ml2023-hw13-torchsummary",
+      "title": "pytorch-summary 原始函式",
+      "kind": "code",
+      "url": "https://raw.githubusercontent.com/sksq96/pytorch-summary/master/torchsummary/torchsummary.py",
+      "read": "保存的原檔全讀並實際呼叫summary_string，對影片模型、公開改版、凍結改版三組產生報表；核對total/trainable與直接參數計數。此為取得時的原碼版本。"
+    },
+    {
+      "id": "ml2023-hw13-distillation",
+      "title": "Distilling the Knowledge in a Neural Network",
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1503.02531",
+      "read": "v1 PDF p1–3全文，採§1–2.1 soft target、temperature、T²、混合loss與高溫梯度。",
+      "pdf": "sources/papers/ml2023-hw13-distillation-1503.02531.pdf",
+      "year": 2015
+    },
+    {
+      "id": "ml2023-hw13-lottery",
+      "title": "The Lottery Ticket Hypothesis",
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1803.03635",
+      "read": "取得v5（2019-03-04），PDF p1–9全讀；ticket定義、m與theta0、迭代prune/reset、VGG/ResNet學習率與warmup、討論範圍。",
+      "pdf": "sources/papers/ml2023-hw13-1803.03635.pdf",
+      "year": 2019
+    },
+    {
+      "id": "ml2023-hw13-deconstructing",
+      "title": "Deconstructing Lottery Tickets: Zeros, Signs, and the Supermask",
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1905.01067",
+      "read": "v4 PDF p1–10全讀；mask criteria、signed constant的每層初值標準差、heuristic/learned mask與DWR、p9表格分開核讀。",
+      "pdf": "sources/papers/ml2023-hw13-1905.01067.pdf",
+      "year": 2019
+    },
+    {
+      "id": "ml2023-hw13-wann",
+      "title": "Weight Agnostic Neural Networks",
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1906.04358",
+      "read": "v2 PDF p1–9全讀；拓樸搜尋、六個共享權重、任務回饋、Figure6的random/tuned/trained與ensemble分開閱讀；未沿用口述先後發表順序。",
+      "pdf": "sources/papers/ml2023-hw13-1906.04358.pdf",
+      "year": 2019
+    },
+    {
+      "id": "ml2023-hw13-rethinking",
+      "title": "Rethinking the Value of Network Pruning",
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1810.05270",
+      "read": "v2 PDF p1–12全讀；Scratch-E/B、ImageNet2倍epochs上限、Table1、unstructured高稀疏率、Figure7與Table8/9學習率/初始化條件。",
+      "pdf": "sources/papers/ml2023-hw13-1810.05270.pdf",
+      "year": 2019
+    },
+    {
+      "id": "ml2023-hw13-structured",
+      "title": "Learning Structured Sparsity in Deep Neural Networks",
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1608.03665",
+      "read": "v4 PDF p1–4全讀；Figure1的AlexNet、GPU型號、CSR/cuSPARSE與denseGEMM/cuBLAS條件；group sparsity與刪除整組權重。",
+      "pdf": "sources/papers/ml2023-hw13-1608.03665.pdf",
+      "year": 2016
+    }
+  ],
+  "sections": [
+    {
+      "id": "task",
+      "title": "先把這張照片交給一個六萬參數的小模型",
+      "html": "<p>這次作業要你做一個 Food-11 分類器：輸入食物照片，輸出 0–10 其中一個類別。助教已準備較大的 ResNet-18 教師，你負責把部署時的學生控制在 <strong>60,000 個參數以內</strong>，同時保住辨識能力。整篇會沿著這個目標做三件事：用教師的分布教學生、把不重要的連線遮掉、直接縮小通道與張量。</p><p>你會看到同一份資料上的真實結果：教師逐層剪 40% 卷積權重後，答對張數從 210／220 變成 195／220；刪掉學生前段一半通道後，參數剩 51,739，卷積與全連接層的乘加從 139.36M 降到 73.03M。先認得每個數字量的是什麼，後面每一步就有地方對照。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-000100.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-000100.webp\" alt=\"作業目標是縮小 Food-11 分類模型，同時維持辨識能力。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>作業目標是縮小 Food-11 分類模型，同時維持辨識能力。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=100s\">原片 1:40</a></figcaption></figure>"
+    },
+    {
+      "id": "data-splits",
+      "title": "同樣叫 Food-11，這次要用 2023 的切分",
+      "html": "<p>官方分成 9,993 張 training、4,432 張 validation、2,218 張 evaluation。training 用來更新參數；validation 用來選架構、溫度、剪枝比例和 checkpoint；evaluation 只產生最後要交的類別。助教特別提醒：這次和當年 HW3 的切分不同，要重新取得資料。</p><table><thead><tr><th scope=\"col\">集合</th><th scope=\"col\">完整張數</th><th scope=\"col\">本文跟做使用</th></tr></thead><tbody><tr><td>training</td><td>9,993</td><td>每類 20 張，共 220 張</td></tr><tr><td>validation</td><td>4,432</td><td>每類 20 張，共 220 張</td></tr><tr><td>evaluation</td><td>2,218</td><td>11 張，保留原檔名 ID</td></tr></tbody></table><p>跟做的抽樣 seed 是 202313，選中的路徑都保存在資料清單。這樣一台 CPU 就能跑完整個機制：先驗教師，再訓練學生，再量剪枝後的改變。讀這組 Food-11 子集的正確率時，分母是 220；其他實驗會在圖旁列出自己的張數。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-000125.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-000125.webp\" alt=\"畫面列出 9,993 張訓練圖、4,432 張驗證圖與 2,218 張評估圖。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>畫面列出 9,993 張訓練圖、4,432 張驗證圖與 2,218 張評估圖。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=125s\">原片 2:05</a></figcaption></figure>"
+    },
+    {
+      "id": "source-versions",
+      "title": "先認出影片起始版、公開改版與剪枝範例",
+      "html": "<p>目前官方主 Colab 的公開讀取回傳 404。本文把影片中仍看得到的起始架構逐行重建，並另外使用一份公開保存的改版來實際訓練。檔頭保留教材作者 Chen-Wei Ke 與由 ML2022-HW13 改編的說明。這份公開版本的學生架構、溫度、增強方式與訓練輪數都和影片不同；文中會直接叫它「公開改版」。</p><table><thead><tr><th scope=\"col\">材料</th><th scope=\"col\">本文如何使用</th></tr></thead><tbody><tr><td>官方影片與 22 頁 PDF</td><td>確認 2023 作業、規則、原始模型與畫面上的程式</td></tr><tr><td>官方 Q3 剪枝 Notebook</td><td>完整四格，原始 amount=0.2 程式直接執行</td></tr><tr><td>公開改版 hw13.ipynb</td><td>完整 30 格與 300 epochs 保存輸出；取其學生架構與資料連結</td></tr><tr><td>公開資料包</td><td>完整索引得到 9,993／4,432／2,218，與 PDF 一致；取出教師及已列明的圖片子集</td></tr></tbody></table><p><a href=\"sources/notebooks/ml2023-hw13-pruning-official.ipynb\">Q3 原始 Notebook</a> · <a href=\"sources/notebooks/ml2023-hw13-archived.ipynb\">公開改版 Notebook</a> · <a href=\"https://github.com/shenjiekoh/ml-spring2023/blob/main/HW13/hw13.ipynb\">公開改版來源</a></p><p>教師檔案來自公開改版連出的 Food-11 資料包，使用 torchvision v0.10.0 的 ResNet-18 定義嚴格載入，122 個 state_dict 欄位全部對上。資料張數、檔名配置與教師形狀提供了可核對的接點；主 Colab 當時的完整版本則保留為未取得的來源。</p>"
+    },
+    {
+      "id": "parameter-rule",
+      "title": "凍住權重後，六萬的帳還是要算",
+      "html": "<p>作業計算的是學生模型全部參數。把 requires_grad 改成 False，表示訓練時不替那些參數求梯度；部署時仍要保存、讀取和使用它們，因此還在總數內。若把多個學生組成 ensemble，也要把各模型參數加總。</p><pre><code>total = sum(p.numel() for p in student.parameters())\ntrainable = sum(p.numel() for p in student.parameters() if p.requires_grad)\nprint(total, trainable)\nassert total &lt;= 60_000</code></pre><p>例如本篇公開改版學生有 58,939 個參數，全部凍結後 total 仍是 58,939，trainable 才變成 0。BatchNorm 的可學縮放與平移要算；running_mean、running_var 是 buffer，會占儲存空間，但不在這個 parameters() 分母內。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-000425.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-000425.webp\" alt=\"官方補充規則把 frozen parameters 與 ensemble 的參數總數都列入上限。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>官方補充規則把 frozen parameters 與 ensemble 的參數總數都列入上限。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=425s\">原片 7:05</a></figcaption></figure>"
+    },
+    {
+      "id": "video-model",
+      "title": "原片的起始模型，59,723 是怎麼加出來的",
+      "html": "<p>影片的學生由四組 Conv、BatchNorm、ReLU 組成，後三組再接池化，最後用全域平均池化把每張特徵圖縮成一個數，再接 11 類分類頭。以下把卷積 bias 和 BatchNorm 的兩個可學向量都算進去。</p><table><thead><tr><th scope=\"col\">段落</th><th scope=\"col\">卷積／線性參數</th><th scope=\"col\">BatchNorm</th><th scope=\"col\">小計</th></tr></thead><tbody><tr><td>3→4，3×3</td><td>4×3×9＋4＝112</td><td>2×4＝8</td><td>120</td></tr><tr><td>4→16，3×3</td><td>16×4×9＋16＝592</td><td>32</td><td>624</td></tr><tr><td>16→64，3×3</td><td>64×16×9＋64＝9,280</td><td>128</td><td>9,408</td></tr><tr><td>64→84，3×3</td><td>84×64×9＋84＝48,468</td><td>168</td><td>48,636</td></tr><tr><td>84→11 分類頭</td><td>84×11＋11＝935</td><td>0</td><td>935</td></tr></tbody></table><p>總和是 120＋624＋9,408＋48,636＋935＝59,723，距上限還有 277 個參數。最後那個 64→84 卷積就占了 48,468；要調整架構時，從這種大項下手，比零星刪幾個 bias 有感。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-001025.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-001025.webp\" alt=\"原片完整起始模型：四個一般卷積區塊，AdaptiveAvgPool2d(1) 後接 84→11 的線性層。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>原片完整起始模型：四個一般卷積區塊，AdaptiveAvgPool2d(1) 後接 84→11 的線性層。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=1025s\">原片 17:05</a></figcaption></figure>"
+    },
+    {
+      "id": "shapes",
+      "title": "先讓一張圖走到底，再談模型變小",
+      "html": "<p>輸入是 [batch,3,224,224]。原片卷積沒有 padding，每次 3×3 卷積讓長寬少 2；MaxPool2d(2) 再折半。因此空間尺寸依序是 224→222→220→110→108→54→52→26，最後全域平均成 1×1。通道則是 3→4→16→64→84。</p><p>全域平均池化後，每張圖得到 84 個數，展平成 [batch,84] 才送入 Linear(84,11)。這也解釋了為什麼分類頭只有 935 個參數：若直接攤平 84×26×26 再接 11 類，單這個頭就要 624,635 個參數。</p><p>get_student_model() 在原作業是無參數的建構入口，會回傳 nn.Module。提交程式時，保留這個呼叫方式，讓載入端能建出與 checkpoint 相同的結構。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-001000.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-001000.webp\" alt=\"原片的 get_student_model() 不接參數，回傳已建好的學生模型。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>原片的 get_student_model() 不接參數，回傳已建好的學生模型。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=1000s\">原片 16:40</a></figcaption></figure>"
+    },
+    {
+      "id": "depthwise",
+      "title": "把「看周圍」與「混通道」拆開",
+      "html": "<p>一般卷積對每個輸出通道，都用一組跨越所有輸入通道的空間濾波器。Depthwise convolution 先讓每個輸入通道自己看周圍；pointwise convolution 再用 1×1 卷積把各通道混在一起。設定 groups=輸入通道數，就是每組只處理一個輸入通道的關鍵。</p><p>忽略 bias，輸入通道 \\(I\\)、輸出通道 \\(O\\)、kernel 邊長 \\(k\\) 時，一般卷積需要 \\(IOk^2\\) 個權重；DW＋PW 需要 \\(Ik^2+IO\\)。取 \\(I=64,O=128,k=3\\)，分別是 73,728 與 8,768，後者約為前者的 11.9%。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-000250.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-000250.webp\" alt=\"投影片把一般卷積拆成 depthwise 的空間處理與 pointwise 的通道混合。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>投影片把一般卷積拆成 depthwise 的空間處理與 pointwise 的通道混合。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=250s\">原片 4:10</a></figcaption></figure><p>原片提供的 dwconv helper 只放 DW 和 PW 兩個卷積，沒有自動補上 BatchNorm 或 ReLU。公開改版在兩個卷積後各自加了 BN、ReLU；讀不同版本時，把 helper 內容展開，就知道參數和資料流差在哪裡。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-000975.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-000975.webp\" alt=\"原片 helper 的 depthwise 使用 groups=in_channels，後面接 1×1 pointwise。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>原片 helper 的 depthwise 使用 groups=in_channels，後面接 1×1 pointwise。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=975s\">原片 16:15</a></figcaption></figure>"
+    },
+    {
+      "id": "archive-student",
+      "title": "58,939 參數的公開改版，省在哪裡",
+      "html": "<p>公開改版先用 7×7、stride=2 的一般卷積把 RGB 變成 64 通道，再經過池化及四個 DW／PW 區塊。寬度依序為 64→64→64→128→200，最後做全域平均與 200→11 分類。</p><table><thead><tr><th scope=\"col\">區塊</th><th scope=\"col\">含 bias、BN 的參數</th></tr></thead><tbody><tr><td>3→64 一般卷積與 BN</td><td>9,536</td></tr><tr><td>64→64 DW／PW，第一組</td><td>5,056</td></tr><tr><td>64→64 DW／PW，第二組</td><td>5,056</td></tr><tr><td>64→128 DW／PW</td><td>9,344</td></tr><tr><td>128→200 DW／PW</td><td>27,736</td></tr><tr><td>200→11 分類頭</td><td>2,211</td></tr><tr><td>合計</td><td>58,939</td></tr></tbody></table><p>這裡的深層通道較寬，卻仍能留在六萬內，原因是空間卷積已拆成逐通道處理。本篇直接從公開改版 cell 17 的類別定義建立它，後面 CE、KD 與實體通道刪減都用同一個架構。</p><p><a href=\"experiments/ml2023_hw13_models.py\">模型建構與尺寸計算程式</a> · <a href=\"sources/notebooks/ml2023-hw13-archived.ipynb\">公開改版 cell 17</a></p>"
+    },
+    {
+      "id": "summary",
+      "title": "Q1 報表要看 total，也要看每層輸出",
+      "html": "<p>Q1 要交模型程式與 torchsummary。跟做本實際呼叫保存的 torchsummary 原始函式，分別列出影片起始模型、公開改版與完全凍結的公開改版。三份結果的 total 是 59,723、58,939、58,939；第三份 trainable 為 0。</p><p>報表也會讓形狀錯誤提早現身。例如把輸入尺寸換掉，某一層全連接卻仍寫死輸入長度，forward 當場就會出錯。做完結構剪枝後，重新產生報表，再把它和實際存下的那份 checkpoint 配在一起。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-000625.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-000625.webp\" alt=\"Q1 各給模型程式與 torchsummary 報表 0.5 分。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>Q1 各給模型程式與 torchsummary 報表 0.5 分。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=625s\">原片 10:25</a></figcaption></figure><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-001050.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-001050.webp\" alt=\"原片 torchsummary 顯示起始模型共有 59,723 個參數。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>原片 torchsummary 顯示起始模型共有 59,723 個參數。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=1050s\">原片 17:30</a></figcaption></figure>"
+    },
+    {
+      "id": "budget-chart",
+      "title": "參數少一點，計算可能少很多",
+      "html": "<p>兩個學生都通過參數上限：起始模型 59,723，公開改版 58,939。以一張 224×224 圖片計算 Conv／Linear 的乘加次數，兩者卻是 271.53M 與 139.36M。後者較早縮小空間尺寸，並改用 DW／PW，讓每個權重反覆工作的次數也改變了。</p><figure><a href=\"assets/experiments/ml2023-hw13/parameter-budget.png\"><img src=\"assets/experiments/ml2023-hw13/parameter-budget.png\" alt=\"紅線是 60,000 參數上限；下兩列為本篇真的縮小通道後的學生。\" loading=\"lazy\" width=\"1508\" height=\"782\"></a><figcaption>紅線是 60,000 參數上限；下兩列為本篇真的縮小通道後的學生。</figcaption></figure><p>本文用 MAC 表示一次乘加，例如 a×b 加進累加器。Conv／Linear MAC 只統計這兩類層，BatchNorm、ReLU、池化與記憶體搬移另外會影響時間。比較部署成本時，把參數、MAC、實測毫秒一起列出，差異就有來源可追。</p>"
+    },
+    {
+      "id": "teacher-target",
+      "title": "教師給的線索，比一個類別多",
+      "html": "<p>真實標籤只告訴學生「這張屬於第 3 類」。教師則會對 11 類各給一個 logit，經 softmax 變成機率分布。假如教師對蛋料理給很高分，對外觀接近的其他食物也保留一點分數，學生就能同時學到主要答案與類別之間的相對關係。</p><p>蒸餾時，同一張圖會經過教師與學生。教師輸出當作目標，學生輸出參與 loss，再用反向傳播更新學生。完成訓練後，部署只需要學生的 forward。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-000200.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-000200.webp\" alt=\"原片用教師與學生的輸出分布說明 knowledge distillation，並列出提供教師約 0.902 的測試表現。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>原片用教師與學生的輸出分布說明 knowledge distillation，並列出提供教師約 0.902 的測試表現。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=200s\">原片 3:20</a></figcaption></figure><p>這個約 0.902 是助教投影片中的測試敘述。本文教師的 210／220 是固定抽樣驗證集上的重跑結果，兩個數字各自保留集合與分母。</p>"
+    },
+    {
+      "id": "temperature",
+      "title": "溫度升高，非第一名也比較容易被看見",
+      "html": "<p>溫度 \\(T\\) 放在 softmax 前：\\(q_i^T=\\exp(z_{t,i}/T)/\\sum_j\\exp(z_{t,j}/T)\\)。學生也用同一個 \\(T\\) 算 \\(p_i^T\\)。除以較大的數會壓縮 logits 差距，因此分布比較平。</p><p>用教師 logits [3,1,0] 來看：T=1 約為 [0.844,0.114,0.042]；T=4 約為 [0.481,0.292,0.227]。原本很小的後兩類得到較大的權重，學生對這些類別的差異也更容易進入損失。</p><p>Q2 指定 α=0.5、T=1.0，並問升高溫度會讓分布變得更平還是更尖。先完成指定版本，再調 T 比較驗證結果。較大的 T 也會改變梯度尺度，所以公式裡還有下一節的 T²。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-000650.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-000650.webp\" alt=\"Q2 指定 α=0.5、T=1.0，並詢問溫度提高後分布的變化。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>Q2 指定 α=0.5、T=1.0，並詢問溫度提高後分布的變化。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=650s\">原片 10:50</a></figcaption></figure>"
+    },
+    {
+      "id": "kl-direction",
+      "title": "沿 F.kl_div 的輸入，決定 KL 的方向",
+      "html": "<p>原片 17:55 的文字把 p 標成學生、q 標成教師，接著寫 KL(p∥q)。但它的函式當時仍是 pass，讀者還要自行完成。本文採用公開改版與蒸餾目標對應的方向：教師 q 當固定目標，學生 p 去追它，計算 KL(q∥p)。</p><p>\\[D_{\\mathrm{KL}}(q^T\\Vert p^T)=\\sum_iq_i^T\\log\\frac{q_i^T}{p_i^T}.\\]</p><p>在 PyTorch，F.kl_div 第一個參數收學生的 log probability，第二個收教師 probability。它逐元素算 q×(log q−log p)，所以方向從實際運算就能讀出來。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-001075.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-001075.webp\" alt=\"原片的 p、q 說明與 KL(p∥q) 同時出現；下方 loss_fn_kd 尚未填寫。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>原片的 p、q 說明與 KL(p∥q) 同時出現；下方 loss_fn_kd 尚未填寫。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=1075s\">原片 17:55</a></figcaption></figure><p><a href=\"sources/notebooks/ml2023-hw13-archived.ipynb\">公開改版 KD 函式</a> · <a href=\"sources/papers/ml2023-hw13-distillation-1503.02531.pdf#page=2\">Hinton 等人原論文 p2–3</a></p>"
+    },
+    {
+      "id": "kd-function",
+      "title": "一個可以直接接進訓練迴圈的 loss",
+      "html": "<pre><code>def kd_loss(student_logits, teacher_logits, labels, alpha=0.5, T=1.0):\n    hard = F.cross_entropy(student_logits, labels)\n    log_p = F.log_softmax(student_logits / T, dim=1)\n    q = F.softmax(teacher_logits / T, dim=1)\n    soft = F.kl_div(log_p, q, reduction='batchmean')\n    return (1-alpha) * hard + alpha * T*T * soft</code></pre><p>\\[\\mathcal L=(1-\\alpha)\\operatorname{CE}(z_s,y)+\\alpha T^2D_{\\mathrm{KL}}(q^T\\Vert p^T).\\]</p><p>hard 部分用正常溫度的學生 logits 對真實類別算交叉熵；soft 部分讓兩邊都除以 T。batchmean 先把每筆的所有類別項加總，再除以 batch 筆數。若改用把所有元素平均的 mean，這裡還會多除一個類別數，等於改了兩項的相對份量。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-001125.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-001125.webp\" alt=\"原片以 cfg['loss_fn_type'] 的 CE、KD 值選擇 CrossEntropyLoss 或尚待完成的 loss_fn_kd。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>原片以 cfg['loss_fn_type'] 的 CE、KD 值選擇 CrossEntropyLoss 或尚待完成的 loss_fn_kd。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=1125s\">原片 18:45</a></figcaption></figure>"
+    },
+    {
+      "id": "kd-numbers",
+      "title": "把兩筆 logits 真的代進去",
+      "html": "<p>跟做本用兩筆三類資料：教師 logits 是 [3,1,0]、[0,2,1]；學生是 [1.5,0.5,0]、[1,0.5,0]；真實類別是 0、1。令 T=4、α=0.5，會算出以下結果。</p><table><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">實算值</th></tr></thead><tbody><tr><td>batch 平均 CE</td><td>0.8223192274</td></tr><tr><td>教師→學生的 batch 平均 KL</td><td>0.02369586837</td></tr><tr><td>KD 項 0.5×16×KL</td><td>0.1895669469</td></tr><tr><td>總 loss</td><td>0.6007265606</td></tr></tbody></table><p>第一筆教師分布約 [0.481024,0.291756,0.227220]，學生約 [0.405500,0.315804,0.278696]。教師希望第一類更高、後兩類更低；這個方向也會反映在對學生 logits 的梯度。</p><p><a href=\"experiments/output/ml2023-hw13/notebook-default/mechanics.json\">完整分布、手算 KL 與 autograd 結果</a></p>"
+    },
+    {
+      "id": "kd-gradient",
+      "title": "T² 是接回梯度尺度的那一項",
+      "html": "<p>把教師固定，batch 大小為 \\(B\\)，蒸餾項對第 \\(b\\) 筆學生 logit 的梯度是 \\(\\alpha T(p_{b,i}^T-q_{b,i}^T)/B\\)。hard label 部分則是 \\((1-\\alpha)(p_{b,i}^{1}-\\mathbf1[i=y_b])/B\\)。兩者相加：</p><p>\\[g_{b,i}^{\\mathrm{hard}}=\\frac{1-\\alpha}{B}(p_{b,i}^{1}-\\mathbf1[i=y_b])\\]\\[g_{b,i}^{\\mathrm{soft}}=\\frac{\\alpha T}{B}(p_{b,i}^{T}-q_{b,i}^{T})\\]\\[\\frac{\\partial\\mathcal L}{\\partial z_{s,b,i}}=g_{b,i}^{\\mathrm{hard}}+g_{b,i}^{\\mathrm{soft}}.\\]</p><p>前面兩筆資料的第一筆梯度約為 [−0.168391,0.081854,0.086537]。梯度下降會把第一個 logit 往上推，其餘往下拉。程式把這條手推公式和 autograd 逐元素比較，最大差異約 6.25×10⁻¹⁷。</p><p>Hinton 原論文說明，高溫下 soft target 梯度大致帶有 1／T² 的縮小，所以乘回 T²，方便混合 hard、soft 兩種目標。調溫度時仍要看實際驗證曲線；分布、梯度與訓練動態會一起改變。<a href=\"sources/papers/ml2023-hw13-distillation-1503.02531.pdf#page=3\">原論文 §2.1</a></p>"
+    },
+    {
+      "id": "teacher-mode",
+      "title": "教師的 eval 與 no_grad，各管哪一段",
+      "html": "<p>教師在這裡負責提供固定目標。先 teacher.eval()，讓 BatchNorm 使用保存的 running statistics，Dropout 停止隨機遮蔽；再用 torch.no_grad() 包住教師 forward，省下教師的梯度圖。學生則維持 train() 並正常反向傳播。</p><pre><code>teacher.eval()\nstudent.train()\nwith torch.no_grad():\n    teacher_logits = teacher(images)\nstudent_logits = student(images)\nloss = kd_loss(student_logits, teacher_logits, labels, alpha=0.5, T=4)\nloss.backward()</code></pre><p>原片是 CE 起始模式，教師移到裝置、eval 和教師 forward 都被註解。改成 KD 時要把整條資料路徑接回。公開改版雖然啟用了教師 forward，teacher_model.eval() 仍被註解；跟做版把教師設為 eval，並讓兩組學生看到固定的教師目標。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-001150.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-001150.webp\" alt=\"原片 CE 迴圈裡，教師的裝置設定、eval 與 no_grad forward 都尚未啟用。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>原片 CE 迴圈裡，教師的裝置設定、eval 與 no_grad forward 都尚未啟用。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=1150s\">原片 19:10</a></figcaption></figure><p>小算例也實測了 no_grad 裡的 BatchNorm：training mode 下，running_mean 從 [0,0] 更新到 [0.3,0.6]。這個 buffer 的更新由模式決定，跟是否建立梯度圖各有自己的開關。</p>"
+    },
+    {
+      "id": "preprocess",
+      "title": "教師與學生要看到同一張處理後的圖",
+      "html": "<p>原片驗證處理先把短邊縮放到 256，再中心裁成 224×224，轉成 [0,1] 浮點數，最後逐通道減去 [0.485,0.456,0.406]、除以 [0.229,0.224,0.225]。例如紅色通道像素 0.5，標準化後是 (0.5−0.485)／0.229≈0.0655。</p><p>跟做版用同一個 RGB 張量餵給教師和學生。訓練先採固定中心裁切，因此可以把這 220 張圖的教師 logits 預先算好。若改成每輪隨機旋轉或裁切，教師目標也要隨那次變形重新計算，才能維持圖像與目標對齊。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-000950.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-000950.webp\" alt=\"原片驗證變換依序是 Resize(256)、CenterCrop(224)、ToTensor 與逐通道 Normalize。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>原片驗證變換依序是 Resize(256)、CenterCrop(224)、ToTensor 與逐通道 Normalize。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=950s\">原片 15:50</a></figcaption></figure><p>公開改版的訓練增強另外包含水平翻轉、垂直翻轉與最大 180 度旋轉。本文的四輪教學實驗採固定裁切；要沿公開改版重跑較長訓練，可從其 transform 與設定開始對照。</p>"
+    },
+    {
+      "id": "controlled-training",
+      "title": "CE 與 KD，先固定會偷換比較的條件",
+      "html": "<p>兩個學生都從同一份隨機初始化開始，每輪使用相同的圖片順序。設定是 batch=20、每輪 220 張、4 epochs，所以每組有 11×4＝44 次更新。Adam 學習率 0.001、weight decay 10⁻⁵、梯度裁切上限 10；KD 採 α=0.5、T=4。</p><p>每輪都用相同 220 張驗證圖，以正確率挑 checkpoint。相同分數時保留較早的那份。teacher 的參數固定；validation 不做 backward。這樣要比較的改動就集中在學生的訓練目標。</p><p>記錄同時保留 train CE、train KL 與混合 loss。畫 CE／KD 兩組學習曲線時，左圖統一使用 CE，才有相同單位；KD 自己真正優化的混合 loss 仍可在原始結果逐輪查到。</p><p><a href=\"experiments/ml2023_hw13_local.py\">真實 Food-11 訓練、剪枝與計時程式</a></p>"
+    },
+    {
+      "id": "student-results",
+      "title": "四輪之後，學生實際學到多少",
+      "html": "<p>預設實驗在第 4 輪選到最佳 checkpoint：CE 答對 46／220，KD 答對 49／220，分別約 20.91% 與 22.27%。教師是 210／220。這組刻意縮短的訓練讓整條流程可以快速跟跑，也清楚顯示學生還有很大的學習空間。</p><figure><a href=\"assets/experiments/ml2023-hw13/student-learning.png\"><img src=\"assets/experiments/ml2023-hw13/student-learning.png\" alt=\"左圖用相同的訓練 CE 比較兩組；右圖是驗證正確率，星號表示各自選中的 checkpoint。\" loading=\"lazy\" width=\"1816\" height=\"797\"></a><figcaption>左圖用相同的訓練 CE 比較兩組；右圖是驗證正確率，星號表示各自選中的 checkpoint。</figcaption></figure><p>把 T 改成 1、其餘學生訓練條件保持一致，CE 仍為 46／220，KD 變成 44／220。溫度的效果要沿你自己的驗證結果選；本例也保留兩次的逐圖預測，方便找到究竟是哪幾張改變。</p>"
+    },
+    {
+      "id": "read-predictions",
+      "title": "先看幾張錯圖，給下一輪一個方向",
+      "html": "<figure><a href=\"assets/experiments/ml2023-hw13/food11-sample.webp\"><img src=\"assets/experiments/ml2023-hw13/food11-sample.webp\" alt=\"每類挑出清單中的第一張驗證原圖。真是檔名標籤，師與生分別是教師及所選 KD checkpoint 的 argmax。\" loading=\"lazy\" width=\"1797\" height=\"1512\"></a><figcaption>每類挑出清單中的第一張驗證原圖。真是檔名標籤，師與生分別是教師及所選 KD checkpoint 的 argmax。</figcaption></figure><p>預設 KD 學生把馬卡龍照片 2_1010.jpg 判成 3，而教師判成 2；炒飯 7_2940.jpg 被學生判成 1，教師判成 7。這裡可以直接回到圖像：類別需要的外觀線索是形狀、表面紋理，還是配菜和餐具？先累積同類錯誤，再決定要改資料增強、容量或訓練時間。</p><p>拼圖展示的是原始驗證圖片，模型實際吃進去的是前述 224×224 中心裁切。圖上各類一張是閱讀入口，完整正確率仍從全部 220 張的預測與標籤逐筆計算。</p>"
+    },
+    {
+      "id": "archive-settings",
+      "title": "保存的三百輪紀錄，先讀清它的設定",
+      "html": "<p>公開改版保存了一次 300 epochs 訓練：學生 58,939 參數，KD 的 α=0.5、T=20，初始學習率 0.003、batch=64，並使用較強的隨機圖像增強。這份三百輪紀錄由該 Notebook 作者保存，本文四輪實驗的結果另外放在各自的輸出目錄。</p><p>它的 CosineAnnealingWarmRestarts 設 T_0=9、T_mult=2，scheduler.step() 寫在每個 batch 之後。因此程式中的 9 是呼叫次數的尺度；要改成以 epoch 計時，就要一起改呼叫位置或傳入的小數 epoch。</p><p>另一個接點是教師模式：該版本 teacher_model.eval() 被註解，教師在 train mode 的 BatchNorm 會持續更新。閱讀保存曲線時，把這些設定一起留著，才能設計下一次真正可比較的改動。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-000875.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-000875.webp\" alt=\"原片 CE 起始設定為 batch 64、lr 3e−4、10 epochs；它與公開改版的 300 輪 KD 設定不同。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>原片 CE 起始設定為 batch 64、lr 3e−4、10 epochs；它與公開改版的 300 輪 KD 設定不同。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=875s\">原片 14:35</a></figcaption></figure>"
+    },
+    {
+      "id": "checkpoint-selection",
+      "title": "最高正確率與最低 loss，選到不同輪",
+      "html": "<p>把公開改版的 300 輪輸出逐輪整理後，最高驗證正確率出現在 epoch 220，為 0.80776；最低驗證 KD loss 在 epoch 3，為 5.93908，此時正確率只有 0.47383。第 220 輪的驗證 KD loss 則為 8.16953。</p><figure><a href=\"assets/experiments/ml2023-hw13/archive-selection.png\"><img src=\"assets/experiments/ml2023-hw13/archive-selection.png\" alt=\"公開改版的保存輸出：左圖標出最高驗證正確率，右圖標出最低驗證 KD loss。\" loading=\"lazy\" width=\"1971\" height=\"813\"></a><figcaption>公開改版的保存輸出：左圖標出最高驗證正確率，右圖標出最低驗證 KD loss。</figcaption></figure><p>分類競賽用 argmax 正確率評分，蒸餾 loss 同時要求學生接近教師的整個分布。只要第一名類別正確，就能增加 accuracy；其餘類別機率和信心尺度的差距，仍會進入 loss。先選定與任務相符的指標，再保存那一輪的模型。</p><p>這份曲線也混合了教師模式、學習率排程及資料增強等設定。若要查上升的 KD loss 是哪項造成，下一輪固定其他條件、逐項改動，並把 hard CE 和 soft KL 分開記錄。</p>"
+    },
+    {
+      "id": "pruning-task",
+      "title": "Q3 換一個角度：已經訓練好的模型，哪些連線可以拿掉",
+      "html": "<p>蒸餾讓小學生學教師；剪枝則從現有模型裡挑出一部分權重或通道刪減。Q3 要你畫出教師的剪枝比例與驗證正確率，再討論 structured 和 unstructured pruning 的速度差異。這裡接上先備影片的完整思路，從挑選規則一路做到實際成本。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-000700.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-000700.webp\" alt=\"Q3 要求畫教師的 pruning ratio 與驗證正確率曲線；畫面中的曲線是助教範例。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>Q3 要求畫教師的 pruning ratio 與驗證正確率曲線；畫面中的曲線是助教範例。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=700s\">原片 11:40</a></figcaption></figure><figure><a href=\"assets/frames/utk3EnAUh-g/frame-000120.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-000120.webp\" alt=\"先備影片用穿戴裝置與無人機帶出模型大小、回應時間和本機執行的需求。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>先備影片用穿戴裝置與無人機帶出模型大小、回應時間和本機執行的需求。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=120s\">原片 2:00</a></figcaption></figure><p>想要的是較少儲存、較低計算量，或更短回應時間，會影響剪枝單位。下面先用最容易重現的絕對值排序，再逐步走到刪除整個通道。</p>"
+    },
+    {
+      "id": "importance",
+      "title": "用哪個分數，決定誰留下來",
+      "html": "<p>最直接的規則是權重絕對值：|w| 小就先遮掉。直覺是在線性加總裡，較小的係數對輸出的影響通常比較小。若改成剪神經元，可以統計它在代表性資料上啟動的次數，或量拿掉它之後 loss 的變化。</p><figure><a href=\"assets/frames/utk3EnAUh-g/frame-000390.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-000390.webp\" alt=\"先備影片列出權重絕對值，以及神經元在資料集上非零的次數，作為重要性線索。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>先備影片列出權重絕對值，以及神經元在資料集上非零的次數，作為重要性線索。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=390s\">原片 6:30</a></figcaption></figure><p>這些分數依靠的資訊不同。只看 |w| 不需要再跑資料；看啟動頻率則要選一批有代表性的輸入。不同層也可能有不同數值尺度，因此還要決定：每層分開排名，還是把全模型放在一起排。</p>"
+    },
+    {
+      "id": "prune-finetune",
+      "title": "剪一點、訓練一下，再看能否繼續",
+      "html": "<p>先備影片的流程是：從已訓練網路算重要性，移除低分部分，用 training 資料微調恢復表現，再檢查模型是否已經夠小。若還要縮，就重新評分再剪。微調時，留下來的參數可以調整，接手原本被刪掉的工作。</p><figure><a href=\"assets/frames/utk3EnAUh-g/frame-000510.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-000510.webp\" alt=\"流程圖從評分、移除、微調回到評分；達到目標大小後才離開迴圈。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>流程圖從評分、移除、微調回到評分；達到目標大小後才離開迴圈。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=510s\">原片 8:30</a></figcaption></figure><p>每一輪都用相同 validation 協助選擇大小與品質。後面的教師曲線先測「剪完立刻評估」，讓讀者看清遮罩本身的影響；要研究恢復能力，再新增固定輪數的微調，另畫一條曲線。</p>"
+    },
+    {
+      "id": "q3-original",
+      "title": "原始 Q3 程式，只處理 Conv2d 的 weight",
+      "html": "<pre><code>ratio = 0.2\nfor name, module in model.named_modules():\n    if isinstance(module, torch.nn.Conv2d):\n        prune.l1_unstructured(module, name='weight', amount=ratio)</code></pre><p>官方四格 Notebook 用一個 LeNet 展示 API。conv1 是 1→6、3×3，conv2 是 6→16、3×3；後面三個 Linear 是 400→120→84→10。迴圈的 isinstance 只選中兩個卷積，name='weight' 又把 bias 留在外面。</p><p>這個 LeNet 的完整參數數量是 60,074，輸出 10 類。它的任務是展示剪枝 API。拿來做 Food-11 作業時，要把同樣的迴圈套在 11 類教師上，再用 Food-11 validation 評估。</p><p><a href=\"sources/notebooks/ml2023-hw13-pruning-official.ipynb\">完整官方 Q3 程式</a></p>"
+    },
+    {
+      "id": "q3-denominator",
+      "title": "amount=0.2 的分母，到底是哪一堆數",
+      "html": "<p>conv1 有 6×1×3×3＝54 個 weight，conv2 有 16×6×3×3＝864 個。PyTorch 對各層的 amount×元素數取整數：round(10.8)=11，round(172.8)=173，合計遮住 184 個卷積權重。</p><figure><a href=\"assets/experiments/ml2023-hw13/q3-denominators.png\"><img src=\"assets/experiments/ml2023-hw13/q3-denominators.png\" alt=\"兩個卷積的遮罩比例都接近 20%；放回整個模型的 60,074 個參數，只有約 0.3063%。\" loading=\"lazy\" width=\"1512\" height=\"721\"></a><figcaption>兩個卷積的遮罩比例都接近 20%；放回整個模型的 60,074 個參數，只有約 0.3063%。</figcaption></figure><p>這裡全卷積 weight 的分母是 918，因此 184／918≈20.0436%。整個模型分母包含大量全連接層，184／60,074≈0.3063%。寫報告時把分子、分母都列出，讀者就知道你剪的是哪個範圍。</p>"
+    },
+    {
+      "id": "lenet-shape",
+      "title": "同一段 LeNet，28 與 32 像素會走到不同長度",
+      "html": "<p>這份 Q3 的兩個卷積 kernel 都是 3，和常見教學版本的 5 不同。28×28 輸入經第一個卷積與池化變成 13×13，再經第二個卷積與池化變成 5×5，所以 16×5×5＝400，剛好接上 fc1。</p><p>改成 32×32，路徑是 32→30→15→13→6，最後攤成 16×6×6＝576。跟做本真的送入這個尺寸，得到 576 和 fc1 的 400 對不起來的矩陣乘法錯誤。修改輸入大小時，先手算空間尺寸，或讓模型用全域池化把分類頭入口固定下來。</p>"
+    },
+    {
+      "id": "mask-internals",
+      "title": "遮罩加上去後，原權重搬到哪裡",
+      "html": "<p>PyTorch 把原本的 weight 參數改名為 weight_orig，再加入同形狀的 weight_mask buffer。forward 前先算 \\(W_{\\mathrm{effective}}=M\\odot W_{\\mathrm{orig}}\\)，把有效權重交給卷積。mask=0 的位置，有效權重值就是零。</p><p>Q3 執行後，conv1.named_parameters() 會看到 bias、weight_orig；named_buffers() 會看到 weight_mask。原參數仍全部存在，所以 total 在前後都是 60,074。每層還多了一個 forward pre-hook，在 forward 前更新有效權重。</p><figure><a href=\"assets/frames/utk3EnAUh-g/frame-000660.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-000660.webp\" alt=\"先備影片把被剪掉的連線以零值表示；接著要考慮的是運算實作如何使用這些零。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>先備影片把被剪掉的連線以零值表示；接著要考慮的是運算實作如何使用這些零。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=660s\">原片 11:00</a></figcaption></figure><p><a href=\"https://docs.pytorch.org/tutorials/intermediate/pruning_tutorial.html\">PyTorch pruning tutorial</a> · <a href=\"sources/code/ml2023-hw13-pytorch-pruning-tutorial.py\">已保存的完整教學原碼</a></p>"
+    },
+    {
+      "id": "masked-gradient",
+      "title": "遮住的位置，梯度怎麼走",
+      "html": "<p>由 \\(W_{\\mathrm{effective}}=M\\odot W_{\\mathrm{orig}}\\) 可得 \\(\\partial L/\\partial W_{\\mathrm{orig}}=M\\odot\\partial L/\\partial W_{\\mathrm{effective}}\\)。mask 為零的位置，這條 loss 梯度就被乘成零。</p><p>跟做本放三個權重 [1,2,3]，遮住最小的第一個，輸入 [1,1,1]。有效輸出是 0＋2＋3＝5，令 loss=5²，三個原權重的梯度為 [0,10,10]。用學習率 0.1 更新後，有效權重變成 [0,1,2]。</p><p>這個例子使用沒有 weight decay、沒有 momentum 的 SGD，便於直接讀出梯度。實際使用帶有權重衰減或動量的 optimizer 時，原始儲存值還會受那些更新項影響；forward 用的有效值仍由 mask 決定。</p>"
+    },
+    {
+      "id": "remove-mask",
+      "title": "prune.remove 把零值留下，再恢復普通參數",
+      "html": "<p>呼叫 prune.remove(layer,'weight')，會把目前有效權重寫回普通 weight，移除 weight_orig、weight_mask 與對應掛鉤。這個瞬間 forward 結果相同；本篇實測最大差異是 0。</p><p>沿用上一節的 [0,1,2]，remove 後再算一次平方 loss，輸出 3，三個位置都會收到梯度 6。SGD 更新後得到 [−0.6,0.4,1.4]：原本零的位置再次長出了數值。要在微調期間維持那張遮罩，就保留 masking 機制。</p><p>remove 後的卷積尺寸仍然相同，所有位置仍在 dense tensor 裡。接下來的儲存與速度實測，會把「保留遮罩」和「把零寫回後移除掛鉤」分開列出。</p>"
+    },
+    {
+      "id": "ranking-scope",
+      "title": "每層剪 40%，與全體剪 40%，留下誰",
+      "html": "<p>考慮 A 層權重 [0.01,0.02,0.03,0.04,0.05]，B 層 [1,2,3,4,5]。每層各剪 40%，兩層都移除最小的兩個；全體一起排序剪 40%，十個裡最小的四個全在 A 層，B 層會完整保留。</p><figure><a href=\"assets/experiments/ml2023-hw13/local-global-mask.png\"><img src=\"assets/experiments/ml2023-hw13/local-global-mask.png\" alt=\"同一組權重，逐層與全域 L1 排名產生不同遮罩；藍色保留，淺色遮掉。\" loading=\"lazy\" width=\"1818\" height=\"570\"></a><figcaption>同一組權重，逐層與全域 L1 排名產生不同遮罩；藍色保留，淺色遮掉。</figcaption></figure><p>選逐層規則，就替每層固定保留比例；選全域規則，就允許各層保留量不同。當各層權重尺度差很多，這個選擇會明顯改變架構哪一段受損。先把排序範圍寫進報告，再討論曲線。</p>"
+    },
+    {
+      "id": "iterative-ratio",
+      "title": "連剪兩次 20%，最後是 36%",
+      "html": "<p>PyTorch 對已經剪過的參數再次做 unstructured pruning 時，會從目前未遮罩的位置再挑。100 個權重先剪 20 個，剩 80；第二次剪剩下的 20%，再移除 16，合計 36。理想化剩餘比例是 \\((1-r)^k\\)。</p><p>這也影響你怎麼畫 ratio curve。若要讓橫軸是相對原模型的 0%、20%、40%……，每個點都從同一份教師重新開始最直觀。若你要研究逐輪剪枝，則把累積比例和每輪微調步數一起記下來。</p><p>跟做變體把每輪比例改成 0.3：100 個先移除 30，再移除剩餘 70 的 30%，累計 51。這兩個數字都由實際 mask 計數取得。</p>"
+    },
+    {
+      "id": "teacher-experiment",
+      "title": "把 Q3 接到真正的 Food-11 教師",
+      "html": "<p>本篇每個比例都 deepcopy 同一份已載入的 ResNet-18 教師。對所有 Conv2d.weight 逐層做 L1 剪枝，bias、BatchNorm 和最後的 Linear 保留；剪完立刻在同一批 220 張 validation 上推論。比例依序為 0、0.2、0.4、0.6、0.8、1.0。</p><p>這個教師共有 11,182,155 個參數，其中卷積 weight 有 11,166,912 個。ratio=0.4 時實際遮住 4,466,765 個卷積權重，因為各層個別取整，和直接對總數取一次整數會有細小差異。</p><p>剪到 ratio=1.0 時，所有卷積 weight 都是零，但 BatchNorm 保存值與 affine 參數、分類頭仍在。模型仍能輸出 logits，只是失去了原本從影像取出可辨識特徵的路徑。</p>"
+    },
+    {
+      "id": "teacher-curve",
+      "title": "從 40% 到 60%，掉下去的是哪一段",
+      "html": "<figure><a href=\"assets/experiments/ml2023-hw13/teacher-pruning.png\"><img src=\"assets/experiments/ml2023-hw13/teacher-pruning.png\" alt=\"相同 220 張驗證圖：每個點都重新從原教師開始，剪後直接推論。\" loading=\"lazy\" width=\"1504\" height=\"858\"></a><figcaption>相同 220 張驗證圖：每個點都重新從原教師開始，剪後直接推論。</figcaption></figure><table><thead><tr><th scope=\"col\">各卷積指定比例</th><th scope=\"col\">正確張數</th><th scope=\"col\">正確率</th></tr></thead><tbody><tr><td>0%</td><td>210／220</td><td>95.45%</td></tr><tr><td>20%</td><td>205／220</td><td>93.18%</td></tr><tr><td>40%</td><td>195／220</td><td>88.64%</td></tr><tr><td>60%</td><td>28／220</td><td>12.73%</td></tr><tr><td>80%</td><td>20／220</td><td>9.09%</td></tr><tr><td>100%</td><td>20／220</td><td>9.09%</td></tr></tbody></table><p>在這組設定裡，0–40% 的下降較緩，40–60% 間出現明顯斷崖。下一個有用的實驗是把比例加密到 45%、50%、55%，或在每個點加相同步數微調。公開變體的 50% 實測為 137／220，正好補到這個轉折區。</p>"
+    },
+    {
+      "id": "irregular",
+      "title": "零散的洞，對運算器有什麼影響",
+      "html": "<p>Unstructured pruning 可以在一張權重矩陣裡任意挑位置。數學上，乘到零的項可以略過；程式若仍呼叫一般 dense convolution，就仍依原本張量形狀處理。要利用稀疏度，還要有能讀取稀疏格式、跳過相應運算的 kernel。</p><figure><a href=\"assets/frames/utk3EnAUh-g/frame-000540.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-000540.webp\" alt=\"逐條剪掉權重後，連線會變得不規則。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>逐條剪掉權重後，連線會變得不規則。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=540s\">原片 9:00</a></figcaption></figure><p>稀疏格式通常還要保存非零值的位置，並進行索引與搬移。省下的乘法如果少於新增的處理成本，時間就不會下降。這是先備影片接著拿 GPU 實驗比較的原因。</p>"
+    },
+    {
+      "id": "gpu-source",
+      "title": "圖上的 speedup，要連硬體與 kernel 一起讀",
+      "html": "<figure><a href=\"assets/frames/utk3EnAUh-g/frame-000720.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-000720.webp\" alt=\"先備影片引用三種 GPU 上 AlexNet 各卷積層的稀疏加速圖；紫線是 sparsity，柱高是 speedup。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>先備影片引用三種 GPU 上 AlexNet 各卷積層的稀疏加速圖；紫線是 sparsity，柱高是 speedup。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=720s\">原片 12:00</a></figcaption></figure><p>原論文這張圖比較 CSR 格式的 cuSPARSE 與 dense GEMM 的 cuBLAS，模型是 AlexNet conv1–conv5，硬體是 Quadro K600、Tesla K40c、GTX Titan。即使部分層超過 95% 權重為零，圖中若干柱高仍低於 1，表示那個稀疏實作較慢。</p><p>讀到這裡可以直接套回自己的系統：先說明權重格式、後端、batch、輸入尺寸，再量同一條推論路徑。換了硬體或 kernel，就重新量一次。<a href=\"sources/papers/ml2023-hw13-1608.03665.pdf#page=2\">Learning Structured Sparsity in Deep Neural Networks，p2 Figure 1</a></p>"
+    },
+    {
+      "id": "mask-cost",
+      "title": "八成變成零，檔案與時間真的變了什麼",
+      "html": "<figure><a href=\"assets/experiments/ml2023-hw13/mask-storage-speed.png\"><img src=\"assets/experiments/ml2023-hw13/mask-storage-speed.png\" alt=\"教師原模型、80% 遮罩、移除遮罩掛鉤後的三種成本；中間圖統計 state_dict 內 tensor 的位元組。\" loading=\"lazy\" width=\"2280\" height=\"827\"></a><figcaption>教師原模型、80% 遮罩、移除遮罩掛鉤後的三種成本；中間圖統計 state_dict 內 tensor 的位元組。</figcaption></figure><p>三種狀態的參數都是 11,182,155。保留遮罩時，state tensor 從約 42.693 MiB 增加到 85.292 MiB，因為原權重與同形狀浮點 mask 都要存。remove 後回到約 42.693 MiB。</p><p>這次 CPU、4 threads、batch=1、224×224、暖身 3 次後取 12 次中位時間，原模型約 28.948 ms，帶 80% mask 約 39.482 ms，remove 後約 29.365 ms。這裡的 dense Conv／Linear MAC 都是 1.814B。時間請連這組條件一起讀；圖中新增的 mask 工作和不變的張量尺寸，正好解釋了成本從哪裡來。</p>"
+    },
+    {
+      "id": "structured",
+      "title": "把整個通道拿掉，張量才真的變窄",
+      "html": "<p>Structured pruning 選擇整組權重，例如一整個輸出通道。刪掉某層的第 k 個通道後，下一層就不再需要讀取那張特徵圖；把兩邊對應的切片一起刪掉，可以得到較小但仍規則的 dense tensor。</p><figure><a href=\"assets/frames/utk3EnAUh-g/frame-000810.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-000810.webp\" alt=\"刪除整個中間神經元後，前後層仍保留規則的連接形狀。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>刪除整個中間神經元後，前後層仍保留規則的連接形狀。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=810s\">原片 13:30</a></figcaption></figure><p>PyTorch 的 ln_structured 會先產生結構化 mask。要得到尺寸較小的模型，接下來還要建立較窄的層，搬入保留的權重和相關狀態。本文直接做這一步，並和在原模型對應位置乘 gate 的版本逐元素核對輸出。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-000750.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-000750.webp\" alt=\"Q3 的第二部分要求比較 structured 與 unstructured pruning 的速度原因。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>Q3 的第二部分要求比較 structured 與 unstructured pruning 的速度原因。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=750s\">原片 12:30</a></figcaption></figure>"
+    },
+    {
+      "id": "bn-channel",
+      "title": "卷積通道變零，BatchNorm 可能把它移回非零",
+      "html": "<p>推論時 BatchNorm 計算 \\(y=\\gamma(x-\\mu)/\\sqrt{v+\\epsilon}+\\beta\\)。即使卷積輸出 \\(x=0\\)，只要保存的平均數或平移參數不為零，BN 後仍可能有輸出。</p><p>本篇用兩個通道 [3,0]，BN 的 running mean=[0,0]、variance=[1,1]、γ=[1,1]、β=[0,2]。經 BN、ReLU 後約為 [2.999985,2]。第二個卷積輸出雖為零，後面仍會看到 2。</p><p>因此，等價比較用的 gate 放在選定區塊的 BN／ReLU 之後，直接把要刪的最終通道歸零。真正縮小模型時，再把該通道相關的卷積、BN affine、running statistics 與下一層輸入切片一起移除。</p>"
+    },
+    {
+      "id": "late-surgery",
+      "title": "先做容易對齊的末段：200 通道保留 100",
+      "html": "<p>公開改版最後一個 pointwise 卷積把 128 通道混成 200。先對這 200 個輸出 filter 各算 L1 norm，保留最大的 100 個。接著建立 Conv2d(128,100,1)，複製選中的 weight rows 與 bias，再把後面的 BatchNorm2d(200) 縮成 100。</p><p>全域平均後向量也從 200 維變成 100，因此最後 Linear 的輸入 columns 同樣只保留那 100 個索引，輸出仍是 11 類。BN 的 γ、β、running_mean、running_var 要依同一索引搬移。</p><p>若 gate 版本在最後 ReLU 後把其餘 100 通道設零，這個縮小版的 forward 會與它一致。本次用選定 KD checkpoint 的四張驗證圖核對，最大 logit 差異為 0；參數從 58,939 變成 44,739。</p>"
+    },
+    {
+      "id": "early-surgery",
+      "title": "再往前剪：讓大特徵圖少算一半通道",
+      "html": "<p>前段保留 64 個通道中的 32 個。選擇依據是第一個 pointwise 卷積各輸入通道的 L1 權重總和。沿同一索引，把最初 7×7 卷積的輸出、其後 BN、第一個 depthwise 的 filters 與 BN，以及第一個 pointwise 的輸入 columns 全部縮小。</p><p>Depthwise 的 groups 也從 64 改成 32。第一個 pointwise 仍輸出 64 通道，所以後面區塊可以照原樣接上。比較用的 gate 放在第一個 depthwise 的 BN／ReLU 後；前面保留通道的運算互不混合，切片後能對上同一份輸出。</p><p>這次用四張驗證圖比較 gate 與縮小模型，最大 logit 差異為 0。參數變成 51,739，比末段方案多；但最前面的 112×112 與 56×56 特徵圖已減少工作，乘加省得更多。</p>"
+    },
+    {
+      "id": "physical-result",
+      "title": "刪前段省計算，刪末段省參數",
+      "html": "<figure><a href=\"assets/experiments/ml2023-hw13/channel-cost.png\"><img src=\"assets/experiments/ml2023-hw13/channel-cost.png\" alt=\"同一個 KD 學生，分別在前段與末段保留一半通道；三欄依序比較參數、Conv／Linear MAC、推論時間。\" loading=\"lazy\" width=\"2202\" height=\"813\"></a><figcaption>同一個 KD 學生，分別在前段與末段保留一半通道；三欄依序比較參數、Conv／Linear MAC、推論時間。</figcaption></figure><table><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">參數</th><th scope=\"col\">MAC</th><th scope=\"col\">本次 batch 1 中位 ms</th><th scope=\"col\">答對</th></tr></thead><tbody><tr><td>原 KD 學生</td><td>58,939</td><td>139.360M</td><td>6.461</td><td>49／220</td></tr><tr><td>前段 64→32</td><td>51,739</td><td>73.027M</td><td>4.187</td><td>47／220</td></tr><tr><td>末段 200→100</td><td>44,739</td><td>138.731M</td><td>6.337</td><td>47／220</td></tr></tbody></table><p>末段一次刪掉 14,200 個參數，但那裡只在 7×7 的小特徵圖上工作；前段只刪掉 7,200 個參數，卻把高解析度區域的大量乘加一起省掉。若目標是回應時間，前段更值得研究；若主要卡在儲存預算，末段也有用途。</p><p>這兩個模型都是剪完直接評估的結果。下一輪可對每個縮小模型加上相同的微調預算，再畫正確率與時間的取捨。</p>"
+    },
+    {
+      "id": "why-large",
+      "title": "那為什麼一開始要訓練大模型",
+      "html": "<p>到這裡，你可能會想直接建小網路訓練。先備影片把這個問題接到最佳化與 Lottery Ticket Hypothesis：大模型提供很多可能的子網路，訓練和剪枝可以幫你找出哪些連線與起始數值一起比較容易學。</p><figure><a href=\"assets/frames/utk3EnAUh-g/frame-001020.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-001020.webp\" alt=\"先備影片從「直接訓練小網路」這個問題，接到 Lottery Ticket Hypothesis。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>先備影片從「直接訓練小網路」這個問題，接到 Lottery Ticket Hypothesis。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=1020s\">原片 17:00</a></figcaption></figure><p>接下來的研究問題會換成：固定同一個子網路，重新訓練時該保留原本初始化、換一組隨機值，還是只保留符號？這和把已訓練權重直接拿來微調，起跑點不同，實驗要分支記錄。</p>"
+    },
+    {
+      "id": "ticket-definition",
+      "title": "一張彩券包含連線位置，也包含起始值",
+      "html": "<p>把完整模型初始參數寫成 \\(\\theta_0\\)，二元遮罩寫成 \\(m\\)。候選子網路的起點是 \\(m\\odot\\theta_0\\)。原論文要找的是：這個較小的子網路從指定起點訓練，能在可比較的迭代預算內追上完整網路的測試表現。</p><figure><a href=\"assets/frames/utk3EnAUh-g/frame-001080.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-001080.webp\" alt=\"大網路裡包含許多可能的子網路，圖中的紅色連線表示原始初始化。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>大網路裡包含許多可能的子網路，圖中的紅色連線表示原始初始化。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=1080s\">原片 18:00</a></figcaption></figure><figure><a href=\"assets/frames/utk3EnAUh-g/frame-001140.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-001140.webp\" alt=\"先備影片用其中一個子網路也能勝出的圖示，說明 winning ticket 的想法。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>先備影片用其中一個子網路也能勝出的圖示，說明 winning ticket 的想法。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=1140s\">原片 19:00</a></figcaption></figure><p>原論文用驗證 loss 最低時的迭代 j 來選取點，再比較該點的測試正確率。除了最後分數，找到好解需要多少更新也在問題裡。<a href=\"sources/papers/ml2023-hw13-1803.03635.pdf#page=2\">The Lottery Ticket Hypothesis，p2</a></p>"
+    },
+    {
+      "id": "find-mask",
+      "title": "先訓練找位置，再把起點放回去",
+      "html": "<p>原始流程先保存 θ₀，訓練完整模型得到 θ*，依訓練後的權重大小挑出保留位置 m。接著把留下來的權重重設成原本的 θ₀，再訓練這個子網路。若做多輪，就反覆剪枝與重設，逐步提高稀疏度。</p><figure><a href=\"assets/frames/utk3EnAUh-g/frame-001170.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-001170.webp\" alt=\"從原始隨機值到訓練後權重，再選出剪枝後的連線位置。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>從原始隨機值到訓練後權重，再選出剪枝後的連線位置。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=1170s\">原片 19:30</a></figcaption></figure><p>實作時，θ₀ 要用 clone 或 deepcopy 保存。若只留一個指向正在更新張量的參照，後來所謂的「重設」就可能拿到已經訓練過的值。mask 由訓練後權重選出，但恢復的是訓練前的值，兩份狀態各有用途。</p>"
+    },
+    {
+      "id": "reset-branches",
+      "title": "同一張 mask，三個起點就能問出不同問題",
+      "html": "<table><thead><tr><th scope=\"col\">支線</th><th scope=\"col\">起點</th><th scope=\"col\">主要觀察</th></tr></thead><tbody><tr><td>微調</td><td>m⊙θ*</td><td>保留已學到的值後能恢復多少</td></tr><tr><td>原始初始化</td><td>m⊙θ₀</td><td>原本那組起點是否有助學習</td></tr><tr><td>全新初始化</td><td>m⊙θ′₀</td><td>相同結構換一組隨機值會怎樣</td></tr></tbody></table><figure><a href=\"assets/frames/utk3EnAUh-g/frame-001230.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-001230.webp\" alt=\"原片把重新抽樣的綠色起點與原來的紅色起點並列，強調要固定連線後再比較。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>原片把重新抽樣的綠色起點與原來的紅色起點並列，強調要固定連線後再比較。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=1230s\">原片 20:30</a></figcaption></figure><p>mask 的挑選已使用過訓練資料和完整模型。微調支線更直接沿用那段訓練後的值，因此寫更新次數時，要同時記「找 mask 用多少」和「支線又更新多少」。這讓比較的成本與學習來源都可追溯。</p>"
+    },
+    {
+      "id": "ticket-conditions",
+      "title": "原始結果，連學習率與 warmup 一起讀",
+      "html": "<p>Lottery Ticket 原論文在較深的 VGG-19、ResNet-18 上也遇到條件差異。VGG-19 直接用較高學習率時，恢復原初始化的優勢不明顯；降低學習率或加入 warmup，才找得到能維持品質的更稀疏子網路。</p><p>論文的 VGG-19 實驗以學習率 0.1 搭配前 10,000 iterations warmup，可以找到只留下約 1.5% 權重的 ticket。這個數字要連其資料、架構、排程與評估方式一起看。<a href=\"sources/papers/ml2023-hw13-1803.03635.pdf#page=7\">原論文 Figure 7 與深網路實驗，p7–9</a></p><p>你在自己的作業中可先做一個較小對照：固定模型、mask 與更新數，只換初始化。若想追問深網路的結果，再把學習率和 warmup 放進另一組實驗。</p>"
+    },
+    {
+      "id": "mask-criterion",
+      "title": "最後數值大，與訓練中增加很多，會挑出不同連線",
+      "html": "<p>Deconstructing Lottery Tickets 比較了多種分數，例如最後絕對值 \\(|w_f|\\)、增加量 \\(|w_f|-|w_i|\\)，以及移動距離 \\(|w_f-w_i|\\)。</p><p>假設 A 權重從 0.01 到 0.5，B 從 2.0 到 2.1。按最後大小，B 排前面；按絕對值增加量，A 的 0.49 大於 B 的 0.1。再看 C 從 −1 到 1：絕對值增加量是 0，移動距離卻是 2。先定義分數，才能說清你選到哪一種連線。</p><figure><a href=\"assets/frames/utk3EnAUh-g/frame-001350.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-001350.webp\" alt=\"投影片並列多種挑選規則，框出最後大小與 magnitude increase。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>投影片並列多種挑選規則，框出最後大小與 magnitude increase。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=1350s\">原片 22:30</a></figcaption></figure><p><a href=\"sources/papers/ml2023-hw13-1905.01067.pdf#page=3\">Deconstructing Lottery Tickets，mask criteria</a></p>"
+    },
+    {
+      "id": "sign",
+      "title": "把大小拿掉，只保留正負號試試",
+      "html": "<p>同篇研究還測了 signed constant：保留初始權重的正負號，把每一層選中權重改成 \\(\\pm\\sigma_\\ell\\)，其中 \\(\\sigma_\\ell\\) 是該層原始初始化的標準差，然後重新訓練。</p><figure><a href=\"assets/frames/utk3EnAUh-g/frame-001380.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-001380.webp\" alt=\"投影片用 0.9、3.1、−9.1、8.5 變成 +α、+α、−α、+α，示意保留符號。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>投影片用 0.9、3.1、−9.1、8.5 變成 +α、+α、−α、+α，示意保留符號。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=1380s\">原片 23:00</a></figcaption></figure><p>這讓你檢查原始初始化裡，哪些資訊比較關鍵：精確大小可以換掉多少，正負方向又有多少影響。本篇小實驗也加入這條支線，每層用自己初始權重的 population standard deviation 作共同大小，保留同一張 mask，再訓練相同步數。</p>"
+    },
+    {
+      "id": "supermask",
+      "title": "固定隨機權重時，學到的資訊可以放在遮罩裡",
+      "html": "<p>Supermask 的有趣處是保留隨機權重，改用遮罩選出一個能做事的子網路。原論文先研究由訓練後權重導出的 heuristic mask，例如挑最後絕對值大、而且初始與最後符號相同的位置，再把這張 mask 套回初始化。</p><figure><a href=\"assets/frames/utk3EnAUh-g/frame-001500.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-001500.webp\" alt=\"原片接著討論在隨機權重網路上選出遮罩的做法。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>原片接著討論在隨機權重網路上選出遮罩的做法。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=1500s\">原片 25:00</a></figcaption></figure><p>論文另外也讓 mask 的機率參數直接接受任務 loss 的更新，底層權重保持固定。這兩條方法分別把學習資訊放在「由訓練結果挑位置」與「直接學保留機率」的過程裡。</p><p>原論文 p9 的 heuristic 結果中，MNIST 原始初值配 mask 約 79.3%，signed constant 配 mask 約 86.3%；這些是該表的設定。本文的二維例子接下來會明列自己是否又做了梯度訓練。<a href=\"sources/papers/ml2023-hw13-1905.01067.pdf#page=9\">原論文 p8–9</a></p>"
+    },
+    {
+      "id": "wann",
+      "title": "WANN 把搜尋重心放在結構",
+      "html": "<p>Weight Agnostic Neural Networks 把連線共享同一個權重值，測試多個共享值的任務表現，再用拓樸搜尋增加節點、連線或改變 activation。搜尋會根據回饋挑選結構，讓架構在一系列共享權重下都能運作。</p><figure><a href=\"assets/frames/utk3EnAUh-g/frame-001530.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-001530.webp\" alt=\"先備影片列出 Weight Agnostic Neural Networks，作為從權重值轉向結構搜尋的延伸。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>先備影片列出 Weight Agnostic Neural Networks，作為從權重值轉向結構搜尋的延伸。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=1530s\">原片 25:30</a></figcaption></figure><p>原論文採用的共享值包含 −2、−1、−0.5、0.5、1、2。它還區分隨機共享值、挑選最佳共享值、ensemble，以及後續再訓練個別權重。以 MNIST 圖中的例子，tuned shared weight 約 91.9%，再訓練個別權重約 94.2%；兩個程序的搜尋與訓練工作不同。</p><p><a href=\"sources/papers/ml2023-hw13-1906.04358.pdf#page=8\">WANN，p3–9 與 Figure 6</a></p>"
+    },
+    {
+      "id": "scratch",
+      "title": "重新訓練小架構，也要給它合理的預算",
+      "html": "<p>Rethinking the Value of Network Pruning 把剪出的架構從全新初始化訓練，拿來和微調比較。Scratch-E 給與大網路相同 epochs；Scratch-B 依計算量延長小網路的訓練預算，也相應拉長學習率排程。ImageNet 的實作設了最多兩倍 epochs 的上限。</p><figure><a href=\"assets/frames/utk3EnAUh-g/frame-001620.webp\"><img src=\"assets/frames/utk3EnAUh-g/frame-001620.webp\" alt=\"原片展示 Fine-tuned、Scratch-E、Scratch-B 的表格，並提到學習率與剪枝形式的條件。\" loading=\"lazy\" width=\"960\" height=\"720\"></a><figcaption>原片展示 Fine-tuned、Scratch-E、Scratch-B 的表格，並提到學習率與剪枝形式的條件。 <a href=\"https://www.youtube.com/watch?v=utk3EnAUh-g&amp;t=1620s\">原片 27:00</a></figcaption></figure><p>表中 CIFAR-10 ResNet-56-B 的微調為 92.67±0.14%，Scratch-E 為 92.54±0.19%，Scratch-B 為 93.05±0.18%。這一組結構剪枝結果顯示，小架構從新初值出發、取得合適預算也能表現很好。</p><p>該文在 unstructured、高稀疏率與 ImageNet 上有不同結果；後面還比較了低學習率與原初始化的效果。做自己的對照時，把剪枝單位、稀疏率、初始化和總訓練計算都列進表格。<a href=\"sources/papers/ml2023-hw13-1810.05270.pdf#page=5\">原論文 Table 1；p8–12 的 unstructured 與初始化比較</a></p>"
+    },
+    {
+      "id": "lottery-setup",
+      "title": "用兩維資料，把四條支線真的跑一遍",
+      "html": "<p>跟做本另外產生 256 筆訓練、256 筆驗證資料：輸入是平面座標，類別依帶少量雜訊的半徑規則決定。模型是 2→32→32→2 的 ReLU MLP。先用 Adam、lr=0.01 訓練 120 次完整 batch，依訓練結束時三個 Linear 層權重的全域絕對值挑 mask，遮住 80%。</p><p>三個 weight tensor 合計 1,152 個數，實際保留 230。bias 不剪。接著用相同 mask 建出微調、原始初始化、全新初始化、signed constant 四條支線，各走 120 次更新。微調從已訓練權重出發；其他支線由各自初值開始。</p><p>這個實驗選固定第 120 次更新來比較，目的是直接看起點與學習曲線。所有分支的 loss、正確張數、初始值片段、各層保留數與分類邊界都保存在結果裡。</p><p><a href=\"experiments/ml2023_hw13_lottery.py\">完整小型初始化實驗</a> · <a href=\"experiments/output/ml2023-hw13/notebook-default/lottery.json\">預設結果</a></p>"
+    },
+    {
+      "id": "lottery-curves",
+      "title": "原初值學得較快，新初值在尾段追上",
+      "html": "<figure><a href=\"assets/experiments/ml2023-hw13/lottery-curves.png\"><img src=\"assets/experiments/ml2023-hw13/lottery-curves.png\" alt=\"固定 80% 遮罩後比較四個起點；密集網路曲線是先前用來找 mask 的那段訓練。\" loading=\"lazy\" width=\"1971\" height=\"828\"></a><figcaption>固定 80% 遮罩後比較四個起點；密集網路曲線是先前用來找 mask 的那段訓練。</figcaption></figure><p>預設 seed=202313 的新初值支線，前半段學得較慢；原初值與保留原符號的支線較快把 loss 降下來。120 步時，原初值答對 247／256；微調、新初值、保留符號都為 248／256。密集模型同時點為 244／256。</p><p>若只看最後一個整數，會漏掉前面速度差異。驗證 CE 也提供另一個角度：原初值約 0.0828，新初值約 0.1318，兩者正確張數相近，機率分布仍有差異。</p><p>mask 套回原始初始化、還沒重新訓練時是 136／256；之後的高分來自這些支線各自完成的 120 次更新。</p>"
+    },
+    {
+      "id": "lottery-boundary",
+      "title": "把分數攤回平面，看模型在哪裡分錯",
+      "html": "<figure><a href=\"assets/experiments/ml2023-hw13/lottery-boundaries.png\"><img src=\"assets/experiments/ml2023-hw13/lottery-boundaries.png\" alt=\"左上是驗證資料，其餘是完整網路及四個剪枝起點在 120 次更新後的分類區域。\" loading=\"lazy\" width=\"1815\" height=\"1301\"></a><figcaption>左上是驗證資料，其餘是完整網路及四個剪枝起點在 120 次更新後的分類區域。</figcaption></figure><p>淺藍與淺橘背景是模型的預測，點的顏色是驗證類別。大部分錯誤聚集在圓周附近；即使總正確數相近，邊界在各方向仍有些凹凸。這能幫你辨認是整個決策形狀沒學到，還是只剩少量邊界樣本。</p><p>公開變體改用 seed=202314、剪 60%。微調為 247／256，其他三條支線各為 246／256。mask 與資料都重新產生了；要單獨研究剪枝率的因果效果，可以固定 seed 只換 prune_ratio，再執行同一套流程。</p>"
+    },
+    {
+      "id": "historical-grading",
+      "title": "回到作業：哪些成果會被評分",
+      "html": "<p>2023 作業的 Kaggle 分成 simple、medium、strong、boss 四級，public、private 各自計分，共八項，每項 0.5 分。程式與模型提交 2 分，報告 4 分，合計 10 分。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-000463.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-000463.webp\" alt=\"原片完整計分表：八個門檻各 0.5 分，程式 2 分，報告 4 分。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>原片完整計分表：八個門檻各 0.5 分，程式 2 分，報告 4 分。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=463s\">原片 7:43</a></figcaption></figure><table><thead><tr><th scope=\"col\">原課程門檻</th><th scope=\"col\">公開投影片列的分數</th><th scope=\"col\">原課程時間估計</th></tr></thead><tbody><tr><td>simple</td><td>>0.44364</td><td>少於 1 小時</td></tr><tr><td>medium</td><td>>0.68440</td><td>少於 3 小時</td></tr><tr><td>strong</td><td>>0.78268</td><td>8–12 小時</td></tr><tr><td>boss</td><td>>0.82326</td><td>依方法調整</td></tr></tbody></table><p>這些是 2023 課堂的競賽門檻與估計。本篇 220 張驗證與四輪訓練的用途是跟做機制；若要沿原作業比較，改用完整 training／validation，並在相同評分集合上整理成績。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-000500.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-000500.webp\" alt=\"原片列出前三級門檻，並把修改架構、資料增強與知識蒸餾列為改進方向。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>原片列出前三級門檻，並把修改架構、資料增強與知識蒸餾列為改進方向。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=500s\">原片 8:20</a></figcaption></figure>"
+    },
+    {
+      "id": "extensions",
+      "title": "下一輪改動，先選一個能驗證的假設",
+      "html": "<p>如果學生還沒把 training 學好，先檢查訓練長度、學習率與架構；如果 training 明顯領先 validation，則把資料增強和正則化放進對照。想比較溫度，就固定初始值與批次，只改 T；想比較剪枝單位，就固定驗證圖和微調步數，並列參數、MAC、時間、accuracy。</p><p>原作業 boss 投影片另列 FitNet、Relational Knowledge Distillation、Deep Mutual Learning、Teacher Assistant Knowledge Distillation 等延伸。它們把教師訊息傳遞的設計再往外擴；可以先把本文的 logits 蒸餾和量測流程跑順，再選一篇沿原論文實作。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-000575.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-000575.webp\" alt=\"boss 投影片列出數種蒸餾延伸作為探索方向。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>boss 投影片列出數種蒸餾延伸作為探索方向。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=575s\">原片 9:35</a></figcaption></figure>"
+    },
+    {
+      "id": "report-answers",
+      "title": "報告三題，可以整理成這樣",
+      "html": "<table><thead><tr><th scope=\"col\">題目</th><th scope=\"col\">可交代的內容</th><th scope=\"col\">本篇對應證據</th></tr></thead><tbody><tr><td>Q1 模型與 summary</td><td>無參數 factory、每層形狀、總參數</td><td>影片起始 59,723；公開改版 58,939；凍結後 total 不變</td></tr><tr><td>Q2 KD 函式與溫度</td><td>α=0.5、T=1 的程式；教師→學生 KL；高 T 分布較平</td><td>兩筆 logits 手算與 autograd</td></tr><tr><td>Q3 剪枝曲線與速度</td><td>剪枝範圍、比例分母、每點重新開始、驗證張數、硬體與時間</td><td>教師 ratio curve；mask/remove；前段／末段實體刪減</td></tr></tbody></table><p>Q3 若回答「structured 較容易加速」，接著寫出原因：刪除整個通道並縮小相鄰張量後，可以沿用規則 dense 運算，而且輸入或輸出維度真的變小。若只加結構化 mask，還要做這個縮形狀的步驟。unstructured 則要看稀疏 kernel、索引成本與實際硬體。</p><p>把你自己的圖附上設定，就能讓答案落到可重跑的證據。本文的曲線和 checkpoint 也都有保存路徑，可用來練習報告的組織方式。</p>"
+    },
+    {
+      "id": "csv",
+      "title": "最後一張 CSV，要和 checkpoint 對得上",
+      "html": "<p>完整測試推論先建出學生、載入選中的 state_dict、切到 eval，再以 no_grad 推論。每張圖取 logits 的 argmax，依原測試 ID 寫入 Id、Category。原片完整測試集依排序產生 0000 起的四位數 ID。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-001195.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-001195.webp\" alt=\"原片測試程式取 argmax，並把完整測試集序號補成四位數寫入 CSV。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>原片測試程式取 argmax，並把完整測試集序號補成四位數寫入 CSV。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=1195s\">原片 19:55</a></figcaption></figure><p>本文只取 11 張 evaluation 圖，ID 包含 0716、1700、2176，因此直接從檔名保留 ID。若把子集重新編成 0000–0010，預測就會貼到錯的圖片上。跟做輸出叫 subset-predictions.csv，對應這 11 張與該次選定的 KD checkpoint。</p><p>完整交件時，改跑全部 2,218 張並檢查 ID 順序、列數和載入的模型。validation 的選模結果、checkpoint 與 prediction CSV 放在同一個實驗目錄，回頭才能知道每份答案從哪裡來。</p>"
+    },
+    {
+      "id": "submission",
+      "title": "程式、權重與報告，留下同一組實驗",
+      "html": "<p>原作業要求 studentID_hw13.zip 包含能建立學生的程式與 student_best.ckpt，且要對應選定的 Kaggle 提交。歷史截止是 2023/6/23 23:59；private 前三名有額外 0.5 分，另需在 6/30 前交 200 字說明。日期與評分在此保留原課程脈絡。</p><figure><a href=\"assets/frames/IV8jgKf9ToE/frame-000800.webp\"><img src=\"assets/frames/IV8jgKf9ToE/frame-000800.webp\" alt=\"提交壓縮檔需包含模型程式與 student_best.ckpt，對應選定預測。\" loading=\"lazy\" width=\"1920\" height=\"1046\"></a><figcaption>提交壓縮檔需包含模型程式與 student_best.ckpt，對應選定預測。 <a href=\"https://www.youtube.com/watch?v=IV8jgKf9ToE&amp;t=800s\">原片 13:20</a></figcaption></figure><p>實際整理時，先從乾淨模型載入 checkpoint，再執行幾張驗證圖，確認輸出維度是 11、參數符合上限、前處理與選模時一致。若改了通道數，建構程式與權重檔就要一起更新成那一版。</p>"
+    },
+    {
+      "id": "follow-along",
+      "title": "打開跟做本，照順序跑出自己的圖",
+      "html": "<p><a href=\"experiments/ml2023_hw13_follow_along.ipynb\">開啟預設跟做 Notebook</a> · <a href=\"experiments/output/ml2023-hw13/variant/follow_along.ipynb\">開啟已執行的變體 Notebook</a></p><p>兩本各有 17 個程式格，使用 PyTorch 2.15.0 CPU、4 threads。從設定格開始：第二段重播官方遮罩與 KD 算例；第三段在保存的真實圖片上推論、訓練；第四段跑初始化支線；後面 11 張圖都讀取這次 OUTPUT 的結果，最後產生三份 torchsummary。</p><table><thead><tr><th scope=\"col\">想看什麼改變</th><th scope=\"col\">改哪個參數</th><th scope=\"col\">先預測</th></tr></thead><tbody><tr><td>Q3 分母與取整</td><td>MECHANICS.q3_ratio=0.35</td><td>兩卷積會遮住 19＋302＝321</td></tr><tr><td>逐層／全域排名</td><td>MECHANICS.local_ratio=0.3</td><td>5 個權重逐層取整各剪 2，全域 10 個剪 3</td></tr><tr><td>蒸餾溫度</td><td>LOCAL.temperature=1</td><td>分布更尖；驗證分數由重跑取得</td></tr><tr><td>保留更多通道</td><td>LOCAL.keep_fraction=0.75</td><td>前段留 48、末段留 150</td></tr><tr><td>初始化差異</td><td>LOTTERY.seed、prune_ratio</td><td>同一輪各支線共用 mask，跨輪 mask 重新選</td></tr></tbody></table><p>把 OUTPUT、FIGURES 改到新目錄後，重跑設定、實驗和繪圖格。公開改版 Notebook 保存的 300 輪曲線會保留具名來源，其他圖的分母、預測、通道數與數值會跟著這次設定更新。</p>"
+    },
+    {
+      "id": "variant-result",
+      "title": "變體也已經跑過，拿它練習讀因果",
+      "html": "<p>公開變體同時改了幾個教學項目：Q3 amount=0.35、局部排名 amount=0.3、KD T=1、通道保留 75%、lottery seed=202314 且剪 60%。兩個 Food-11 學生仍從相同 seed、相同批次訓練四輪。</p><table><thead><tr><th scope=\"col\">觀察</th><th scope=\"col\">變體結果</th></tr></thead><tbody><tr><td>Q3 卷積遮罩</td><td>321／918；全部參數 60,074 維持</td></tr><tr><td>教師 25%／50%／75% 剪枝</td><td>207／137／20 張正確，分母均 220</td></tr><tr><td>CE／KD 學生</td><td>46／44 張正確，分母均 220</td></tr><tr><td>前段 48 通道</td><td>55,339 參數；106.193M MAC</td></tr><tr><td>末段 150 通道</td><td>51,839 參數；139.046M MAC</td></tr></tbody></table><p>小張量的取整尤其值得看：指定逐層 30%，每層只有 5 個數，round(1.5)=2，實際總共剪掉 4／10；全域對 10 個數一次取整，則剪 3／10。圖上因此寫「指定 amount」，再把真正保留的位置畫出來。</p><p>要回答單一改動是否有效，就從這份變體拆出一個變數，其他設定固定再跑。你已經有同一套資料、程式和圖，接下來每個假設都能落到一張自己的結果表。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "2023 HW13 的完整 training／validation／evaluation 張數是？",
+      "options": [
+        "220／220／11",
+        "9,993／4,432／2,218",
+        "3,080／660／3,347"
+      ],
+      "answer": 1,
+      "explanation": "官方 PDF 的完整切分是 9,993／4,432／2,218；220／220／11 是本文保存的教學子集。"
+    },
+    {
+      "question": "本篇教師的 210／220，分母 220 指什麼？",
+      "options": [
+        "每類抽 20 張的固定驗證子集",
+        "教師訓練過的圖片數",
+        "完整 Kaggle evaluation"
+      ],
+      "answer": 0,
+      "explanation": "11 類各取 20 張，共 220 張 validation；它與投影片的測試分數各有評估集合。"
+    },
+    {
+      "question": "官方主 Colab 404 後，本文如何標記公開改版？",
+      "options": [
+        "直接稱為官方相同版本",
+        "把原影片設定改寫成改版設定",
+        "明列修改來源，逐項對照影片與 PDF"
+      ],
+      "answer": 2,
+      "explanation": "公開改版具有自己的架構、溫度與保存輸出；來源差異會影響重跑與數字解讀。"
+    },
+    {
+      "question": "58,939 參數的學生全部 requires_grad=False 後，作業計數是多少？",
+      "options": [
+        "58,939",
+        "只算最後 Linear",
+        "0"
+      ],
+      "answer": 0,
+      "explanation": "上限計全部參數。凍結影響 trainable 數量，部署仍保存這些參數。"
+    },
+    {
+      "question": "兩個各有 40,000 參數的學生做 ensemble，按原規則共算多少？",
+      "options": [
+        "80,000",
+        "只算表現較好的一個",
+        "40,000"
+      ],
+      "answer": 0,
+      "explanation": "ensemble 使用的模型參數加總，所以會超過 60,000。"
+    },
+    {
+      "question": "BatchNorm 哪些項目進入 parameters() 的計數？",
+      "options": [
+        "可學的 gamma 與 beta",
+        "running_mean 與 running_var",
+        "每批資料算出的平均值"
+      ],
+      "answer": 0,
+      "explanation": "gamma、beta 是 Parameter；running statistics 是 buffer，另占 state_dict 空間。"
+    },
+    {
+      "question": "原片起始模型的全部參數是多少？",
+      "options": [
+        "58,939",
+        "59,723",
+        "60,074"
+      ],
+      "answer": 1,
+      "explanation": "59,723 是原片起始 Food-11 學生；58,939 是公開改版；60,074 是 Q3 LeNet 範例。"
+    },
+    {
+      "question": "64→84、3×3、含 bias 的一般卷積有多少參數？",
+      "options": [
+        "48,468",
+        "48,384",
+        "756"
+      ],
+      "answer": 0,
+      "explanation": "84×64×3×3＝48,384 個權重，再加 84 個 bias。"
+    },
+    {
+      "question": "原片最後 84 維經 Linear(84,11)，參數是多少？",
+      "options": [
+        "95",
+        "924",
+        "935"
+      ],
+      "answer": 2,
+      "explanation": "84×11 權重加 11 bias＝935。"
+    },
+    {
+      "question": "原片 224×224 經四個無 padding 的 3×3 卷積與三次池化後，GAP 前長寬為？",
+      "options": [
+        "26×26",
+        "7×7",
+        "28×28"
+      ],
+      "answer": 0,
+      "explanation": "依序為 224→222→220→110→108→54→52→26。"
+    },
+    {
+      "question": "全域平均池化在這個學生裡如何縮小分類頭？",
+      "options": [
+        "每個通道壓成一個數，再接 11 類 Linear",
+        "把通道也全部平均成單一數",
+        "刪掉所有卷積權重"
+      ],
+      "answer": 0,
+      "explanation": "84×26×26 壓成 84 個數，分類頭因此只需 84×11＋11。"
+    },
+    {
+      "question": "depthwise 卷積每個輸入通道各自處理時，groups 應設多少？",
+      "options": [
+        "固定 1",
+        "輸出類別數 11",
+        "輸入通道數"
+      ],
+      "answer": 2,
+      "explanation": "groups=輸入通道數讓每組只接收一個輸入通道。"
+    },
+    {
+      "question": "忽略 bias，64→128、3×3 的 DW＋PW 權重數是多少？",
+      "options": [
+        "8,768",
+        "576",
+        "73,728"
+      ],
+      "answer": 0,
+      "explanation": "DW 為 64×9＝576，PW 為 64×128＝8,192，合計 8,768。"
+    },
+    {
+      "question": "公開改版的學生架構來自哪個可查來源？",
+      "options": [
+        "官方 Q3 的 LeNet",
+        "直接使用提供的 ResNet-18",
+        "公開 Notebook 的 cell 17"
+      ],
+      "answer": 2,
+      "explanation": "這份 Notebook 由 shenjiekoh 公開保存，檔頭列出教材作者 Chen-Wei Ke；本文按 cell 17 原碼建構 58,939 參數學生。"
+    },
+    {
+      "question": "兩個模型參數幾乎相同，MAC 可能差很多，主要因為？",
+      "options": [
+        "參數越少就必定等比例減少時間",
+        "每個參數永遠只乘一次",
+        "權重使用的空間尺寸與卷積形式不同"
+      ],
+      "answer": 2,
+      "explanation": "卷積權重會在不同空間位置反覆使用，stride 與 DW/PW 會改變乘加次數。"
+    },
+    {
+      "question": "教師的 soft target 提供了什麼額外資訊？",
+      "options": [
+        "每張圖唯一正解以外的人工新標籤",
+        "各類別的相對機率",
+        "學生要使用的學習率"
+      ],
+      "answer": 1,
+      "explanation": "它讓學生同時學主要答案與其他類別的相對分數。"
+    },
+    {
+      "question": "教師 logits [3,1,0] 從 T=1 改 T=4，分布會怎樣？",
+      "options": [
+        "類別順位必定反轉",
+        "更尖，第一名更接近 1",
+        "更平，非第一名的機率提高"
+      ],
+      "answer": 2,
+      "explanation": "除以較大的正數縮小 logits 差距；例子由約 [.844,.114,.042] 變成 [.481,.292,.227]。"
+    },
+    {
+      "question": "原 Q2 指定的 alpha 和 T 為何？",
+      "options": [
+        "alpha=0、T=4",
+        "alpha=1、T=20",
+        "alpha=0.5、T=1.0"
+      ],
+      "answer": 2,
+      "explanation": "先完成指定版本，再依驗證結果調整溫度。"
+    },
+    {
+      "question": "F.kl_div(log_p_student,q_teacher) 算的方向是？",
+      "options": [
+        "KL(q_teacher ∥ p_student)",
+        "KL(p_student ∥ q_teacher)",
+        "兩方向必定相同"
+      ],
+      "answer": 0,
+      "explanation": "逐元素是 q(log q−log p)，因此教師分布在 KL 左邊。"
+    },
+    {
+      "question": "原片 KD 畫面有什麼需要沿實際程式修正的地方？",
+      "options": [
+        "完全沒有提到溫度",
+        "已提供完整可執行的 KD 函式",
+        "把 p=學生、q=教師後寫成 KL(p∥q)"
+      ],
+      "answer": 2,
+      "explanation": "原函式仍為 pass；本文依 F.kl_div 的 q(log q−log p) 釐清教師→學生方向。"
+    },
+    {
+      "question": "batchmean 如何處理每筆 11 類的 KL？",
+      "options": [
+        "只保留最大類別的 KL",
+        "類別先加總，再除以 batch 筆數",
+        "除以 batch×11"
+      ],
+      "answer": 1,
+      "explanation": "它對每筆分布求 KL 後平均；mean 則會多除元素維度。"
+    },
+    {
+      "question": "KD 的 hard CE 在本文怎麼算？",
+      "options": [
+        "用未除以 T 的學生 logits 對真實類別",
+        "用教師 argmax 取代真實類別",
+        "先把 logits 轉成 hard one-hot 再送 CE"
+      ],
+      "answer": 0,
+      "explanation": "hard 部分使用正常學生 logits；soft 部分才讓兩邊除以同一個 T。"
+    },
+    {
+      "question": "兩筆算例在 T=4、alpha=.5 的總 loss 約多少？",
+      "options": [
+        "0.82231923",
+        "0.02369587",
+        "0.60072656"
+      ],
+      "answer": 2,
+      "explanation": "總和＝.5×CE＋.5×16×KL；0.82231923 是 CE，0.02369587 是尚未乘 T² 的 KL。"
+    },
+    {
+      "question": "教師固定時，帶 T² 的 soft 項對學生 logit 的梯度為？",
+      "options": [
+        "(q_T−p_T)／(alpha×B)",
+        "alpha×T²×q_T／B",
+        "alpha×T×(p_T−q_T)／B"
+      ],
+      "answer": 2,
+      "explanation": "softmax 對 logit 帶出 1/T，與前面的 T² 合成 T；batchmean 再除 B。"
+    },
+    {
+      "question": "T² 在原始蒸餾推導裡的用途是？",
+      "options": [
+        "讓學生 logits 必定比教師大",
+        "把 KL 方向反轉",
+        "補回高溫下 soft target 梯度縮小的尺度"
+      ],
+      "answer": 2,
+      "explanation": "高溫下梯度大致縮小為 1/T²，乘回 T² 方便和 hard loss 混合。"
+    },
+    {
+      "question": "教師 eval() 與 no_grad() 應怎麼使用？",
+      "options": [
+        "只對學生使用 no_grad",
+        "eval 固定 BN／Dropout 模式，no_grad 省梯度圖",
+        "兩者任選一個效果完全相同"
+      ],
+      "answer": 1,
+      "explanation": "教師模式與梯度追蹤各有開關；學生仍需正常反向傳播。"
+    },
+    {
+      "question": "本篇 BN 小算例在 no_grad 但 train mode 下，running_mean 如何改變？",
+      "options": [
+        "[0,0] 變成約 [0.3,0.6]",
+        "自動變成 trainable Parameter",
+        "永遠維持 [0,0]"
+      ],
+      "answer": 0,
+      "explanation": "no_grad 不關閉 training mode 的 BN buffer 更新。"
+    },
+    {
+      "question": "固定中心裁切時，教師 logits 可以先快取，原因是？",
+      "options": [
+        "教師永遠對所有變形輸出相同值",
+        "快取會自動隨機旋轉",
+        "每次學生看到相同的處理後圖像"
+      ],
+      "answer": 2,
+      "explanation": "輸入和目標固定對齊；改成隨機變形時要依那次輸入重算教師目標。"
+    },
+    {
+      "question": "220 張圖、batch20、四輪，學生更新幾次？",
+      "options": [
+        "11",
+        "880",
+        "44"
+      ],
+      "answer": 2,
+      "explanation": "每輪 220/20＝11 次，四輪 44 次。"
+    },
+    {
+      "question": "預設 CE／KD 最佳驗證張數為？",
+      "options": [
+        "210／220 與 195／220",
+        "46／220 與 49／220",
+        "44／220 與 46／220"
+      ],
+      "answer": 1,
+      "explanation": "46／220 與 49／220 是 CE、KD 學生各訓練四輪的結果；210 和 195 是教師未剪與剪 40% 的結果。"
+    },
+    {
+      "question": "學習曲線左圖為何統一畫 CE？",
+      "options": [
+        "讓兩組用相同指標比較",
+        "KL 計算失敗所以被刪除",
+        "KD 的訓練本來只有 CE"
+      ],
+      "answer": 0,
+      "explanation": "KD 混合 loss 和 CE 尺度不同；原始記錄仍保留 CE、KL 與總 loss。"
+    },
+    {
+      "question": "公開改版保存紀錄的最佳 accuracy 與最低 KD loss 在哪兩輪？",
+      "options": [
+        "都在 epoch300",
+        "epoch3 與 epoch220",
+        "epoch220 與 epoch3"
+      ],
+      "answer": 2,
+      "explanation": "最高 accuracy=.80776 在 220；最低 KD loss=5.93908 在 3。"
+    },
+    {
+      "question": "公開改版每 batch 呼叫 scheduler.step()，T_0=9 的尺度是？",
+      "options": [
+        "固定 9 個 epochs",
+        "9 次 scheduler 呼叫",
+        "9 張圖片"
+      ],
+      "answer": 1,
+      "explanation": "排程沿呼叫次數前進；若要以 epoch 計時，要一起調呼叫方式。"
+    },
+    {
+      "question": "官方 Q3 的迴圈會剪哪裡？",
+      "options": [
+        "全模型所有 Parameter",
+        "只有最後的 Linear bias",
+        "每個 Conv2d 的 weight"
+      ],
+      "answer": 2,
+      "explanation": "isinstance 限定 Conv2d，name='weight' 排除 bias。"
+    },
+    {
+      "question": "Q3 conv1=54、conv2=864 個 weight，各剪 .2，實際遮住多少？",
+      "options": [
+        "54＋864＝918",
+        "10＋172＝182",
+        "11＋173＝184"
+      ],
+      "answer": 2,
+      "explanation": "分別對 .2×54 和 .2×864 取整數。"
+    },
+    {
+      "question": "184 個遮罩除以整個 LeNet 60,074 參數，約為多少？",
+      "options": [
+        "0.3063%",
+        "30.63%",
+        "20%"
+      ],
+      "answer": 0,
+      "explanation": "20% 的分母是各卷積 weight，完整模型還包含大量 Linear 參數。"
+    },
+    {
+      "question": "Q3 的 LeNet 為何適合 28×28，32×32 會在 fc1 出錯？",
+      "options": [
+        "pruning API 不接受 32",
+        "32×32 只能用三通道",
+        "28 最後是16×5×5=400，32則是16×6×6=576"
+      ],
+      "answer": 2,
+      "explanation": "問題是卷積與池化後的攤平長度和寫死的 fc1 輸入 400 不合。"
+    },
+    {
+      "question": "套用 prune.l1_unstructured 後，原參數叫什麼？",
+      "options": [
+        "weight_orig",
+        "weight_mask",
+        "running_mean"
+      ],
+      "answer": 0,
+      "explanation": "原參數改名 weight_orig；mask 是 buffer，forward 前相乘產生有效 weight。"
+    },
+    {
+      "question": "Q3 剪枝後 parameters() 的總數為？",
+      "options": [
+        "仍是 60,074",
+        "918",
+        "59,890"
+      ],
+      "answer": 0,
+      "explanation": "遮罩保留原張量全部參數，184 個位置的有效值被乘成零。"
+    },
+    {
+      "question": "權重[1,2,3]、遮住第一個、輸入全1、loss=輸出平方，梯度是？",
+      "options": [
+        "[0,10,10]",
+        "[1,2,3]",
+        "[10,10,10]"
+      ],
+      "answer": 0,
+      "explanation": "輸出為5，未遮罩位置導數是2×5；遮罩位置再乘0。"
+    },
+    {
+      "question": "prune.remove 之後，再訓練時原零值可能怎樣？",
+      "options": [
+        "在普通梯度更新後重新變成非零",
+        "自動刪除整個通道",
+        "永遠有隱藏 mask 保護"
+      ],
+      "answer": 0,
+      "explanation": "remove 把目前有效值寫回普通 Parameter，後續沒有 mask 維持零。"
+    },
+    {
+      "question": "例子兩層各5個數、逐層剪40%，共刪幾個？",
+      "options": [
+        "只刪A層4個",
+        "每層4個，共8個",
+        "每層2個，共4個"
+      ],
+      "answer": 2,
+      "explanation": "逐層排名替各層固定比例；全域排名才可能都落在A層。"
+    },
+    {
+      "question": "A層.01到.05，B層1到5，全域剪40%會刪哪裡？",
+      "options": [
+        "A層最小四個",
+        "B層最大四個",
+        "每層各兩個"
+      ],
+      "answer": 0,
+      "explanation": "全體10個數最小的4個都在A層。"
+    },
+    {
+      "question": "100個權重連續各剪剩餘的20%，累計剪掉多少？",
+      "options": [
+        "36",
+        "64",
+        "40"
+      ],
+      "answer": 0,
+      "explanation": "第一次20，第二次80×.2=16，合計36。"
+    },
+    {
+      "question": "要畫相對原教師的0%、20%、40%曲線，最直接的做法是？",
+      "options": [
+        "每個比例重新從同一份原教師開始",
+        "在前一個模型上再剪該比例",
+        "不同點換不同驗證圖"
+      ],
+      "answer": 0,
+      "explanation": "重新開始讓橫軸有一致分母，也固定驗證資料。"
+    },
+    {
+      "question": "本篇教師剪40%與60%後的答對數為？",
+      "options": [
+        "205與195，分母均220",
+        "49與47，分母均220",
+        "195與28，分母均220"
+      ],
+      "answer": 2,
+      "explanation": "這段呈現明顯斷崖；可用更密的比例或固定微調預算研究。"
+    },
+    {
+      "question": "所有 Conv weight 剪成零後，模型仍輸出 logits 的原因是？",
+      "options": [
+        "BatchNorm 與分類頭等狀態仍存在",
+        "影像特徵完整保存",
+        "PyTorch 會自動恢復原權重"
+      ],
+      "answer": 0,
+      "explanation": "零卷積後仍有 BN affine／running statistics 與線性頭計算。"
+    },
+    {
+      "question": "原圖 GPU speedup<1 的柱，表示什麼？",
+      "options": [
+        "正確率低於1%",
+        "稀疏度小於1%",
+        "該設定的稀疏實作比 dense 基準慢"
+      ],
+      "answer": 2,
+      "explanation": "speedup 的比較包含指定 GPU、CSR/cuSPARSE 與 dense GEMM/cuBLAS。"
+    },
+    {
+      "question": "教師套用80%剪枝mask時，state tensor bytes 為何約加倍？",
+      "options": [
+        "圖片都被存進權重",
+        "原權重和同形狀浮點mask一起保存",
+        "參數量自動擴增一倍"
+      ],
+      "answer": 1,
+      "explanation": "Parameter 數不變，新增的 mask buffer 增加 state_dict tensor 資料量。"
+    },
+    {
+      "question": "prune.remove 後 dense Conv 的 MAC 如何改變？",
+      "options": [
+        "直接減少80%",
+        "張量形狀相同，所以本篇計數不變",
+        "變成零"
+      ],
+      "answer": 1,
+      "explanation": "remove 移除掛鉤並寫回零值，沒有縮小 dense convolution 的維度。"
+    },
+    {
+      "question": "本篇延遲測量用了哪一組條件？",
+      "options": [
+        "CPU4threads、batch1、暖身3次、量12次中位數",
+        "只用MAC換算毫秒",
+        "GPUbatch64、單次冷啟動"
+      ],
+      "answer": 0,
+      "explanation": "記錄保留完整樣本與p90；本文列的是該次中位時間。"
+    },
+    {
+      "question": "要讓結構剪枝真的形成較小dense模型，還要做什麼？",
+      "options": [
+        "把checkpoint檔名改小",
+        "只呼叫ln_structured就完成尺寸改變",
+        "重建較窄層並搬移相鄰切片"
+      ],
+      "answer": 2,
+      "explanation": "結構化mask先決定位置；縮張量需要把Conv、BN、下一層一起接好。"
+    },
+    {
+      "question": "BN 的 beta=2、mean=0時，卷積輸出0經BN可能是多少？",
+      "options": [
+        "一定−2",
+        "一定0",
+        "2"
+      ],
+      "answer": 2,
+      "explanation": "y=gamma×(0−mean)/sqrt(var+eps)+beta，此例由beta移到2。"
+    },
+    {
+      "question": "末段200通道保留100，最後Linear要怎麼改？",
+      "options": [
+        "只刪Linear的bias",
+        "把11個輸出類別也減半",
+        "保留相同索引的100個輸入columns"
+      ],
+      "answer": 2,
+      "explanation": "GAP向量從200維變100維，類別仍是11。"
+    },
+    {
+      "question": "前段depthwise由64通道縮成32，groups怎麼改？",
+      "options": [
+        "11",
+        "64不變",
+        "32"
+      ],
+      "answer": 2,
+      "explanation": "depthwise每個輸入通道一組，輸入、輸出與groups一起保持對應。"
+    },
+    {
+      "question": "哪個方案在本文省下更多MAC？",
+      "options": [
+        "前段保留一半通道",
+        "兩者必然相同",
+        "末段保留一半通道"
+      ],
+      "answer": 0,
+      "explanation": "前段在較大特徵圖工作，MAC由139.36M降到73.03M。"
+    },
+    {
+      "question": "哪個方案的參數較少？",
+      "options": [
+        "末段一半：44,739",
+        "兩者都58,939",
+        "前段一半：51,739"
+      ],
+      "answer": 0,
+      "explanation": "末段刪掉較多參數；前段雖保留較多參數，仍省下更多空間重複計算。"
+    },
+    {
+      "question": "本篇縮小模型要和哪個版本比較forward等價？",
+      "options": [
+        "另一組重新初始化模型",
+        "未加任何gate的完整模型",
+        "在相應BN／ReLU後乘gate的原模型"
+      ],
+      "answer": 2,
+      "explanation": "gate定義要刪掉哪些輸出通道，再驗證切片重建後實現同一函數。"
+    },
+    {
+      "question": "Lottery Ticket 的候選起點包含什麼？",
+      "options": [
+        "mask m與原始初始化theta0",
+        "只有隨機seed而無mask",
+        "只有已訓練的theta*"
+      ],
+      "answer": 0,
+      "explanation": "候選子網路從m乘theta0開始，結構與起始數值都在設定內。"
+    },
+    {
+      "question": "找mask時，常見magnitude pruning依據什麼？",
+      "options": [
+        "全新模型尚未訓練的loss排名",
+        "訓練後權重的絕對值",
+        "驗證標籤的字典順序"
+      ],
+      "answer": 1,
+      "explanation": "先訓練找到可保留位置，再依實驗支線放回原值或其他初值。"
+    },
+    {
+      "question": "保存theta0時為何需要clone或deepcopy？",
+      "options": [
+        "避免模型參數被計數",
+        "保留不受後續原地更新影響的初始值",
+        "讓梯度自動加倍"
+      ],
+      "answer": 1,
+      "explanation": "只保留參照可能隨原張量更新，失去真正的起始狀態。"
+    },
+    {
+      "question": "fine-tune、original-init、fresh-init的共同控制是？",
+      "options": [
+        "同一張mask",
+        "完全相同的累積訓練歷程",
+        "相同起始權重"
+      ],
+      "answer": 0,
+      "explanation": "它們刻意改起點；微調已使用找mask時訓練過的權重。"
+    },
+    {
+      "question": "|wf|與|wf|−|wi|排序可能不同，例子A .01→.5、B 2→2.1怎樣？",
+      "options": [
+        "兩種都選B",
+        "最後大小B較大，增加量A較大",
+        "兩種都選A"
+      ],
+      "answer": 1,
+      "explanation": "A增加.49，B增加.1；最後大小則是.5與2.1。"
+    },
+    {
+      "question": "signed constant的共同大小在本文怎麼取？",
+      "options": [
+        "取訓練後最大權重",
+        "每層原始初始化weight的標準差",
+        "固定所有層都1"
+      ],
+      "answer": 1,
+      "explanation": "保留原始正負號，大小改為該層population standard deviation，再重新訓練。"
+    },
+    {
+      "question": "Supermask學到的任務資訊可放在哪裡？",
+      "options": [
+        "哪些連線被保留的選擇",
+        "必須只放在每個底層weight值",
+        "只放在圖片檔名"
+      ],
+      "answer": 0,
+      "explanation": "固定隨機權重時，可以由訓練後結果挑mask，或直接學mask的機率參數。"
+    },
+    {
+      "question": "WANN原論文主要如何比較一個候選結構？",
+      "options": [
+        "只數節點，完全不看任務",
+        "把每條連線分別訓練到收斂才評分",
+        "給全部連線共享權重，測一系列共享值的回饋"
+      ],
+      "answer": 2,
+      "explanation": "拓樸搜尋使用任務回饋，原設定測多個正負共享權重值。"
+    },
+    {
+      "question": "Scratch-E與Scratch-B主要差在哪裡？",
+      "options": [
+        "前者用原初始化，後者只用教師logits",
+        "前者不訓練，後者只剪枝",
+        "相同epochs與按計算量配置訓練預算"
+      ],
+      "answer": 2,
+      "explanation": "Rethinking把全新初始化的小架構給不同訓練預算，並調整排程。"
+    },
+    {
+      "question": "本篇二維toy的mask怎麼產生？",
+      "options": [
+        "每條支線各挑自己的mask",
+        "從驗證標籤直接算mask",
+        "完整MLP訓練120步後，全域按weight magnitude剪80%"
+      ],
+      "answer": 2,
+      "explanation": "四個起點支線共用一張由完整模型訓練結果選出的mask。"
+    },
+    {
+      "question": "二維toy的原初值與新初值在預設120步時，答對數如何？",
+      "options": [
+        "兩個都256／256",
+        "136／256與122／256",
+        "247／256與248／256"
+      ],
+      "answer": 2,
+      "explanation": "最後張數接近，但前半段速度與最後CE仍有差異。"
+    },
+    {
+      "question": "mask套回原始初始化，尚未再訓練時的136／256說明什麼？",
+      "options": [
+        "應把套mask瞬間與120步後的結果分開記錄",
+        "模型完全不需任何任務資料",
+        "已經完成所有訓練"
+      ],
+      "answer": 0,
+      "explanation": "本例後續高分來自每條支線真實完成的更新。"
+    },
+    {
+      "question": "原作業Kaggle門檻總共占幾分？",
+      "options": [
+        "10分",
+        "8分",
+        "4分"
+      ],
+      "answer": 2,
+      "explanation": "四級×public/private兩邊×0.5＝4，加程式2與報告4共10。"
+    },
+    {
+      "question": "11張evaluation子集含ID1700，CSV應填什麼ID？",
+      "options": [
+        "子集中的排序索引例如0009",
+        "訓練類別標籤",
+        "原檔名1700"
+      ],
+      "answer": 2,
+      "explanation": "子集必須保留原圖ID，才會把預測對到正確圖片。"
+    },
+    {
+      "question": "比較兩個checkpoint時，validation正確率相同，本文怎麼選？",
+      "options": [
+        "保留較早存下的那份",
+        "隨機覆寫",
+        "改用evaluation標籤決定"
+      ],
+      "answer": 0,
+      "explanation": "程式採嚴格大於才更新最佳checkpoint，selection規則固定。"
+    },
+    {
+      "question": "指定逐層amount=.3、每層5個權重時，兩層合計實際剪幾個？",
+      "options": [
+        "1.5個",
+        "4個",
+        "3個"
+      ],
+      "answer": 1,
+      "explanation": "round(.3×5)=2，每層各2；全域10個一次剪才是3。"
+    },
+    {
+      "question": "跟做本想保留原結果並重跑自己的參數，先改哪裡？",
+      "options": [
+        "只改圖標題",
+        "直接把舊CSV更名而不重跑",
+        "OUTPUT與FIGURES到新的目錄"
+      ],
+      "answer": 2,
+      "explanation": "實驗與繪圖都沿當次OUTPUT讀寫，隔離後可比較兩組原始輸出。"
+    }
+  ],
+  "related": [
+    "network-compression-workshop",
+    "compression",
+    "image-classification-workshop"
+  ],
+  "updated": "2026-11-12"
+}

@@ -1,0 +1,955 @@
+{
+  "id": "llm-neuron-explanations-2023",
+  "title": "讓 AI 解釋 AI：一句神經元假說，怎麼接受新文字的檢查",
+  "topic": "深入專題",
+  "summary": "從 an、correctly 與 not all 的原片例子，走完解釋、模擬、評分與修正。用五個真實神經元的 3,290 個 token 重算分數，再親手改否定範圍、校準尺度與替換後的輸出分布。",
+  "level": "進階",
+  "minutes": 115,
+  "prerequisites": [],
+  "routes": [
+    "local-llm",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "auto-interpretability2023-upper",
+      "title": "用語言模型來解釋語言模型（上）",
+      "url": "https://www.youtube.com/watch?v=GBXm30qRAqg",
+      "year": 2023,
+      "kind": "video",
+      "pdf": "sources/pdf/ml2023-auto-interpretability-slides.pdf",
+      "read": "原片 1300.921179 秒、影片說明全文。沒有公開創作者或自動字幕；原音以 faster-whisper medium、CPU int8、4 threads、無 initial_prompt、condition_on_previous_text=False 轉寫，48 段 0.62–1300.21 秒全文讀完，與投影片、原論文及程式核對。66 候選幀接觸表已看，18 張採用原幀逐張原尺寸檢視。"
+    },
+    {
+      "id": "auto-interpretability2023-lower",
+      "title": "用語言模型來解釋語言模型（下）",
+      "url": "https://www.youtube.com/watch?v=OOvhBIIHITE",
+      "year": 2023,
+      "kind": "video",
+      "pdf": "sources/pdf/ml2023-auto-interpretability-slides.pdf",
+      "read": "原片 836.405986 秒、影片說明全文；同一無提示詞 medium 流程轉寫，30 段 0.50–835.22 秒全文讀完。43 候選幀接觸表已看，14 張原尺寸檢視，正式採用 11 張，涵蓋角色、校準替換、資料挑選、all 反例、修正控制組與末段問題。"
+    },
+    {
+      "id": "auto-interpretability2023-slides",
+      "title": "AIexpAI-v5：用語言模型解釋語言模型",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2023-course-data/AIexpAI-v5.pdf",
+      "year": 2023,
+      "kind": "slides",
+      "pdf": "sources/pdf/ml2023-auto-interpretability-slides.pdf",
+      "read": "全部 28 頁文字完整閱讀。視覺對照使用同版本投影片的影片原幀；p1–18 為上篇、p19–28 為下篇。具體圖文以正式採用 29 原幀對照。"
+    },
+    {
+      "id": "auto-interpretability2023-paper",
+      "title": "Bills et al. — Language models can explain neurons in language models",
+      "url": "https://openaipublic.blob.core.windows.net/neuron-explainer/paper/index.html",
+      "year": 2023,
+      "kind": "paper",
+      "read": "完整互動論文由瀏覽器執行網頁後保存，101,940 字元正文、提示範例、註解與參考文獻全讀。正文採 Setting、Explain／Simulate／Score、Ablation scoring、Human scoring、Algorithm details、Results、Token lookup、Next-token、Revisions、Direction finding、模型大小及層數比較等範圍；本機全文 sources/text/ml2023-auto-interpretability-paper-rendered.txt。"
+    },
+    {
+      "id": "auto-interpretability2023-code",
+      "title": "OpenAI automated-interpretability：官方計算、模擬與示範程式",
+      "url": "https://github.com/openai/automated-interpretability",
+      "year": 2023,
+      "kind": "code",
+      "read": "完整讀根 README 80 行、套件 README 18 行；scoring.py 155、calibrated_simulator.py 194、activation_records.py 130、activations.py 280、explanations.py 230、explainer.py 472、simulator.py 798 行，以及三份各 2 格的示範 Notebook。採用的 correlation、normalize、候選機率解析函式以原 AST 在本機執行；函式範圍保存在 results.original_code_replay。README 的 2023-08-30 optimized GELU 與原模型活化差異已讀；本篇重播發布值。"
+    },
+    {
+      "id": "auto-interpretability2023-data",
+      "title": "公開神經元活化與 GPT-4 模擬記錄",
+      "url": "https://openaipublic.blob.core.windows.net/neuron-explainer/data/collated-activations/14/417.json",
+      "year": 2023,
+      "kind": "code",
+      "read": "同一公開 data 路徑下，完整取得並解析五組 collated-activations/{layer}/{neuron}.json 與 explanations/{layer}/{neuron}.jsonl：14/417、25/2602、18/3481、16/518、13/1352。每組原資料含 50 top、50 random 與五組各 20 quantile 段；逐 token 對齊全部 52 保存模擬序列、3,290 tokens，核對五個分數與 3,145 非空分布。13/1352 全 100 段另用於明列的詞彙規則實驗，逐 all 位置保存上下文。"
+    },
+    {
+      "id": "auto-interpretability2023-an",
+      "title": "We found an neuron — GPT-2 Large 的 an 神經元",
+      "url": "https://clementneo.com/posts/2023/02/11/we-found-an-neuron",
+      "year": 2023,
+      "kind": "paper",
+      "read": "原文 16,054 字元全文與註解讀完。正文採 GPT-2 Large layer31/neuron892、前置 token 與下一個 an 的對齊、clean/corrupt activation patching；其他個別恢復百分比未在本篇重跑。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "a-label-meets-new-text",
+      "title": "先替神經元取名字，再拿新句子考它",
+      "html": "<p>看到模型讀到 <code>correctly</code> 時，某個神經元突然亮起，你可能會替它取名：「辨認事情有沒有做對的神經元」。接下來最有意思的是，把另一段文字交給它，看這句解釋能猜中多少。</p><p>本篇沿著李宏毅 2023 年的兩段影片，走完三步：從真實活化寫出解釋、照解釋預測新文字的活化、用原模型的數值評分。最後直接讀作者公開的五個 GPT-2 XL 神經元資料，重算 3,290 個 token 的分數，並寫三條可以修改的 <code>all</code> 規則。你會親眼看到：同一句解釋，在不同句子組合裡可以得很不一樣的分數。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000020.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000020.jpg\" width=\"1280\" height=\"720\" alt=\"原片開頭列出 OpenAI 的 Language models can explain neurons in language models 研究與網頁連結。\" loading=\"eager\" decoding=\"async\"></a><figcaption>本篇主題來自 2023 年公開的自動解釋研究，後面的範例與分數會連回原始資料。 <a href=\"https://youtu.be/GBXm30qRAqg?t=20\">上篇 0:20</a>。</figcaption></figure><p>跟做的 Notebook 已附真實資料與保存結果。開啟後可以重算相關係數、改否定詞的搜尋範圍、重新擬合活化尺度；整套核心實驗在 CPU 上執行。</p>"
+    },
+    {
+      "id": "neuron-coordinate",
+      "title": "這裡說的神經元，是一個 token 位置上的數值",
+      "html": "<p>Transformer 每層都有一段前饋網路，常寫成 MLP 或 FFN。它先把目前位置的表示投影到較寬的空間，再通過活化函數。這個中間向量的第 \\(j\\) 個座標，就是本篇追蹤的神經元活化 \\(a_j\\)。同一個神經元沿著一段文字，會留下每個 token 對應的一串數字。</p><p>它接著透過輸出方向 \\(v_j\\)，把 \\(a_jv_j\\) 加回殘差串流。於是「什麼時候數值大」和「數值變大會把後續輸出往哪裡推」都有可觀察的對象。現在先學前一個問題，後面會用替換實驗接到輸出。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000140.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000140.jpg\" width=\"1280\" height=\"720\" alt=\"模型示意圖右側標出一個神經元，讀到句子中的 right 時顯示數值 10，旁邊放上候選解釋。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>固定模型、層與神經元編號後，沿 token 位置讀取活化。 <a href=\"https://youtu.be/GBXm30qRAqg?t=140\">上篇 2:20</a>。</figcaption></figure><p><a href=\"https://openaipublic.blob.core.windows.net/neuron-explainer/paper/index.html#sec-setting\">原論文 Setting</a> 將研究對象定為 MLP 活化函數後的神經元。若想先看整個 FFN 的輸入與輸出方向，可接著讀 <a href=\"#/lesson/ai-brain-science-2025?section=ffn-values\">FFN 的 value 向量</a>。</p>"
+    },
+    {
+      "id": "an-next-token",
+      "title": "an 神經元的時間點：它在前一個詞準備下一個詞",
+      "html": "<p>原片先用一個容易抓到直覺的例子：GPT-2 Large 的第 31 層、第 892 個神經元，會在模型準備接出 <code> an</code> 的某些位置活躍。注意 <code>an</code> 前面包含一個空格，這是該 tokenizer 的一個詞彙項目。</p><p>假設文字是「I have an apple」。模型讀到 <code>have</code> 時要預測下一個 token；若要問它如何準備輸出 <code> an</code>，就對齊 <code>have</code> 那個位置的內部活化。原圖底線畫在 an，藍色標記則出現在它前方的詞，兩者連起來才是這個例子的意思。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000240.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000240.jpg\" width=\"1280\" height=\"720\" alt=\"GPT-2 Large 第 31 層第 892 號神經元範例中，in、have、how 等前置詞被標藍，後方的 an 畫有底線。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先認清正在讀的 token，再問它要預測的下一個 token。 <a href=\"https://youtu.be/GBXm30qRAqg?t=240\">上篇 4:00</a>。</figcaption></figure><p><a href=\"https://clementneo.com/posts/2023/02/11/we-found-an-neuron\">原始 an-neuron 分析</a>還用原始與刻意改動的提示（clean／corrupt），配合活化替換，測量它對 a／an 對數機率差的影響。這個例子使用 GPT-2 Large；本篇後面下載的五組資料使用 GPT-2 XL，模型名稱與編號會一起寫清楚。</p>"
+    },
+    {
+      "id": "three-roles",
+      "title": "被研究的模型、寫解釋的模型、照說明演出的模型",
+      "html": "<p>整個流程可以當成三個角色合作。<strong>Subject</strong> 是被研究的 GPT-2：它讀文字，提供真實活化。<strong>Explainer</strong> 讀幾段文字與活化，提出一段自然語言解釋。<strong>Simulator</strong> 只拿這段解釋與新文字，預測各位置應該有多活躍。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000040.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000040.jpg\" width=\"1280\" height=\"720\" alt=\"投影片列出 Subject 為 GPT-2，Explainer 與 Simulator 都為 GPT-4，分成三個角色。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一個 GPT-4 可以扮演兩個角色，兩次收到的資訊各有用途。 <a href=\"https://youtu.be/OOvhBIIHITE?t=40\">下篇 0:40</a>。</figcaption></figure><table><thead><tr><th scope=\"col\">角色</th><th scope=\"col\">收到什麼</th><th scope=\"col\">交出什麼</th></tr></thead><tbody><tr><td>Subject</td><td>文字與固定的模型權重</td><td>每個 token 的真實活化</td></tr><tr><td>Explainer</td><td>幾段文字＋對齊的活化</td><td>例如「出現比較或明喻時活躍」</td></tr><tr><td>Simulator</td><td>解釋＋另一段文字</td><td>各 token 的預測活化</td></tr></tbody></table><p>評分時，把 Simulator 猜出的曲線與 Subject 的真實曲線對齊。只要解釋寫得足夠明確，另一個讀懂它的模型就有機會重現相同的高低變化。</p>"
+    },
+    {
+      "id": "token-activation-pairs",
+      "title": "提示裡要放的，是對得上的文字與數字",
+      "html": "<p>Explainer 需要知道「哪個 token 對應哪個數字」。一整段文字加上一句「這段很活躍」會把位置資訊揉掉。原方法把每個 token 與活化排成一對，例如 <code>together → 3</code>、<code>ness → 7</code>、<code>town → 1</code>，讓模型同時讀上下文和局部高峰。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000420.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000420.jpg\" width=\"1280\" height=\"720\" alt=\"提示範例把一段文字拆成 token 與數字配對；together 對應 3、ness 對應 7、town 對應 1，其餘多數位置為 0。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>字的一部分也可能是一個 token；要沿實際分詞對齊活化。 <a href=\"https://youtu.be/GBXm30qRAqg?t=420\">上篇 7:00</a>。</figcaption></figure><p>這也是後面資料表保留 token 序號的原因。若把原 token 合併成整個英文單字，再沿用舊數列，活化就會落到別的位置。Notebook 輸出的 <code>scored-tokens.csv</code> 同時保存神經元、段落、來源索引、token 序號、原 token、真活化與預測值，方便從一個高峰回查原句。</p>"
+    },
+    {
+      "id": "normalization",
+      "title": "原活化怎麼變成提示裡的 0 到 10",
+      "html": "<p>直接把一長串小數塞進提示，會讓 Explainer 花很多篇幅讀數字。作者改用 0 到 10 的整數尺度：先把負值截成 0，除以正的指定最大值 \\(M\\)，乘上 10 後向下取整，最後把超過 10 的值封頂。</p><p>\\[\\tilde a=\\min\\left(10,\\left\\lfloor\\frac{10\\max(a,0)}{M}\\right\\rfloor\\right)\\]</p><p>例如固定 \\(M=4\\)，原活化 \\(1.9\\) 會變成 \\(\\lfloor4.75\\rfloor=4\\)，\\(0.2\\) 變成 0，\\(5\\) 則封頂為 10。小正值與負值因此可能一起顯示為零；你看到的是提示的離散尺度。</p><figure><a href=\"assets/diagrams/ml2023-auto-interpretability/01-normalization.png\"><img src=\"assets/diagrams/ml2023-auto-interpretability/01-normalization.png\" width=\"1276\" height=\"856\" alt=\"七個原活化值經負值截斷、除以最大值 4、乘 10 取整與封頂後，得到 0、0、0、4、5、10、10。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>本篇直接執行原始 normalize_activations 函式，並與自行計算的結果對照。</figcaption></figure><p>論文描述會依觀察到的最大活化定尺度；下載的官方 Explainer 程式在組提示時，會重新取此次選中段落的最大活化。重播某一份提示時，\\(M\\) 要跟著它實際使用的段落記錄。這裡把 \\(M\\) 明列為參數，後面變體會改成 2。</p>"
+    },
+    {
+      "id": "zeros-and-highlights",
+      "title": "保留整段，再把少數亮點列一次",
+      "html": "<p>若一個神經元很稀疏，整頁幾乎都是零，真正活躍的位置很容易被淹沒。原方法保留完整 token 序列，再額外列出有活化的位置，幫 Explainer 把注意力拉回少數亮點。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000460.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000460.jpg\" width=\"1280\" height=\"720\" alt=\"完整 token 與活化清單右側，額外重列 together 3、ness 7、town 1 三個非零位置。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>完整序列提供語境，重列的清單幫讀者找到高峰。 <a href=\"https://youtu.be/GBXm30qRAqg?t=460\">上篇 7:40</a>。</figcaption></figure><p>下載的程式以「正規化後非零 token 比例低於 20%」決定是否追加清單。假如十個 token 只有一個非零，比例是 10%，會追加；恰好兩個非零是 20%，就走一般格式。前面的零值仍讓模型知道哪些相近上下文沒有亮起。</p>"
+    },
+    {
+      "id": "few-shot-explaining",
+      "title": "先示範怎麼從數字說出一句話",
+      "html": "<p>Explainer 的提示裡還放入幾組「文字、活化、解釋」示範。模型先看別人如何把多段線索寫成一句共同規則，再替新的神經元完成同樣工作。原片的例子把一起出現、共同體與群體關係，整理成與 community、unity 相關的說明。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000320.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000320.jpg\" width=\"1280\" height=\"720\" alt=\"投影片並列水混合與騎腳踏車等綠色高活化句子，再把文字及活化交給 GPT-4 產生說明。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先給原模型真的亮起的上下文，再請 Explainer 找共同條件。 <a href=\"https://youtu.be/GBXm30qRAqg?t=320\">上篇 5:20</a>。</figcaption></figure><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000500.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000500.jpg\" width=\"1280\" height=\"720\" alt=\"同一組 token 活化範例下方新增自然語言解釋，寫出 community or unity related concepts。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>示範會告訴 Explainer：要提出能涵蓋多段文字的規則。 <a href=\"https://youtu.be/GBXm30qRAqg?t=500\">上篇 8:20</a>。</figcaption></figure><p>研究的主要設定每次提供五段高活化文字，每段最多 64 tokens，來自大量文字中的高峰附近。高活化樣本讓規律比較容易浮現；下一步評估時會再加入另一批高活化與隨機段落，看解釋能否預測新的位置。</p>"
+    },
+    {
+      "id": "correctly-hypothesis",
+      "title": "「事情做得正確」：先看一個猜中的高峰",
+      "html": "<p>原片第一個成功例子，亮起的位置出現在「做得對」「正確運作」之類的語境。GPT-4 把它整理成：這個神經元會在描述事情正確、妥善完成時活躍。這句話可操作的地方在於，它會讓 Simulator 預測 correctly、properly 一帶應該偏高。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000560.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000560.jpg\" width=\"1280\" height=\"720\" alt=\"多段原文在 properly、right 等位置呈綠色高活化，下方解釋提到 correctly 與 properly。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先從多段共通的語境形成候選解釋。 <a href=\"https://youtu.be/GBXm30qRAqg?t=560\">上篇 9:20</a>。</figcaption></figure><p>我們下載神經元 <strong>14／417</strong> 的保存資料。原評分序列 0 對應高活化來源段落 <code>top[2]</code>；其中 token 序號 60 是 <code> correctly</code>，真活化為 <strong>4.5234</strong>，Simulator 保存的期望值為 <strong>7.8404</strong>。兩條曲線都在同一位置升高。</p><figure><a href=\"assets/diagrams/ml2023-auto-interpretability/02-token-trace.png\"><img src=\"assets/diagrams/ml2023-auto-interpretability/02-token-trace.png\" width=\"1556\" height=\"996\" alt=\"神經元 14/417 的 correctly 位置真活化為 4.5234，模擬期望值為 7.8404，兩條曲線沿相同 token 序號排列。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>上方保留 GPT-2 XL 原單位，下方保留 Simulator 的 0–10 候選期望值；NL 表示原 token 內的換行。</figcaption></figure>"
+    },
+    {
+      "id": "missed-peak",
+      "title": "把另一個高峰攤開，解釋就開始受到考驗",
+      "html": "<p>同一份解釋碰到下一段時，表現就沒有那麼整齊。原評分序列 1 對應 <code>top[6]</code>，token 序號 16 的 <code> them</code> 真活化有 <strong>4.3008</strong>，Simulator 卻只給 <strong>0.00857</strong>。原模型認為這個位置值得很大的活化，這句解釋帶出的模擬幾乎平躺。</p><p>這時可以問兩個具體問題：解釋是不是漏掉另一種語境？或者 Simulator 雖然拿到一份有用的說明，卻沒有把它用到這個句子？後面會用逐段分數、校準與反例，把這些可能性拆開查。</p><p>兩個位置的完整前後文都保存在 <a href=\"experiments/output/ml2023-auto-interpretability/notebook-default/results.json\">實跑結果</a> 的 <code>focus_window</code> 與 <code>missed_peak_window</code>；逐 token 的保存資料可讀 <a href=\"experiments/output/ml2023-auto-interpretability/notebook-default/scored-tokens.csv\">3,290 列 CSV</a>。</p>"
+    },
+    {
+      "id": "similes-and-repetition",
+      "title": "一個抓明喻，另一個抓重複模式",
+      "html": "<p>第二種容易說出名字的規律，是描述性比較：句子拿某個東西去比喻另一個東西，尤其是明喻。原片把多段這樣的文字並排，讓你看見高活化如何跟著比較語境走。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000600.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000600.jpg\" width=\"1280\" height=\"720\" alt=\"多段比較與明喻語境的文字呈綠色，下方解釋描述 descriptive comparisons，尤其是 similes。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>神經元 25／2602 的封存解釋，也以描述性比較與明喻為主。 <a href=\"https://youtu.be/GBXm30qRAqg?t=600\">上篇 10:00</a>。</figcaption></figure><p>另一個例子出現在文件結構：同類標題、廣告字樣或地圖標記反覆出現。Explainer 會把它寫成重複模式。這提醒我們，模型可能追蹤語意，也可能追蹤文字排版與局部規律；先看它在哪些實際位置活躍，才知道候選解釋應該長什麼樣子。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000660.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000660.jpg\" width=\"1280\" height=\"720\" alt=\"原文包含 From、Advertisement、Map 等反覆項目，旁邊的解釋聚焦 repeating patterns。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原片用不同類型的神經元說明：可辨認的規律也可能來自文件形式。 <a href=\"https://youtu.be/GBXm30qRAqg?t=660\">上篇 11:00</a>。</figcaption></figure>"
+    },
+    {
+      "id": "typo-afterwards",
+      "title": "人看出「前面有錯字」，模型卻寫成空泛的分類",
+      "html": "<p>原片把神經元 <strong>18／3481</strong> 的幾段文字擺在一起：前方出現 Thi、thei 等異常拼字，後面的某些 token 卻成為高峰。人容易往「錯字後方」這個方向想；GPT-4 當時寫出的解釋則偏向一般概念、標題、片段詞語，涵蓋範圍很散。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000740.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000740.jpg\" width=\"1280\" height=\"720\" alt=\"原圖上方紅字指出前面有錯字，例句含 Thi、thei 與異常字串；下方 GPT-4 解釋偏向一般概念與部分詞語。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>錯誤的共同規則，會在新文字上產生具體的誤猜。 <a href=\"https://youtu.be/GBXm30qRAqg?t=740\">上篇 12:20</a>。</figcaption></figure><p>我們重算這份封存解釋，得到合併相關係數 <strong>0.13997</strong>。這個數字的用途，是把「說得有沒有抓到線索」接到一個能重做的預測任務。後面會用同一算法重算其他四個神經元，讓你知道 0.14 是怎麼來的。</p>"
+    },
+    {
+      "id": "pattern-break",
+      "title": "規律中斷時，解釋可能盯上表面的數字",
+      "html": "<p>再看神經元 <strong>16／518</strong>。原片整理出的共同點，是連續規律在某個位置被打斷：數字、格式項目或字母序列原本照規則往前，突然換了走法。GPT-4 的解釋卻抓到「數字、序數、所有格」等表面共同元素。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000820.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000820.jpg\" width=\"1280\" height=\"720\" alt=\"例子有數字列表、Table 接上 Italics、alpha 編號等規律改變，紅字寫規律被破壞；模型解釋集中在 numbers、ordinal terms 與 possessive constructions。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>要描述的是何時偏離規律，光列出出現過的元素會漏掉條件。 <a href=\"https://youtu.be/GBXm30qRAqg?t=820\">上篇 13:40</a>。</figcaption></figure><p>這份封存解釋在 685 個 token 上的合併相關係數只有 <strong>0.00949</strong>。其中高活化段與隨機段各自算出的分數也會列在後面，方便看出弱點發生在哪一群文字。</p>"
+    },
+    {
+      "id": "simulator-script",
+      "title": "把解釋交給 Simulator，請它逐位置演出",
+      "html": "<p>有了解釋，就可以把它當成一份表演說明：「遇到描述事情妥善完成的語境時，活化較高；其他位置低。」Simulator 再讀一段新文字，輸出每個位置的預測活化。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000940.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-000940.jpg\" width=\"1280\" height=\"720\" alt=\"編號 1938 的示意神經元附上做事正確的解釋，GPT-4 對句子中的 properly 給出 9。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原片以 properly 的預測值 9 說明模擬；編號 1938 是這張流程圖的示意。 <a href=\"https://youtu.be/GBXm30qRAqg?t=940\">上篇 15:40</a>。</figcaption></figure><p>這一步讓解釋變得可評分：同一段文字也能送進原 Subject，拿到真正的活化曲線。兩邊沿相同 token 位置配對，就有了預測值與答案。</p>"
+    },
+    {
+      "id": "causal-prefix",
+      "title": "猜 running 的位置時，讀到 running 就停",
+      "html": "<p>對自回歸語言模型而言，某一位置的活化只依賴目前與先前的 token。Simulator 也應照這個資訊邊界來猜。例如完整句子是「I am running to school」，要模擬 <code>running</code> 位置時，輸入前綴到 running 為止。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-001060.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-001060.jpg\" width=\"1280\" height=\"720\" alt=\"原片逐次展示 am 的預測 0、running 的預測 10、to 的預測 0，文字前綴隨位置增加。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每個位置各讀自己的前綴，才能對上 Subject 當時擁有的資訊。 <a href=\"https://youtu.be/GBXm30qRAqg?t=1060\">上篇 17:40</a>。</figcaption></figure><p>最直觀的做法是一次只問一個位置，稱為 one-at-a-time。它容易理解，代價是每個 token 都要再送一次提示。論文主要採用更省重送的方法：把整段 token 與未知活化排在同一份提示裡，利用因果遮罩讀出每個數字位置的預測分布。</p>"
+    },
+    {
+      "id": "all-at-once",
+      "title": "一次排好所有未知值，靠因果遮罩逐格讀分布",
+      "html": "<p>All-at-once 會把每個 token 後面的活化欄填成 <code>unknown</code>。原始 API 用 echo 回傳提示位置的 log probabilities，在每個 unknown 那格讀「如果下一個內容是數字，0 到 10 各有多少機率」。因果遮罩讓某格只看它之前的內容；先前活化欄仍是 unknown，這樣就能把整段排在一次呼叫裡。</p><p>下載的程式從每格回傳的前 15 個候選 token 中，保留字串恰好是 <code>0</code> 到 <code>10</code> 的項目。接著把這些項目的機率重新正規化，再算數值期望。閱讀保存資料時，<code>distribution_values</code> 與 <code>distribution_probabilities</code> 就是這一步留下的候選與權重。</p><p><a href=\"https://openaipublic.blob.core.windows.net/neuron-explainer/paper/index.html#sec-algorithm-simulate\">原論文 Simulate 與提示範例</a> 和 <a href=\"https://github.com/openai/automated-interpretability/blob/main/neuron-explainer/neuron_explainer/explanations/simulator.py\">官方 simulator.py</a> 都保留了細節。後來程式裡另有直接生成數字的 simulator 類別，本篇重播的是檔案已保存的候選分布與期望值。</p>"
+    },
+    {
+      "id": "expected-value",
+      "title": "機率最高的數字是 0，期望活化卻可以是 4.5",
+      "html": "<p>先用三個候選手算。假設原 API 機率裡，數字 0、5、10 分別拿到 0.20、0.15、0.15，其他非數字共 0.50。保留數字後，總機率質量為 0.50，所以條件機率變成 0.40、0.30、0.30。</p><p>\\[\\begin{aligned}E[a]&=0\\times0.4+5\\times0.3+10\\times0.3\\\\&=4.5\\end{aligned}\\]</p><p>機率最高的候選是 0；把整個分布平均後是 4.5。期望值會保留模型把多少機率放到高數字上的資訊，因此原方法採用它來畫預測曲線。</p><figure><a href=\"assets/diagrams/ml2023-auto-interpretability/03-expected-value.png\"><img src=\"assets/diagrams/ml2023-auto-interpretability/03-expected-value.png\" width=\"1556\" height=\"716\" alt=\"左圖候選 0、5、10 的條件機率為 0.4、0.3、0.3，期望 4.5；右圖 correctly 的最大機率候選為 10，期望為 7.8404。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左邊可手算，右邊直接讀神經元 14／417 的真實保存分布。</figcaption></figure><p>在 correctly 那個位置，10 的機率約為 0.4230，所有數值加權後為 7.8404。Notebook 逐一重算五個神經元的 3,145 個非空分布，與保存期望值的最大差約 \\(1.78\\times10^{-15}\\)。剩餘的空分布會在後面對回原始解析方式。</p>"
+    },
+    {
+      "id": "pearson-score",
+      "title": "解釋分數問的是：兩條曲線是否一起升降",
+      "html": "<p>主要分數使用 Pearson 相關係數。把每個 token 的真活化寫成 \\(a_i\\)，模擬值寫成 \\(s_i\\)，先各自減掉平均，再看兩條中心化曲線是否同方向變動：</p><p>\\[\\rho=\\frac{\\sum_i(a_i-\\bar a)(s_i-\\bar s)}{\\sqrt{\\sum_i(a_i-\\bar a)^2}\\sqrt{\\sum_i(s_i-\\bar s)^2}}\\]</p><p>高峰常在同一位置，\\(\\rho\\) 會偏正；一邊高、另一邊低，則偏負。原片把分數簡畫成 0 到 1，完整公式的範圍是 <strong>−1 到 1</strong>。若其中一條曲線完全不變，分母會變成零，相關係數就沒有定義。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-001000.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-001000.jpg\" width=\"1280\" height=\"720\" alt=\"原圖用虛線比較 GPT-2 與 GPT-4 的數值，標示 Explanation Score 0 到 1。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原片用相近程度建立直覺；實際重播採用完整 Pearson 定義與負值。 <a href=\"https://youtu.be/GBXm30qRAqg?t=1000\">上篇 16:40</a>。</figcaption></figure><p>對於正的縮放係數，\\(\\rho(a,3a+7)=1\\)；如果把斜率改成負的，\\(\\rho(a,-3a+7)=-1\\)。這個性質稍後會直接影響校準與替換實驗。</p>"
+    },
+    {
+      "id": "five-archive-scores",
+      "title": "五個真實神經元，按保存的 token 重新評一次",
+      "html": "<p>以下每一列都讀作者公開的原活化與 GPT-4 模擬結果，再把配對數列送進原始 <code>correlation_score</code>。表中的「原片線索」幫你認回前面範例；18／3481 與 16／518 使用的仍是當時那兩份較弱的模型解釋。</p><table><thead><tr><th scope=\"col\">神經元</th><th scope=\"col\">原片線索</th><th scope=\"col\">實際 token 數</th><th scope=\"col\">合併 ρ</th><th scope=\"col\">高活化段 ρ</th><th scope=\"col\">隨機段 ρ</th></tr></thead><tbody><tr><td>14／417</td><td>做對事情</td><td>627</td><td>0.42265</td><td>0.44606</td><td>0.02428</td></tr><tr><td>25／2602</td><td>明喻</td><td>640</td><td>0.40026</td><td>0.37984</td><td>0.01629</td></tr><tr><td>18／3481</td><td>錯字後方</td><td>704</td><td>0.13997</td><td>0.18705</td><td>−0.00143</td></tr><tr><td>16／518</td><td>規律中斷</td><td>685</td><td>0.00949</td><td>0.02352</td><td>0.04250</td></tr><tr><td>13／1352</td><td>all 的語境</td><td>634</td><td>0.51761</td><td>0.59564</td><td>−0.02985</td></tr></tbody></table><figure><a href=\"assets/diagrams/ml2023-auto-interpretability/04-five-neuron-scores.png\"><img src=\"assets/diagrams/ml2023-auto-interpretability/04-five-neuron-scores.png\" width=\"1556\" height=\"856\" alt=\"五個神經元並列高活化段、隨機段與所有 token 合併的相關係數，隨機段分數多接近零。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一個神經元的三根柱子使用同一份解釋與保存預測，變動的是納入評分的文字。</figcaption></figure><p>完整數字與每段來源索引保存在 <a href=\"experiments/output/ml2023-auto-interpretability/notebook-default/results.json\">results.json 的 summaries</a>。它同時列出原檔分數、原函式重播分數與本篇計算值。</p>"
+    },
+    {
+      "id": "actual-denominators",
+      "title": "十段文字不一定剛好是 640 個 token",
+      "html": "<p>資料裡的段落上限是 64 tokens，實際長度會比較短。14／417 的五段高活化文字共 320 tokens，五段隨機文字共 307，所以合併分母是 <strong>627</strong>。13／1352 的高活化段有一段只有 58 tokens，因此是 \\(314+320=634\\)。</p><p>另外兩份保存檔包含六段隨機文字：18／3481 是 \\(320+384=704\\)，16／518 是 \\(320+365=685\\)。我們沿檔案真正保存的 52 段、3,290 個 token 計算，讓數字能逐列對回原始紀錄。</p><p>這五組的高活化評分段都是原陣列的索引 <code>2, 6, 10, 14, 18</code>。一般隨機段為 <code>1, 4, 7, 10, 13</code>，上述兩份再含 <code>16</code>。索引從 0 開始；「序列 0」指這次評分清單的第一段，它的原來源可以是 <code>top[2]</code>。</p>"
+    },
+    {
+      "id": "concatenate-first",
+      "title": "先把所有 token 接起來，再算一次相關係數",
+      "html": "<p>原程式的合併分數，會先接起所有段落的真活化，再接起所有預測值，最後只算一次相關係數。段落長度、段落間平均高低，以及每段內部變動，都一起進入計算。</p><p>拿兩段各兩個位置的資料手算：真值分別是 \\([0,1]\\)、\\([10,11]\\)，預測卻是 \\([10,11]\\)、\\([0,1]\\)。每一小段都跟著真值上升，各段相關係數都是 1；合併後，高活化那段整體被猜成低，結果是 \\(-99/101\\approx-0.9802\\)。</p><figure><a href=\"assets/diagrams/ml2023-auto-interpretability/06-sequence-scores.png\"><img src=\"assets/diagrams/ml2023-auto-interpretability/06-sequence-scores.png\" width=\"1416\" height=\"786\" alt=\"14/417 的十段相關係數各自成柱，前五段為高活化段、後五段為隨機段；所有 token 合併為 0.4226，各段係數平均為 0.1296。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>合併後的紫線與逐段平均的紅虛線，對應兩種明確不同的計算法。</figcaption></figure><p>對 14／417，十段係數平均約 0.1296，而原評分方式得到 0.4226。重播論文分數時，先看採用哪種合併規則；若要追查是哪段拉高或拉低，再回來看這些逐段柱子。</p>"
+    },
+    {
+      "id": "mixture-weight",
+      "title": "只改評分文字的比例，分數也會跟著走",
+      "html": "<p>14／417 在高活化段得到 0.4461，在隨機段只有 0.0243。把兩組混在一起時，兩組的平均值、變異與共變異都會改變。你可以保留每一筆預測，單純調整高活化組在評分裡的權重，觀察分數如何移動。</p><p>本篇把高活化組總權重設為 \\(w\\)，每個高活化 token 分到 \\(w/320\\)；隨機組總權重 \\(1-w\\)，每個 token 分到 \\((1-w)/307\\)。當 \\(w=320/627\\)，就回到原本每個 token 等權的 0.4226。</p><figure><a href=\"assets/diagrams/ml2023-auto-interpretability/05-mixture-weight.png\"><img src=\"assets/diagrams/ml2023-auto-interpretability/05-mixture-weight.png\" width=\"1276\" height=\"800\" alt=\"14/417 的加權 Pearson 曲線沿高活化組權重改變，原始 320/627 權重位置標成橘點。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>橫軸只改兩組在計算裡的比重，所有活化與預測保持原值。</figcaption></figure><p>所以要評估部署時常見的文字，就用那類文字的分布來抽樣；要找神經元最鮮明的規律，則可先觀察高活化段。報告分數時把這個抽樣條件一併寫出，讀者才能知道分數回答的是哪一群句子。</p>"
+    },
+    {
+      "id": "empty-distributions",
+      "title": "保存檔裡的空分布，要對回解析方式",
+      "html": "<p>五組資料共有 145 個位置，候選值與候選機率都是空陣列，保存的預測是 0。沿原始 parser 回查，可看到當換行與前一個 token 的格式折在一起時，程式會保留一個空分布與零值，讓 token 位置對齊。</p><p>在這份重播裡，這些位置依原檔保留，才會重現作者的合併分數。查單一位置時，先讀 <code>distribution_present</code>：為真時，可以從候選機率還原期望；為假時，這個零來自保存格式的處理分支。</p><p>數量也可以核對：\\(3,145+145=3,290\\)。這讓你知道前面「重算期望值」用的是哪一批位置，以及合併相關係數包含哪些位置。</p>"
+    },
+    {
+      "id": "units-before-intervention",
+      "title": "相關係數不看單位，塞回模型時會看",
+      "html": "<p>如果真活化是 \\([1,2,3]\\)，模擬值是 \\([4,6,8]\\)，兩者的相關係數是 1，因為 \\(s=2a+2\\)。但後面網路實際收到 4、6、8 時，乘上輸出方向的幅度就變大了。要拿模擬值替換原神經元，需要先把它映回原活化單位。</p><p>最簡單的映射是 \\(\\hat a=us+v\\)。用一批成對的模擬值與真活化，透過最小平方法找斜率 \\(u\\) 與截距 \\(v\\)，再把它套到別段文字。這會把「預測高低位置」接到「提供網路原本使用的數字尺度」。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000140.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000140.jpg\" width=\"1280\" height=\"720\" alt=\"投影片以 GPT-4 的模擬輸出替換 GPT-2 中間的一個神經元，再觀察模型輸出的 cat。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>替換發生在模型內部，所以數值要回到該位置原本的單位。 <a href=\"https://youtu.be/OOvhBIIHITE?t=140\">下篇 2:20</a>。</figcaption></figure><p><a href=\"https://openaipublic.blob.core.windows.net/neuron-explainer/paper/index.html#sec-ablation-scoring\">原論文 Ablation scoring</a> 明列校準後的替換方法。本篇先用完全可手算的小網路做一遍，再看真實資料的校準結果。</p>"
+    },
+    {
+      "id": "what-r-squared-means",
+      "title": "同樣寫成 R²，先讀它的基準",
+      "html": "<p>真活化與模擬值都有變動時，若在同一批資料上，以帶截距的最小平方法擬合 \\(\\hat a=us+v\\)，中心化的解釋變異量會等於 \\(\\rho^2\\)。例如 \\(\\rho=0.7\\)，這個量是 0.49。這裡的條件是：斜率與截距也在這批資料上擬合。</p><p>平均平方誤差（MSE）會把每個位置的預測減真值、平方後取平均；大幅漏猜會留下較大的代價。本篇結果檔再把兩種比較基準分開保存。以平均活化為基準，使用：</p><p>\\[R^2_{\\text{mean}}=1-\\frac{\\operatorname{MSE}(a,\\hat a)}{\\operatorname{mean}[(a-\\bar a)^2]}\\]</p><p>下載的官方 <code>rsquared_score</code> 實作則使用零值基準：</p><p>\\[R^2_{\\text{zero}}=1-\\frac{\\operatorname{MSE}(a,\\hat a)}{\\operatorname{mean}[a^2]}\\]</p><p>結果欄位因此明列為 <code>centered_r2</code> 與 <code>official_zero_baseline_r2</code>。讀一個 R² 數字時，把分母和評估資料一起帶著看；後面的主要比較直接使用相關係數與 MSE。</p>"
+    },
+    {
+      "id": "ablation-score",
+      "title": "替換後，下一個 token 的分布改了多少",
+      "html": "<p>原論文比較三個輸出分布：原神經元保留時的 \\(P\\)、以模擬值替換後的 \\(Q_{\\text{sim}}\\)，以及以平均活化替換後的 \\(Q_{\\text{mean}}\\)。Jensen–Shannon divergence（JSD）會衡量兩份機率分布有多不同，相同時是 0。</p><p>先在受評估位置把 JSD 平均。當平均替換會改變輸出、基準差距大於零時，用它作為比較分母：</p><p>\\[S_{\\text{abl}}=1-\\frac{\\operatorname{mean}[\\mathrm{JSD}(P,Q_{\\text{sim}})]}{\\operatorname{mean}[\\mathrm{JSD}(P,Q_{\\text{mean}})]}\\]</p><p>完全重現原輸出時，分子為零，分數是 1。跟平均替換造成同樣差異時，分數是 0。若模擬替換把分布推得更遠，分數就會是負的。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000180.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000180.jpg\" width=\"1280\" height=\"720\" alt=\"原片曲線把 explanation score 與 ablation score 對照，較高相關分數區間的替換分數也較高。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這組實驗把解釋品質接到模型輸出分布；替換前先完成活化尺度校準。 <a href=\"https://youtu.be/OOvhBIIHITE?t=180\">下篇 3:00</a>。</figcaption></figure>"
+    },
+    {
+      "id": "three-token-readout",
+      "title": "三個詞彙的小網路，讓替換結果能逐格算清楚",
+      "html": "<p>我們做一個只有三個詞彙 A、B、C 的受控算例。神經元活化 \\(a\\) 進入下一步時，產生 logits \\([a-2,\\ 0,\\ 1-a]\\)，再用 softmax 轉成機率：每個 logit 取指數，除以三項指數的總和。活化越大，A 越受支持，C 越不受支持。</p><p>設定 Simulator 回傳 \\(s=2a+2\\)。校準資料使用 \\(a=0,1,2,3,4\\)，擬合出 \\(a=0.5s-1\\)；評估使用另四個值 \\(0.5,1.5,2.5,3.5\\)。平均替換使用校準資料的平均 2。</p><p>拿第一個評估值 \\(a=0.5\\) 看：原分布約為 \\([0.0777,0.3482,0.5741]\\)。若直接把 \\(s=3\\) 塞回去，分布變成 \\([0.7054,0.2595,0.0351]\\)，最可能的詞從 C 換成 A。先映回 \\(0.5s-1=0.5\\)，三個機率就全部恢復。</p><figure><a href=\"assets/diagrams/ml2023-auto-interpretability/10-intervention.png\"><img src=\"assets/diagrams/ml2023-auto-interpretability/10-intervention.png\" width=\"1413\" height=\"1136\" alt=\"三詞彙受控網路比較原神經元、原樣塞入模擬值、固定訓練平均、映回原始單位四種分布；直接塞入的替換分數為負 2.225，校準後為 1。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>四列是四個獨立評估值。右下與左上逐格相同，顯示尺度映射在這個受控算例中的作用。</figcaption></figure><p>直接替換的平均 JSD 為 0.202474，平均替換的 JSD 為 0.062782，代入得到 <strong>−2.2250</strong>。原模擬與真值的相關係數一直是 1；輸出分布的變化，讓你看見幅度與位移為什麼要另外處理。</p>"
+    },
+    {
+      "id": "heldout-calibration",
+      "title": "真實資料的校準，保留沒有擬合過的整段文字",
+      "html": "<p>接著回到 14／417。我們在已公開的十段評分文字裡，固定 seed 2023，從高活化與隨機兩組各抽兩段做新的教學校準，其餘六段評估。這是本篇另外切出的實驗；原作者保存的 0.422648 分數仍由完整十段重播。</p><p>選中的評分序列為 <code>1, 2, 5, 7</code>，合計 243 tokens；留下 <code>0, 3, 4, 6, 8, 9</code>，合計 384 tokens。整段一起切分，可以直接看見哪些語境有提供校準資訊。</p><p>最小平方法實際得到：</p><p>\\[\\hat a=-0.0557899s+0.0021142\\]</p><p>斜率是負的。回頭看校準段落，模擬與真活化的相關係數只有 −0.0182；它們沒有包含原序列 0 那個 correctly 高峰，其他主要高峰也常被模擬漏掉。這批配對沒有給出穩定的正向尺度。</p><figure><a href=\"assets/diagrams/ml2023-auto-interpretability/07-heldout-calibration.png\"><img src=\"assets/diagrams/ml2023-auto-interpretability/07-heldout-calibration.png\" width=\"1556\" height=\"800\" alt=\"243 個 token 擬合出負斜率，384 個保留 token 的相關係數由正 0.5203 變成負 0.5203；校準後數值集中在零附近。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖是保存模擬值，右圖是用另四段文字擬合後的值。灰虛線為預測等於真值。</figcaption></figure>"
+    },
+    {
+      "id": "read-calibration-result",
+      "title": "MSE 降低了，為什麼還要看平均基準",
+      "html": "<p>把保留的 384 tokens 放進表格，就能看到校準究竟做了什麼：</p><table><thead><tr><th scope=\"col\">預測方式</th><th scope=\"col\">相關係數</th><th scope=\"col\">MSE</th></tr></thead><tbody><tr><td>直接用保存的模擬值</td><td>0.52028</td><td>0.33923</td></tr><tr><td>套用擬合的負斜率映射</td><td>−0.52028</td><td>0.28860</td></tr><tr><td>全部固定為校準資料平均</td><td>無定義：常數曲線</td><td>0.26801</td></tr></tbody></table><p>映射把多數預測壓回零附近，所以整體平方誤差下降；負斜率也把高低方向翻了過來。再看固定平均的基準，它的 MSE 還更低。這組結果值得保留，因為它直接指出下次該查什麼：校準段是否涵蓋高峰、哪些高峰被漏猜、是否需要更多種類的上下文。</p><p>如果你改 seed，就保存新的段落索引與結果。比較不同切分時，把每次使用的整段文字攤開，會比只追一個最低 MSE 更容易找出原因。</p>"
+    },
+    {
+      "id": "model-size-and-depth",
+      "title": "較大的 Subject，這套解釋方法反而得分較低",
+      "html": "<p>原片接著比較不同大小的 Subject。<a href=\"https://openaipublic.blob.core.windows.net/neuron-explainer/paper/index.html#sec-subject-size\">原論文這組尺度實驗</a>採用 GPT-3 系列，涵蓋約 98K 到 6.7B 參數。橫軸增加的是<strong>被研究模型</strong>的參數量；Explainer／Simulator 沿用這組實驗指定的設定。整體趨勢是較大的 Subject 平均解釋分數較低。前面五個公開神經元的重播資料，則固定來自 GPT-2 XL。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-001100.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-001100.jpg\" width=\"1280\" height=\"720\" alt=\"圖的橫軸為被研究模型的參數量；原論文採 GPT-3 系列，整體平均 explanation score 隨模型增大而下降。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先辨認哪個角色變大，才知道這張圖比較的是什麼。 <a href=\"https://youtu.be/GBXm30qRAqg?t=1100\">上篇 18:20</a>。</figcaption></figure><p>沿層數看也有類似現象：深層神經元的平均分數通常較低。較深層可能依賴更複雜的語境，或用一個座標同時承載多種條件；目前的取樣、解釋與模擬方法也會影響得分。要追原因，可以固定 Subject，分別換解釋方式、Simulator 或研究的表示方向。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-001160.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-001160.jpg\" width=\"1280\" height=\"720\" alt=\"多個不同大小的 Subject 沿層數畫出平均 explanation score，原圖圖例標示 0.1M 至 2.5B，後段層的曲線普遍較低。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>深層的曲線下降，提供下一步要追查的具體位置。 <a href=\"https://youtu.be/GBXm30qRAqg?t=1160\">上篇 19:20</a>。</figcaption></figure>"
+    },
+    {
+      "id": "human-baseline",
+      "title": "讓人也看相同五段，分數會到哪裡",
+      "html": "<p>原片列出 GPT-4 平均約 0.15、人類約 0.18。論文的人類基準請非專業標註者閱讀相同的五段高活化文字，配合說明與少量研究者示範，再自行寫解釋。解釋仍交給 Simulator 產生預測，最後採同一評分流程。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-001280.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/GBXm30qRAqg/frame-001280.jpg\" width=\"1280\" height=\"720\" alt=\"原片把成功例子的 0.42、較弱例子的 0.14，以及 GPT-4 平均 0.15、人類平均 0.18 放在同一張投影片。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>人類也在相同資訊條件下提出假說，再接受模擬評分。 <a href=\"https://youtu.be/GBXm30qRAqg?t=1280\">上篇 21:20</a>。</figcaption></figure><p>因此，如果想提升分數，除了把 Explainer 換強，也可以給更有區別力的例子，或改進 Simulator 對說明的使用方式。論文全體 GPT-2 XL 的 307,200 個神經元，top-and-random 平均為 0.151，random-only 平均為 0.037；前者有 5,203 個超過 0.7，後者有 732 個超過 0.7。抽樣群體會直接進入這些統計。</p><p><a href=\"https://openaipublic.blob.core.windows.net/neuron-explainer/paper/index.html#sec-explainer-scaling\">Explainer scaling 的人類基準</a>；<a href=\"https://openaipublic.blob.core.windows.net/neuron-explainer/paper/index.html#sec-results\">完整神經元結果</a>。</p>"
+    },
+    {
+      "id": "choose-evidence",
+      "title": "下一段要看什麼，可以由目前假說來決定",
+      "html": "<p>原片下篇把紅框移到 Subject 與提供給 Explainer 的資料。你已經有一個候選解釋時，最值得看的新句子，是它和其他可能解釋會做出不同預測的句子。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000280.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000280.jpg\" width=\"1280\" height=\"720\" alt=\"角色圖在被研究的 GPT-2 與選出的活化資料周圍畫紅框，指出可以調整提供的觀察資料。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>改善解釋時，可以主動挑能區分候選規則的文字。 <a href=\"https://youtu.be/OOvhBIIHITE?t=280\">下篇 4:40</a>。</figcaption></figure><p>例如你猜「只要看到 all 就會活躍」。接下來與其再找十句 not all，不如找包含 all、卻沒有否定語境的句子。若真活化很低，這份候選解釋的條件就寫得太寬。這條思路會帶出原論文的反例生成與修正。</p>"
+    },
+    {
+      "id": "all-hypothesis",
+      "title": "三段都有 all，很容易先猜成「all 神經元」",
+      "html": "<p>原片的三個例子分別談收容所、電影和握把。它們內容不同，共同亮起的位置卻在 all 附近；GPT-4 因此先提出一個與 all 及相關語境有關的解釋。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000360.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000360.jpg\" width=\"1280\" height=\"720\" alt=\"三段文字分別談 shelter、films、handles，綠色高活化出現在 not all 一帶；握把段落前方另有未亮起的 All AA grade。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先把三段共同線索放在一起，再找能區分更精細規則的位置。 <a href=\"https://youtu.be/OOvhBIIHITE?t=360\">下篇 6:00</a>。</figcaption></figure><figure><a href=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000400.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000400.jpg\" width=\"1280\" height=\"720\" alt=\"同一批活化文字下方，新增「這個神經元的功用是尋找 all」的說明。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>目前解釋以 all 為中心；下一步要測它是否把條件寫得太寬。 <a href=\"https://youtu.be/OOvhBIIHITE?t=400\">下篇 6:40</a>。</figcaption></figure><p>這個例子就是本篇下載的 <strong>13／1352</strong>。保存解釋的合併相關係數是 0.5176。接下來我們會拿出同一份真實資料裡兩個 all，讓差異直接出現在數值上。</p>"
+    },
+    {
+      "id": "generate-counterexamples",
+      "title": "請模型造句，再回 Subject 量一次",
+      "html": "<p>原方法讓 GPT-4 根據目前解釋，生成十句「應該會讓這個神經元活躍」的文字。這些句子再送回 Subject，量出真正活化。如果假說寫得太寬，就容易找到「照說明應該高，實際卻低」的位置。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000440.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000440.jpg\" width=\"1280\" height=\"720\" alt=\"提示要求產生十句含 all、預期會觸發活化的句子，畫面可見 All students 等八個列出的句子。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>產生時先依假說預測，之後才以 Subject 活化判斷是否構成反例。 <a href=\"https://youtu.be/OOvhBIIHITE?t=440\">下篇 7:20</a>。</figcaption></figure><p>論文中，約 42% 的生成序列產生了這類 false positive；若以神經元為單位，86% 的神經元在十句中至少遇到一個。兩個比例的分母分別是生成序列與神經元。</p><p>十句會拆成五句供修正、五句供評分，並保留生成的整批資料來做這個流程。回報時要跟著這個切分看：修正提示用了哪些句子，最後又在哪些句子評分。</p><p><a href=\"https://openaipublic.blob.core.windows.net/neuron-explainer/paper/index.html#sec-revisions\">原論文 Finding and fixing false positives</a> 記錄了生成、切分與修正流程。</p>"
+    },
+    {
+      "id": "revise-not-all",
+      "title": "反例把「all」推進成「not all」",
+      "html": "<p>像「All students ...」這樣的句子，照寬泛的 all 解釋應該活躍，Subject 卻給了很低的值。把舊解釋、新句子與真活化交回 Explainer，它就有機會補上關鍵條件：這個神經元偏好的是 not all 一類的否定語境。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000500.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000500.jpg\" width=\"1280\" height=\"720\" alt=\"All students 等生成句子沒有出現預期高活化，修正後的說明把條件收窄到 not all。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>反例讓模型看見原假說在哪裡過度延伸。 <a href=\"https://youtu.be/OOvhBIIHITE?t=500\">下篇 8:20</a>。</figcaption></figure><p>原論文的修正提示會保留先前解釋。這讓模型知道自己正在修改哪個假說，也能針對新證據調整條件。若只把全部例子再丟一次，請它重新解釋，效果會不同。</p>"
+    },
+    {
+      "id": "revision-controls",
+      "title": "多給資料，和讓它修正舊解釋，各自有多少幫助",
+      "html": "<p>原片把四種做法並排：原基準、把新資料加進去重新解釋、保留舊解釋，從有非零活化的句子中隨機取小批資料修正、使用生成資料修正。投影片這組比較約為 0.160、0.157、0.179、0.188。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000520.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000520.jpg\" width=\"1280\" height=\"720\" alt=\"四組點估計與誤差線依序比較 Baseline、Re-explanation、Revision random 與 Revision，中心值約 0.160、0.157、0.179、0.188。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一張圖內的控制組，幫你追查改善來自哪個步驟。 <a href=\"https://youtu.be/OOvhBIIHITE?t=520\">下篇 8:40</a>。</figcaption></figure><p>重新解釋在這組比較中沒有進步；保留舊假說再修正則有幫助。這批有非零活化的隨機句子，其效果也接近生成資料，表示「看到更多觀察並修正原說明」本身占了相當一部分。這些數字屬於這組修正實驗的比較集合，前面的全體神經元平均另有自己的抽樣範圍。</p>"
+    },
+    {
+      "id": "three-explicit-rules",
+      "title": "把三句解釋寫成能直接執行的規則",
+      "html": "<p>為了讓你在本機親手改假說，我們用三條明確規則模擬 13／1352。每個位置都先檢查：目前 token 去掉頭尾空白、轉小寫後，是否恰好是 <code>all</code>。符合時，再看它之前的文字：</p><table><thead><tr><th scope=\"col\">規則</th><th scope=\"col\">觸發條件</th></tr></thead><tbody><tr><td>任何 all</td><td>目前 token 是 all</td></tr><tr><td>緊接否定</td><td>目前位置形成 not all 或 n't all</td></tr><tr><td>前四詞有否定</td><td>all 前四個英文詞中出現 not，或以 n't 結尾的詞</td></tr></tbody></table><p>觸發時記 \\(h=1\\)，其餘位置記 \\(h=0\\)。再用原資料的五段高活化訓練文字 <code>top[0,4,8,12,16]</code>，共 320 tokens，擬合 \\(\\hat a=uh+v\\)。這樣每條規則都有「觸發時輸出多少」與「未觸發時輸出多少」兩個由資料決定的水準。</p><p>例如「任何 all」在訓練段觸發五次，擬合後觸發值約 3.2249，未觸發值約 −0.0342；兩條否定規則都觸發四次，觸發值約 4.0620，未觸發值約 −0.0345。後面的評分段用固定好的係數。</p>"
+    },
+    {
+      "id": "four-real-contexts",
+      "title": "同一段握把說明，兩個 all 已經給出反例",
+      "html": "<p>原資料 <code>top[2]</code> 裡，位置 42 的 <code>All</code> 出現在「All AA grade handles」，真活化為 <strong>−0.1184</strong>；同一段位置 62 的 <code> all</code> 出現在「Not all handles」，真活化卻有 <strong>4.5156</strong>。單看是否出現 all，就會把這兩個位置預測成同樣高。</p><p>再加兩個上下文：<code>top[25]</code> 的「not sourced from all markets」在 all 位置有 <strong>3.6328</strong>；<code>random[7]</code> 的「As we all know」只有 <strong>−0.0959</strong>。這四個位置讓我們一次看見：沒有否定、緊接否定、隔幾個詞的否定，各自對應什麼數字。</p><figure><a href=\"assets/diagrams/ml2023-auto-interpretability/08-all-contexts.png\"><img src=\"assets/diagrams/ml2023-auto-interpretability/08-all-contexts.png\" width=\"1626\" height=\"1248\" alt=\"四個真實 all 位置比較原活化與三條規則預測。All AA grade 和 As we all know 接近零，Not all handles 與 not sourced from all markets 則有高活化。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每格標出原陣列、段落索引與 token 位置，可以沿保存資料直接回查。</figcaption></figure>"
+    },
+    {
+      "id": "two-evaluation-pools",
+      "title": "634 個原評分 token，再加另一批 5,413 個",
+      "html": "<p>第一批評估直接使用作者對 13／1352 保存的十段文字，共 634 tokens。另一批則從原公開的 50 段高活化與 50 段隨機文字中，移除五段訓練與這十段評分文字，留下 <strong>85 段、5,413 tokens</strong>。</p><p>這個追加檢查池的用途，是找出假說還會漏掉哪些公開上下文。它保留原資料挑出的高活化段，也有「Quotes are not sourced from all markets」這類重複格式文字；一條規則若抓住這種模式，就會在多個相似位置受益。讀結果時，要連同句子種類與重複情況一起看。</p><p>三條規則都只在原來的 320 tokens 擬合幅度。兩批評分資料的真活化都用於計算結果，程式會把每段來源索引寫進 <code>diagnostic_sequences</code>，讓你查出究竟在哪些句子產生差異。</p>"
+    },
+    {
+      "id": "hypothesis-results",
+      "title": "原評分池打成平手，追加句子才分出差異",
+      "html": "<p>三條規則在兩批資料上的結果如下：</p><table><thead><tr><th scope=\"col\">規則</th><th scope=\"col\">原 634 tokens：ρ／MSE</th><th scope=\"col\">追加 5,413 tokens：ρ／MSE</th></tr></thead><tbody><tr><td>任何 all</td><td>0.53471／0.11048</td><td>0.65501／0.08472</td></tr><tr><td>緊接否定</td><td>0.77343／0.05392</td><td>0.54764／0.10307</td></tr><tr><td>前四詞有否定</td><td>0.77343／0.05392</td><td>0.74700／0.06560</td></tr></tbody></table><figure><a href=\"assets/diagrams/ml2023-auto-interpretability/09-hypothesis-scores.png\"><img src=\"assets/diagrams/ml2023-auto-interpretability/09-hypothesis-scores.png\" width=\"1556\" height=\"814\" alt=\"三條規則在原評分池與追加檢查池的相關係數和平方誤差；兩條否定規則在原池相同，前四詞規則在追加池得到較高相關與較低 MSE。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>評分池改變時，規則的強弱順序也可能改變；回到具體句子就能追原因。</figcaption></figure><p>原 634 tokens 裡，兩條否定規則觸發的是同樣三個位置，所以結果完全相同。追加池裡，「緊接否定」觸發 16 次，「前四詞有否定」觸發 32 次；多抓到的包含 not sourced from all 一類句子，讓兩者開始分開。</p><p>這個實作把「讀解釋再推論」換成可直接檢查的詞彙條件。你可以修改條件後看哪幾個 token 改變，逐步理解解釋的涵蓋範圍。</p>"
+    },
+    {
+      "id": "two-word-variant",
+      "title": "只看前兩詞，就漏掉 not sourced from all",
+      "html": "<p>公開變體把搜尋範圍從前四個英文詞縮成前兩個。對「not sourced from all」來說，往前兩詞是 from、sourced；not 在再前一格。因此這次規則不觸發，預測從 4.0620 降回 −0.0345。</p><figure><a href=\"assets/diagrams/ml2023-auto-interpretability/variant-08-all-contexts.png\"><img src=\"assets/diagrams/ml2023-auto-interpretability/variant-08-all-contexts.png\" width=\"1626\" height=\"1248\" alt=\"前看範圍改成兩詞後，not sourced from all markets 的規則預測降為負 0.0345；其他三個示範位置維持原結果。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>只改一個距離條件，就能指出哪個句子、哪個位置改了。</figcaption></figure><p>原 634-token 評分池的結果仍是 0.77343／0.05392，因為這批句子沒有讓兩種距離規則分歧。追加池的觸發次數則由 32 降成 16，相關係數由 0.74700 降成 0.54764，MSE 由 0.06560 升成 0.10307。</p><figure><a href=\"assets/diagrams/ml2023-auto-interpretability/variant-09-hypothesis-scores.png\"><img src=\"assets/diagrams/ml2023-auto-interpretability/variant-09-hypothesis-scores.png\" width=\"1556\" height=\"814\" alt=\"前兩詞規則在追加檢查池的相關係數約 0.548、MSE 約 0.103，與緊接否定規則相同；原評分池仍約 0.773。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這次變體把追加池裡兩條規則的預測變成相同，所以數值也一致。</figcaption></figure>"
+    },
+    {
+      "id": "simulator-quality",
+      "title": "分數偏低時，也檢查讀說明的那個模型",
+      "html": "<p>一個解釋要拿到高分，至少要經過兩個環節：Explainer 把規律寫清楚，Simulator 再把規律用在新文字上。若 Simulator 漏掉否定詞、誤解範圍，或把細緻條件壓成一個粗略分數，一份有用的解釋也會產生差的預測曲線。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000760.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000760.jpg\" width=\"1280\" height=\"720\" alt=\"原片在 Subject、Explainer、Simulator 圖旁提出弱 Simulator、兩者共同影響分數與人類是否看得懂解釋等問題。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>遇到低分時，可以固定解釋換 Simulator，或直接用可執行規則檢查說明中的條件。 <a href=\"https://youtu.be/OOvhBIIHITE?t=760\">下篇 12:40</a>。</figcaption></figure><p>本篇的三條詞彙規則，就是把模擬步驟寫到足夠明確，讓你逐位置追它為什麼觸發。對需要長距離語意的解釋，則可固定同一份文字說明，換不同 Simulator 比較漏掉的句子。若要評估人讀不讀得懂，再請人根據說明預測新例子，或比較候選解釋的品質。</p><p>自然語言提供了可以閱讀、修改的中介；選擇這個中介後，評估就要同時關心它保存了什麼資訊，以及接收者能用出多少。</p>"
+    },
+    {
+      "id": "directions-not-only-coordinates",
+      "title": "一個可解釋訊號，也可能藏在兩個座標的組合",
+      "html": "<p>原片最後問：研究對象一定要是一個神經元嗎？先看一個六點算例。真正想追的是 \\(s=[0,1,2,3,4,5]\\)，另一個變動是 \\(n=[-4,4,-4,4,-4,4]\\)。兩個神經元分別記錄 \\(a_1=s+n\\)、\\(a_2=s-n\\)。</p><figure><a href=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000700.jpg\"><img src=\"assets/frames/ml2023-auto-interpretability/OOvhBIIHITE/frame-000700.jpg\" width=\"1280\" height=\"720\" alt=\"原片從三角色框架延伸提問：是否一定解釋單一神經元，以及是否一定透過人類語言傳遞解釋。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>換研究對象時，可以從單一座標改成一組座標的方向。 <a href=\"https://youtu.be/OOvhBIIHITE?t=700\">下篇 11:40</a>。</figcaption></figure><p>單看兩個座標，它們和 \\(s\\) 的相關係數只有 0.6014、0.1390。沿著方向 \\((1/2,1/2)\\) 取值，\\((a_1+a_2)/2=s\\)，干擾正好抵消，相關係數變成 1。</p><figure><a href=\"assets/diagrams/ml2023-auto-interpretability/11-direction.png\"><img src=\"assets/diagrams/ml2023-auto-interpretability/11-direction.png\" width=\"1556\" height=\"772\" alt=\"左圖兩個座標各混入相反的干擾，右圖將兩座標平均後與目標訊號完全重合，相關係數為 1。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這是明列所有輸入的受控算例；Notebook 可逐點重算。</figcaption></figure><p><a href=\"https://openaipublic.blob.core.windows.net/neuron-explainer/paper/index.html#sec-direction-finding\">論文的 Direction finding</a> 會交替產生解釋並調整表示方向，尋找較容易被描述的組合。若要銜接真實模型裡的多義神經元與表示基底，可以接著讀 <a href=\"#/lesson/ai-brain-science-2025?section=neuron-coordinate\">神經元座標與特徵</a>。</p>"
+    },
+    {
+      "id": "simple-baselines",
+      "title": "先比一個簡單的詞彙查表，知道複雜方法多做了什麼",
+      "html": "<p>原論文還試過 token lookup table：從另批保留的網路文字（held-out internet corpus）估計每個 token 對應的平均活化，新文字碰到這個 token 就查表。這批文字用來建立查表，評分時沿用已估好的平均值。它很容易抓到「看到某個詞就亮」的現象，平均表現甚至高於當時的活化解釋加語言模型模擬。</p><p>這個比較很有用。假如自然語言解釋沒有比查表多抓到語境，下一步就可以集中檢查長距離條件、否定範圍與詞序。本篇 all 範例正好提供一個具體方向：同樣的 all，在 All AA grade、Not all handles、As we all know 裡會有不同活化。</p><p>另一個可調整的是時間對齊。某些深層神經元更接近在準備下一個 token；原論文另以後續 token 與活化配對來產生解釋。前面的 an 例子提醒我們，選「目前讀到的詞」還是「接下來預測的詞」，會影響你能看見的規律。</p><p><a href=\"https://openaipublic.blob.core.windows.net/neuron-explainer/paper/index.html#sec-token-table\">Token lookup table baseline</a>；<a href=\"https://openaipublic.blob.core.windows.net/neuron-explainer/paper/index.html#sec-next-token\">Next-token-based explanations</a>。</p>"
+    },
+    {
+      "id": "follow-along",
+      "title": "開啟 Notebook，先重算一遍，再改自己的條件",
+      "html": "<p>開啟 <a href=\"experiments/ml2023_auto_interpretability_follow_along.ipynb\">預設跟做 Notebook</a>。在完整專案裡保留 <code>experiments</code>、<code>sources/data/ml2023-auto-interpretability</code> 與 <code>sources/code/ml2023-auto-interpretability</code> 三個資料夾；最後一個存放直接重播的官方計算函式。</p><p>環境使用 Python、NumPy、Matplotlib、IPython。一般 Jupyter 可先執行 <code>%pip install numpy matplotlib ipython</code>，再從上到下跑完整本。程式會向上找到專案根目錄，輸出寫入自己那份 Notebook 指定的資料夾。</p><pre><code>config = {\n    &quot;focus&quot;: [14, 417], &quot;seed&quot;: 2023,\n    &quot;calibration_per_group&quot;: 2,\n    &quot;negation_lookback&quot;: 4, &quot;normalization_max&quot;: 4.0,\n    &quot;affine_scale&quot;: 2.0, &quot;affine_offset&quot;: 2.0,\n    &quot;readout_gain&quot;: 1.0\n}</code></pre><p><code>focus</code> 決定逐 token 圖、分布圖與校準示範；五個神經元都會計分。<code>negation_lookback</code> 控制否定詞往前看幾個英文詞。<code>affine_scale</code>、<code>affine_offset</code> 與 <code>readout_gain</code> 則控制三詞彙受控網路。</p><p>Subject 活化與 GPT-4 模擬使用作者已發布的記錄；本機實際執行的是所有分數重算、整段切分、規則擬合、受控替換與繪圖。兩本各有 32 格，其中 16 個程式格，執行後會顯示 11 張圖並保存完整結果。</p><p>可直接對照 <a href=\"experiments/output/ml2023-auto-interpretability/notebook-default/results.json\">預設 JSON</a>、<a href=\"experiments/output/ml2023-auto-interpretability/notebook-default/scored-tokens.csv\">逐 token CSV</a>、<a href=\"experiments/ml2023_auto_interpretability_mechanics.py\">計算程式</a> 與 <a href=\"experiments/ml2023_auto_interpretability_plots.py\">繪圖程式</a>。如果從命令列操作，在專案根目錄執行 <code>python experiments/ml2023_auto_interpretability_mechanics.py</code>，會得到相同預設數值。</p>"
+    },
+    {
+      "id": "public-variant-and-next-step",
+      "title": "變體已跑好：挑一個變動，沿句子查回去",
+      "html": "<p><a href=\"experiments/output/ml2023-auto-interpretability/variant/follow_along.ipynb\">公開變體 Notebook</a> 固定使用 13／1352、seed 2718、每組一段校準、否定詞前看兩詞、正規化最大值 2，以及受控網路的 scale 0.75、offset 1、gain 0.5。完整數值在 <a href=\"experiments/output/ml2023-auto-interpretability/notebook-variant/results.json\">變體結果</a>。</p><table><thead><tr><th scope=\"col\">改動</th><th scope=\"col\">實際看見的結果</th></tr></thead><tbody><tr><td>焦點改成 13／1352</td><td>Not all handles 的 all 真活化 4.5156，模擬期望 5.5017</td></tr><tr><td>每組一段做校準</td><td>128 tokens 擬合，506 評估；斜率 −0.01311，評估相關由 0.68097 變為 −0.68097</td></tr><tr><td>M 改成 2</td><td>0.2、1.9、2 分別變成 1、9、10</td></tr><tr><td>否定詞前看兩詞</td><td>not sourced from all 失去觸發；追加池相關降至 0.54764</td></tr><tr><td>受控網路參數改變</td><td>原樣替換分數 0.72186，映回原單位後為 1</td></tr></tbody></table><p>想繼續動手，可以先固定其他設定，只把 <code>negation_lookback</code> 改成 3。先預測「not sourced from all」會不會觸發，再看它在結果表的 <code>active</code> 欄，用該規則的 <code>slope</code> 與 <code>intercept</code> 算出預測值，最後對照追加池分數。</p><p>接著挑一個被規則猜錯的位置，寫下原句、目前 token、真活化、預測值，以及想修改的條件。改完後同時看原 634-token 池與追加 5,413-token 池，並比較哪些句子獲得改善、哪些句子新出現誤猜。這樣每次修改都會連回一個具體的假說。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "Subject 在這套流程中負責什麼？",
+      "options": [
+        "依據舊解釋替新句子猜一個分數",
+        "把高活化段整理成自然語言解釋",
+        "讀取文字，提供被研究神經元的真實活化"
+      ],
+      "answer": 2,
+      "explanation": "Subject 是被研究的模型；Explainer 寫解釋，Simulator 依解釋預測。評分最後會對回 Subject 的活化。"
+    },
+    {
+      "question": "本篇追蹤的 MLP 神經元數值，位於哪裡？",
+      "options": [
+        "整個模型所有層權重的平均",
+        "前饋網路活化函數後的某個座標",
+        "整篇文字最後一個答案的字數"
+      ],
+      "answer": 1,
+      "explanation": "固定層與神經元編號後，可以沿每個 token 位置讀取同一個座標的活化。"
+    },
+    {
+      "question": "模型讀「I have」後準備接出 an，要檢查哪個位置的內部活化？",
+      "options": [
+        "尚未讀入的 apple 位置",
+        "have 的位置",
+        "等整段生成完才任選一個位置"
+      ],
+      "answer": 1,
+      "explanation": "自回歸模型在 have 位置的表示用來預測下一個 token；因此將它與接下來的 an 對齊。"
+    },
+    {
+      "question": "原片 an 神經元與本篇五組公開資料，模型名稱如何對應？",
+      "options": [
+        "an 例子是 GPT-4；五組是 GPT-2 Large",
+        "兩者都是同一個 GPT-2 Small",
+        "an 例子是 GPT-2 Large；五組資料是 GPT-2 XL"
+      ],
+      "answer": 2,
+      "explanation": "31／892 的 an 分析來自 GPT-2 Large；後面 14／417 等公開活化與模擬取自 GPT-2 XL。"
+    },
+    {
+      "question": "要讓 Explainer 看出局部規律，最直接提供哪種資料？",
+      "options": [
+        "只列出模型名稱與總參數量",
+        "對齊的 token 與活化配對，連同上下文",
+        "只提供整段文字的平均字數"
+      ],
+      "answer": 1,
+      "explanation": "位置對齊讓它知道哪個 token 附近升高，也保留相鄰低活化位置作比較。"
+    },
+    {
+      "question": "M＝4，原活化 1.9，按本篇正規化規則得到多少？",
+      "options": [
+        "1.9",
+        "4",
+        "5"
+      ],
+      "answer": 1,
+      "explanation": "先算 10×1.9／4＝4.75，再向下取整得到 4。"
+    },
+    {
+      "question": "把 M 從 4 改成 2，原活化 0.2 的整數顯示會怎麼變？",
+      "options": [
+        "固定仍是 0.2",
+        "由 1 變成 0",
+        "由 0 變成 1"
+      ],
+      "answer": 2,
+      "explanation": "M＝4 時 floor(0.5)＝0；M＝2 時 floor(1)＝1。"
+    },
+    {
+      "question": "M＝4，原活化為 5，最後顯示多少？",
+      "options": [
+        "10",
+        "12.5",
+        "12"
+      ],
+      "answer": 0,
+      "explanation": "乘 10、除 4、取整後會到 12，再由最後的封頂規則降至 10。"
+    },
+    {
+      "question": "十個 token 恰有兩個正規化後非零，官方低於 20% 才重列的規則會怎麼做？",
+      "options": [
+        "刪除全部零值，只留兩個 token",
+        "一定追加，因為等於 20%",
+        "不追加非零清單，保留一般完整格式"
+      ],
+      "answer": 2,
+      "explanation": "兩個除以十個恰為 20%；程式條件是低於 20%，所以等號邊界走一般格式。"
+    },
+    {
+      "question": "把 token 合併成英文整字，卻沿用原活化數列，最先會出現什麼問題？",
+      "options": [
+        "相關係數會必然增加到 1",
+        "每個神經元會自動改成同一編號",
+        "文字位置與數值的對應錯位"
+      ],
+      "answer": 2,
+      "explanation": "一個單字可能由數個 token 組成；改了位置數量，就要重新建立對應，才能對同一位置比較。"
+    },
+    {
+      "question": "五段文字若每段實際都是 64 tokens，共提供多少個位置？",
+      "options": [
+        "640",
+        "320",
+        "5"
+      ],
+      "answer": 1,
+      "explanation": "5×64＝320；真實保存檔另有短段，所以評分時仍讀實際長度。"
+    },
+    {
+      "question": "correctly 那個位置，真活化與模擬都出現高峰，這首先支持哪個判讀？",
+      "options": [
+        "兩邊數值必須相等才算有共同高峰",
+        "解釋帶出的模擬在這個位置抓到相同的升高",
+        "所有新文字的活化都已被完整解釋"
+      ],
+      "answer": 1,
+      "explanation": "這個位置提供局部支持；接著可用其他段落測試規則的涵蓋範圍與模擬的使用情形。"
+    },
+    {
+      "question": "them 的真活化 4.3008、模擬 0.00857，下一步最有資訊的檢查是什麼？",
+      "options": [
+        "把真活化直接覆寫成 0.00857",
+        "刪掉這個高峰，讓總分更好看",
+        "查完整上下文，追解釋漏了哪個條件或模擬在哪裡誤用"
+      ],
+      "answer": 2,
+      "explanation": "這是一個明確漏猜；保留位置與上下文才能區分候選解釋不完整和 Simulator 沒有用對說明。"
+    },
+    {
+      "question": "18／3481 的原片例子中，人指出的線索是什麼？",
+      "options": [
+        "全部數字都由小到大排列",
+        "每段都有相同的人名",
+        "前方有異常拼字，後續位置出現高活化"
+      ],
+      "answer": 2,
+      "explanation": "Thi、thei 等異常拼字提供線索；當時 GPT-4 的解釋較寬泛，保存分數約 0.14。"
+    },
+    {
+      "question": "一個神經元在連續規律被打斷時亮起，哪句解釋更直接描述觸發條件？",
+      "options": [
+        "原本持續的數字、格式或字母規律突然改變",
+        "文章長度超過五個字",
+        "這些文章含數字與字母"
+      ],
+      "answer": 0,
+      "explanation": "這個說法指出何時觸發，能用延續規律與打斷規律的例子互相比較。"
+    },
+    {
+      "question": "模擬「I am running to school」的 running 位置時，應給哪段文字？",
+      "options": [
+        "I am running to school 的完整未來內容",
+        "只有 school",
+        "I am running"
+      ],
+      "answer": 2,
+      "explanation": "Subject 在 running 位置只擁有目前與先前的 token，Simulator 沿同一前綴預測才對齊資訊。"
+    },
+    {
+      "question": "原 all-at-once 格式中，先前位置的活化欄放什麼？",
+      "options": [
+        "unknown",
+        "每格都填 10",
+        "Subject 的真實活化答案"
+      ],
+      "answer": 0,
+      "explanation": "提示把未知活化欄留成 unknown，再從各數字位置的候選 log probabilities 讀預測。"
+    },
+    {
+      "question": "下載的原始 parser 會保留哪種候選來算活化？",
+      "options": [
+        "只保留 unknown 字串",
+        "所有候選 token 都當成 10",
+        "字串恰好是 0 到 10 的數字候選"
+      ],
+      "answer": 2,
+      "explanation": "數值候選從 API 回傳的前 15 個候選中篩出，再按保留的機率質量重新正規化。"
+    },
+    {
+      "question": "保留數字的總機率是 0.50，其中數字 0 原機率是 0.20；條件機率為何？",
+      "options": [
+        "0.10",
+        "0.20",
+        "0.40"
+      ],
+      "answer": 2,
+      "explanation": "保留候選內重新正規化：0.20／0.50＝0.40。"
+    },
+    {
+      "question": "候選值 0、5、10 的條件機率是 0.4、0.3、0.3，期望值多少？",
+      "options": [
+        "0",
+        "4.5",
+        "5"
+      ],
+      "answer": 1,
+      "explanation": "加權相加為 0×0.4＋5×0.3＋10×0.3＝4.5。"
+    },
+    {
+      "question": "同一組 0、5、10，機率 0.4、0.3、0.3，最大機率候選是哪個？",
+      "options": [
+        "0",
+        "10",
+        "4.5"
+      ],
+      "answer": 0,
+      "explanation": "0 的機率 0.4 最大；4.5 是全部候選加權後的期望，兩種計算讀的是不同資訊。"
+    },
+    {
+      "question": "correctly 的候選 10 最有可能，保存期望值卻為 7.8404，原因為何？",
+      "options": [
+        "真活化 4.5234 必須與它相乘",
+        "其他候選仍有機率，全部加權後會低於 10",
+        "程式把最高候選直接改成零"
+      ],
+      "answer": 1,
+      "explanation": "期望值使用整個保留候選分布；最大候選只是其中一項。"
+    },
+    {
+      "question": "完整 Pearson 相關係數的範圍為何？",
+      "options": [
+        "所有非負整數",
+        "−1 到 1",
+        "0 到 1"
+      ],
+      "answer": 1,
+      "explanation": "兩條中心化曲線同方向變動時偏正，反方向時偏負；完全反向線性關係可達 −1。"
+    },
+    {
+      "question": "所有預測都固定為同一數值，相關係數應如何記錄？",
+      "options": [
+        "必然是 1",
+        "無定義，因為預測的變異為零",
+        "必然是 −1"
+      ],
+      "answer": 1,
+      "explanation": "Pearson 的分母含預測標準差；常數曲線讓分母為零。本篇結果使用 null 表示。"
+    },
+    {
+      "question": "a 有變動，預測恰為 3a＋7，相關係數多少？",
+      "options": [
+        "7",
+        "1",
+        "3"
+      ],
+      "answer": 1,
+      "explanation": "正的線性縮放加位移維持中心化曲線方向，標準化後相關係數為 1。"
+    },
+    {
+      "question": "a 有變動，預測恰為 −3a＋7，相關係數多少？",
+      "options": [
+        "1",
+        "0",
+        "−1"
+      ],
+      "answer": 2,
+      "explanation": "負斜率把每個高低方向反轉，所以完全負相關。"
+    },
+    {
+      "question": "兩段真值為 [0,1]、[10,11]，預測為 [10,11]、[0,1]；合併後相關係數約多少？",
+      "options": [
+        "−0.9802",
+        "1",
+        "0.5"
+      ],
+      "answer": 0,
+      "explanation": "先接成四點後計算，中心化內積給出 −99／101，反映兩個段落整體高低被對調。"
+    },
+    {
+      "question": "兩段真值 [0,1]、[10,11]，預測 [10,11]、[0,1]；先各段算相關再取平均，會得到多少？",
+      "options": [
+        "1",
+        "−1",
+        "−0.9802"
+      ],
+      "answer": 0,
+      "explanation": "每個兩點小段都同向增加，個別係數都是 1；它沒有反映兩段之間的高低錯置。"
+    },
+    {
+      "question": "14／417 的高活化段 320 tokens、隨機段 307，合併評分有幾個位置？",
+      "options": [
+        "640",
+        "627",
+        "307"
+      ],
+      "answer": 1,
+      "explanation": "按實際長度相加：320＋307＝627，短段不補成 64。"
+    },
+    {
+      "question": "18／3481 保存五段高活化共 320、六段隨機共 384，合併 token 數為何？",
+      "options": [
+        "684",
+        "704",
+        "640"
+      ],
+      "answer": 1,
+      "explanation": "這份檔案實際有十一段，320＋384＝704。"
+    },
+    {
+      "question": "本篇五個神經元的保存評分序列合計多少 token？",
+      "options": [
+        "5,413",
+        "3,290",
+        "3,200"
+      ],
+      "answer": 1,
+      "explanation": "五列長度相加為 627＋640＋704＋685＋634＝3,290。5,413 是另外建立的 all 規則追加檢查池。"
+    },
+    {
+      "question": "13／1352 高活化組有一段只有 58 tokens，五段合計 314，再加隨機組 320，總數為何？",
+      "options": [
+        "640",
+        "634",
+        "628"
+      ],
+      "answer": 1,
+      "explanation": "高活化少了 6 個 token，所以 314＋320＝634。"
+    },
+    {
+      "question": "要讓 320 個高活化與 307 個隨機 token 恢復原本每個 token 等權，高活化組總權重設多少？",
+      "options": [
+        "307／627",
+        "320／627",
+        "1／2"
+      ],
+      "answer": 1,
+      "explanation": "每組總權重按它占全部 token 的比例分配，就會讓每個位置都拿到 1／627。"
+    },
+    {
+      "question": "同一份解釋在隨機段分數低、高活化段較高，評估一般使用情境時應優先怎麼做？",
+      "options": [
+        "把兩個分數直接相加",
+        "依實際使用文字分布抽樣，並寫清抽樣條件",
+        "永遠只保留最高活化段"
+      ],
+      "answer": 1,
+      "explanation": "評分資料決定分數描述哪一群句子；使用情境的文本比例應在取樣裡反映出來。"
+    },
+    {
+      "question": "保存檔的候選分布為空且預測為 0，這份重播要如何處理？",
+      "options": [
+        "把那個 token 的真活化改成零",
+        "自行補一個機率 1 的零值候選",
+        "沿原 parser 的對齊紀錄保留，並標出分布不存在"
+      ],
+      "answer": 2,
+      "explanation": "空分布對應解析器的特定對齊處理。保留原紀錄可以重現原分數，distribution_present 幫助逐位置查回。"
+    },
+    {
+      "question": "官方 rsquared_score 的分母使用哪個量？",
+      "options": [
+        "真活化減平均後平方的平均",
+        "真活化平方的平均",
+        "預測值的最大值"
+      ],
+      "answer": 1,
+      "explanation": "原函式用零值基準 mean(a²)；本篇另存以平均值為基準的 centered_r2。"
+    },
+    {
+      "question": "在同批資料用帶截距 OLS 擬合，ρ＝0.7；中心化解釋變異量為何？",
+      "options": [
+        "0.70",
+        "0.49",
+        "1.40"
+      ],
+      "answer": 1,
+      "explanation": "在這個同批 OLS 條件下，中心化 R²＝ρ²，所以是 0.7²＝0.49。"
+    },
+    {
+      "question": "預設校準切分共 627 tokens，其中 243 擬合，剩多少評估？",
+      "options": [
+        "243",
+        "384",
+        "320"
+      ],
+      "answer": 1,
+      "explanation": "627−243＝384；切分單位是整段文字，每個段落的 token 一起移動。"
+    },
+    {
+      "question": "校準映射斜率為負，保留資料原相關為正 0.52028，映射後相關怎麼變？",
+      "options": [
+        "仍是正 0.52028",
+        "固定變成 0",
+        "變成負 0.52028"
+      ],
+      "answer": 2,
+      "explanation": "線性位移不改相關，負斜率反轉方向；幅度標準化後保留絕對值。"
+    },
+    {
+      "question": "校準後 MSE 為 0.28860，固定校準平均的 MSE 為 0.26801，這批資料哪個平方誤差較低？",
+      "options": [
+        "校準映射",
+        "兩者必定相同",
+        "固定平均"
+      ],
+      "answer": 2,
+      "explanation": "直接比較數字，0.26801 較小；這個基準提醒我們回查校準段是否給了有效資訊。"
+    },
+    {
+      "question": "受控例子 s＝2a＋2，a＝0.5，原樣替換會塞入多少？",
+      "options": [
+        "3",
+        "1",
+        "0.5"
+      ],
+      "answer": 0,
+      "explanation": "2×0.5＋2＝3。這個幅度與原來 0.5 不同，會改變後續 logits。"
+    },
+    {
+      "question": "要將 s＝2a＋2 映回原單位，使用哪個式子？",
+      "options": [
+        "a＝0.5s−1",
+        "a＝s−2",
+        "a＝2s＋2"
+      ],
+      "answer": 0,
+      "explanation": "解方程 a＝(s−2)／2，所以是 0.5s−1。"
+    },
+    {
+      "question": "三詞彙 logits 為 [a−2,0,1−a]，增加 a 直接支持哪個詞？",
+      "options": [
+        "三個詞完全一樣",
+        "C",
+        "A"
+      ],
+      "answer": 2,
+      "explanation": "第一個 logit 隨 a 增加、第三個減少；在這個 readout 裡 A 的機率隨之提高。"
+    },
+    {
+      "question": "平均替換的平均 JSD 大於零；模擬替換的差距恰好相同，替換分數為何？",
+      "options": [
+        "−1",
+        "1",
+        "0"
+      ],
+      "answer": 2,
+      "explanation": "分子除以分母為 1，S＝1−1＝0。"
+    },
+    {
+      "question": "平均 JSD 分子 0.202474、基準分母 0.062782，替換分數約為何？",
+      "options": [
+        "3.225",
+        "0.798",
+        "−2.225"
+      ],
+      "answer": 2,
+      "explanation": "先算比值約 3.225，再取 1−3.225＝−2.225；模擬替換比平均替換偏離得更遠。"
+    },
+    {
+      "question": "原片模型大小趨勢圖增加的是哪個角色的參數量？",
+      "options": [
+        "固定的候選數字 0–10",
+        "被研究的 Subject 模型",
+        "人類標註者的數量"
+      ],
+      "answer": 1,
+      "explanation": "這組圖比較被研究模型的大小；原論文採 GPT-3 系列，範圍約 98K 到 6.7B 參數。本篇五個封存神經元的重播則使用 GPT-2 XL。"
+    },
+    {
+      "question": "論文的人類基準主要提供標註者什麼資訊？",
+      "options": [
+        "整個模型的所有權重與完整訓練資料",
+        "每個神經元唯一正確的名稱",
+        "與 Explainer 相同的五段高活化文字、說明與少量示範"
+      ],
+      "answer": 2,
+      "explanation": "人類從相同的少量觀察寫出候選解釋，再沿模擬與評分流程比較。"
+    },
+    {
+      "question": "全體平均 top-and-random 為 0.151，random-only 為 0.037，讀這兩數時最重要保留什麼？",
+      "options": [
+        "兩者使用的評分文字群體",
+        "只記被研究模型的檔案大小",
+        "把兩者都改成 0.151"
+      ],
+      "answer": 0,
+      "explanation": "納入高活化段與只使用隨機段會形成不同分布，直接影響活化變化與相關分數。"
+    },
+    {
+      "question": "針對「看到 all 就會高活化」，哪種結果構成原方法想找的 false positive？",
+      "options": [
+        "解釋預測高，但 Subject 對該位置活化低",
+        "句子剛好沒有任何英文詞",
+        "解釋和 Subject 都預測高"
+      ],
+      "answer": 0,
+      "explanation": "false positive 是假說涵蓋了實際不觸發的位置，能提示條件寫得太寬。"
+    },
+    {
+      "question": "生成反例統計的 42% 與 86%，分母分別為何？",
+      "options": [
+        "生成序列、神經元",
+        "兩者都是全部模型參數",
+        "神經元、單一 token"
+      ],
+      "answer": 0,
+      "explanation": "約 42% 生成序列含反例；86% 神經元在十句中至少遇到一個反例。"
+    },
+    {
+      "question": "每個神經元生成十句後，原方法如何分給修正與評分？",
+      "options": [
+        "十句全部只供修正",
+        "先依最終得分挑五句再同時修正和評分",
+        "五句修正、五句評分"
+      ],
+      "answer": 2,
+      "explanation": "十句拆成兩組，讓修改假說所用的句子與生成資料評分句子分開。"
+    },
+    {
+      "question": "原片修正控制組中，什麼比較直接支持「保留舊解釋再修正」的重要性？",
+      "options": [
+        "把全部生成句子刪掉後重算字數",
+        "Re-explanation 約 0.157，Revision 約 0.188",
+        "只比較兩個不同神經元的編號"
+      ],
+      "answer": 1,
+      "explanation": "重解釋沒有在該組比較中提高基準，保留舊假說進行修正則提高，兩者流程差異有具體對照。"
+    },
+    {
+      "question": "三條 all 規則的幅度在哪批資料擬合？",
+      "options": [
+        "原 634 與追加 5,413 tokens 全部合在一起",
+        "top[0,4,8,12,16] 的 320 tokens",
+        "只用四張示範圖上的數值"
+      ],
+      "answer": 1,
+      "explanation": "五段原訓練文字用來擬合 u、v，後面的兩批文字以固定係數評估。"
+    },
+    {
+      "question": "二元觸發 h∈{0,1}，預測為 uh＋v，會產生幾個基本輸出水準？",
+      "options": [
+        "每個 token 都有獨立訓練參數",
+        "一個：永遠都是 u",
+        "兩個：v 與 u＋v"
+      ],
+      "answer": 2,
+      "explanation": "h＝0 時輸出 v，h＝1 時輸出 u＋v；幅度由訓練資料擬合。"
+    },
+    {
+      "question": "同段的 All AA grade 活化低、Not all handles 活化高，最直接挑戰哪條規則？",
+      "options": [
+        "看到任何 all 都應高活化",
+        "按原 token 位置對齊數值",
+        "只在特定否定語境觸發"
+      ],
+      "answer": 0,
+      "explanation": "同樣的詞出現在不同語境時有不同活化，因此任何 all 的規則會多觸發一些低值位置。"
+    },
+    {
+      "question": "在 not sourced from all 裡，all 前兩個英文詞是什麼？",
+      "options": [
+        "from、sourced",
+        "not、sourced",
+        "all、from"
+      ],
+      "answer": 0,
+      "explanation": "從 all 往前數先遇到 from，再遇到 sourced；not 位於第三個前置詞，因此前兩詞規則漏掉它。"
+    },
+    {
+      "question": "公開 top50＋random50 共 100 段，排除五段訓練與十段原評分，追加池有幾段？",
+      "options": [
+        "85",
+        "95",
+        "90"
+      ],
+      "answer": 0,
+      "explanation": "100−5−10＝85，這批實際共 5,413 tokens。"
+    },
+    {
+      "question": "兩條否定規則在原 634 tokens 上數值完全相同，直接原因是什麼？",
+      "options": [
+        "它們在這批資料觸發相同三個位置，係數也相同",
+        "相關係數會把所有規則都算成同分",
+        "這批資料沒有任何 all"
+      ],
+      "answer": 0,
+      "explanation": "相同的逐 token 預測遇到同一份真值，就會得到相同相關係數與 MSE。"
+    },
+    {
+      "question": "前看四詞縮成兩詞，追加池觸發次數由 32 變 16，MSE 如何變動？",
+      "options": [
+        "由約 0.10307 降到 0.06560",
+        "固定恰好減半",
+        "由約 0.06560 升到 0.10307"
+      ],
+      "answer": 2,
+      "explanation": "變體漏掉一批隔詞否定語境，這批保存資料上平方誤差增加；數值來自整個追加池重算。"
+    },
+    {
+      "question": "計算目前 all 的否定條件時，程式使用哪個範圍？",
+      "options": [
+        "截至目前 token 的文字前綴",
+        "後面五句才出現的 not",
+        "隨機另一段文字的結尾"
+      ],
+      "answer": 0,
+      "explanation": "規則逐 token 累加 prefix，取目前位置之前的英文詞；未來文字不參與當下判斷。"
+    },
+    {
+      "question": "a₁＝s＋n、a₂＝s−n，怎麼消去干擾 n？",
+      "options": [
+        "取 a₁＋a₂ 後再加 n",
+        "取 (a₁＋a₂)／2",
+        "只取 a₁−a₂"
+      ],
+      "answer": 1,
+      "explanation": "相加後得到 2s，除以 2 即為 s；兩個方向相反的干擾抵消。"
+    },
+    {
+      "question": "Token lookup table 基準如何產生新位置的預測？",
+      "options": [
+        "每次都把整個模型重新訓練",
+        "查另批網路文字估出的該 token 平均活化",
+        "直接使用新位置的真活化作答案"
+      ],
+      "answer": 1,
+      "explanation": "原論文從另批保留的網路文字建立查表，再按目前 token 查已估好的平均活化，衡量字面身分本身提供了多少預測資訊。"
+    },
+    {
+      "question": "本篇 Notebook 實際在本機重新執行哪些部分？",
+      "options": [
+        "每次都重新呼叫付費 GPT-4 API 生成五份解釋",
+        "分數、切分、規則擬合、受控替換與圖；模型活化和 GPT-4 模擬讀作者發布資料",
+        "只載入圖片，沒有任何計算"
+      ],
+      "answer": 1,
+      "explanation": "來源推論值清楚保存；所有新增統計與可改參數的實驗都在本機實跑。"
+    },
+    {
+      "question": "想單獨觀察 not 與 all 的距離條件，最清楚的重跑方式是什麼？",
+      "options": [
+        "固定其他設定，只改 negation_lookback，追改變的 token 與兩個評分池",
+        "先把評估真值全部改為零",
+        "同時改所有數值後只看最高總分"
+      ],
+      "answer": 0,
+      "explanation": "一次集中改一個條件，才能把結果連回具體句子，檢查新抓到與新誤觸發的位置。"
+    }
+  ],
+  "related": [
+    "interpretability",
+    "ai-brain-science-2025",
+    "generative-model-interpretability-workshop"
+  ],
+  "updated": "2026-11-12"
+}

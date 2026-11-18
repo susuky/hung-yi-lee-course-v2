@@ -1,0 +1,348 @@
+{
+  "id": "gan-representation-learning-2018",
+  "title": "GAN 也能學表示：從 InfoGAN 控制數字，到拆開聲音裡的內容與說話者",
+  "topic": "影像生成",
+  "summary": "沿著 2018 年課堂的 InfoGAN、VAE-GAN、BiGAN、Triple-GAN、DANN 與語音拆解，讀懂每一個判別器在看什麼、各條梯度在推誰，並親手算出可控制的 code、聯合分布與梯度反轉。",
+  "level": "進階",
+  "minutes": 90,
+  "prerequisites": [
+    "gan",
+    "vae"
+  ],
+  "routes": [
+    "generation"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "gan-feature-video-2018",
+      "title": "李宏毅 MLDS 2018：GAN — Feature Extraction",
+      "url": "https://www.youtube.com/watch?v=sU5CG8Z0zgw",
+      "year": 2018,
+      "kind": "video",
+      "read": "已完整閱讀 OpenAI gpt-transcribe 的 6 段原音轉錄：0–480、478–960、958–1440、1438–1920、1918–2400、2398–2762.617324 秒；段間重疊 2 秒。原檔實際 EOF 46:02.617，課表標示 46:03。93 張候選關鍵幀逐組檢視，正文採用的原幀均另以原生圖片逐張讀取。來源閱讀紀錄：sources/notes/gan-representation-learning-reading-20261118.md。"
+    },
+    {
+      "id": "gan-feature-slides-2018",
+      "title": "Feature Extraction：官方 PDF 與 PPTX",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/GANfeature.pdf",
+      "pdf": "sources/pdf/gan-representation-learning-2018.pdf",
+      "year": 2018,
+      "kind": "slides",
+      "read": "PDF 全 19 頁文字與圖像已讀；同名 PPTX 全 19 張投影片及 6 張非空備註已讀。第 19 頁為勘誤致謝。下載版第 7 頁已修正先驗 z 經 decoder 生成影像的公式。"
+    },
+    {
+      "id": "infogan-paper-2016",
+      "title": "InfoGAN: Interpretable Representation Learning by Information Maximizing Generative Adversarial Nets",
+      "url": "https://arxiv.org/abs/1606.03657",
+      "year": 2016,
+      "kind": "paper",
+      "read": "核對正文 §4–5 的互資訊下界、MNIST Figure 2 與附錄 A 的 code 設定：十類離散 c1、兩個連續 c2/c3，展示類別欄位經重排。"
+    },
+    {
+      "id": "vaegan-paper-2016",
+      "title": "Autoencoding beyond pixels using a learned similarity metric",
+      "url": "https://proceedings.mlr.press/v48/larsen16.html",
+      "year": 2016,
+      "kind": "paper",
+      "read": "核對 ICML 2016 出版資訊、§2.1–2.3 與 Algorithm 1：D 的隱藏層提供重建距離；encoder、decoder 與 discriminator 接收的 loss 分工。"
+    },
+    {
+      "id": "bigan-paper-2017",
+      "title": "Adversarial Feature Learning",
+      "url": "https://arxiv.org/abs/1605.09782",
+      "year": 2017,
+      "kind": "paper",
+      "read": "核對 ICLR 2017 版本 §3 的聯合分布目標、Theorem 1/2 與附錄 A.3–A.4：確定性 encoder/generator 在理想聯合分布相等時，對資料與先驗分布幾乎處處互逆。"
+    },
+    {
+      "id": "triple-gan-paper-2017",
+      "title": "Triple Generative Adversarial Nets",
+      "url": "https://proceedings.neurips.cc/paper_files/paper/2017/hash/86e78499eeb33fb9cac16b7555b50767-Abstract.html",
+      "year": 2017,
+      "kind": "paper",
+      "read": "核對原論文摘要與 Figure 1 的 classifier、conditional generator、discriminator，以及真實標註與生成配對提供的分類訓練。"
+    },
+    {
+      "id": "dann-paper-2016",
+      "title": "Domain-Adversarial Training of Neural Networks",
+      "url": "https://www.jmlr.org/papers/v17/15-239.html",
+      "year": 2016,
+      "kind": "paper",
+      "read": "核對 JMLR 17(59) 2016 正式出版資訊、摘要與 PDF 第 11–13 頁式 (10)–(17)：有標註來源域、未標註目標域、特徵梯度反轉與各分支更新方向。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "what-this-lesson-asks",
+      "title": "生成器會畫圖之後，能從它身上拿到什麼？",
+      "html": "\n<p>拿一張手寫數字給模型，希望它知道「這是什麼數字」「往哪邊傾斜」「筆畫有多粗」；拿一段聲音給模型，又希望把「說了什麼」和「誰在說」分開。這堂課把 GAN 的對抗訓練拿來做這些事：讓模型學到方便使用的表示（representation）。</p>\n<p>前半先改生成器的輸入與回推方式：InfoGAN 讓部分 code 變成可讀的控制項，VAE-GAN 把重建與生成接起來，BiGAN 讓影像與 code 成對接受判別。後半再把對抗目標改成標籤、資料領域和說話者，走到 Triple-GAN、DANN 與語音特徵拆解。</p>\n<p>跟著每張圖問三件事就能接住整堂課：<strong>判別器拿到什麼？它想分開哪兩種來源？哪個網路想讓它分不出來？</strong>同樣叫 adversarial training，這三個答案會隨任務改變。</p>\n<p>課程開頭接續當時 HW3-1、HW3-2 的 GAN 訓練經驗，也預告 CycleGAN 與 HW3-3；這一支的主要內容是 feature extraction。想接著看 code 怎麼拿來改照片，可以讀<a href=\"#/lesson/gan-photo-editing-2018\">GAN 照片編輯</a>。</p>"
+    },
+    {
+      "id": "latent-without-controls",
+      "title": "改一個座標，圖片到底會變哪裡？",
+      "html": "\n<p>普通 GAN 接收一個向量 \\(z\\)，輸出 \\(G(z)\\)。你可以固定其他座標，只改其中一維，然後把生成結果排成一列。問題是，這一維學到的變化未必有一個好叫的名字。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-000120.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-000120.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"普通 GAN 改動同一座標後的五排手寫數字\"></a><figcaption>同一排只改指定座標，其他輸入保持不動。第三排的 7 有的多一橫，有的外形改變，變化沒有統一成一種直覺控制。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=120s\" target=\"_blank\" rel=\"noopener\">原片 02:00</a></figcaption></figure>\n<p>我們希望某個方向主要控制角度，另一個方向主要控制筆畫寬度。投影片用色帶想像這件事：沿著一個方向走，能依序切換某種特性；普通 GAN 學到的空間則可能把不同特性扭在一起。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-000210.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-000210.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"規則色帶與彎曲交錯的 latent 區域示意\"></a><figcaption>左下是想要的規則控制，右下是特性交錯的情形。顏色在這裡表示特性，座標軸表示 latent 空間的方向。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=210s\" target=\"_blank\" rel=\"noopener\">原片 03:30</a></figcaption></figure>\n<p>InfoGAN 就是把「這幾維要留下可讀線索」寫進訓練目標。</p>"
+    },
+    {
+      "id": "choose-the-code",
+      "title": "先選好一段 code，再讓訓練賦予它作用",
+      "html": "\n<p>把生成器的輸入拆成 \\((c,z')\\)：\\(c\\) 是希望有可解讀作用的部分，\\(z'\\) 留給其他變化。講者用 20 維輸入做例子，前 10 維當 \\(c\\)，後 10 維當 \\(z'\\)。這是示意分法；實際可依任務選離散或連續的 code。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-000240.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-000240.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"GAN 輸入向量拆成 c 與 z′\"></a><figcaption>生成器仍接收整個輸入。黃色 c 是接下來要額外照顧的部分，藍色 z′ 保留自由變化。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=240s\" target=\"_blank\" rel=\"noopener\">原片 04:00</a></figcaption></figure>\n<p>做法是先指定哪些變數叫 \\(c\\)，再加上一個 \\(Q\\) 網路，讓它從生成影像 \\(\\hat x=G(c,z')\\) 預測當初抽到的 \\(c\\)。每次生成時都知道自己用了哪個 code，因此訓練目標可以直接取得。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-000270.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-000270.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"從生成影像增加一條回推 c 的分類分支\"></a><figcaption>下面的 classifier 收到生成影像，答案是生成這張圖時使用的 c。這個答案來自抽樣過程，不需要人工替真實圖片標上角度或粗細。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=270s\" target=\"_blank\" rel=\"noopener\">原片 04:30</a></figcaption></figure>\n<p>關鍵在於：\\(G\\) 也要跟著這個預測誤差一起更新。只有 \\(Q\\) 努力，可能一直猜錯；兩者一起努力，生成器就有動機把 \\(c\\) 的變化表現在影像上。</p>"
+    },
+    {
+      "id": "infogan-roundtrip",
+      "title": "code 經過圖片，再回到 code",
+      "html": "\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-000300.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-000300.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"code 到影像再回到 code 的迴圈\"></a><figcaption>黑框圈出 c → 生成影像 → 預測 c 的路徑。沿著這個方向看，前半把 code 放進影像，後半再把 code 讀回來。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=300s\" target=\"_blank\" rel=\"noopener\">原片 05:00</a></figcaption></figure>\n<p>這就是講者說的「反過來的 autoencoder」：出發點是一段 code，中間是圖片，終點要回到原來的 code。圖中配合這個方向，把生成器那側叫 encoder，把讀回 code 的一側叫 decoder。</p>\n<p>若 \\(G\\) 完全忽略某一個 \\(c\\)，改那個值時影像始終一樣，\\(Q\\) 就缺少線索。降低回推誤差，會推動 \\(G\\) 讓這些 code 對圖片產生可辨認的影響。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-000510.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-000510.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"紅箭頭表示 c 影響影像，藍箭頭表示從影像回推 c\"></a><figcaption>兩個方向一起看：紅色要求輸入確實改變生成結果，藍色要求這種改變能被讀回。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=510s\" target=\"_blank\" rel=\"noopener\">原片 08:30</a></figcaption></figure>\n<p>講者也強調，所謂「有意義的幾維」是在這個訓練過程中形成的。你先挑出 \\(c\\)，再用訓練讓它承擔可讀的變化。</p>"
+    },
+    {
+      "id": "infogan-realism",
+      "title": "還要有判別器，才會把線索放進像樣的圖片",
+      "html": "\n<p>想像 \\(G\\) 直接把 code 的數字寫在圖片角落。\\(Q\\) 讀回來會很容易，但若真實資料是手寫數字影像，角落那串浮水印會露出破綻。這是講者用來說明 discriminator 作用的例子。</p>\n<p>因此 InfoGAN 同時保留普通 GAN 的真假訓練：\\(D\\) 區分真實與生成影像，\\(G\\) 讓生成影像更像資料；另外 \\(G\\) 與 \\(Q\\) 合作，讓 \\(c\\) 可以被回推。兩種壓力把 code 推向資料中自然存在的變化。</p>\n<figure><a href=\"assets/slides/gan-representation-learning-2018/page-003.webp\"><img src=\"assets/slides/gan-representation-learning-2018/page-003.webp\" width=\"1296\" height=\"972\" loading=\"lazy\" decoding=\"async\" alt=\"InfoGAN 真假分支與 code 預測分支共享前面的影像網路\"></a><figcaption>上方的真假輸出與下方的 code 輸出各有工作；兩者可共用前面的影像特徵層，最後的輸出層再分開。 <a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/GANfeature.pdf#page=3\" target=\"_blank\" rel=\"noopener\">投影片第 3 頁</a></figcaption></figure>\n<p>\\(z'\\) 則提供那些未指定由 \\(c\\) 負責的差異。改變 \\(z'\\) 仍能產生不同寫法，固定 \\(z'\\) 再掃過某個 \\(c\\)，才方便觀察那個控制項帶來的變化。</p>"
+    },
+    {
+      "id": "infogan-results",
+      "title": "數字種類、傾斜與粗細，怎麼從四格圖看出來？",
+      "html": "\n<figure><a href=\"assets/slides/gan-representation-learning-2018/page-005.webp\"><img src=\"assets/slides/gan-representation-learning-2018/page-005.webp\" width=\"1296\" height=\"972\" loading=\"lazy\" decoding=\"async\" alt=\"InfoGAN 與普通 GAN 的數字類別、旋轉和筆畫寬度比較\"></a><figcaption>每格沿橫向讀，同一列固定其他 code。左上切換離散類別；左下改旋轉；右下改筆畫寬度。右上是普通 GAN 的對照。 <a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/GANfeature.pdf#page=5\" target=\"_blank\" rel=\"noopener\">投影片第 5 頁</a></figcaption></figure>\n<p>左上是十類離散 code \\(c_1\\) 的結果。原論文把展示欄位重新排列，讓結果按 0 到 9 排好，所以很好讀。訓練時 code 是十種可抽樣的類別；類別編號與數字意義的配對由模型學出來。</p>\n<p>左下的 \\(c_2\\) 是連續變數：從左到右改值，數字逐漸傾斜。右下的 \\(c_3\\) 也連續改值，筆畫逐漸變粗。觀察一整列，就能看出「保持這種字形，同時改某個特性」的效果。</p>\n<p>原論文的 MNIST 設定用十類離散 \\(c_1\\)，再加兩個連續 code；連續 code 訓練時從 \\([-1,1]\\) 均勻抽樣，這張圖展示的掃描範圍是 \\([-2,2]\\)。這些細節可在 <a href=\"https://arxiv.org/pdf/1606.03657\" target=\"_blank\" rel=\"noopener\">InfoGAN Figure 2 與附錄 A</a>對照。</p>\n<details><summary>試著預測：只換 z′，會希望看到什麼？</summary><p>若固定 \\(c_1,c_2,c_3\\)，希望主要的數字類別、傾斜、粗細維持接近，其他寫法與細節仍有變化。實際讀圖時就沿這幾個觀察項目比較。</p></details>"
+    },
+    {
+      "id": "infogan-loss",
+      "title": "把「讀得回 code」變成一個 loss",
+      "html": "\n<p>對離散 \\(c\\)，最直接的寫法是 code 預測的 cross-entropy：</p>\n<p>\\[L_{\\text{code}}=-\\mathbb E_{c,z'}\\log Q(c\\mid G(c,z')).\\]</p>\n<p>抽到正確 code 之後，若 \\(Q\\) 給它的機率只有 0.1，這筆 loss 是 \\(-\\log 0.1\\approx2.303\\)；提高到 0.8，loss 就降到約 0.223。這個誤差一邊教 \\(Q\\) 讀圖，一邊沿著生成影像回傳給 \\(G\\)。連續 code 則可用預測分布的負對數概似；InfoGAN 對連續 code 使用 Gaussian 的參數化。</p>\n<p>因此每輪有兩組工作：先讓 \\(D\\) 更會辨認真假，再讓 \\(G\\) 改善真假目標，並讓 \\(G,Q\\) 降低 code 預測誤差。更新 \\(G\\) 時，梯度需要通過 \\(D\\) 與 \\(Q\\) 的輸入路徑，回到生成器。</p>\n<details><summary>InfoGAN 名字裡的 information 指什麼？</summary>\n<p>原論文希望提高 \\(c\\) 與生成影像間的互資訊：影像透露愈多關於 \\(c\\) 的訊息，就愈容易回推 \\(c\\)。用 \\(Q\\) 可得到可訓練的下界：</p>\n<p>\\[I(c;G(c,z'))\\geq H(c)+\\mathbb E_{c,z'}\\log Q(c\\mid G(c,z')).\\]</p>\n<p>抽樣分布固定時，\\(H(c)\\) 是常數，所以提高這個下界就對應降低前面的 code loss。這把課堂的「輸入要有影響、輸出要讀得回來」接到論文的 information maximization。</p></details>"
+    },
+    {
+      "id": "vae-two-views",
+      "title": "VAE-GAN：把「重建這張圖」和「畫得像真的」放在一起",
+      "html": "\n<p>VAE 有一條很明確的路：輸入影像 \\(x\\)，encoder 得到 latent code，decoder 再重建影像。每個輸入都有自己的重建目標。從生成模型的角度看，這個 decoder 正好也能當 generator。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-000660.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-000660.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"VAE 由影像經 encoder 和 generator 回到重建影像\"></a><figcaption>紅色路徑要求輸出接近這次輸入的 x。綠色網路同時扮演 decoder 與 generator。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=660s\" target=\"_blank\" rel=\"noopener\">原片 11:00</a></figcaption></figure>\n<p>加上 GAN 的判別器後，重建圖還會收到「外觀是否自然」的訓練訊號。從 VAE 的角度，這讓生成細節有額外的學習方向；從 GAN 的角度，encoder 提供與特定圖片相連的 code，讓生成器知道這次重建想靠近哪張圖。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-000690.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-000690.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"VAE 的重建路徑接上 GAN 判別器\"></a><figcaption>VAE 與 GAN 共用中間的綠色生成器。下方兩個括號是在標出兩種訓練要求。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=690s\" target=\"_blank\" rel=\"noopener\">原片 11:30</a></figcaption></figure>\n<p>講者用「看起來清楚」與「像這張輸入」來說明兩種目標。接下來把抽樣、重建與更新分開看，就會知道每個要求從哪裡來。</p>"
+    },
+    {
+      "id": "vae-code-distribution",
+      "title": "VAE 的 encoder 交出一個分布，重建時再抽樣",
+      "html": "\n<p>課堂的架構圖把 encoder 簡寫成 \\(x\\to z\\)。把 VAE 的抽樣攤開，一般的對角 Gaussian 設定是：</p>\n<p>\\[q_\\phi(z\\mid x)=\\mathcal N(\\mu_\\phi(x),\\operatorname{diag}(\\sigma_\\phi(x)^2)),\\qquad\n\\tilde z=\\mu_\\phi(x)+\\sigma_\\phi(x)\\odot\\epsilon,\\quad \\epsilon\\sim\\mathcal N(0,I).\\]</p>\n<p>Encoder 輸出平均與標準差，\\(\\epsilon\\) 提供這次抽樣的隨機性，再把 \\(\\tilde z\\) 交給生成器。這個寫法讓重建誤差能沿著 \\(\\tilde z\\) 回傳到 encoder。</p>\n<p>另一個要求是讓每筆輸入的 posterior \\(q_\\phi(z\\mid x)\\) 靠近指定 prior \\(p(z)\\)，例如標準常態。對上式的 Gaussian，KL 項為：</p>\n<p>\\[L_{\\mathrm{KL}}=\\frac12\\sum_j\\left(\\mu_j^2+\\sigma_j^2-1-\\log\\sigma_j^2\\right).\\]</p>\n<p>拿一維試算：\\(\\mu=1,\\sigma=1\\) 時，KL 是 0.5；\\(\\mu=0,\\sigma=1\\) 時是 0。這項訓練讓「看完真實圖片得到的 code」與「日後直接從 prior 抽的 code」有共同的分布參考。</p>\n<figure><a href=\"assets/slides/gan-representation-learning-2018/page-006.webp\"><img src=\"assets/slides/gan-representation-learning-2018/page-006.webp\" width=\"1296\" height=\"972\" loading=\"lazy\" decoding=\"async\" alt=\"VAE-GAN 中 encoder、generator 與 discriminator 的訓練要求\"></a><figcaption>Encoder 顧重建與 code 分布，generator 顧重建與逼真，discriminator 學會分辨輸入影像的來源。 <a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/GANfeature.pdf#page=6\" target=\"_blank\" rel=\"noopener\">投影片第 6 頁</a></figcaption></figure>\n"
+    },
+    {
+      "id": "vae-three-image-sources",
+      "title": "一輪訓練會同時遇到三種圖片",
+      "html": "\n<p>先統一符號：用 \\(E\\) 表示 encoder，用 \\(G\\) 表示 decoder／generator。每輪取一批真實圖片 \\(x\\)，再準備兩種生成結果：</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"VAE-GAN 三種圖片來源\">\n<table><thead><tr><th scope=\"col\">圖片</th><th scope=\"col\">取得方式</th><th scope=\"col\">這次訓練知道什麼</th></tr></thead><tbody>\n<tr><th scope=\"row\">真實圖 \\(x\\)</th><td>從資料集中取樣</td><td>可作為真實範例，也提供重建目標</td></tr>\n<tr><th scope=\"row\">重建圖 \\(\\tilde x\\)</th><td>\\(\\tilde z\\sim q_\\phi(z\\mid x)\\)，再算 \\(G(\\tilde z)\\)</td><td>知道它要重建的是這張 \\(x\\)</td></tr>\n<tr><th scope=\"row\">直接生成圖 \\(\\hat x\\)</th><td>\\(z\\sim p(z)\\)，再算 \\(G(z)\\)</td><td>用真假目標學生成外觀</td></tr>\n</tbody></table></div>\n<p>兩種生成圖經過同一個 \\(G\\)。重建分支把輸出拉近輸入，先驗分支讓 \\(G\\) 練習從抽樣 code 直接生出圖片；\\(D\\) 會看到真實、重建和直接生成這三組影像。</p>\n<p>原片的演算法有一行把先驗取樣後的生成寫成 encoder，講者當場改口為 decoder。後來的官方 PDF 已寫成 \\(De(z)\\)，照這條資料流就能接對。</p>"
+    },
+    {
+      "id": "vae-reconstruction-metric",
+      "title": "重建誤差看像素，還是看判別器抽到的特徵？",
+      "html": "\n<p>投影片寫「Discriminator provides the reconstruction loss」。在課堂引用的 <a href=\"https://proceedings.mlr.press/v48/larsen16.html\" target=\"_blank\" rel=\"noopener\">VAE-GAN 論文</a>裡，這句話具體指的是：取 \\(D\\) 某個隱藏層的特徵，拿它來比較原圖與重建圖。</p>\n<p>若這一層叫 \\(D_\\ell\\)，可以把重建目標寫成：</p>\n<p>\\[L_{\\mathrm{feat}}=\\mathbb E_{\\tilde z\\sim q_\\phi(z\\mid x)}\n\\left\\|D_\\ell(x)-D_\\ell(G(\\tilde z))\\right\\|_2^2.\\]</p>\n<p>\\(D_\\ell\\) 可能對形狀與局部結構有反應，因此這個距離把「相似」放在學到的影像特徵上。最後的真假輸出則另外提供 adversarial loss。</p>\n<p>為什麼課堂反覆談到模糊？可以用一個一維小例子體會平方誤差的偏好：若某個條件下，目標像素 0 和 1 各有一半機率，固定預測 \\(a\\) 的平均誤差是</p>\n<p>\\[\\tfrac12a^2+\\tfrac12(1-a)^2.\\]</p>\n<p>預測 0 或 1 時誤差都是 0.5，預測 0.5 時只有 0.25。目標細節有多種可能時，平方誤差會偏向平均值。GAN 的真假目標則提供另一種方向：生成結果要落在看起來自然的影像樣貌附近。</p>"
+    },
+    {
+      "id": "vae-updates",
+      "title": "先看誰要變好，再寫更新式",
+      "html": "\n<p>VAE-GAN 裡三個網路的工作可以直接分開：</p>\n<ol>\n<li><strong>更新 \\(E\\)：</strong>讓重建更接近原圖，並減少 posterior 與 prior 的 KL。</li>\n<li><strong>更新 \\(G\\)：</strong>讓重建更接近原圖，也讓重建圖、先驗生成圖的真假分數提高。</li>\n<li><strong>更新 \\(D\\)：</strong>把真實圖判成真，把另外兩組生成影像判成假。</li>\n</ol>\n<p>若定義 \\(D(x)\\) 越大表示越像真實資料，一種方便對照更新方向的負對數 loss 寫法是：</p>\n<p>\\[\\begin{aligned}\nL_E&=L_{\\mathrm{KL}}+L_{\\mathrm{feat}},\\\\\nL_G&=\\gamma L_{\\mathrm{feat}}-\\mathbb E\\log D(\\tilde x)-\\mathbb E\\log D(\\hat x),\\\\\nL_D&=-\\mathbb E\\log D(x)-\\mathbb E\\log(1-D(\\tilde x))-\\mathbb E\\log(1-D(\\hat x)).\n\\end{aligned}\\]</p>\n<p>這裡 \\(\\gamma\\) 調整生成器重建項的權重，三個 loss 分別對各自的參數做下降。當 \\(D_\\ell\\) 充當重建的量尺時，重建梯度通過它回到 \\(G,E\\)，\\(D\\) 本身則由真假目標更新；原論文特別採取這個分工。</p>\n<figure><a href=\"assets/slides/gan-representation-learning-2018/page-007.webp\"><img src=\"assets/slides/gan-representation-learning-2018/page-007.webp\" width=\"1296\" height=\"972\" loading=\"lazy\" decoding=\"async\" alt=\"VAE-GAN 每輪抽樣與三個網路的更新，以及三分類判別器變形\"></a><figcaption>依右側順序讀：取真實圖、編碼、重建、從 prior 取樣生成，再分別更新三個網路。左側是講者接著提出的三分類版本。 <a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/GANfeature.pdf#page=7\" target=\"_blank\" rel=\"noopener\">投影片第 7 頁</a></figcaption></figure>\n<p>課堂還提到另一種做法：讓 \\(D\\) 輸出 real、gen、recon 三類。此時 \\(D\\) 分辨三種來源，\\(G\\) 則把重建與直接生成的結果都推向 real。先認清圖片從哪裡來，二分類或三分類的目標都很好接。</p>"
+    },
+    {
+      "id": "bigan-two-paths",
+      "title": "BiGAN：把影像和 code 一起交給判別器",
+      "html": "\n<p>接下來做一個很大的改動。Encoder 從真實圖往 code 走；generator 從 prior code 往影像走。訓練時先各走一趟，準備兩種配對：</p>\n<p>\\[\\text{編碼配對 }(x,E(x)),\\quad x\\sim p_{\\mathrm{data}};\\qquad\n\\text{生成配對 }(G(z),z),\\quad z\\sim p(z).\\]</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-001200.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-001200.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"BiGAN 左側從真實圖編碼，右側從先驗 code 生成影像\"></a><figcaption>左邊的起點是資料，右邊的起點是先驗抽樣。兩個方向各產生一個影像與 code 的配對。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=1200s\" target=\"_blank\" rel=\"noopener\">原片 20:00</a></figcaption></figure>\n<p>判別器這次一次接收 \\((x,z)\\)，要猜這一對是從哪條路來的。它可以檢查影像本身、code 的分布，也可以檢查這張影像和這個 code 搭起來是否合理。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-001260.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-001260.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"BiGAN 判別器同時接收影像與 code\"></a><figcaption>D 的兩個輸入箭頭是整堂課這一段的重點：它辨認的是配對來源。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=1260s\" target=\"_blank\" rel=\"noopener\">原片 21:00</a></figcaption></figure>\n<p>這套方法在 <a href=\"https://arxiv.org/abs/1605.09782\" target=\"_blank\" rel=\"noopener\">Adversarial Feature Learning</a> 中稱為 BiGAN。講者也提到同時期的 ALI；兩者都用編碼與生成的聯合分布來訓練，ALI 也研究隨機 encoder 的設定。</p>"
+    },
+    {
+      "id": "bigan-update",
+      "title": "同一個真假分數，encoder 和 generator 各從哪裡反攻？",
+      "html": "\n<p>先約定 \\(D(x,z)\\) 大表示「來自真實圖經 encoder 的那一邊」。一輪更新就很清楚：</p>\n<ol>\n<li>取真實圖 \\(x\\)，算 \\(\\tilde z=E(x)\\)；另從 prior 取 \\(z\\)，算 \\(\\hat x=G(z)\\)。</li>\n<li>固定 \\(E,G\\)，訓練 \\(D\\)：提高 \\(D(x,\\tilde z)\\)，降低 \\(D(\\hat x,z)\\)。</li>\n<li>固定 \\(D\\) 的參數，更新 \\(E,G\\)：\\(E\\) 改 \\(\\tilde z\\)，把第一種配對的分數往下推；\\(G\\) 改 \\(\\hat x\\)，把第二種配對的分數往上推。</li>\n</ol>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-001470.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-001470.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"BiGAN 演算法中 D 與 E、G 方向相反的更新\"></a><figcaption>最後兩行彼此對抗。更新 encoder 時改的是配對中的 code，更新 generator 時改的是配對中的影像。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=1470s\" target=\"_blank\" rel=\"noopener\">原片 24:30</a></figcaption></figure>\n<p>「固定 \\(D\\)」是保留它當下的參數，梯度仍通過 \\(D\\) 對輸入的導數回傳。Encoder 從 code 輸入那側取得梯度，generator 從影像輸入那側取得梯度。</p>\n<p>相對應的原始 minimax 目標為：</p>\n<p>\\[\\min_{E,G}\\max_D\\;\n\\mathbb E_{x\\sim p_{\\mathrm{data}}}\\log D(x,E(x))\n+\\mathbb E_{z\\sim p(z)}\\log\\left(1-D(G(z),z)\\right).\\]</p>\n<p>這裡每次訓練用到的是兩種單程配對。等模型學好後，再把 \\(G(E(x))\\) 串起來觀察重建，才能問它是否學到了好的回推關係。</p>"
+    },
+    {
+      "id": "bigan-joint-distribution",
+      "title": "要對齊的是整張「影像 × code」配對表",
+      "html": "\n<p>把編碼配對的分布記為 \\(P\\)，把生成配對的分布記為 \\(Q\\)：</p>\n<p>\\[P(x,z)=p_{\\mathrm{data}}(x)\\,p_E(z\\mid x),\\qquad\nQ(x,z)=p(z)\\,p_G(x\\mid z).\\]</p>\n<p>第一式先決定抽到哪張真實圖，再看 encoder 給哪個 code；第二式先抽 code，再看 generator 產生哪張圖。確定性的網路會把條件分布集中在單一輸出上，這個寫法也能容納隨機網路。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-001560.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-001560.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"BiGAN 兩條路形成 P(x,z) 與 Q(x,z) 聯合分布\"></a><figcaption>D 收到完整配對，因此它能利用兩個聯合分布之間的差異。E 與 G 的目標是把這個差異縮小。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=1560s\" target=\"_blank\" rel=\"noopener\">原片 26:00</a></figcaption></figure>\n<p>把分布寫成離散的配對機率表，對固定的 \\(E,G\\)，在 \\(P(x,z)+Q(x,z)&gt;0\\) 的位置，理想判別器可寫成 \\(D^*(x,z)=P(x,z)/(P(x,z)+Q(x,z))\\)。若某個配對只從編碼端出現，分數就往 1 走；只從生成端出現，就往 0 走。兩邊配對分布相等時，每個位置兩種來源各占一半。</p>\n<p>因此 BiGAN 同時照顧兩件實用的事：生成影像要符合資料分布，encoder 得到的 code 要符合 prior；還要讓這兩個空間之間的配對關係對上。</p>"
+    },
+    {
+      "id": "bigan-small-table",
+      "title": "兩張圖、兩個 code，就能看出配對為什麼重要",
+      "html": "\n<p>做一個小例子：真實圖只有 A、B，各出現一半；prior 只有 0、1，也各一半。Encoder 設成 \\(E(A)=0,E(B)=1\\)，generator 卻設成 \\(G(0)=B,G(1)=A\\)。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"BiGAN 兩條路的配對機率\">\n<table><thead><tr><th scope=\"col\">配對</th><th scope=\"col\">編碼端 \\(P(x,z)\\)</th><th scope=\"col\">生成端 \\(Q(x,z)\\)</th></tr></thead><tbody>\n<tr><th scope=\"row\">\\((A,0)\\)</th><td>0.5</td><td>0</td></tr>\n<tr><th scope=\"row\">\\((A,1)\\)</th><td>0</td><td>0.5</td></tr>\n<tr><th scope=\"row\">\\((B,0)\\)</th><td>0</td><td>0.5</td></tr>\n<tr><th scope=\"row\">\\((B,1)\\)</th><td>0.5</td><td>0</td></tr>\n</tbody></table></div>\n<p>單獨統計影像時，兩邊都是 A、B 各半；單獨統計 code 時，也都是 0、1 各半。配對表卻完全錯開。\\(D\\) 只要看到 \\((A,0)\\) 或 \\((B,1)\\) 就知道來自 encoder，另外兩對來自 generator。</p>\n<p>現在保持 encoder，改成 \\(G(0)=A,G(1)=B\\)。兩邊配對表相同，A 經 encoder 變成 0，再經 generator 回到 A；B 也一樣。這個兩點例子把「對齊聯合分布」和「學到對應關係」接了起來。</p>\n<details><summary>先自己試：只把 0、1 的名稱一起交換，結果會怎樣？</summary><p>若 encoder 與 generator 同時交換 code 的命名，配對仍一致，循環仍回到原圖。這個目標選定的是一致的對應；code 的名稱本身由我們約定。</p></details>"
+    },
+    {
+      "id": "bigan-inverse",
+      "title": "理想情況下，為什麼會走得回來？",
+      "html": "\n<p>對確定性的 \\(E,G\\)，在理想的 \\(P=Q\\) 解下，原論文證明兩者對資料分布與 prior 分布<strong>幾乎處處互逆</strong>：</p>\n<p>\\[G(E(x))=x\\quad(p_{\\mathrm{data}}\\text{-幾乎處處}),\\qquad\nE(G(z))=z\\quad(p(z)\\text{-幾乎處處}).\\]</p>\n<p>「幾乎處處」把結論放在這兩個分布會抽到的範圍，允許零機率集合上的例外。直覺上，編碼端出現 \\((x,E(x))\\)，生成端也要以相同分布產生這一對；當 generator 給定 code 就只有一個輸出時，它就得把 \\(E(x)\\) 帶回 \\(x\\)。反方向同理。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-001620.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-001620.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"聯合分布相等時 encoder 與 decoder 的互逆關係\"></a><figcaption>黃色區塊標出分布匹配，底下才接互逆關係。原論文的確定性與幾乎處處條件，補全這張課堂示意的數學範圍。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=1620s\" target=\"_blank\" rel=\"noopener\">原片 27:00</a></figcaption></figure>\n<p>這就是 BiGAN 有意思的地方：訓練訊號來自配對來源的對抗辨識，理想解則連帶要求兩條路互相接得回來。</p>"
+    },
+    {
+      "id": "bigan-cycle-and-optimization",
+      "title": "那直接做兩個 autoencoder，差別會在哪裡？",
+      "html": "\n<p>講者接著把網路串起來：一邊做 \\(x\\to E(x)\\to G(E(x))\\)，另一邊做 \\(z\\to G(z)\\to E(G(z))\\)。這樣可以直接把雙向重建誤差放進 loss。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-001740.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-001740.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"影像與 code 的雙向重建，以及兩條不同的 loss 曲線\"></a><figcaption>左邊的紅色迴圈直接比起點與終點；右邊兩條示意曲線用來說明，訓練目標改變後，走向解的路徑也會改變。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=1740s\" target=\"_blank\" rel=\"noopener\">原片 29:00</a></figcaption></figure>\n<p>把這個想法和 BiGAN 的理想解接起來時，要把分布條件一起帶上：<strong>雙向循環要求映射可逆，聯合分布則進一步規定每一對出現的機率。</strong>對應關係與出現頻率一起對上，才得到前一節的共同理想狀態。</p>\n<details><summary>用機率再算一次：循環都回得來，配對頻率還能差在哪？</summary>\n<p>設 A 出現 90%、B 出現 10%；prior 的 0、1 仍各半。使用互逆映射 \\(E(A)=0,E(B)=1,G(0)=A,G(1)=B\\)，兩個循環的重建誤差都是 0。</p>\n<p>這時 \\(P(A,0)=0.9,P(B,1)=0.1\\)，而 \\(Q(A,0)=Q(B,1)=0.5\\)。對抗判別仍有頻率差可利用：</p>\n<p>\\[D^*(A,0)=\\frac{0.9}{0.9+0.5}=\\frac9{14}\\approx0.643,\\qquad\nD^*(B,1)=\\frac{0.1}{0.1+0.5}=\\frac16\\approx0.167.\\]</p>\n<p>這個例子把「走回原點」與「每對資料出現多少次」各自的工作拆開，方便理解為什麼 BiGAN 把整個聯合分布放進目標。</p></details>\n<p>實際訓練時，loss 的地形也會影響最後停在哪裡。講者用鳥的重建描述差異：像素重建目標可能保留原圖外形但偏模糊；BiGAN 的結果可能是一隻清楚、語意接近的鳥，細節卻和原鳥有變化。閱讀這個例子時，分開觀察「語意保留」「外觀清晰」「逐像素重建」三個面向，就能理解他想拿 code 來做 feature extraction 的理由。</p>"
+    },
+    {
+      "id": "triple-gan",
+      "title": "Triple-GAN：把配對裡的 code 換成類別標籤",
+      "html": "\n<p>現在假設手上有少量標好類別的 \\((x,y)\\)，另有大量只有影像的 \\(x\\)，想訓練分類器 \\(C\\)。Triple-GAN 準備三個角色：</p>\n<ul>\n<li>\\(C\\)：從影像估計類別分布，形成影像與預測標籤的配對。</li>\n<li>\\(G\\)：接收類別 \\(y\\) 與隨機噪音 \\(z\\)，產生對應影像 \\(G(z,y)\\)。</li>\n<li>\\(D\\)：收到整個 \\((x,y)\\)，判斷它來自真實標註資料，還是另外兩條模型路徑。</li>\n</ul>\n<figure><a href=\"assets/slides/gan-representation-learning-2018/page-012.webp\"><img src=\"assets/slides/gan-representation-learning-2018/page-012.webp\" width=\"1296\" height=\"972\" loading=\"lazy\" decoding=\"async\" alt=\"Triple-GAN 的分類器、條件生成器與配對判別器\"></a><figcaption>左邊 C 由影像補上標籤，右邊 G 由標籤與噪音補上影像，中間 D 比較這些配對和真實標註配對。 <a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/GANfeature.pdf#page=12\" target=\"_blank\" rel=\"noopener\">投影片第 12 頁</a></figcaption></figure>\n<p>例如真實資料有「這張圖是 7」，\\(D\\) 就學到影像與 7 配在一起的樣貌。\\(C\\) 在未標註圖片上提出標籤，\\(G\\) 則照指定標籤生成圖片；兩邊都要讓配對看起來像真實資料。</p>\n<p>分類器還有直接的 cross-entropy 訊號：已標註資料教它分類，生成器產生的 \\((G(z,y),y)\\) 也提供額外訓練配對。圖上回到 \\(C\\) 的綠色線就是這個意思。這裡的「Triple」指 \\(C,G,D\\) 三個合作與對抗的角色，目標包含把半監督分類做得更好。</p>\n<p>課堂簡介來自 <a href=\"https://proceedings.neurips.cc/paper_files/paper/2017/hash/86e78499eeb33fb9cac16b7555b50767-Abstract.html\" target=\"_blank\" rel=\"noopener\">Triple Generative Adversarial Nets，2017</a>。和 BiGAN 放在一起讀，最容易抓到的變化就是：這次配對的第二項是類別標籤。</p>"
+    },
+    {
+      "id": "domain-shift",
+      "title": "黑底白字會認，換成彩色背景呢？",
+      "html": "\n<p>課堂接下來把對抗訓練拿去處理 domain shift。來源資料是黑底白字的手寫數字，目標資料多了顏色與背景。數字任務相同，輸入的外觀分布變了。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-002100.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-002100.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"黑底白字來源資料與彩色背景目標資料的特徵抽取\"></a><figcaption>上、下兩種外觀都要經過特徵抽取。希望留下的，是足以辨認數字、又能跨過背景差異的特徵。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=2100s\" target=\"_blank\" rel=\"noopener\">原片 35:00</a></figcaption></figure>\n<p>用同一個特徵抽取器 \\(F\\) 處理兩個 domain，後面接數字分類器。若特徵仍主要依賴來源資料特有的背景，它換到目標資料時就容易失準。DANN 增加一個 domain classifier，專門從特徵猜「這是來源域還是目標域」。</p>\n<p>訓練時使用有數字標籤的來源資料，以及沒有數字標籤的目標資料。來源／目標身分由資料的取得方式決定，因此 domain classifier 的答案仍然知道。</p>"
+    },
+    {
+      "id": "dann-two-heads",
+      "title": "讓一個分支看得懂數字，另一個分支猜不出領域",
+      "html": "\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-002160.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-002160.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"特徵抽取器先接上 domain classifier\"></a><figcaption>粉紅色分支想從特徵看出來源域與目標域的差異；特徵抽取器則收到相反方向的訓練訊號。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=2160s\" target=\"_blank\" rel=\"noopener\">原片 36:00</a></figcaption></figure>\n<p>只追求領域難辨識，最省事的辦法是把所有影像都映成同一個常數。於是還要把數字辨識的要求一起放進來：保留任務資訊，同時減少 domain 線索。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-002190.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-002190.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"共同特徵分成數字分類與領域分類兩個輸出\"></a><figcaption>上方分支預測數字 y，下方分支預測 domain d。兩個分支共用前面的綠色特徵網路。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=2190s\" target=\"_blank\" rel=\"noopener\">原片 36:30</a></figcaption></figure>\n<p>設數字分類 loss 為 \\(L_y\\)，domain 分類 loss 為 \\(L_d\\)。數字分類器要減少 \\(L_y\\)；domain classifier 要減少 \\(L_d\\)；特徵抽取器則追求</p>\n<p>\\[L_F=L_y-\\lambda L_d,\\qquad \\lambda\\geq0.\\]</p>\n<p>因此同一個 domain 誤差，對後面的分類器是「請分得更準」，對前面的特徵抽取器則是「請把可辨認領域的線索藏掉」。兩個方向在同一個大網路裡同時存在。</p>\n<figure><a href=\"assets/slides/gan-representation-learning-2018/page-014.webp\"><img src=\"assets/slides/gan-representation-learning-2018/page-014.webp\" width=\"1296\" height=\"972\" loading=\"lazy\" decoding=\"async\" alt=\"DANN 三個部分的目標與梯度反轉位置\"></a><figcaption>綠色網路兼顧任務和跨領域特徵；藍色網路學數字；粉紅色網路學領域。箭頭旁的梯度反轉把這些不同目標接在一起。 <a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/GANfeature.pdf#page=14\" target=\"_blank\" rel=\"noopener\">投影片第 14 頁</a></figcaption></figure>\n"
+    },
+    {
+      "id": "dann-gradient",
+      "title": "梯度反轉：往前照傳，往回換方向",
+      "html": "\n<p><a href=\"https://www.jmlr.org/papers/v17/15-239.html\" target=\"_blank\" rel=\"noopener\">DANN 原論文</a>的 gradient reversal layer（GRL）放在特徵與 domain classifier 之間。Forward 時原樣送出特徵；backward 時，把這條分支回傳給特徵抽取器的梯度乘上負係數。</p>\n<p>若 domain loss 的權重用 \\(\\lambda\\) 表示，特徵參數 \\(\\theta_F\\) 收到的更新方向是：</p>\n<p>\\[\\theta_F\\leftarrow\\theta_F-\\eta\\left(\\nabla_{\\theta_F}L_y-\\lambda\\nabla_{\\theta_F}L_d\\right).\\]</p>\n<p>算一次就能看出差異。某個特徵參數目前是 1，任務梯度是 2，domain 梯度是 3，\\(\\lambda=0.5\\)、學習率 \\(\\eta=0.1\\)。合起來的梯度為 \\(2-0.5\\times3=0.5\\)，更新後參數是 \\(1-0.1\\times0.5=0.95\\)。</p>\n<p>Domain classifier 自己仍順著減少分類誤差的方向更新。符號反轉發生在梯度往前面的 \\(F\\) 傳遞時；若把後面的 domain classifier 也訓練成故意猜錯，就失去一個持續進步的對手。</p>\n<p>講者另外提到，這類對抗目標可以像 GAN 一樣交替更新不同部分；他們當時的實作經驗是交替更新比較穩。原論文則用 GRL 把不同方向的更新放進一般 backpropagation 流程。</p>\n<details><summary>若 λ 增加到 1，同一筆更新會怎樣？</summary><p>特徵梯度變成 \\(2-3=-1\\)，參數更新為 \\(1-0.1(-1)=1.1\\)。這筆更新裡，領域對抗的影響超過了任務梯度。調整 \\(\\lambda\\) 就是在調這兩個要求的相對強度。</p></details>"
+    },
+    {
+      "id": "speech-two-codes",
+      "title": "一段聲音裡，內容和說話者混在同一個 code",
+      "html": "\n<p>最後一段回到語音。把聲音片段交給 RNN encoder，再由 RNN decoder 重建，得到的 code 可能同時保留發音內容、說話者聲音、錄音環境等資訊。因為這些資訊都有助於把聲音重建出來。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-002340.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-002340.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"原本的語音 seq2seq autoencoder 將聲音壓成一個向量\"></a><figcaption>同一個瓶頸向量需要支援整段聲音的重建，內容與說話者資訊容易一起進入。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=2340s\" target=\"_blank\" rel=\"noopener\">原片 39:00</a></figcaption></figure>\n<p>現在希望把用途拆開：語音辨識主要需要「說了什麼」，聲紋比對主要需要「誰在說」。因此設兩個 encoder：phonetic encoder 產生 \\(z\\)，speaker encoder 產生 \\(e\\)，decoder 同時讀 \\(z,e\\) 來重建原聲音。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-002460.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-002460.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"聲音分別經過 phonetic encoder 與 speaker encoder，再共同重建\"></a><figcaption>綠色 z 想留下發音內容，藍色 e 想留下說話者。重建任務把兩路仍需要提供的資訊接在一起。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=2460s\" target=\"_blank\" rel=\"noopener\">原片 41:00</a></figcaption></figure>\n<p>兩個網路接好後，還要給它們不同的訓練要求，讓資訊往想要的那一路集中。接下來先安排 \\(e\\) 的距離，再對 \\(z\\) 加上對抗目標。</p>"
+    },
+    {
+      "id": "speech-speaker-distance",
+      "title": "同一個人的 e 靠近，不同人的 e 拉開",
+      "html": "\n<p>這裡假設知道語音片段的 speaker ID，或至少知道兩段是不是同一人。講者提到，若一整段錄音確定由同一個人說話，也能切出多個同一說話者的片段。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-002550.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-002550.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"同一說話者的兩段聲音經 speaker encoder 後拉近\"></a><figcaption>兩次使用的是同一組 speaker encoder 參數。輸入內容可以不同，只要知道是同一人，就要求 e 接近。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=2550s\" target=\"_blank\" rel=\"noopener\">原片 42:30</a></figcaption></figure>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-002580.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-002580.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"不同說話者的 speaker embedding 距離要求超過門檻\"></a><figcaption>對不同人，訓練要求改成距離至少超過指定門檻，讓 e 保留可用的身分差異。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=2580s\" target=\"_blank\" rel=\"noopener\">原片 43:00</a></figcaption></figure>\n<p>把投影片的距離要求寫成一個可計算版本：令 \\(d=\\|e_i-e_j\\|_2\\)，門檻為 \\(m\\)，可以用</p>\n<p>\\[L_{\\mathrm{speaker}}=\n\\begin{cases}\nd^2,&\\text{同一說話者},\\\\\n\\max(0,m-d)^2,&\\text{不同說話者}.\n\\end{cases}\\]</p>\n<p>例如 \\(m=1,d=0.2\\)：同一人的 loss 是 0.04，不同人的 loss 是 0.64；若不同人的距離已達 1.4，這項 loss 就是 0。這個版本把「同人靠近、異人拉到門檻之外」兩個要求直接寫出來。</p>\n<p>這一支路會受到身分距離與重建兩種訊號影響。它要提供說話者線索，讓另一條 \\(z\\) 路徑有機會把注意力留給發音內容。</p>"
+    },
+    {
+      "id": "speech-adversary",
+      "title": "再請一個對手，從 z 裡猜是不是同一人",
+      "html": "\n<p>接著把兩段聲音送進 phonetic encoder，取得 \\(z_i,z_j\\)，再交給一個 speaker classifier \\(S\\)。這個分類器收到的是兩段的 phonetic code，目標是判斷同一說話者或不同說話者。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-002610.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-002610.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"從兩個 phonetic embedding 判斷是否同一說話者\"></a><figcaption>橘色分類器想辨認同人或異人；綠色 phonetic encoder 反過來降低這些 code 可被讀出的語者線索。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=2610s\" target=\"_blank\" rel=\"noopener\">原片 43:30</a></figcaption></figure>\n<p>更新 \\(S\\) 時，讓同人／異人的分類更準。更新 phonetic encoder 時，沿相反方向推動這個分類誤差，同時保留聲音重建的要求。這沿用前面 DANN 的想法，只是對手這次問的是 speaker 身分關係。</p>\n<p>三條訊號合起來，分工就清楚了：重建要求兩種 code 合起來有足夠資訊；身分距離要求 \\(e\\) 抓住說話者差異；對抗分類則減少 \\(z\\) 裡容易讀出的說話者線索。</p>\n<p>這段 speaker classifier 的輸入是 \\((z_i,z_j)\\)，輸出是同人／異人分數。照這個輸入與答案準備訓練資料，就能看出它和一般直接預測「第幾位說話者」的分類設定各自怎麼使用。</p>"
+    },
+    {
+      "id": "speech-results",
+      "title": "四張散點圖，交叉看內容與說話者",
+      "html": "\n<p>課堂使用 LibriSpeech 的有聲書語音做這組展示。同一套表示分別用「說了哪個字」和「是哪位說話者」著色，就能交叉讀出兩路特徵傾向保留什麼。</p>\n<figure><a href=\"assets/slides/gan-representation-learning-2018/page-018.webp\"><img src=\"assets/slides/gan-representation-learning-2018/page-018.webp\" width=\"1296\" height=\"972\" loading=\"lazy\" decoding=\"async\" alt=\"語音內容與說話者的兩種 embedding，各用詞彙和說話者著色的四張散點圖\"></a><figcaption>先沿左、右欄比較 z 與 e，再沿上、下列切換顏色的意思：上排顏色代表詞彙，下排顏色代表兩位說話者。 <a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/GANfeature.pdf#page=18\" target=\"_blank\" rel=\"noopener\">投影片第 18 頁</a></figcaption></figure>\n<ul>\n<li><strong>左上，phonetic \\(z\\)、依詞彙著色：</strong>EAT、SIT、STAND、RUN、WALK、TALK 各自形成明顯群聚，表示這組特徵保留了發音內容的可辨識結構。</li>\n<li><strong>右上，speaker \\(e\\)、依詞彙著色：</strong>同樣的六種詞彙顏色散在兩個大區域中，詞彙沒有像左圖那樣各占一群。</li>\n<li><strong>左下，phonetic \\(z\\)、依說話者著色：</strong>紅、藍兩位說話者大量混在一起，對照左上可看出這路表示偏向保留內容。</li>\n<li><strong>右下，speaker \\(e\\)、依說話者著色：</strong>紅、藍主要分成兩群，和 \\(e\\) 的身分距離目標相呼應。</li>\n</ul>\n<p>這些座標是 embedding 的二維視覺化位置。讀圖時看同色點是否聚在一起，以及換一種著色方式後結構怎麼變。這一頁最有用的讀法，就是讓內容與身分輪流當觀察標籤，而每次都比較 \\(z,e\\) 兩欄。</p>\n<figure><a href=\"assets/frames/sU5CG8Z0zgw/frame-002730.webp\"><img src=\"assets/frames/sU5CG8Z0zgw/frame-002730.webp\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\" alt=\"講者指向兩位說話者混合的 phonetic embedding 圖\"></a><figcaption>講者講到最後，將注意力放在下排：同一批說話者顏色，到了 z 混在一起，到了 e 主要分開。 <a href=\"https://www.youtube.com/watch?v=sU5CG8Z0zgw&amp;t=2730s\" target=\"_blank\" rel=\"noopener\">原片 45:30</a></figcaption></figure>\n<details><summary>若左下也分成乾淨的紅、藍兩群，你會先查哪一條訓練訊號？</summary><p>先檢查作用在 phonetic encoder 上的說話者對抗訊號：分類器是否有學到同人／異人、encoder 是否收到相反方向的梯度，以及這項權重相對重建是否太小。這些都直接影響 z 中的語者線索。</p></details>"
+    },
+    {
+      "id": "compare-adversarial-questions",
+      "title": "把六種方法放回同一張圖裡想",
+      "html": "\n<p>這堂課的方法很多，回到判別問題就容易整理：先決定資料、code、標籤或特徵該怎麼配對，再安排一個擅長挑出差異的對手，讓要學的網路朝相反方向改。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"六種表示學習方法的訓練問題比較\">\n<table style=\"min-width:640px\"><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">主要判別／預測問題</th><th scope=\"col\">想學到的表示或能力</th><th scope=\"col\">額外訊號</th></tr></thead><tbody>\n<tr><th scope=\"row\">InfoGAN</th><td>\\(D\\) 判影像真假；\\(Q\\) 回推輸入 code</td><td>可控制、可讀回的部分 code</td><td>生成時自己抽到的 \\(c\\)</td></tr>\n<tr><th scope=\"row\">VAE-GAN</th><td>\\(D\\) 判真實、重建與生成影像</td><td>可編碼、可重建，也能從 prior 生成</td><td>重建目標與 KL</td></tr>\n<tr><th scope=\"row\">BiGAN</th><td>\\((x,z)\\) 來自編碼端或生成端</td><td>影像與 latent 的對應</td><td>兩種配對的聯合分布</td></tr>\n<tr><th scope=\"row\">Triple-GAN</th><td>\\((x,y)\\) 是真實標註或模型形成的配對</td><td>分類與條件生成</td><td>少量真實標籤、生成配對的分類誤差</td></tr>\n<tr><th scope=\"row\">DANN</th><td>特徵來自哪個 domain</td><td>保留任務資訊的跨領域特徵</td><td>來源域任務標籤、兩域身分</td></tr>\n<tr><th scope=\"row\">語音拆解</th><td>兩個 phonetic code 是否來自同一人</td><td>\\(z\\) 偏內容、\\(e\\) 偏說話者</td><td>重建與同人／異人的距離要求</td></tr>\n</tbody></table></div>\n<p>要設計自己的版本時，可以直接填這四欄。尤其把「模型想保留哪種資訊」和「對手想讀出哪種資訊」寫出來，梯度的方向就有了依據。</p>"
+    },
+    {
+      "id": "calculate-the-losses",
+      "title": "用幾行 Python，把梯度方向和配對頻率算出來",
+      "html": "\n<p>下面重算前面的兩個小例子。第一個是 BiGAN 的配對頻率，第二個是 DANN 特徵參數的一次更新；使用 Python 標準函式就能執行。</p>\n<pre><code class=\"language-python\"># BiGAN：循環互逆，但兩條路的配對頻率不同\nP = {(\"A\", 0): 0.9, (\"B\", 1): 0.1}\nQ = {(\"A\", 0): 0.5, (\"B\", 1): 0.5}\nfor pair in P:\n    d_star = P[pair] / (P[pair] + Q[pair])\n    print(pair, round(d_star, 6))\n\n# DANN：任務梯度減去領域梯度\ntheta = 1.0\ntask_grad = 2.0\ndomain_grad = 3.0\nweight = 0.5\nlearning_rate = 0.1\nfeature_grad = task_grad - weight * domain_grad\ntheta -= learning_rate * feature_grad\nprint(feature_grad, theta)\n</code></pre>\n<p>輸出依序是 \\((A,0)\\) 的 0.642857、\\((B,1)\\) 的 0.166667，以及特徵梯度 0.5、更新後參數 0.95。</p>\n<p>接著自己改兩次：把 \\(Q\\) 的機率改成和 \\(P\\) 一樣，觀察 \\(D^*\\)；把 DANN 的 <code>weight</code> 改成 1，觀察參數往哪邊走。這兩個改動分別對應「配對分布已經對齊」和「加強領域對抗訊號」。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "InfoGAN 在生成影像上訓練 Q 回推 c，這個 c 的答案從哪裡取得？",
+      "options": [
+        "每張真實圖片都先人工標好 c",
+        "生成這張影像時，模型自己抽樣使用的 c",
+        "判別器對真假的機率",
+        "從輸出影像隨機猜一個類別"
+      ],
+      "answer": 1,
+      "explanation": "每次先抽 c 和 z′，再用 G(c,z′) 生成影像，所以回推 c 的目標直接來自這次抽樣。G 與 Q 一起減少誤差，推動 c 在影像中留下可讀線索。"
+    },
+    {
+      "question": "InfoGAN 的 MNIST 結果中，左上那排 0–9 的 c1 採用什麼設定？",
+      "options": [
+        "十類離散 code，展示時把欄位按數字重排",
+        "從 0 到 9 的單一連續座標，順序由數值固定",
+        "手工提供的十種角度",
+        "只控制筆畫粗細的連續 code"
+      ],
+      "answer": 0,
+      "explanation": "原論文使用十類離散 c1；另外兩個連續 code 對應展示的旋轉與筆畫寬度。類別編號和數字語意的配對由模型學出，圖中的欄位經過重排。"
+    },
+    {
+      "question": "VAE-GAN 從 prior 抽到 z 後，要用哪個網路產生新圖？",
+      "options": [
+        "只用 encoder E(z)",
+        "用 classifier Q(z)",
+        "用同一個 decoder／generator G(z)",
+        "直接把 discriminator 的分數當圖片"
+      ],
+      "answer": 2,
+      "explanation": "重建圖用 G(z̃)，其中 z̃ 來自 encoder 的 posterior；直接生成圖用 G(z)，其中 z 來自 prior。兩路共用 G。原片的該行筆誤已由講者更正，官方下載版也寫成 decoder。"
+    },
+    {
+      "question": "VAE-GAN 原論文用 D 提供重建距離，具體比較的是什麼？",
+      "options": [
+        "只比較 D 最後的真假分數",
+        "比較 D 某隱藏層抽出的原圖與重建圖特徵",
+        "比較圖片檔名",
+        "比較 encoder 與 discriminator 的參數數量"
+      ],
+      "answer": 1,
+      "explanation": "原圖 x 和重建 G(z̃) 經過 D 的指定隱藏層，計算特徵距離。D 的最後真假輸出另提供 adversarial loss；重建誤差用來更新 E、G。"
+    },
+    {
+      "question": "BiGAN 的 D 被約定為編碼配對給高分。更新 E 時，對 D(x,E(x)) 要朝哪個方向推？",
+      "options": [
+        "往低推，並經 D 的 code 輸入路徑回傳梯度給 E",
+        "往高推，和 D 使用同一個分類方向",
+        "把 x 改成另外一張資料圖",
+        "把 prior 的所有 z 都設為 0"
+      ],
+      "answer": 0,
+      "explanation": "D 努力把編碼配對判高；E 與它對抗，改變配對中的 code，使來源較難辨認。G 則改變生成配對的影像，把 D(G(z),z) 往高推。"
+    },
+    {
+      "question": "A、B 和 0、1 都各半；E(A)=0、E(B)=1，而 G(0)=B、G(1)=A。D 最容易利用什麼差異？",
+      "options": [
+        "兩邊影像 A 的總機率不同",
+        "兩邊 code 0 的總機率不同",
+        "影像與 code 的配對完全錯開",
+        "兩邊的樣本數一定不同"
+      ],
+      "answer": 2,
+      "explanation": "編碼端只有 (A,0)、(B,1)，生成端只有 (B,0)、(A,1)。各自的邊際分布相同，但聯合配對不同。"
+    },
+    {
+      "question": "BiGAN 原論文的互逆結論使用哪一組條件？",
+      "options": [
+        "只要訓練跑過一輪",
+        "確定性 E、G 在理想聯合分布 P=Q 下，對資料與 prior 幾乎處處互逆",
+        "只要生成圖的解析度夠高",
+        "只要兩個循環各用不同的網路參數"
+      ],
+      "answer": 1,
+      "explanation": "聯合分布匹配與確定性映射把兩條路的配對接起來。幾乎處處指相對於資料與 prior 分布，允許零機率集合的例外。"
+    },
+    {
+      "question": "Triple-GAN 中，生成器已經產生 (G(z,y),y)，這一對還可以拿來做什麼？",
+      "options": [
+        "給分類器增加有標籤的訓練配對",
+        "只拿來判斷 code 的 KL",
+        "把 y 全部丟掉",
+        "只更新聲音重建網路"
+      ],
+      "answer": 0,
+      "explanation": "條件生成時知道所用的 y，因此這個配對能提供分類器的 cross-entropy 訓練。Triple-GAN 同時包含分類器、條件生成器與配對判別器。"
+    },
+    {
+      "question": "DANN 特徵參數目前為 1，任務梯度 2、domain 梯度 3、λ=0.5、學習率 0.1。更新後是多少？",
+      "options": [
+        "0.65",
+        "0.5",
+        "1.05",
+        "0.95"
+      ],
+      "answer": 3,
+      "explanation": "特徵梯度為 2−0.5×3=0.5，參數做下降得到 1−0.1×0.5=0.95。領域分支的梯度在傳回特徵抽取器時反向。"
+    },
+    {
+      "question": "語音拆解裡，從 (zi,zj) 判斷同一人／不同人的分類器，和 phonetic encoder 的目標如何配合？",
+      "options": [
+        "兩者都要把說話者分得越清楚越好",
+        "分類器學得更準，phonetic encoder 減少可被讀出的說話者線索，並保留重建目標",
+        "兩者都輸出常數",
+        "只更新 speaker encoder，其他都不更新"
+      ],
+      "answer": 1,
+      "explanation": "對手學會讀出語者關係，phonetic encoder 沿反向訊號減少這些線索；重建要求與另一條 speaker code 一起維持所需資訊。"
+    },
+    {
+      "question": "語音四格圖中，哪個組合最符合課堂的預期分工？",
+      "options": [
+        "z 依詞彙分群、e 依說話者分群",
+        "z 只依說話者分群、e 只依詞彙分群",
+        "z 和 e 都只看錄音檔名",
+        "四張圖使用同一個著色標籤"
+      ],
+      "answer": 0,
+      "explanation": "上排改用詞彙著色，左邊 z 有較清楚的詞彙群；下排改用說話者著色，右邊 e 有較清楚的身分群。交叉比較兩種著色，才能讀出兩路特徵的分工。"
+    }
+  ],
+  "related": [
+    "gan",
+    "vae",
+    "autoencoder-2016",
+    "gan-photo-editing-2018",
+    "speech-representation"
+  ],
+  "updated": "2026-11-18"
+}

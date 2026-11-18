@@ -1,0 +1,765 @@
+{
+  "id": "diffusion-sampling",
+  "title": "Diffusion 怎麼生成：DDIM 跳步、文字去噪與 Mask-Predict",
+  "topic": "影像生成",
+  "summary": "從兩次 DDIM 更新算到 50,000 筆生成分布，再把離散 MASK 的後驗接成交叉熵與真實訓練。沿著原片的文字、語音與視覺 token 例子，逐步看懂時間步、η、重填順序與答案比例如何互相影響。",
+  "level": "進階",
+  "minutes": 145,
+  "order": 63,
+  "prerequisites": [
+    "diffusion-basics",
+    "diffusion-posterior"
+  ],
+  "routes": [
+    "generation",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "ml2023-ddpm-v7-part4",
+      "title": "2023・Diffusion Model 原理剖析（4/4）",
+      "url": "https://www.youtube.com/watch?v=67_M2qP5ssY",
+      "year": 2023,
+      "kind": "video",
+      "pdf": "sources/pdf/ml2023-ddpm-v7.pdf",
+      "read": "本輪全文讀取 482 段本機 unbatched ASR（0.56–1065.40 秒；音訊 1067.0498125 秒、影片 1067 秒），對照官方共用 PDF 第 33–51 頁；共用 PDF 第 1–51 頁先前已全文讀完。依原片順序涵蓋抽樣、GPT-2、Tacotron 2、WaveGrad、Diffusion-LM、DiffuSeq、DiffusER、D3PM、Mask-Predict、MaskGIT 與 Muse。20 張候選原幀逐張原尺寸檢視，採用 16 張，其中新增 398 與 798 秒補足輪次與重遮罩的中間畫面。DDIM 推導由原論文補充。"
+    },
+    {
+      "id": "paper-ddpm",
+      "title": "Denoising Diffusion Probabilistic Models",
+      "url": "https://arxiv.org/html/2006.11239v2",
+      "year": 2020,
+      "kind": "paper",
+      "read": "沿用前篇已核對的 §2–3.4、式 4–14 與 Algorithm 1–2；本篇對照固定反向變異數、原始線性 β 表、Algorithm 2 最後一步 z=0，以及連續 Gaussian decoder 保留正變異數時的取樣結果。"
+    },
+    {
+      "id": "paper-ddim",
+      "title": "Denoising Diffusion Implicit Models",
+      "url": "https://arxiv.org/html/2010.02502v4",
+      "year": 2021,
+      "kind": "paper",
+      "read": "本輪直接讀摘要與導論、§2–4.3、式 16 與 §5 開頭、Appendix C.2、D.1–D.3；核對相同邊際的非 Markov 前向過程、共用噪聲預測器、η 家族、跳步更新與 s=0 取樣端點。本篇 24 組取樣、兩跳手算、角度與變異數遞迴由專案獨立實跑。",
+      "pdf": "sources/pdf/morning-sampling2026-ddim.pdf"
+    },
+    {
+      "id": "paper-text-degeneration",
+      "title": "The Curious Case of Neural Text Degeneration",
+      "url": "https://arxiv.org/html/1904.09751v2",
+      "year": 2020,
+      "kind": "paper",
+      "read": "本輪全文讀 PDF 第 1–5 頁，包含摘要、導論、§2–3.2 開頭、Figure 1–5 與 nucleus 重新正規化式；核對開放式 GPT-2 續寫的 beam search、完整分布抽樣及 top-p 的累積質量規則。",
+      "pdf": "sources/pdf/morning-sampling2026-text-degeneration.pdf"
+    },
+    {
+      "id": "paper-tacotron2",
+      "title": "Natural TTS Synthesis by Conditioning WaveNet on Mel Spectrogram Predictions",
+      "url": "https://arxiv.org/pdf/1712.05884",
+      "year": 2018,
+      "kind": "paper",
+      "read": "本輪全文讀 PDF 第 1–2 頁，包含摘要、架構概述、§2.1–2.2；核對文字→mel→WaveNet 波形，以及推論時 autoregressive decoder pre-net 保留 0.5 dropout。",
+      "pdf": "sources/pdf/morning-sampling2026-tacotron2.pdf"
+    },
+    {
+      "id": "paper-wavegrad",
+      "title": "WaveGrad: Estimating Gradients for Waveform Generation",
+      "url": "https://arxiv.org/pdf/2009.00713",
+      "year": 2021,
+      "kind": "paper",
+      "read": "本輪全文讀 PDF 第 1、2、4 頁，含摘要、導論、Figure 1、score-matching 與 Algorithm 1–2、noise conditioning；本篇使用 mel-spectrogram 作條件、從 Gaussian 波形開始逐步去噪的設定。",
+      "pdf": "sources/pdf/morning-sampling2026-wavegrad.pdf"
+    },
+    {
+      "id": "paper-diffusion-lm",
+      "title": "Diffusion-LM Improves Controllable Text Generation",
+      "url": "https://arxiv.org/pdf/2205.14217",
+      "year": 2022,
+      "kind": "paper",
+      "read": "本輪全文讀 PDF 第 4–6 頁，含 §4.1–4.2、§5.1–5.2；核對共同學習 embedding、learned-softmax rounding、最近詞向量 clamping、控制梯度與 MBR 解碼背景。本篇手算使用最近鄰 clamping 的操作。",
+      "pdf": "sources/pdf/morning-sampling2026-diffusion-lm.pdf"
+    },
+    {
+      "id": "paper-diffuseq",
+      "title": "DiffuSeq: Sequence to Sequence Text Generation with Diffusion Models",
+      "url": "https://arxiv.org/pdf/2210.08933",
+      "year": 2023,
+      "kind": "paper",
+      "read": "本輪全文讀 PDF 第 3–4 頁，含 §3、式 1–2 與 sampling；核對來源／目標 embedding 串接、只對目標 partial noising、每次反向更新後覆回來源 embedding 的 anchoring。",
+      "pdf": "sources/pdf/morning-sampling2026-diffuseq.pdf"
+    },
+    {
+      "id": "paper-diffuser",
+      "title": "DiffusER: Discrete Diffusion via Edit-based Reconstruction",
+      "url": "https://arxiv.org/pdf/2210.16886",
+      "year": 2022,
+      "kind": "paper",
+      "read": "本輪全文讀 PDF 第 2–4 頁，包含 Figure 1、§2、§3.1–3.3；核對 INSERT、DELETE、REPLACE、KEEP、可變長度編輯與重建流程。",
+      "pdf": "sources/pdf/morning-sampling2026-diffuser.pdf"
+    },
+    {
+      "id": "paper-d3pm",
+      "title": "Structured Denoising Diffusion Models in Discrete State-Spaces",
+      "url": "https://arxiv.org/html/2107.03006v3",
+      "year": 2021,
+      "kind": "paper",
+      "read": "本輪直接讀摘要、導論、§2、§3.1–3.4、§4 與 Appendix A.3；用 §3 的已正規化 Bayes 後驗推導本篇 A/B/M 例子，並以三狀態 KL 與 PyTorch 梯度核對。absorbing 揭露率、交叉熵權重、9 狀態反向鏈均在附檔算出。",
+      "pdf": "sources/pdf/morning-sampling2026-d3pm.pdf"
+    },
+    {
+      "id": "paper-mask-predict",
+      "title": "Mask-Predict: Parallel Decoding of Conditional Masked Language Models",
+      "url": "https://aclanthology.org/D19-1633.pdf",
+      "year": 2019,
+      "kind": "paper",
+      "read": "本輪全文讀 PDF 第 2–3 頁，包含 §2.1–2.3、§3.1–3.3 與 Figure 1；核對目標長度、遮罩數均勻抽取、雙側上下文、masked CE、argmax、12/8/4 遮罩數與未重遮 token 的儲存信心。",
+      "pdf": "sources/pdf/morning-sampling2026-mask-predict.pdf"
+    },
+    {
+      "id": "paper-maskgit",
+      "title": "MaskGIT: Masked Generative Image Transformer",
+      "url": "https://arxiv.org/abs/2202.04200",
+      "year": 2022,
+      "kind": "paper",
+      "read": "本輪全文讀原 arXiv PDF 第 3–5 頁，含 §2.1、§3.1–3.3 與 §4.1–4.2 開頭；核對 VQ tokenizer、MVTM 訓練、平行 categorical 抽樣、cosine 排程與退火信心。PDF 位於 .qa/primary-papers/maskgit-2202.04200.pdf，具體輸出順序另對照官方原碼。"
+    },
+    {
+      "id": "paper-muse",
+      "title": "Muse: Text-To-Image Generation via Masked Generative Transformers",
+      "url": "https://arxiv.org/html/2301.00704v1",
+      "year": 2023,
+      "kind": "paper",
+      "read": "本輪全文讀 PDF 第 4–6 頁，包含 Figure 3、§2.1–2.7 與 §2.8 的取樣設定；核對 frozen T5-XXL、base/super-resolution 條件、24/8 輪與 256/4096 token。",
+      "pdf": "sources/pdf/morning-sampling2026-muse.pdf"
+    },
+    {
+      "id": "morning-sampling2026-maskgit-code",
+      "title": "MaskGIT 官方 parallel_decode.py 與 mask_schedule.py",
+      "url": "https://github.com/google-research/maskgit/blob/main/maskgit/libml/parallel_decode.py",
+      "year": 2024,
+      "kind": "code",
+      "read": "兩個原碼檔全文已讀並保存於 sources/code/morning-sampling2026-maskgit-*。核對 log(p)+temperature×Gumbel、已知 token 的 +∞ 分數、cosine floor 與整數限制、先保存 sampled_ids 再遮罩、函式回傳 final_seqs；本篇 8 輪為明列的算例，函式預設為 12 輪。"
+    },
+    {
+      "id": "morning-sampling2026-experiments",
+      "title": "本篇 CPU 取樣、遮罩 MLP 與 token 數值算例",
+      "url": "experiments/morning_sampling2026_ddim.py",
+      "year": 2026,
+      "kind": "code",
+      "read": "morning_sampling2026_ddim.py、morning_sampling2026_masked.py、morning_sampling2026_token_choices.py 已實際執行。NumPy 2.5.4、PyTorch 2.15.0+cpu、float64；DDIM 使用解析條件平均預測器，每組 50,000 筆共 24 組；180 參數 MLP 以六個加權例子訓練 2000 次，另做 9 狀態精確機率與每組 20,000 筆抽樣。原有 diffusion_objective_examples.py 及其輸出保留。"
+    },
+    {
+      "id": "morning-sampling2026-plots",
+      "title": "取樣與訓練的八張數值圖",
+      "url": "experiments/morning_sampling2026_plots.py",
+      "year": 2026,
+      "kind": "code",
+      "read": "繪圖程式讀取三份實跑 JSON，產生 8 張 PNG/WebP。逐張原尺寸看過；訓練圖的對數刻度負號與相鄰刻度擁擠已修正並重新檢視，重繪無字形警告。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "mean-and-sample",
+      "title": "反向均值算好了，抽樣還多做了哪一步？",
+      "html": "<p><a href=\"#/lesson/diffusion-posterior\">上一篇</a>已把噪聲預測轉成反向均值 \\(\\mu_\\theta(x_t,t)\\)。原始 DDPM 接著從 Gaussian 抽出前一步：</p><p>\\[\\begin{aligned}p_\\theta(x_{t-1}\\mid x_t)&=\\mathcal N(\\mu_\\theta(x_t,t),\\sigma_t^2I),\\\\x_{t-1}&=\\mu_\\theta(x_t,t)+\\sigma_tz,\\\\z&\\sim\\mathcal N(0,I).\\end{aligned}\\]</p><figure><a href=\"assets/frames/67_M2qP5ssY/frame-000047.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/67_M2qP5ssY/frame-000047.webp\" alt=\"DDPM 反向更新中的均值與新增隨機項\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>網路先決定 Gaussian 的均值，再用 sigma 乘新的標準常態 z。圖中 Algorithm 2 在 t=1 設 z=0，輸出最後均值；前篇評估連續 decoder 的完整機率模型則保留該步的變異數。課堂接著問：若每一步都直接拿均值，生成分布會怎麼變？ <a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=47s\" target=\"_blank\" rel=\"noopener\">原片 0:47</a></figcaption></figure><p>本篇先用可精確計算的 Gaussian 資料回答，再把 DDIM 的確定性更新與跳步抽樣算一次。後半接回課堂的語音、文字與視覺 token：當生成的狀態改變，前向破壞與反向修復也會跟著改。</p>"
+    },
+    {
+      "id": "variance-accounting",
+      "title": "一個 variance 算式就能看出隨機項的作用",
+      "html": "<p>考慮一個完整可解的小模型：資料與每一步狀態都服從 \\(\\mathcal N(0,1)\\)，前向是 \\(x_t=\\sqrt{0.8}\\,x_{t-1}+\\sqrt{0.2}\\,z\\)。這個資料分布在前向更新後保持不變。</p><p>在此設定下，只給目前狀態的真實反向條件為：</p><p>\\[q(x_{t-1}\\mid x_t)=\\mathcal N(\\sqrt{0.8}\\,x_t,0.2).\\]</p><p>如果每次取條件均值，跨很多樣本得到的變異數是：</p><p>\\[\\operatorname{Var}(\\sqrt{0.8}\\,x_t)=0.8.\\]</p><p>如果照條件分布抽樣，新增的 z 與 \\(x_t\\) 獨立，得到：</p><p>\\[\\operatorname{Var}(\\sqrt{0.8}\\,x_t+\\sqrt{0.2}\\,z)=0.8+0.2=1.\\]</p><p>這裡用的是 Gaussian 資料分布下的 \\(q(x_{t-1}\\mid x_t)\\)，變異數為 0.2。上一篇把乾淨資料也固定的 \\(q(x_{t-1}\\mid x_t,x_0)\\)，則有 \\(\\tilde\\beta_t\\) 變異數。把條件寫完整，就能決定要用哪個值。<a href=\"experiments/diffusion_generation_examples.py\" download>入門數值程式</a>也有抽樣驗證。</p>"
+    },
+    {
+      "id": "class-ablation",
+      "title": "課堂的零雜訊實驗，改動的是既有抽樣器",
+      "html": "<figure><a href=\"assets/frames/67_M2qP5ssY/frame-000441.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/67_M2qP5ssY/frame-000441.webp\" alt=\"課堂 DDPM 使用原本隨機項與設為零的生成結果對照\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>這是課堂展示的同一個已訓練模型：保留原式隨機項得到人臉，將 sigma 設成 0 後得到近乎單色的結果。畫面呈現的是這次模型與抽樣設定的對照。 <a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=441s\" target=\"_blank\" rel=\"noopener\">原片 7:21</a></figcaption></figure><p>把既有 DDPM 更新式中的 \\(\\sigma_tz\\) 刪掉，會保留原本的均值係數，讓每一步都朝同一個條件均值走。上一節的可解例子已看到，這會改變跨樣本的變異數。</p><p>DDIM 則從另一組具有相同 \\(q(x_t\\mid x_0)\\) 邊際的路徑分布出發，重新安排每一步的係數。當它設定為確定性更新時，資料估計與噪聲方向會一起配合。接下來用原論文公式直接算出這個差別。</p>"
+    },
+    {
+      "id": "ddim-update",
+      "title": "DDIM 一步：估乾淨資料，再移到指定的噪聲尺度",
+      "html": "<p>從時間 t 移到較早的 s，\\(0\\leq s&lt;t\\)。本文仍以 \\(\\bar\\alpha_t\\) 表示累積乘積；<a href=\"https://arxiv.org/html/2010.02502v4#S4.SS1\">DDIM 原論文</a>把這個累積量簡寫成 \\(\\alpha_t\\)。先從網路噪聲預測得到：</p><p>\\[\\hat x_0=\\frac{x_t-\\sqrt{1-\\bar\\alpha_t}\\,\\epsilon_\\theta(x_t,t)}{\\sqrt{\\bar\\alpha_t}}.\\]</p><p>再選 \\(\\eta\\in[0,1]\\)，定義這一跳的隨機變異數：</p><p>\\[\\sigma_{t\\to s}^2=\\eta^2\\frac{1-\\bar\\alpha_s}{1-\\bar\\alpha_t}\\left(1-\\frac{\\bar\\alpha_t}{\\bar\\alpha_s}\\right).\\]</p><p>更新式為：</p><p>\\[\\begin{aligned}x_s&=\\sqrt{\\bar\\alpha_s}\\,\\hat x_0\\\\&\\quad+\\sqrt{1-\\bar\\alpha_s-\\sigma_{t\\to s}^2}\\,\\epsilon_\\theta(x_t,t)\\\\&\\quad+\\sigma_{t\\to s}z.\\end{aligned}\\]</p><table><thead><tr><th>項目</th><th>這一步的作用</th></tr></thead><tbody><tr><td>\\(\\sqrt{\\bar\\alpha_s}\\hat x_0\\)</td><td>以目標時間的訊號比例保留乾淨資料估計</td></tr><tr><td>\\(\\sqrt{1-\\bar\\alpha_s-\\sigma^2}\\epsilon_\\theta\\)</td><td>保留與目前估計相連的噪聲方向</td></tr><tr><td>\\(\\sigma z\\)</td><td>加入本步的新隨機性</td></tr></tbody></table><p>\\(\\eta=0\\) 時，第三項消失，第二項改成 \\(\\sqrt{1-\\bar\\alpha_s}\\epsilon_\\theta\\)。給定同一個初始 \\(x_T\\)、模型與時間表，就能得到固定的路徑。初始 \\(x_T\\) 仍從先驗抽樣，所以整個生成模型仍能產生多種結果。</p><p>當 \\(s=t-1,\\eta=1\\) 時，\\(\\sigma^2\\) 恰好等於 \\(\\tilde\\beta_t\\)，這一步對應到採該固定變異數的 DDPM 更新。非相鄰時間的完整式見<a href=\"https://arxiv.org/html/2010.02502v4#A4.SS3\">原論文 Appendix D.3</a>。</p>"
+    },
+    {
+      "id": "ddim-adjacent-numbers",
+      "title": "同一個 xt，三種更新會走到哪裡？",
+      "html": "<p>沿用後驗篇的數字：\\(\\bar\\alpha_1=0.9,\\bar\\alpha_2=0.72,x_2=0.467162,\\epsilon_\\theta=-0.3\\)。先得到 \\(\\hat x_0=0.737639\\)，這次固定新隨機值 \\(z=0.5\\)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"相鄰時間更新比較\"><table style=\"min-width:680px\"><thead><tr><th>更新方式</th><th>新隨機變異數</th><th>噪聲方向係數</th><th>結果 \\(x_1\\)</th></tr></thead><tbody><tr><td>DDIM，\\(\\eta=0\\)</td><td>0</td><td>0.316228</td><td>0.604918</td></tr><tr><td>DDIM，\\(\\eta=1\\)</td><td>0.071429</td><td>0.169031</td><td>0.782707</td></tr><tr><td>既有 DDPM 只取均值</td><td>刪除新增隨機項</td><td>沿用原均值</td><td>0.649077</td></tr></tbody></table></div><p>第一列直接算 \\(\\sqrt{0.9}(0.737639)+\\sqrt{0.1}(-0.3)=0.604918\\)。第二列是：</p><p>\\[\\begin{aligned}x_1&=\\sqrt{0.9}(0.737639)\\\\&\\quad+\\sqrt{0.1-0.071429}(-0.3)\\\\&\\quad+\\sqrt{0.071429}(0.5)\\\\&=0.782707.\\end{aligned}\\]</p><p>同一列也等於 DDPM 均值 \\(0.649077+\\sqrt{0.071429}(0.5)\\)。表中的差異來自更新係數如何分配訊號、原方向與新噪聲，附檔已逐式驗算。</p>"
+    },
+    {
+      "id": "ddim-jump",
+      "title": "從第 500 步直接跳到第 100 步",
+      "html": "<p>取原始 DDPM 的 1000 步線性 schedule：\\(\\beta_1=0.0001,\\beta_{1000}=0.02\\)。累積後有：</p><p>\\[\\begin{aligned}\\bar\\alpha_{100}&=0.897018146,\\\\\\bar\\alpha_{500}&=0.078587243.\\end{aligned}\\]</p><p>用 \\(x_0=0.8,\\epsilon=-0.4\\) 產生 \\(x_{500}=-0.159693659\\)。假設網路仍預測 \\(\\epsilon_\\theta=-0.3\\)，則 \\(\\hat x_0=0.457586338\\)。把 \\(s=100,t=500\\) 直接放進上一節公式：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"DDIM 跳步比較\"><table style=\"min-width:640px\"><thead><tr><th>\\(\\eta\\)</th><th>\\(\\sigma_{500\\to100}^2\\)</th><th>\\(z\\)</th><th>得到的 \\(x_{100}\\)</th></tr></thead><tbody><tr><td>0</td><td>0</td><td>此項不參與</td><td>0.337112431</td></tr><tr><td>1</td><td>0.101973489</td><td>0.5</td><td>0.583524797</td></tr></tbody></table></div><p>若把預測改成這個例子的真實 \\(\\epsilon=-0.4\\)，\\(\\eta=0\\) 會得到：</p><p>\\[\\begin{aligned}x_{100}&=\\sqrt{\\bar\\alpha_{100}}(0.8)\\\\&\\quad+\\sqrt{1-\\bar\\alpha_{100}}(-0.4)\\\\&=0.629325191.\\end{aligned}\\]</p><p>這正好沿著同一組乾淨值與噪聲方向，移到較低的噪聲尺度。若 s=0，\\(\\bar\\alpha_0=1\\)，兩個噪聲項都為 0，輸出就是 \\(\\hat x_0\\)。</p><p>程式以長度 1000 的陣列儲存累積乘積，因此時間 100、500 對應索引 99、499。真正生成時，時間表可以選擇多個間隔，每一步都在新得到的 \\(x_t\\) 上重新呼叫網路；少用幾步會直接減少呼叫次數，品質則隨模型與選定時間表改變。</p>"
+    },
+    {
+      "id": "ddim-reuse-and-variance",
+      "title": "同一個噪聲預測器，為什麼能換成另一條生成路徑？",
+      "html": "<p>訓練時，模型看到的是一個時間 t、一個加噪樣本 \\(x_t\\)，以及要預測的 \\(\\epsilon\\)：</p><p>\\[\\begin{aligned}x_0&\\sim q_{\\rm data},\\quad \\epsilon\\sim\\mathcal N(0,I),\\\\x_t&=\\sqrt{\\bar\\alpha_t}x_0+\\sqrt{1-\\bar\\alpha_t}\\epsilon.\\end{aligned}\\]</p><p>這組訓練資料只用到各時間的 \\(q(x_t\\mid x_0)\\)。<a href=\"https://arxiv.org/html/2010.02502v4#S3\">DDIM §3–4</a>選擇另一種連接這些邊際分布的方式，再由同一個噪聲預測器產生反向路徑。實作上，已訓練好的模型接收原本的時間標籤，換的是取樣更新式與選用哪些時間。</p><p>先看 \\(\\eta=1\\)。把 t 跳到 s 看成一個較大的前向步，該步保留比例為 \\(\\bar\\alpha_t/\\bar\\alpha_s\\)。已知 \\(x_0,x_t\\) 的跳步後驗變異數為：</p><p>\\[\\sigma_{t\\to s}^2=\\frac{1-\\bar\\alpha_s}{1-\\bar\\alpha_t}\\left(1-\\frac{\\bar\\alpha_t}{\\bar\\alpha_s}\\right).\\]</p><p>相鄰時，\\(\\bar\\alpha_t/\\bar\\alpha_{t-1}=\\alpha_t=1-\\beta_t\\)，所以：</p><p>\\[\\begin{aligned}\\sigma_{t\\to t-1}^2&=\\frac{1-\\bar\\alpha_{t-1}}{1-\\bar\\alpha_t}\\beta_t\\\\&=\\tilde\\beta_t.\\end{aligned}\\]</p><p>接下來所有 DDIM 表格都用這套變異數，\\(\\eta=0.5\\) 時再乘 \\(0.5^2=0.25\\)。若沿用前篇的 \\(\\sigma_t^2=\\beta_t\\) 連續 decoder，應照該模型的反向 Gaussian 抽樣；後面會把兩套結果放在同一張表。</p><p>訓練中各時間的 MSE 可以使用不同權重。共享參數下的最佳值如何改變，前篇的<a href=\"#/lesson/diffusion-posterior\">共享線性模型</a>已給出實跑結果；本篇固定噪聲預測器，專心觀察取樣器的改動。</p>"
+    },
+    {
+      "id": "ddim-gaussian-denoiser",
+      "title": "給取樣器一個可精確寫出的最佳預測器",
+      "html": "<p>把資料設成 \\(x_0\\sim\\mathcal N(0,1)\\)，再用獨立的 \\(\\epsilon\\sim\\mathcal N(0,1)\\) 加噪。每個時間都有 \\(x_t\\sim\\mathcal N(0,1)\\)。在這個共同 Gaussian 分布裡：</p><p>\\[\\begin{aligned}\\operatorname{Cov}(\\epsilon,x_t)&=\\sqrt{1-\\bar\\alpha_t},\\\\\\operatorname{Var}(x_t)&=1.\\end{aligned}\\]</p><p>平方誤差最小的預測值是條件平均，因此可以直接寫出模型：</p><p>\\[\\begin{aligned}\\epsilon_*(x_t,t)&=\\mathbb E[\\epsilon\\mid x_t]\\\\&=\\sqrt{1-\\bar\\alpha_t}\\,x_t.\\end{aligned}\\]</p><p>代回乾淨資料估計，就得到：</p><p>\\[\\begin{aligned}\\hat x_0&=\\frac{x_t-(1-\\bar\\alpha_t)x_t}{\\sqrt{\\bar\\alpha_t}}\\\\&=\\sqrt{\\bar\\alpha_t}\\,x_t\\\\&=\\mathbb E[x_0\\mid x_t].\\end{aligned}\\]</p><p>前面的 \\(x_0=0.8,\\epsilon=-0.4\\) 是指定一組加噪配對，適合檢查公式能否沿該方向移動。現在只把 \\(x_t\\) 給模型；同一個 \\(x_t\\) 可能來自許多組 \\(x_0,\\epsilon\\)，所以模型輸出這些可能性的條件平均。以下實驗直接使用這個母體 MSE 最佳預測函數，接著就能單獨計算取樣更新造成的差異。</p><p>設定延續 1000 步線性 \\(\\beta\\) 表，所有組合共用 50,000 個初始 \\(x_{1000}\\)。每次更新都重新計算 \\(\\epsilon_*(x_t,t)\\)。<a href=\"experiments/morning_sampling2026_ddim.py\" download>完整取樣程式</a>與<a href=\"experiments/output/morning-sampling2026/ddim.json\" download>實跑數值</a>可直接下載。</p>"
+    },
+    {
+      "id": "ddim-two-jump-loop",
+      "title": "真的走兩步：500 → 100 → 0，每一步重新估噪聲",
+      "html": "<p>先拿一筆 \\(x_{500}=0.7\\) 走完兩次更新。由上一節的解析預測器：</p><p>\\[\\begin{aligned}\\epsilon_*(0.7,500)&=0.671931731,\\\\\\hat x_0^{(500)}&=0.196233914.\\end{aligned}\\]</p><p>對 \\(\\eta=0,0.5,1\\) 都固定第一跳的新隨機值 \\(z=0.5\\)，得到下表。第二跳的起點是各自算出的 \\(x_{100}\\)，所以三列要重新估的噪聲也不同。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"兩次 DDIM 更新\"><table style=\"min-width:650px\"><thead><tr><th>\\(\\eta\\)</th><th>\\(\\sigma_{500\\to100}^2\\)</th><th>\\(x_{100}\\)</th><th>\\(\\epsilon_*(x_{100},100)\\)</th><th>最後 \\(x_0\\)</th></tr></thead><tbody><tr><td>0</td><td>0</td><td>0.401483358</td><td>0.128839165</td><td>0.380249071</td></tr><tr><td>0.5</td><td>0.025493372</td><td>0.452732381</td><td>0.145285379</td><td>0.428787555</td></tr><tr><td>1</td><td>0.101973489</td><td>0.366858664</td><td>0.117727829</td><td>0.347455663</td></tr></tbody></table></div><p>以第一列為例，500 → 100 的訊號係數與方向係數算完後，更新是：</p><p>\\[\\begin{aligned}x_{100}&=\\sqrt{0.897018146}(0.196233914)\\\\&\\quad+\\sqrt{0.102981854}(0.671931731)\\\\&=0.401483358.\\end{aligned}\\]</p><p>接著使用 t=100 的係數重新預測，得到 \\(\\hat x_0^{(100)}=\\sqrt{0.897018146}\\,x_{100}=0.380249071\\)。終點 s=0 有 \\(\\bar\\alpha_0=1\\)，因此方向項與新隨機項都歸零，輸出這次的乾淨估計。</p><p>這裡的上標 \\((500)\\)、\\((100)\\) 是「在哪個時間做的估計」。第一次得到的 0.196234 並未被固定為整條路徑的答案；第二次模型呼叫會用新狀態更新估計。這正是迴圈需要反覆呼叫模型的地方。</p>"
+    },
+    {
+      "id": "ddim-angle-contraction",
+      "title": "η=0 的每一跳，竟然可以畫成兩個方向的內積",
+      "html": "<p>把解析預測器代進 \\(\\eta=0\\) 的 DDIM 更新，整步會縮成一個倍率：</p><p>\\[\\begin{aligned}x_s&=B_{t\\to s}x_t,\\\\B_{t\\to s}&=\\sqrt{\\bar\\alpha_s\\bar\\alpha_t}\\\\&\\quad+\\sqrt{(1-\\bar\\alpha_s)(1-\\bar\\alpha_t)}.\\end{aligned}\\]</p><p>令 \\(\\sqrt{\\bar\\alpha_t}=\\cos\\phi_t\\)、\\(\\sqrt{1-\\bar\\alpha_t}=\\sin\\phi_t\\)，兩個係數正好在單位圓上。於是：</p><p>\\[\\begin{aligned}B_{t\\to s}&=\\cos\\phi_s\\cos\\phi_t+\\sin\\phi_s\\sin\\phi_t\\\\&=\\cos(\\phi_t-\\phi_s).\\end{aligned}\\]</p><p>對 500 → 100，角度從 1.286654 弧度移到 0.326688 弧度，倍率為 \\(\\cos(0.959966)=0.573548\\)。剛才的 \\(0.7\\times0.573548=0.401483\\)，就在這裡出現。</p><p>整條路徑的倍率等於各步倍率相乘。若初始變異數是 1：</p><p>\\[V_0=\\prod_{t\\to s}\\cos^2(\\phi_t-\\phi_s).\\]</p><p>每跳跨得愈大，這個內積愈容易縮小。把一個角度區間拆成兩個正角度 \\(a,b\\)，有：</p><p>\\[\\cos a\\cos b-\\cos(a+b)=\\sin a\\sin b&gt;0.\\]</p><p>所以在原有路徑中加入中間時間，這個 Gaussian 例子的 \\(\\eta=0\\) 最終變異數會增加，朝目標值 1 靠近。這給了我們一個可以逐乘驗算的步數效果：細分時間讓每一次方向移動更小。</p><figure><a href=\"assets/experiments/morning-sampling2026/ddim-angle.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/morning-sampling2026/ddim-angle.webp\" alt=\"DDIM 零 eta 的單位圓方向與內積倍率\" loading=\"lazy\" width=\"798\" height=\"901\"></a><figcaption>兩個箭頭分別是 t=500 與 t=100 的訊號／噪聲係數。投影長度等於內積 0.573548，所以 x₅₀₀=0.7 經這一跳變成 0.401483。這個幾何式使用本節的標準常態資料與解析條件平均預測器。</figcaption></figure>"
+    },
+    {
+      "id": "ddim-variance-sweep",
+      "title": "把 50,000 筆樣本走完：步數與 η 一起看",
+      "html": "<p>一般 \\(\\eta\\) 的更新仍是線性 Gaussian：</p><p>\\[\\begin{aligned}x_s&=B_{t\\to s}x_t+\\sigma_{t\\to s}z,\\\\B_{t\\to s}&=\\sqrt{\\bar\\alpha_s\\bar\\alpha_t}\\\\&\\quad+\\sqrt{1-\\bar\\alpha_s-\\sigma_{t\\to s}^2}\\sqrt{1-\\bar\\alpha_t},\\\\V_s&=B_{t\\to s}^2V_t+\\sigma_{t\\to s}^2.\\end{aligned}\\]</p><p>用這個遞迴可精確算出母體變異數；程式另把 50,000 筆樣本實際走完，再量一次。時間表取 1000 到 0 的等間隔，例如 5 次呼叫就是 \\(1000\\to800\\to600\\to400\\to200\\to0\\)。表內先列解析值，方便手算與重跑比較。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"DDIM 步數與變異數\"><table style=\"min-width:560px\"><thead><tr><th>模型呼叫次數</th><th>\\(\\eta=0\\)</th><th>\\(\\eta=0.5\\)</th><th>\\(\\eta=1\\)</th></tr></thead><tbody><tr><td>1</td><td>0.0000403583</td><td>0.0000403583</td><td>0.0000403583</td></tr><tr><td>5</td><td>0.462072</td><td>0.446190</td><td>0.361657</td></tr><tr><td>20</td><td>0.830442</td><td>0.805505</td><td>0.710758</td></tr><tr><td>100</td><td>0.963503</td><td>0.954307</td><td>0.921565</td></tr><tr><td>1000</td><td>0.996252</td><td>0.995110</td><td>0.991067</td></tr></tbody></table></div><p>20 次呼叫的實際樣本變異數依序為 0.826398、0.806113、0.714324，與遞迴的趨勢相同。初始這批樣本的變異數是 0.995131；\\(\\eta=0\\) 的結果只做固定倍率縮放，因此樣本變異數會保留這個抽樣差。</p><p>本例中增加 \\(\\eta\\) 也會減少第二項的方向係數；同一個步數下，新雜訊增加了，總輸出變異數卻可能下降。計算時把 \\(B^2V\\) 與 \\(\\sigma^2\\) 一起帶入，就能看見這個結果。</p><p>只用一次呼叫時，直接從 1000 跳到 0，所有 \\(\\eta\\) 都輸出 \\(\\sqrt{\\bar\\alpha_{1000}}x_{1000}\\)，所以三欄完全相同。相較之下，把原 DDPM 的每一步隨機項都拿掉，也會累積成這個倍率；本例的最終變異數同樣是 \\(\\bar\\alpha_{1000}=0.0000403583\\)。\\(\\eta=0\\) 的多步 DDIM 使用前一節的內積倍率，因此走出了不同結果。</p><figure><a href=\"assets/experiments/morning-sampling2026/ddim-variance.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/morning-sampling2026/ddim-variance.webp\" alt=\"DDIM 不同步數與 eta 的解析及樣本變異數\" loading=\"lazy\" width=\"1466\" height=\"857\"></a><figcaption>實線由 Vₛ=B²Vₜ+σ² 逐步計算，叉號是各組 50,000 筆生成樣本的母體式樣本變異數（ddof=0）。所有組合共用初始 seed=20261111；同一個 t 使用相同 z。橫軸是模型呼叫次數，時間點等距分布於 1000 到 0。</figcaption></figure><figure><a href=\"assets/experiments/morning-sampling2026/ddim-paired-paths.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/morning-sampling2026/ddim-paired-paths.webp\" alt=\"相同五筆起始樣本在三種 eta 下的二十步路徑\" loading=\"lazy\" width=\"1756\" height=\"712\"></a><figcaption>每一欄只畫同一批樣本中的前五筆，同色線從完全相同的 x₁₀₀₀ 出發。η=0 的路徑由固定倍率決定，η&gt;0 的各步加入新 z；三欄均使用 20 次更新與相同的原始時間表。</figcaption></figure>"
+    },
+    {
+      "id": "ddim-decoder-choice",
+      "title": "和前篇放在一起：反向變異數、最後一步都會改變答案",
+      "html": "<p>沿用前篇的三步設定：</p><p>\\[\\begin{aligned}(\\beta_1,\\beta_2,\\beta_3)&=(0.05,0.1,0.6),\\\\(\\bar\\alpha_1,\\bar\\alpha_2,\\bar\\alpha_3)&=(0.95,0.855,0.342).\\end{aligned}\\]</p><p>仍令資料為標準常態，噪聲預測器取各時間的精確條件均值。這時原 DDPM 的反向均值可化成 \\(\\mu_t=\\sqrt{\\alpha_t}x_t\\)。若每一步加 \\(\\sqrt{\\beta_t}z_t\\)，就有 \\(V_{t-1}=\\alpha_tV_t+\\beta_t=1\\)，包含最後的連續 decoder。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"反向變異數與終點比較\"><table style=\"min-width:640px\"><thead><tr><th>取樣設定</th><th>最後一步</th><th>解析 \\(V_0\\)</th></tr></thead><tbody><tr><td>固定 \\(\\sigma_t^2=\\beta_t\\)</td><td>抽連續 decoder，另加變異數 0.05</td><td>1</td></tr><tr><td>前兩步固定 \\(\\beta_t\\)</td><td>取最後 Gaussian 的均值</td><td>0.95</td></tr><tr><td>DDIM，\\(\\eta=1\\)</td><td>依取樣式，s=0 輸出 \\(\\hat x_0\\)</td><td>0.487806</td></tr><tr><td>DDIM，\\(\\eta=0\\)</td><td>同上</td><td>0.667253</td></tr><tr><td>三步都只取 DDPM 均值</td><td>同樣只取均值</td><td>0.342</td></tr></tbody></table></div><p>\\(\\eta=1\\) 的相鄰隨機變異數是 \\(\\tilde\\beta_3=0.132218845\\)、\\(\\tilde\\beta_2=0.034482759\\)、\\(\\tilde\\beta_1=0\\)。從 \\(V_3=1\\) 往回算：</p><p>\\[\\begin{aligned}V_2&=0.4(1)+0.132218845\\\\&=0.532218845,\\\\V_1&=0.9V_2+0.034482759\\\\&=0.513479719,\\\\V_0&=0.95V_1\\\\&=0.487805733.\\end{aligned}\\]</p><p>為什麼這套變異數較小？DDIM 的 \\(\\eta=1\\) 使用已知 \\(x_0,x_t\\) 的跳步後驗變異數；本例真實的 \\(q(x_s\\mid x_t)\\) 把未知 \\(x_0\\) 積分掉，得到一個 Gaussian，其均值與變異數為：</p><p>\\[\\begin{aligned}\\mathbb E[x_s\\mid x_t]&=\\sqrt{\\frac{\\bar\\alpha_t}{\\bar\\alpha_s}}x_t,\\\\\\operatorname{Var}(x_s\\mid x_t)&=1-\\frac{\\bar\\alpha_t}{\\bar\\alpha_s}.\\end{aligned}\\]</p><p>例如 500 → 100，兩者的變異數分別為 0.101973489 與 0.912390576。真實條件分布還包含乾淨資料的不確定性。用它逐跳抽樣時，每個時間的母體變異數都維持 1。</p><p>前篇訓練得到的各時間線性權重接近解析最佳值，且使用固定 \\(\\beta_t\\) 的連續 decoder，因此生成變異數接近 1。本節同樣把預測器固定在最佳值，換了取樣變異數與終點規則，便能直接算出表中的差異。若計算連續 decoder 的密度或負 log-likelihood，最後一步沿用其正變異數；本篇 DDIM 取樣表則依 s=0 的零雜訊終點。</p><figure><a href=\"assets/experiments/morning-sampling2026/ddim-decoder.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/morning-sampling2026/ddim-decoder.webp\" alt=\"相同三步噪聲表下五種取樣規則的最終變異數\" loading=\"lazy\" width=\"1466\" height=\"799\"></a><figcaption>全部使用 β=(0.05,0.1,0.6)、x₃∼N(0,1) 與解析最佳噪聲預測器。第一列保留最後連續 decoder 的 0.05 變異數；第二列只改最後取均值。DDIM η=1 改用 tildeβ 並在 s=0 回傳乾淨估計，依遞迴得到 0.487806。</figcaption></figure>"
+    },
+    {
+      "id": "ddim-loop-code",
+      "title": "把時間表寫進程式：每次呼叫的 t 都要跟著走",
+      "html": "<p>新程式在累積乘積前面放一個 1，所以 <code>abar[t]</code> 直接對應數學時間 t。舊程式的長度 1000 陣列從 t=1 開始，才會使用 <code>t-1</code>；兩個寫法都可以，重點是先選定一套索引。</p><pre><code class=\"language-python\">beta = np.linspace(1e-4, 0.02, 1000)\nabar = np.r_[1.0, np.cumprod(1.0 - beta)]\ntimes = np.array([1000, 800, 600, 400, 200, 0])\n\nx = initial.copy()\nfor t, s in zip(times[:-1], times[1:]):\n    eps = np.sqrt(1.0 - abar[t]) * x\n    xhat0 = (x - np.sqrt(1.0 - abar[t]) * eps) / np.sqrt(abar[t])\n    sig2 = eta**2 * (1-abar[s]) / (1-abar[t]) * (1-abar[t]/abar[s])\n    direction = np.sqrt(max(0.0, 1-abar[s]-sig2))\n    x = np.sqrt(abar[s]) * xhat0 + direction * eps\n    if sig2 &gt; 0:\n        x += np.sqrt(sig2) * noise_at(t)</code></pre><p>這段恰好呼叫預測器 5 次：t=1000、800、600、400、200。最後的 s=0 是目的地，不再呼叫 t=0 的模型。換成實際網路時，把 <code>eps = ...</code> 那行換成 <code>model(x, t)</code>，每次傳入目前的 x 與原訓練時間 t。</p><p>配對比較時，程式固定初始 seed=20261111；新雜訊用 <code>SeedSequence([20261311, t])</code>，讓同一時間 t 對到相同的 z。只換新雜訊的 seed，20 步 \\(\\eta=0\\) 的 50,000 筆輸出逐筆相同；\\(\\eta=0.5\\) 兩次輸出的平均平方差為 1.367653。想重現某一張生成結果，起始值、時間表、模型與所有實際用到的隨機值都要一起固定。</p>"
+    },
+    {
+      "id": "greedy-and-sequence",
+      "title": "每步選最大機率，會得到哪一整句？",
+      "html": "<p>把每步都選單一結果這件事，移到離散文字上看。假設只生成兩個 token，第一個 token 的機率為 \\(P(A)=0.6,P(B)=0.4\\)；接著：</p><p>\\[\\begin{aligned}P(a\\mid A)&=0.51,&P(b\\mid A)&=0.49,\\\\P(a\\mid B)&=0.99,&P(b\\mid B)&=0.01.\\end{aligned}\\]</p><table><thead><tr><th>完整序列</th><th>機率乘積</th></tr></thead><tbody><tr><td>Aa</td><td>0.6×0.51=0.306</td></tr><tr><td>Ab</td><td>0.6×0.49=0.294</td></tr><tr><td>Ba</td><td>0.4×0.99=0.396</td></tr><tr><td>Bb</td><td>0.4×0.01=0.004</td></tr></tbody></table><p>Greedy 先選 A，再選 a，得到 Aa；完整序列機率最高的卻是 Ba。因為第一步的選擇，會改變第二步要看的條件分布。Beam search 保留多條部分序列，能比較更多候選；要找整句最高機率，必須連後續條件一起考慮。</p>"
+    },
+    {
+      "id": "text-decoding-observation",
+      "title": "課堂的重複文字例子，來自開放式續寫",
+      "html": "<figure><a href=\"assets/frames/67_M2qP5ssY/frame-000142.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/67_M2qP5ssY/frame-000142.webp\" alt=\"GPT-2 以 beam search 與完整分布抽樣續寫的原論文例子\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>課堂引用 GPT-2 的續寫對照：左側 beam search 出現重複段落，右側直接從完整分布抽樣則出現不連貫內容。這張圖對照的是原論文的模型、提示與解碼設定。 <a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=142s\" target=\"_blank\" rel=\"noopener\">原片 2:22</a></figcaption></figure><p><a href=\"https://arxiv.org/html/1904.09751v2\">The Curious Case of Neural Text Degeneration</a>研究的是有很多合理後續的開放式文字生成。其 GPT-2 實驗發現，持續追逐高序列機率容易進入重複模式；直接從包含大量低機率候選的完整分布抽樣，也會產生不連貫內容。</p><figure><a href=\"assets/frames/67_M2qP5ssY/frame-000217.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/67_M2qP5ssY/frame-000217.webp\" alt=\"重複續寫與人類文字的逐 token 條件機率比較\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>藍線是模型給 beam search 文字中各 token 的條件機率，橘線來自人寫的文字。這個例子的重複句型維持很高的局部機率，人類文字則有較大的起伏。 <a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=217s\" target=\"_blank\" rel=\"noopener\">原片 3:37</a></figcaption></figure><p>論文的 nucleus sampling 先由高到低累積候選，留下達到指定機率質量的集合，再正規化並抽樣。這讓解碼可以在一批合理候選中變動。這組實驗同時比較連貫性、重複程度與多樣性，把每一步的選擇接到了整批生成文字的分布。</p>"
+    },
+    {
+      "id": "nucleus-by-numbers",
+      "title": "四個 token，手算 top-p 與 temperature 會留下什麼",
+      "html": "<p>假設某一步的候選 A、B、C、D 已按機率排序：</p><p>\\[p=(0.55,\\ 0.25,\\ 0.15,\\ 0.05).\\]</p><p>選 top-p=0.8，前兩個候選的總機率剛好是 \\(0.55+0.25=0.8\\)。留下 A、B，再各除以 0.8：</p><p>\\[p_{\\rm nucleus}=(0.6875,\\ 0.3125,\\ 0,\\ 0).\\]</p><p>於是 A 和 B 都可能被抽到；C、D 在這一步被移出候選集合。下一步會有新的分布，達到 0.8 所需的 token 數也會重新計算。這是 <a href=\"https://arxiv.org/html/1904.09751v2#S3.SS1\">nucleus sampling</a> 的累積質量規則。</p><p>temperature 則先縮放 logits。對同一個機率向量，可寫成 \\(p_i^{1/\\tau}\\) 再正規化。取 \\(\\tau=0.5\\)，就是把機率平方：</p><p>\\[\\begin{aligned}\\sum_i p_i^2&=0.3025+0.0625\\\\&\\quad+0.0225+0.0025\\\\&=0.39,\\\\p_{\\tau=0.5}&=(0.775641,\\ 0.160256,\\\\&\\qquad 0.057692,\\ 0.006410).\\end{aligned}\\]</p><p>這次四個候選都保留正機率，分布更集中在 A。若兩種設定一起使用，還要說清楚先做哪一個操作；本節把它們分別作用於原始分布，方便看到各自的數值效果。</p><figure><a href=\"assets/experiments/morning-sampling2026/token-choices.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/morning-sampling2026/token-choices.webp\" alt=\"文字抽樣的機率變化與詞向量最近鄰\" loading=\"lazy\" width=\"1556\" height=\"756\"></a><figcaption>左圖把同一組四個 token 分別套入 top-p=0.8 與 temperature=0.5。右圖先留作後面的連續文字例子：預測向量到 B 的平方距離為 0.8，是三個詞向量中最近的一個。兩側都由附檔的實際算式產生。</figcaption></figure>"
+    },
+    {
+      "id": "tacotron-dropout",
+      "title": "語音裡，推論時也可以保留指定的隨機元件",
+      "html": "<figure><a href=\"assets/frames/67_M2qP5ssY/frame-000338.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/67_M2qP5ssY/frame-000338.webp\" alt=\"Tacotron 2 推論時在 pre-net 保留 dropout 的架構圖\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>原圖是 Tacotron 2：文字先產生 mel 頻譜，再交給 WaveNet 產生波形。紅字指出 autoregressive decoder 的 pre-net；原論文在推論時對這個元件保留機率 0.5 的 dropout。 <a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=338s\" target=\"_blank\" rel=\"noopener\">原片 5:38</a></figcaption></figure><p><a href=\"https://arxiv.org/pdf/1712.05884\">Tacotron 2 §2.2</a>描述了這個具體設定：訓練時不同元件有各自的正則化；推論時，decoder 的 pre-net 繼續使用 dropout，讓輸出帶有變動。課堂把這個案例和 Diffusion 的抽樣放在一起，說明生成流程可以在指定位置保留隨機性。</p><p>圖中的兩個喇叭是課堂的有／無 dropout 試聽。若想直接比較聲音，可以從<a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=338s\" target=\"_blank\" rel=\"noopener\">這段原片</a>播放；架構上的位置與原論文設定已整理在圖說。</p>"
+    },
+    {
+      "id": "time-and-position",
+      "title": "沿著哪個方向，一步要等上一步？",
+      "html": "<figure><a href=\"assets/frames/morning-sampling2026/frame-000398.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/morning-sampling2026/frame-000398.webp\" alt=\"逐輪去噪的狀態相依示意\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>課堂把一次輸出改成多輪更新來理解 Diffusion：下一個去噪輪次讀取上一輪的完整結果。圖中的相依沿著去噪時間展開。 <a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=398s\" target=\"_blank\" rel=\"noopener\">原片 6:38</a></figcaption></figure><p>讀「autoregressive」時，可以先把依賴的軸寫出來。語言模型的逐 token 生成為：</p><p>\\[\\begin{gathered}Y=(y_1,\\ldots,y_N),\\\\p(Y\\mid X)\\\\=\\prod_{i=1}^{N}p(y_i\\mid y_{1:i-1},X).\\end{gathered}\\]</p><p>第 i 個 token 要讀到前面生成的 token。多輪平行生成則先有整個序列的暫定版本 \\(Y^{(k)}\\)，再更新下一版：</p><p>\\[p(Y^{(k-1)}\\mid Y^{(k)},X).\\]</p><p>每一輪裡，許多位置可以一起計算；輪次之間依序銜接。課堂 6:38 的圖強調後一種相依，最後 MaskGIT 與逐 token 模型的比較則在數「同一張圖需要幾次模型呼叫」。把位置 i 和更新輪次 k 分開標記，便能沿著相同概念讀波形、文字與視覺 token。</p>"
+    },
+    {
+      "id": "wavegrad",
+      "title": "WaveGrad：要還原的是一整段波形",
+      "html": "<figure><a href=\"assets/frames/67_M2qP5ssY/frame-000516.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/67_M2qP5ssY/frame-000516.webp\" alt=\"WaveGrad 以 mel 頻譜為條件逐步去噪生成波形\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>上排從 Gaussian 波形逐步形成有結構的聲音。圖中的條件 x 在 WaveGrad 原論文是 mel 頻譜；y 則是要生成的波形。 <a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=516s\" target=\"_blank\" rel=\"noopener\">原片 8:36</a></figcaption></figure><p>圖片的 \\(x_0\\) 是像素或 latent 張量，語音波形則是一串隨時間變動的實數振幅。<a href=\"https://arxiv.org/pdf/2009.00713\">WaveGrad</a>從一維 Gaussian 噪聲波形開始，用神經網路逐步去噪，並以 mel 頻譜提供條件。</p><p>把本課符號沿用過去，可以寫成 \\(p_\\theta(x_{t-1}\\mid x_t,c_{\\mathrm{mel}})\\)。網路同時讀取目前波形、噪聲程度與 mel 特徵；訓練時，真實波形提供乾淨目標。文字轉語音系統可以先從文字預測 mel，再由這個 vocoder 產生波形。</p><p>換了資料型態後，仍然要回答同樣三個問題：目前狀態是什麼形狀、條件從哪裡來、每一步要去掉哪個尺度的噪聲。</p>"
+    },
+    {
+      "id": "continuous-text",
+      "title": "文字先變成向量，就能在連續空間加噪",
+      "html": "<figure><a href=\"assets/frames/67_M2qP5ssY/frame-000605.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/67_M2qP5ssY/frame-000605.webp\" alt=\"Diffusion-LM 的連續文字表示與 classifier 梯度引導\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>Diffusion-LM 先在連續向量上去噪，再映回詞彙。下方 classifier 會對中間表示提供梯度，讓生成結果朝指定語法或屬性移動。 <a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=605s\" target=\"_blank\" rel=\"noopener\">原片 10:05</a></figcaption></figure><p>一個長度 n 的 token 序列可以查表成 \\(n\\times d\\) 的 embedding。這些連續數值可以套用 Gaussian 加噪，去噪後再映回離散 token。<a href=\"https://arxiv.org/pdf/2205.14217\">Diffusion-LM §4</a>會共同學習 embedding 與去噪模型；最後的 rounding 以可學習的 softmax 分布，為每個位置選出機率最高的 token。</p><p>論文另有 clamping：在中間步驟，把預測的乾淨向量移到最近的詞向量，再繼續生成。用三個簡單詞向量算一次：</p><p>\\[\\begin{aligned}e_A&=(0,0),\\quad e_B=(2,0),\\\\e_C&=(0,2),\\quad \\hat e=(1.2,0.4).\\end{aligned}\\]</p><p>\\(\\hat e\\) 到 A、B、C 的平方距離依序為 1.6、0.8、4.0，所以這次最近向量是 B。這個小例子對應 clamping 的最近鄰操作；最終 rounding 的 softmax 分布則是模型學出的另一個映射。</p><p>圖中的控制器利用連續空間的可微性：若希望句子符合某種語法或屬性，就沿著 classifier 給出的梯度調整中間向量，再把它轉回文字。這正是原論文後半的 controllable generation。</p>"
+    },
+    {
+      "id": "diffuseq",
+      "title": "固定來源句，只對要生成的目標句加噪",
+      "html": "<figure><a href=\"assets/frames/67_M2qP5ssY/frame-000622.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/67_M2qP5ssY/frame-000622.webp\" alt=\"DiffuSeq 保留來源表示並對目標文字做 partial noising\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>DiffuSeq 把來源與目標的 embedding 放在一起，Gaussian noise 只逐步加在目標部分。圖中的問句保留為條件，回答則從噪聲中還原。 <a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=622s\" target=\"_blank\" rel=\"noopener\">原片 10:22</a></figcaption></figure><p>如果任務是「讀一個問題，產生回答」，來源句與目標句各有角色。<a href=\"https://arxiv.org/pdf/2210.08933\">DiffuSeq §3</a>把兩段 embedding 串接在一起：來源部分提供條件，前向的 partial noising 只逐步擾動目標部分。</p><p>設來源有 m 個 token、目標有 n 個 token，表示張量共有 \\((m+n)\\times d\\) 個數值。每個去噪步都能透過 attention 讀到來源資訊，並更新整段目標的連續表示。最後再把目標表示轉成文字。</p><p>因此，做 conditional diffusion 時，可以先在張量上明確標出「哪一段提供條件、哪一段要生成」，再決定前向噪聲與反向 loss 要套在哪裡。</p><p>推論時先抽出目標端的 \\(y_T\\)，和固定的來源 embedding 串接。每次更新後，論文 §3 的 anchoring 步驟會把來源片段覆寫回原始 embedding，並對預測向量做回到詞向量空間的處理。這樣來源句持續作為條件，生成迴圈把運算用在要回答的目標句。</p>"
+    },
+    {
+      "id": "discrete-state",
+      "title": "也可以讓每一步直接留在 token 空間",
+      "html": "<figure><a href=\"assets/frames/67_M2qP5ssY/frame-000665.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/67_M2qP5ssY/frame-000665.webp\" alt=\"編輯式 DiffusER 與 absorbing MASK 離散擴散的課堂對照\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>上半是 DiffusER 的插入、刪除、取代與保留；下半是 D3PM 的 MASK 序列。兩種方法都在離散文字狀態中定義破壞與修復，所用的轉移規則各自不同。 <a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=665s\" target=\"_blank\" rel=\"noopener\">原片 11:05</a></figcaption></figure><p>另一條路是直接定義 token 如何變動。<a href=\"https://arxiv.org/pdf/2210.16886\">DiffusER</a>使用 INSERT、DELETE、REPLACE、KEEP 四種編輯操作，讓句子在多輪修改中形成；插入與刪除也能改變序列長度。</p><p><a href=\"https://arxiv.org/html/2107.03006v3\">D3PM</a>則把單步轉移寫成 categorical transition matrix。以下選其中的 absorbing MASK 設定：一般 token 以某個機率被蓋成 MASK，而 MASK 在前向過程中保持 MASK。這樣每一步都能直接用有限狀態的機率表算出來。</p>"
+    },
+    {
+      "id": "mask-transition",
+      "title": "三個狀態，就能算完整的遮罩前向與後驗",
+      "html": "<p>狀態順序固定為 A、B、M，其中 M 表示 MASK。矩陣的第 i 列、第 j 欄代表 \\(q(x_t=j\\mid x_{t-1}=i)\\)。遮罩機率為 \\(\\beta\\) 時：</p><p>\\[Q(\\beta)=\\begin{bmatrix}1-\\beta&amp;0&amp;\\beta\\\\0&amp;1-\\beta&amp;\\beta\\\\0&amp;0&amp;1\\end{bmatrix}.\\]</p><p>每一列加總為 1。先用 \\(\\beta_1=0.2\\)，再用 \\(\\beta_2=0.5\\)：</p><p>\\[Q_1Q_2=\\begin{bmatrix}0.4&amp;0&amp;0.6\\\\0&amp;0.4&amp;0.6\\\\0&amp;0&amp;1\\end{bmatrix}.\\]</p><p>原 token 留到第二步的機率是 \\((1-0.2)(1-0.5)=0.4\\)。四個位置若各自依這個規則遮罩，第二步的 MASK 數量期望為 \\(4\\times0.6=2.4\\)。再接一個 \\(\\beta_3=1\\) 的步驟，所有位置都進入 MASK。</p><p>現在固定乾淨 token \\(x_0=A\\)，並看到 \\(x_2=M\\)。第一步可能還是 A，也可能已經成為 M：</p><table><thead><tr><th>中間 \\(x_1\\)</th><th>到達 \\(x_2=M\\) 的聯合機率</th><th>給定 \\(x_2=M,x_0=A\\) 後</th></tr></thead><tbody><tr><td>A</td><td>0.8×0.5=0.4</td><td>0.4/0.6=2/3</td></tr><tr><td>B</td><td>0</td><td>0</td></tr><tr><td>M</td><td>0.2×1=0.2</td><td>0.2/0.6=1/3</td></tr></tbody></table><p>這又是 Bayes：先算能到達目前狀態的路徑，再除以總機率。訓練時知道乾淨 token，可以得到這種後驗目標；生成時由模型從目前的遮罩序列預測反向 categorical 分布。</p>"
+    },
+    {
+      "id": "mask-learned-reverse",
+      "title": "網路預測乾淨 token，怎麼變成前一步的機率？",
+      "html": "<p>沿用 A、B、MASK 三個狀態，\\(\\beta_1=0.2,\\beta_2=0.5\\)。觀察到 \\(x_2=\\mathrm{MASK}\\)，若乾淨 token 已知為 A，上一節算出：</p><p>\\[\\begin{gathered}q(x_1\\mid x_2=\\mathrm{MASK},x_0=A)\\\\=(2/3,\\ 0,\\ 1/3).\\end{gathered}\\]</p><p>生成時，模型需要根據現在看到的序列，預測原本的乾淨 token。假設它在 A、B 上給出：</p><p>\\[\\pi_\\theta=(0.7,\\ 0.3).\\]</p><p>把 A 的後驗和 B 的後驗各乘預測機率，便得到這一步可抽樣的分布：</p><p>\\[\\begin{aligned}&p_\\theta(x_1\\mid x_2=\\mathrm{MASK})\\\\&=0.7(2/3,0,1/3)\\\\&\\quad+0.3(0,2/3,1/3)\\\\&=(0.466667,\\ 0.2,\\ 0.333333).\\end{aligned}\\]</p><p>三個結果的意思很具體：A 的機率約 46.67%，B 為 20%，另有 33.33% 繼續留作 MASK。這把模型的「乾淨 token 分布」接到了「前一步狀態分布」。推導對應 <a href=\"https://arxiv.org/html/2107.03006v3#S3\">D3PM §3 的 Bayes 後驗與 \\(x_0\\) 參數化</a>。</p><p>一般化時，令 \\(a_t=\\prod_{j=1}^{t}(1-\\beta_j)\\) 為 token 尚未被遮住的機率。已看到 MASK 時，這一步揭露乾淨 token 的機率為：</p><p>\\[r_t=\\frac{a_{t-1}\\beta_t}{1-a_t}.\\]</p><p>於是 A、B、MASK 的反向分布為 \\((r_t\\pi_A,r_t\\pi_B,1-r_t)\\)。本例 \\(r_2=0.8(0.5)/0.6=2/3\\)。若目前已看見 A，前一步也必定是 A：absorbing 前向鏈只會保留原 token 或把它遮住。</p>"
+    },
+    {
+      "id": "mask-kl-to-ce",
+      "title": "離散後驗的 KL，也能化成帶權重的訓練損失",
+      "html": "<p>假設這筆訓練資料的正解是 A，且現在觀察到 MASK。拿上一節的真後驗與模型反向分布算 KL：</p><p>\\[\\begin{aligned}D_{\\rm KL}(q\\Vert p_\\theta)&=\\frac23\\log\\frac{2/3}{(2/3)\\pi_A}\\\\&\\quad+\\frac13\\log\\frac{1/3}{1/3}\\\\&=-\\frac23\\log\\pi_A.\\end{aligned}\\]</p><p>MASK 那一項相消，B 在真後驗中的機率為 0，留下 A 的交叉熵與係數 \\(2/3\\)。代入 \\(\\pi_A=0.7\\)，得到 0.237783296。</p><p>對同一筆 \\(x_0=A\\)，前向兩步後成為 MASK 的機率是 0.6；未遮住時，兩個反向分布都確定回到 A，KL 為 0。因此這個時間步對前向抽樣取期望後，交叉熵係數是：</p><p>\\[0.6\\times\\frac23=0.4.\\]</p><p>若用 logits \\(\\ell=(\\ell_A,\\ell_B)\\) 產生 softmax，已觀察到 MASK 的這筆損失梯度為：</p><p>\\[\\begin{aligned}\\nabla_\\ell L&=\\frac23\\bigl((0.7,0.3)-(1,0)\\bigr)\\\\&=(-0.2,0.2).\\end{aligned}\\]</p><p>梯度下降會提高 A 的 logit、降低 B 的 logit。附檔直接建立三狀態 KL，再讓 PyTorch 反向傳播，得到相同梯度；把未遮住的機率也納入期望後，梯度為 \\((-0.12,0.12)\\)。這和前篇 Gaussian KL 變成加權 MSE 的路線接起來了：Gaussian 的目標是連續向量，這裡的目標是離散 token。</p>"
+    },
+    {
+      "id": "independent-positions",
+      "title": "「演員」與「老師」，為什麼會拼出「老員」？",
+      "html": "<figure><a href=\"assets/frames/67_M2qP5ssY/frame-000778.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/67_M2qP5ssY/frame-000778.webp\" alt=\"Mask-Predict 各位置第一次獨立預測形成老員的課堂例子\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>課堂把同一提示的兩種合理回答放在一起。各位置第一次獨立預測後，第一格選了「老」、第二格選了「員」，形成跨答案的組合；數字 0.3、0.8 是這次選出 token 的分數。 <a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=778s\" target=\"_blank\" rel=\"noopener\">原片 12:58</a></figcaption></figure><p>固定同一個提示，假設只有兩種有效答案：\\(P(\\text{演員})=0.5\\)、\\(P(\\text{老師})=0.5\\)。第一字的邊際是「演／老」各 0.5，第二字是「員／師」各 0.5。</p><p>如果這一輪從兩個位置的邊際分布各自抽樣，四種組合都會出現：</p><table><thead><tr><th>結果</th><th>獨立抽樣機率</th><th>這個例子的有效答案</th></tr></thead><tbody><tr><td>演員</td><td>0.25</td><td>是</td></tr><tr><td>演師</td><td>0.25</td><td>否</td></tr><tr><td>老員</td><td>0.25</td><td>否</td></tr><tr><td>老師</td><td>0.25</td><td>是</td></tr></tbody></table><p>有效答案總機率是 0.5。兩個位置各自的邊際都正確，但乘起來之後，原答案中「演搭配員、老搭配師」的相依關係消失了。多輪生成可以把已選出的部分答案放回條件，讓下一輪使用更具體的上下文。</p>"
+    },
+    {
+      "id": "conditional-refill",
+      "title": "保留一個位置，再用條件分布重填",
+      "html": "<figure><a href=\"assets/frames/morning-sampling2026/frame-000798.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/morning-sampling2026/frame-000798.webp\" alt=\"把第一輪信心較低的老字改成 MASK\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>第一輪的三個信心值是 0.3、0.8、0.9；這個動畫狀態先把最低的第一格遮住，第二格「員」與 END 保留，下一輪會讀取它們。 <a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=798s\" target=\"_blank\" rel=\"noopener\">原片 13:18</a></figcaption></figure><p>先看一個能精確計算的修復方式：保留第一字，第二字使用原始 joint 所推出的條件分布。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"條件重填機率\"><table style=\"min-width:700px\"><thead><tr><th>保留的第一字</th><th>它的機率</th><th>\\(P(\\text{員}\\mid\\text{第一字})\\)</th><th>\\(P(\\text{師}\\mid\\text{第一字})\\)</th></tr></thead><tbody><tr><td>演</td><td>0.5</td><td>1</td><td>0</td></tr><tr><td>老</td><td>0.5</td><td>0</td><td>1</td></tr></tbody></table></div><p>例如 \\(P(\\text{員}\\mid\\text{演})=P(\\text{演員})/P(\\text{演})=0.5/0.5=1\\)。重填後的完整分布為：演員 0.5、老師 0.5，其餘兩種為 0；有效答案總機率因此變成 1。</p><p>這裡使用了 toy joint 的精確條件分布。實際模型用學出的條件預測來完成同樣的操作，重填品質取決於該分布學得多準。附檔從 joint 真正計算兩側邊際、兩方向條件表與重填結果，修改答案比例後可以重新跑。</p><figure><a href=\"assets/frames/67_M2qP5ssY/frame-000814.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/67_M2qP5ssY/frame-000814.webp\" alt=\"保留員並重新遮罩第一字後產生演員的第二輪預測\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>課堂保留較有把握的「員」與結尾，把分數較低的第一格重新遮罩。下一輪讀到「員」這個條件，將第一格填成「演」。 <a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=814s\" target=\"_blank\" rel=\"noopener\">原片 13:34</a></figcaption></figure><p>課堂圖走的是相反方向：保留第二字「員」，重填第一字。剛才的 joint 同樣給出 \\(P(\\text{演}\\mid\\text{員})=1\\)，所以兩種方向都能把這個小例子的相依關係接回來。</p>"
+    },
+    {
+      "id": "confidence-selection-bias",
+      "title": "答案都通順以後，兩種答案各出現多少次？",
+      "html": "<p>把合法答案改成兩種：00 的機率為 0.7，11 的機率為 0.3。兩格全被遮住時，每格邊際都是 \\((0.7,0.3)\\)。先獨立抽兩格，四種結果的機率依序為：</p><p>\\[\\begin{aligned}P(00)&=0.49,\\quad P(01)=0.21,\\\\P(10)&=0.21,\\quad P(11)=0.09.\\end{aligned}\\]</p><p>如果固定保留第一格，再用正確條件分布重填第二格，看到 0 就補 0、看到 1 就補 1，最後回到 \\(P(00)=0.7,P(11)=0.3\\)。</p><p>現在換一個保留規則：比較剛抽到的兩個 token 在第一輪的機率，留較高者，平手時留第一格，再重填另一格。對混合的 01 或 10，0 的分數是 0.7、1 的分數是 0.3，所以兩種混合答案都留 0，再補成 00。最後：</p><p>\\[\\begin{aligned}P(00)&=0.49+0.21+0.21=0.91,\\\\P(11)&=0.09.\\end{aligned}\\]</p><figure><a href=\"assets/experiments/morning-sampling2026/mask-refill.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/morning-sampling2026/mask-refill.webp\" alt=\"兩個 token 的生成分布與保留規則對照\" loading=\"lazy\" width=\"1363\" height=\"712\"></a><figcaption>四欄固定是 00、01、10、11。固定保留第一格時，重填後回到資料的 0.7／0.3；依已抽 token 的邊際信心保留時，兩個混合結果都轉成 00，比例變成 0.91／0.09。這張圖採本節明列的兩格規則與精確條件分布。</figcaption></figure><p>兩種重填法的有效答案率都等於 1。若也關心是否重現資料的出現比例，可以一起量 total variation：</p><p>\\[\\operatorname{TV}(P,Q)=\\frac12\\sum_y|P(y)-Q(y)|.\\]</p><p>獨立抽樣、固定留第一格、信心留格三種方法，與資料分布的 TV 依序為 0.42、0、0.21。原課程的低信心重填帶來了明確的上下文；保留位置的規則也在選擇哪些答案更容易留下。後面的 MaskGIT 會再用退火的隨機分數調整這個選擇。</p>"
+    },
+    {
+      "id": "mask-predict-training",
+      "title": "模型怎麼學會依照不同的遮罩重填？",
+      "html": "<p><a href=\"https://aclanthology.org/D19-1633.pdf\">Mask-Predict §2–3</a>使用 conditional masked language model。訓練時先選一批要遮住的目標位置 \\(\\mathcal M\\)，模型讀取來源句與其餘未遮住的目標 token，對遮住的位置做交叉熵：</p><p>\\[L_{\\mathrm{mask}}=-\\sum_{i\\in\\mathcal M}\\log p_\\theta(y_i\\mid X,Y_{\\mathrm{obs}}).\\]</p><p>來源 X 與可見的目標 \\(Y_{\\mathrm{obs}}\\) 都是條件。Decoder 的 self-attention 可以讀取目標序列兩側的可見資訊。訓練時會遇到只遮少數 token，也會遇到全部遮住的樣本，因此能學到不同難度的補全。</p><p>原論文先預測目標長度 N，再放入 N 個 MASK。每一輪選出低信心的位置重新遮罩，接著為這些位置各取機率最高的 token；重新遮罩的數量隨輪次下降。課堂用 END 標出答案結尾，方便展示前後兩輪的變化。</p><p>同一輪中的各位置可以並行計算；下一輪則讀取上一輪留下的結果。當完整答案有多種可能時，這種逐輪增加條件的方式，讓模型有機會逐步協調各位置。</p><p>原論文的 12-token、3 輪例子，進入每次預測前分別遮住 12、8、4 個位置。未被重遮的 token 及其儲存分數先保留；下一輪重新比較所有位置時，早先填過的低分 token 仍可能被選中。這是論文 §3.1–3.2 的確切流程，與上面為了計算分布而使用的 categorical 抽樣小例子各有明確的選擇規則。</p>"
+    },
+    {
+      "id": "masked-mlp-training",
+      "title": "真的訓練一個小模型，學會 MM、0M、1M 的補全",
+      "html": "<p>剛才的條件機率可以由一個小網路學出來。資料仍是 \\(P(00)=0.7,P(11)=0.3\\)，M 表示 MASK。本實驗把 MM、只遮第一格、只遮第二格三種遮罩形狀各給 \\(1/3\\) 的機率；與兩種乾淨答案交叉後，共六個加權訓練例子。</p><p>每個位置用長度 3 的 one-hot 表示 0、1、M，兩格串成 6 維輸入。網路是：</p><p>\\[6\\xrightarrow{\\rm Linear}16\\xrightarrow{\\tanh}16\\xrightarrow{\\rm Linear}4.\\]</p><p>最後 4 個 logits 分成兩組，每個位置各預測 0 或 1。總參數數為 \\((6\\times16+16)+(16\\times4+4)=180\\)。推論時直接複製可見 token，只取被遮住位置的 logits 來補全。</p><p>每個訓練例子先把被遮住位置的 CE 取平均，再乘「資料機率／3」。六個例子全部放入同一次更新，使用其精確加權梯度；Adam 學習率 0.03，CPU float64，seed=20261111，更新 2000 次。</p><p>只遮一格時，另一格已經透露正解，最佳 CE 可趨近 0。全遮時還有兩種可能，最佳 CE 是二元熵 \\(H(0.7,0.3)\\)。因此整體最佳值為：</p><p>\\[\\begin{aligned}L_*&=\\frac13[-0.7\\log0.7-0.3\\log0.3]\\\\&=0.203621434.\\end{aligned}\\]</p><figure><a href=\"assets/experiments/morning-sampling2026/mask-training.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/morning-sampling2026/mask-training.webp\" alt=\"180 參數遮罩模型的 loss 與距離理論最小值\" loading=\"lazy\" width=\"1611\" height=\"712\"></a><figcaption>左圖橫軸採 symlog，讓初期與後期更新同時可讀；右圖橫軸為線性，縱軸為對數。實際 Adam 訓練的 loss 從 0.829292 降到 0.203626。右圖放大與理論最小值 0.203621 的差距，可看到第 1000、1600 次附近的小幅回升。六個加權例子、學習率與隨機種子都固定，曲線保留各次記錄值。</figcaption></figure><table><thead><tr><th>輸入</th><th>讀取的位置與機率</th></tr></thead><tbody><tr><td>MM</td><td>第 1 格預測 0：0.700000498；第 2 格預測 0：0.699999559</td></tr><tr><td>0M</td><td>第 2 格預測 0：0.999994924</td></tr><tr><td>1M</td><td>第 2 格預測 1：0.999988732</td></tr><tr><td>M0</td><td>第 1 格預測 0：0.999994035</td></tr><tr><td>M1</td><td>第 1 格預測 1：0.999988285</td></tr></tbody></table><p>再把學得的條件表放入前節兩個重填規則。固定留第一格的理論有效率為 0.999993，信心留格為 0.999994；後者生成 00、11 的機率約為 0.909995、0.089999。實際各抽 20,000 次，固定留第一格得到 13,975 個 00、6,025 個 11；信心留格得到 18,106 個 00、1,894 個 11。這次抽樣恰好沒有產生混合答案，四格完整機率仍保留在 JSON。</p><p><a href=\"experiments/morning_sampling2026_masked.py\" download>訓練與抽樣程式</a>、<a href=\"experiments/output/morning-sampling2026/masked_mlp.pt\" download>實際權重</a>與<a href=\"experiments/output/morning-sampling2026/masked.json\" download>完整結果</a>都可重跑。原 Mask-Predict 的訓練先均勻選遮罩數，再選位置；本小實驗選用三個形狀等權，讓理論最小值與程式直接對上。</p>"
+    },
+    {
+      "id": "mask-reveal-rounds",
+      "title": "平行揭露多做幾輪，錯配會減少多少？",
+      "html": "<p>再把兩格答案放進一條 absorbing MASK 反向鏈。設定 T 輪，前向的保留機率為 \\(a_t=1-t/T\\)，對應：</p><p>\\[\\beta_t=\\frac{1}{T-t+1},\\qquad r_t=\\frac1t.\\]</p><p>從兩格全遮住的 t=T 開始，每輪每個仍為 M 的位置，獨立以 \\(1/t\\) 的機率揭露 token。揭露時依目前可見的整個序列預測：若另一格已確定，就跟它一致；若另一格也還是 M，就用 \\((0.7,0.3)\\)。已揭露的格子保持原值。</p><p>一個位置恰好在反向時間 t 第一次揭露的機率是：</p><p>\\[\\begin{aligned}P(R=t)&=\\left[\\prod_{k=t+1}^{T}\\left(1-\\frac1k\\right)\\right]\\frac1t\\\\&=\\frac{t}{T}\\frac1t=\\frac1T.\\end{aligned}\\]</p><p>兩個位置的揭露時間各自均勻落在 \\(1,\\ldots,T\\)。如果它們在不同輪揭露，後揭露的格子可以讀到前一格，得到一致答案。若同輪揭露，兩格都從沒有可見 token 的條件出發，獨立抽樣出混合答案的機率為 \\(2(0.7)(0.3)=0.42\\)。兩格同輪的機率為 \\(1/T\\)，所以：</p><p>\\[P(\\text{有效答案})=1-\\frac{0.42}{T}.\\]</p><p>完整四格分布也可寫出：</p><p>\\[\\begin{aligned}P(00)&=0.7-\\frac{0.21}{T},\\\\P(01)=P(10)&=\\frac{0.21}{T},\\\\P(11)&=0.3-\\frac{0.21}{T}.\\end{aligned}\\]</p><figure><a href=\"assets/experiments/morning-sampling2026/mask-reveal.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/morning-sampling2026/mask-reveal.webp\" alt=\"遮罩反向鏈的輪數與有效答案率\" loading=\"lazy\" width=\"1611\" height=\"712\"></a><figcaption>左圖的精確曲線使用本節正確條件分布；叉號把實際 MLP 學得的五種遮罩條件表帶入逐步抽樣，每組 20,000 筆。右圖列四種完整答案的解析機率。T=1、5、20 的解析有效率為 0.58、0.916、0.979。</figcaption></figure><p>程式另外列出全部 \\(3^2=9\\) 個狀態，用 9×9 轉移矩陣逐輪相乘，確認與上式一致。帶入學得的 MLP，20 輪後的精確有效率為 0.978993，20,000 筆實抽得到 97.95%。這個例子把「多一輪就多一份上下文」變成可以計算的錯配機率。</p><p>這裡的反向鏈在 token 揭露後固定它；Mask-Predict 使用上一節的低信心重遮罩規則，可在後續輪次重新選中早先填好的位置。讀取樣方法時，把每一輪允許改動的集合也寫進流程，就能重做相同的實驗。</p>"
+    },
+    {
+      "id": "image-tokens",
+      "title": "換成視覺 token，同樣能做遮罩預測",
+      "html": "<figure><a href=\"assets/frames/67_M2qP5ssY/frame-000885.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/67_M2qP5ssY/frame-000885.webp\" alt=\"MaskGIT 的影像 tokenizer 與 masked visual token modeling 訓練\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>上半把影像編碼、量化成 codebook 索引，再由影像 decoder 重建。下半的 bidirectional Transformer 學的是補回被遮住的視覺 token。 <a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=885s\" target=\"_blank\" rel=\"noopener\">原片 14:45</a></figcaption></figure><p><a href=\"https://arxiv.org/abs/2202.04200\">MaskGIT</a>先訓練影像 tokenizer：encoder 把圖片壓到較小的網格，每一格查找 codebook，得到離散 token ID；影像 decoder 再從相應的向量重建圖片。</p><p>接著固定這個 token 表示，訓練另一個 Transformer：隨機把部分視覺 token 換成 MASK，讓它利用四周可見 token，預測被蓋住的 codebook ID。訓練 loss 也是對遮罩位置的交叉熵。</p><p>生成時有兩個清楚的工作：Transformer 逐輪產生 token 網格；完成後，查出 codebook 向量，再交給影像 decoder 產生像素。原片後面的流程圖把 token 預測網路也叫 decoder，讀圖時可以依輸入與輸出判斷它正在做哪一個工作。</p>"
+    },
+    {
+      "id": "maskgit-iterations",
+      "title": "先補整張，再留下有把握的位置",
+      "html": "<figure><a href=\"assets/frames/67_M2qP5ssY/frame-000936.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/67_M2qP5ssY/frame-000936.webp\" alt=\"MaskGIT 多輪平行預測逐步形成火鶴影像\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>上排是目前保留或遮住的 token；下排把每一輪的預測解碼成圖片，方便觀察整體結構逐漸一致。已保留的 token 會成為後續輪次的條件。 <a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=936s\" target=\"_blank\" rel=\"noopener\">原片 15:36</a></figcaption></figure><p>MaskGIT 從整張 token 網格都被遮住的狀態開始。每輪先對遮住的位置預測 categorical 分布、抽出候選 token，接著依信心分數與遮罩排程，保留一部分結果，其餘位置留待下一輪重填。原論文的實作另以隨輪次退火的隨機性調整遮罩選擇。</p><p>排程決定每輪還剩多少位置需要處理。Cosine 排程在前期保留較少位置，讓模型先建立一部分有把握的內容；後期再較快地補齊。這個操作依據的是目前預測的信心與上下文，每輪可以同時更新分散在不同區域的位置。</p>"
+    },
+    {
+      "id": "maskgit-code-schedule",
+      "title": "照官方程式走一次：信心、cosine 排程與最後一輪",
+      "html": "<p><a href=\"https://github.com/google-research/maskgit/blob/main/maskgit/libml/parallel_decode.py\">MaskGIT 官方取樣程式</a>每輪先從 categorical 分布抽出 token，再取「這次抽到的 token」的機率 \\(p_i\\)。決定下一輪遮住誰時，用：</p><p>\\[c_i=\\log p_i+\\tau_k g_i,\\qquad g_i\\sim\\operatorname{Gumbel}(0,1).\\]</p><p>把原碼的 <code>choice_temperature</code> 記為 \\(\\tau_{\\rm init}\\)，第 k 輪使用：</p><p>\\[\\tau_k=\\tau_{\\rm init}\\left(1-\\frac{k+1}{K}\\right).\\]</p><p>溫度隨輪次降到 0。分數低的位置重新遮住；原本已確定的 token 則給 \\(+\\infty\\) 排序分數，使它們繼續保留。</p><p>用兩個尚未確定位置算一次：抽到的 token 機率為 0.6、0.55，固定這次 Gumbel 值為 −1、1。若 \\(\\tau_k=0.5\\)，分數是 −1.010826、−0.097837，會先遮第 1 格；若 \\(\\tau_k=0\\)，分數為 −0.510826、−0.597837，會遮第 2 格。退火讓前期的保留順序帶有隨機性，後期逐漸依預測機率排序。</p><p>遮罩數由<a href=\"https://github.com/google-research/maskgit/blob/main/maskgit/libml/mask_schedule.py\"> cosine 排程</a>計算。以 256 個初始 MASK、手動設定 8 輪為例，先取 \\(\\lfloor256\\cos(\\pi r/2)\\rfloor\\)，再套用原碼「至少保留一個新預測、內部至少留一個 MASK」的限制，得到：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"MaskGIT 八輪遮罩數\"><table style=\"min-width:630px\"><thead><tr><th>本輪</th><th>進來時的 MASK 數</th><th>cosine 算出的原始數</th><th>給下一輪的內部 MASK 數</th></tr></thead><tbody><tr><td>1</td><td>256</td><td>251</td><td>251</td></tr><tr><td>2</td><td>251</td><td>236</td><td>236</td></tr><tr><td>3</td><td>236</td><td>212</td><td>212</td></tr><tr><td>4</td><td>212</td><td>181</td><td>181</td></tr><tr><td>5</td><td>181</td><td>142</td><td>142</td></tr><tr><td>6</td><td>142</td><td>97</td><td>97</td></tr><tr><td>7</td><td>97</td><td>49</td><td>49</td></tr><tr><td>8</td><td>49</td><td>0</td><td>1</td></tr></tbody></table></div><p>最後一列為什麼還有 1？因為原碼每輪先把完整的 <code>sampled_ids</code> 存到 <code>final_seqs</code>，接著才替內部狀態重遮罩。函式回傳 <code>final_seqs</code>，其中最後一張快照已把 49 格全部填好，沒有剩餘 MASK。重做這個迴圈時，儲存輸出的位置會直接決定最後拿到什麼。</p><p>官方函式預設是 12 輪，本表明確改成 8 輪示範整數計數。附檔重算了排程、信心分數與 top-p；影像模型本身沿用原論文與影片說明。<a href=\"experiments/morning_sampling2026_token_choices.py\" download>算例程式</a>的結果存於<a href=\"experiments/output/morning-sampling2026/token-choices.json\" download>token-choices.json</a>。</p>"
+    },
+    {
+      "id": "parallel-cost",
+      "title": "圖中的 8 輪與 256 輪，分別在數什麼？",
+      "html": "<figure><a href=\"assets/frames/67_M2qP5ssY/frame-001004.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/67_M2qP5ssY/frame-001004.webp\" alt=\"MaskGIT 八輪平行生成與 autoregressive 二百五十六輪序列生成比較\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>上方範例用 8 輪完成 256 個視覺 token，下方 autoregressive 範例每輪確定下一個 token，共 256 輪。每輪處理的工作量不同，這張圖呈現的是生成順序與模型呼叫方式。 <a href=\"https://www.youtube.com/watch?v=67_M2qP5ssY&amp;t=1004s\" target=\"_blank\" rel=\"noopener\">原片 16:44</a></figcaption></figure><p>圖中的 MaskGIT 每輪會處理整個 token 網格，但只留下選定的位置；autoregressive 方法則依序增加一個 token。要比較實際延遲，可以固定同一硬體、圖片尺寸與批次，再量完整生成時間、模型呼叫次數、每輪運算與記憶體。</p><p><a href=\"https://arxiv.org/html/2301.00704v1#S2\">Muse</a>把這條路接到文字生圖：使用預訓練且固定的 T5 文字表示作條件，先產生低解析度視覺 token，再以低解析度 token 與文字為條件，補出高解析度 token。其論文設定中，base model 以 24 輪產生 256 個 token，super-resolution model 以 8 輪產生 4096 個 token。兩階段的模型、上下文與每輪工作量各自影響時間。</p><p>把這裡的離散 token 路線，和<a href=\"#/lesson/generation-control\">文字生圖共同架構</a>中的連續 latent diffusion 對照，就能沿著「表示空間 → 生成規則 → 影像 decoder」讀懂不同系統。</p>"
+    },
+    {
+      "id": "run-and-next",
+      "title": "在 CPU 重跑取樣、訓練與圖表",
+      "html": "<p>在專案根目錄開啟終端機，使用現有 CPU PyTorch 環境依序執行：</p><pre><code>.qa\\torch-env\\Scripts\\python.exe experiments\\morning_sampling2026_ddim.py\n.qa\\torch-env\\Scripts\\python.exe experiments\\morning_sampling2026_masked.py\n.qa\\torch-env\\Scripts\\python.exe experiments\\morning_sampling2026_token_choices.py\n.qa\\torch-env\\Scripts\\python.exe experiments\\morning_sampling2026_plots.py</code></pre><p>第一支程式固定解析噪聲預測器，把每組 50,000 筆樣本實際走完；第二支訓練 180 參數 MLP，再做 9 狀態機率傳遞與逐筆抽樣；第三支算文字候選、embedding 距離與官方遮罩排程；第四支讀取已存結果畫圖。想調整圖面時，直接重跑第四支即可。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"本篇程式與結果\"><table style=\"min-width:600px\"><thead><tr><th>程式</th><th>結果</th><th>先讀哪些數值</th></tr></thead><tbody><tr><td><a href=\"experiments/morning_sampling2026_ddim.py\" download>DDIM</a></td><td><a href=\"experiments/output/morning-sampling2026/ddim.json\" download>ddim.json</a></td><td>ddim 各列的 eta、nfe、exact_variance、sample_variance_ddof0；manual_two_jump_path 與 small_schedule</td></tr><tr><td><a href=\"experiments/morning_sampling2026_masked.py\" download>遮罩 MLP</a></td><td><a href=\"experiments/output/morning-sampling2026/masked.json\" download>masked.json</a></td><td>training.history、absorbing_KL、finite_chain_learned、refill_learned</td></tr><tr><td><a href=\"experiments/morning_sampling2026_token_choices.py\" download>token 算例</a></td><td><a href=\"experiments/output/morning-sampling2026/token-choices.json\" download>token-choices.json</a></td><td>nucleus、embedding、maskgit_schedule、maskgit_confidence</td></tr><tr><td><a href=\"experiments/morning_sampling2026_plots.py\" download>繪圖</a></td><td><a href=\"assets/experiments/morning-sampling2026/figure-list.json\" download>圖檔清單</a></td><td>八張本篇圖表</td></tr></tbody></table></div><p>已有的<a href=\"experiments/output/morning-sampling2026/masked_mlp.pt\" download>模型權重</a>也能直接載入。以下程式讀取 MM、0M、1M 三種輸入；M 的編碼是 2，每個輸出位置的最後一維依序為 token 0、1 的機率：</p><pre><code class=\"language-python\">import torch\nfrom torch import nn\n\nmodel = nn.Sequential(\n    nn.Linear(6, 16), nn.Tanh(), nn.Linear(16, 4)\n).double().eval()\nmodel.load_state_dict(torch.load(\n    \"experiments/output/morning-sampling2026/masked_mlp.pt\",\n    map_location=\"cpu\", weights_only=True\n))\ntokens = torch.tensor([[2, 2], [0, 2], [1, 2]])\nx = torch.nn.functional.one_hot(tokens, num_classes=3)\nx = x.flatten(1).double()\nwith torch.no_grad():\n    probabilities = model(x).reshape(-1, 2, 2).softmax(-1)\nprint(probabilities)\n</code></pre><p>MM 的兩格都讀取模型機率；0M、1M 只讀第二格，第一格直接保留輸入。這段得到的 MM 兩格之 token 0 機率約為 0.700000498、0.699999559；0M 補 0 與 1M 補 1 的機率均超過 0.99998。</p><p>手算部分的<a href=\"experiments/diffusion_objective_examples.py\" download>原有程式</a>與<a href=\"experiments/output/diffusion-objective/verified-examples.json\" download>原有結果</a>也保留，包含固定 \\(x_0,\\epsilon\\) 配對的相鄰／跳步 DDIM、greedy 序列與 A/B/M 轉移矩陣。兩套 DDIM 例子的輸入設定已在正文分開列出。</p><p>改參數時可以從三個地方開始：把 DDIM 的 20 步換成 5 步，先算變異數遞迴再看實抽；把遮罩資料的 0.7／0.3 改成 0.6／0.4，再推導信心留格後的比例；把 MaskGIT 範例改回官方函式預設的 12 輪，逐列核對剩餘 MASK 數。</p><p>下一篇可接<a href=\"#/lesson/generation-control\">文字如何變成圖</a>，把這些更新放回完整文字生圖系統；沿著連續路徑往下讀，接<a href=\"#/lesson/flow-matching\">Flow Matching</a>，實作則接<a href=\"#/lesson/flow-matching-workshop\">Flow Matching 作業</a>。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "在 stationary Gaussian 小例子中，\\(x_t\\sim\\mathcal N(0,1)\\)。只輸出 \\(\\sqrt{0.8}x_t\\)，跨樣本變異數是多少？",
+      "options": [
+        "1",
+        "0.8",
+        "0.2",
+        "0.64"
+      ],
+      "answer": 1,
+      "explanation": "縮放後的變異數乘上係數平方，所以是 \\(0.8\\times1=0.8\\)。若再加上獨立的 \\(\\sqrt{0.2}z\\)，變異數會回到 \\(0.8+0.2=1\\)。"
+    },
+    {
+      "question": "DDIM 設 η=0，且初始 xT、模型與時間表都固定時，哪個敘述正確？",
+      "options": [
+        "每一步一定等於原 DDPM 的條件均值",
+        "所有初始 xT 都會得到同一張圖",
+        "反向更新還需要每一步的新 z",
+        "這條生成路徑固定；換初始 xT 仍可得到不同結果"
+      ],
+      "answer": 3,
+      "explanation": "η=0 使新增隨機項消失，同時噪聲方向係數使用 sqrt(1−alpha_bar_s)。給定起點後路徑固定；起點本身仍來自隨機先驗。"
+    },
+    {
+      "question": "從理論 t=500 跳到 s=100，長度 1000 的零起始累積乘積陣列應讀哪兩格？",
+      "options": [
+        "t 讀 499，s 讀 99",
+        "t 讀 500，s 讀 100",
+        "兩個都讀 400",
+        "t 讀 100，s 讀 500"
+      ],
+      "answer": 0,
+      "explanation": "陣列第一格存理論 t=1 的累積乘積，所以理論時間減 1 才是索引。跳步公式使用兩端的累積 alpha，再由其比例決定這一跳的噪聲係數。"
+    },
+    {
+      "question": "兩步序列例子中，P(A)=0.6、P(B)=0.4，P(a|A)=0.51、P(a|B)=0.99。Greedy 與最高機率整句分別是什麼？",
+      "options": [
+        "都選 Aa",
+        "都選 Ba",
+        "Greedy 選 Aa，整句最高機率為 Ba",
+        "Greedy 選 Ba，整句最高機率為 Aa"
+      ],
+      "answer": 2,
+      "explanation": "Greedy 先選 0.6 的 A，再選 a，得到 0.306 的 Aa。Ba 的完整機率是 0.4×0.99=0.396，比 Aa 高。"
+    },
+    {
+      "question": "WaveGrad 原論文中的直接條件是什麼？",
+      "options": [
+        "文字 token ID",
+        "mel 頻譜",
+        "已經完成的無噪聲波形",
+        "影像的 CLIP embedding"
+      ],
+      "answer": 1,
+      "explanation": "WaveGrad 是以 mel-spectrogram 為條件的波形生成模型。完整文字轉語音流程可以先由其他模型從文字產生 mel，再讓 vocoder 還原波形。"
+    },
+    {
+      "question": "A/B/M 三狀態遮罩例子，前兩步 β=0.2、0.5。已知 x0=A、x2=M，x1=A 的後驗機率是多少？",
+      "options": [
+        "0.4",
+        "0.5",
+        "1/3",
+        "2/3"
+      ],
+      "answer": 3,
+      "explanation": "路徑 x1=A、x2=M 的機率為 0.8×0.5=0.4；直接先成為 M 再留在 M 的機率為 0.2。總和 0.6，所以後驗為 0.4/0.6=2/3。"
+    },
+    {
+      "question": "joint 只有演員與老師，各 0.5。若兩字各自從邊際分布抽樣，有效答案機率是多少？保留第一字並使用精確條件分布重填第二字後，又是多少？",
+      "options": [
+        "先 1，後 1",
+        "先 0.25，後 0.5",
+        "先 0.5，後 1",
+        "先 0.5，後 0.5"
+      ],
+      "answer": 2,
+      "explanation": "各字的邊際都各半，獨立抽樣產生四種等機率組合，其中兩種有效，合計 0.5。精確條件分布把演接到員、老接到師，因此重填後只剩兩種有效答案，總機率為 1。"
+    },
+    {
+      "question": "MaskGIT 的兩個主要生成工作，正確順序是什麼？",
+      "options": [
+        "Transformer 補出離散 token 網格，再由影像 decoder 產生像素",
+        "影像 decoder 先產生 token，Transformer 再對像素做 Gaussian 去噪",
+        "把文字 token 的數字直接當成像素",
+        "每個視覺 token 都代表整張圖片"
+      ],
+      "answer": 0,
+      "explanation": "Tokenizer 定義離散 codebook 表示。生成模型先產生各位置的 codebook ID，查出對應向量後，再由影像 decoder 重建像素。這個表示與生成規則可在元件圖上逐段辨認。"
+    },
+    {
+      "question": "DDIM 取 \\(\\eta=1\\)，且每次只從 t 走到 t−1。此時新增 Gaussian 的變異數是哪一個？",
+      "options": [
+        "\\(\\beta_t\\)",
+        "\\(\\tilde\\beta_t=\\frac{1-\\bar\\alpha_{t-1}}{1-\\bar\\alpha_t}\\beta_t\\)",
+        "\\(1-\\bar\\alpha_t\\)",
+        "固定為 1"
+      ],
+      "answer": 1,
+      "explanation": "跳步式中的 \\(\\bar\\alpha_t/\\bar\\alpha_{t-1}=\\alpha_t=1-\\beta_t\\)，所以最後一個括號化成 \\(\\beta_t\\)，得到已知 \\(x_0,x_t\\) 的後驗變異數 \\(\\tilde\\beta_t\\)。本篇的固定 β 連續 decoder 另依其指定的 \\(\\beta_t\\) 抽樣。"
+    },
+    {
+      "question": "500→100 在 \\(\\eta=1\\) 時的 \\(\\sigma^2\\) 為 0.101973489。改成 \\(\\eta=0.5\\) 後，\\(\\sigma^2\\) 約為多少？",
+      "options": [
+        "0.050986745",
+        "0.203946978",
+        "0.025493372",
+        "0.101973489"
+      ],
+      "answer": 2,
+      "explanation": "\\(\\sigma^2\\) 隨 \\(\\eta^2\\) 縮放，所以乘上 \\(0.5^2=0.25\\)：\\(0.101973489\\times0.25\\approx0.025493372\\)。若看標準差 \\(\\sigma\\)，才是乘 0.5。"
+    },
+    {
+      "question": "標準常態資料的解析預測器為 \\(\\epsilon_*(x_t,t)=\\sqrt{1-\\bar\\alpha_t}x_t\\)。若 \\(\\bar\\alpha_t=0.36,x_t=0.5\\)，噪聲預測與乾淨資料估計依序是多少？",
+      "options": [
+        "0.4 與 0.3",
+        "0.3 與 0.4",
+        "0.8 與 0.6",
+        "0.5 與 0.5"
+      ],
+      "answer": 0,
+      "explanation": "\\(\\epsilon_*=\\sqrt{0.64}(0.5)=0.4\\)；\\(\\hat x_0=\\sqrt{0.36}(0.5)=0.3\\)。兩者是給定目前 \\(x_t\\) 的條件平均，對應母體 MSE 最佳預測。"
+    },
+    {
+      "question": "兩跳範例中，\\(\\eta=0\\) 先把 \\(x_{500}=0.7\\) 更新成 \\(x_{100}=0.401483358\\)。下一次估噪聲時應輸入哪一組？",
+      "options": [
+        "原起點 0.7 與時間 500",
+        "第一個乾淨估計 0.196233914 與時間 0",
+        "原起點 0.7 與時間 100",
+        "目前狀態 0.401483358 與時間 100"
+      ],
+      "answer": 3,
+      "explanation": "第二次模型呼叫讀取更新後的狀態與它的時間，得到 \\(\\epsilon_*(x_{100},100)=0.128839165\\)，並重新估出 \\(\\hat x_0=0.380249071\\)。每次呼叫都會更新乾淨估計。"
+    },
+    {
+      "question": "時間表為 1000→800→600→400→200→0。這條 DDIM 路徑呼叫噪聲預測器幾次，最後一次使用哪個時間？",
+      "options": [
+        "6 次，t=0",
+        "5 次，t=200",
+        "5 次，t=0",
+        "4 次，t=400"
+      ],
+      "answer": 1,
+      "explanation": "每條箭頭的起點呼叫一次模型，共 5 次。最後在 t=200 預測並更新到 s=0；s=0 是輸出目的地。新程式把 \\(\\bar\\alpha_0=1\\) 放在陣列開頭，讓陣列索引直接等於數學時間。"
+    },
+    {
+      "question": "在解析 Gaussian 例子中，t 的訊號／噪聲方向是 (0.6,0.8)，s 的方向是 (0.8,0.6)。取 \\(\\eta=0\\)，若 \\(V_t=1\\)，這一跳的倍率 B 與 \\(V_s\\) 分別是多少？",
+      "options": [
+        "B=1，V=1",
+        "B=0.48，V=0.2304",
+        "B=0.96，V=0.9216",
+        "B=0.96，V=0.96"
+      ],
+      "answer": 2,
+      "explanation": "\\(B=0.6(0.8)+0.8(0.6)=0.96\\)。這一步沒有新隨機項，變異數乘倍率平方，所以 \\(V_s=0.96^2=0.9216\\)。"
+    },
+    {
+      "question": "同一個 \\(\\eta=0\\) Gaussian 例子，把角度 \\(\\pi/3\\) 的一大跳拆成兩次 \\(\\pi/6\\)。原本倍率為 1/2，拆開後總倍率是多少？",
+      "options": [
+        "3/4",
+        "1/4",
+        "\\(\\sqrt3/2\\)",
+        "1"
+      ],
+      "answer": 0,
+      "explanation": "拆成兩跳後，倍率相乘：\\(\\cos(\\pi/6)\\cos(\\pi/6)=(\\sqrt3/2)^2=3/4\\)。若起始變異數為 1，一跳得到 1/4，兩跳得到 9/16。這正是細分時間減少本例收縮的效果。"
+    },
+    {
+      "question": "直接從 t=1000 跳到 s=0 時，本例的 \\(\\eta=0,0.5,1\\) 為什麼得到相同結果？",
+      "options": [
+        "因為三種 η 會產生相同的新 z",
+        "因為模型在所有時間都輸出 0",
+        "因為線性 β 表只有一個數",
+        "因為 s=0 有累積 α 等於 1，方向項與新隨機項均為 0"
+      ],
+      "answer": 3,
+      "explanation": "代入 \\(\\bar\\alpha_0=1\\)，可得 \\(\\sigma^2=0\\) 及 \\(\\sqrt{1-\\bar\\alpha_0-\\sigma^2}=0\\)，只留下本次 \\(\\hat x_0\\)。解析預測器給出 \\(\\hat x_0=\\sqrt{\\bar\\alpha_{1000}}x_{1000}\\)，母體變異數為 0.0000403583。"
+    },
+    {
+      "question": "實驗中，20 步的解析輸出變異數隨 η=0、0.5、1 為 0.830442、0.805505、0.710758。提高 η 後變異數下降，更新式中哪一項解釋了這件事？",
+      "options": [
+        "只有新 z 的平均值會改變",
+        "噪聲方向係數也隨 σ² 增加而縮小，因此要一起算 B²V+σ²",
+        "所有時間的累積 α 都變大",
+        "初始 50,000 筆樣本換成另一批"
+      ],
+      "answer": 1,
+      "explanation": "方向係數是 \\(\\sqrt{1-\\bar\\alpha_s-\\sigma^2}\\)。增加 \\(\\eta\\) 使 \\(\\sigma^2\\) 變大，也改變了乘在目前狀態上的 B。完整變異數更新 \\(V_s=B^2V_t+\\sigma^2\\) 給出表中的結果；本實驗所有組合共用初始樣本。"
+    },
+    {
+      "question": "三步設定 β=(0.05,0.1,0.6) 中，使用精確條件均值與固定 β 取樣，前兩個反向步完成後 \\(V_1=1\\)。最後只取均值時 \\(V_0\\) 是多少？若保留連續 decoder 抽樣，又是多少？",
+      "options": [
+        "都是 1",
+        "0.05 與 0.95",
+        "0.95 與 1",
+        "0.342 與 0.95"
+      ],
+      "answer": 2,
+      "explanation": "最後均值為 \\(\\sqrt{0.95}x_1\\)，變異數是 0.95。連續 decoder 再加入獨立且變異數為 0.05 的噪聲，總和回到 1。最後一步的規則會直接反映到生成分布。"
+    },
+    {
+      "question": "本例 500→100 的跳步後驗 \\(q(x_s\\mid x_t,x_0)\\) 變異數約 0.101973，而 \\(q(x_s\\mid x_t)\\) 約 0.912391。後者較大的來源是什麼？",
+      "options": [
+        "它還把未知乾淨資料 x0 的不確定性積分進來",
+        "它一定用了兩倍的 β",
+        "它把變異數誤當成標準差",
+        "它多抽了一次初始 xT"
+      ],
+      "answer": 0,
+      "explanation": "給定 \\(x_t,x_0\\) 的後驗已知道乾淨端點；只給 \\(x_t\\) 時，還存在許多可能的 \\(x_0\\)。對標準常態資料，邊際反向條件的變異數可直接算成 \\(1-\\bar\\alpha_t/\\bar\\alpha_s=0.912390576\\)。"
+    },
+    {
+      "question": "三步 η=1 範例已有 \\(V_2=0.532218845\\)。第二個反向步的 α 為 0.9、tildeβ 為 0.034482759，\\(V_1\\) 約是多少？",
+      "options": [
+        "0.4790",
+        "0.566701604",
+        "0.95",
+        "0.513479719"
+      ],
+      "answer": 3,
+      "explanation": "依 \\(V_1=0.9V_2+0.034482759\\)，得到 \\(0.9(0.532218845)+0.034482759\\approx0.513479719\\)。最後再乘 0.95，得到約 0.487805733。"
+    },
+    {
+      "question": "A、B、C、D 的機率是 (0.55,0.25,0.15,0.05)。對原分布使用 top-p=0.8，A 與 B 的新機率是多少？",
+      "options": [
+        "0.55 與 0.25",
+        "0.6875 與 0.3125",
+        "0.8 與 0.2",
+        "各 0.5"
+      ],
+      "answer": 1,
+      "explanation": "前兩個候選的質量剛好達到 0.8，留下它們後除以 0.8。A 為 \\(0.55/0.8=0.6875\\)，B 為 \\(0.25/0.8=0.3125\\)，其餘候選在這一步的機率為 0。"
+    },
+    {
+      "question": "對同一組 (0.55,0.25,0.15,0.05) 單獨使用 temperature=0.5，A 的新機率約是多少？",
+      "options": [
+        "0.55",
+        "0.6875",
+        "0.775641",
+        "1"
+      ],
+      "answer": 2,
+      "explanation": "機率先各自平方，再除以平方總和 0.39。因此 A 為 \\(0.55^2/0.39=0.3025/0.39\\approx0.775641\\)。本操作保留四個候選的正機率。"
+    },
+    {
+      "question": "詞向量 A=(0,0)、B=(2,0)、C=(0,2)，乾淨向量估計為 (1.2,0.4)。最近鄰 clamping 會移到哪個 token？",
+      "options": [
+        "B",
+        "A",
+        "C",
+        "三者距離一樣"
+      ],
+      "answer": 0,
+      "explanation": "到 A 的平方距離為 \\(1.2^2+0.4^2=1.6\\)；到 B 為 \\((-0.8)^2+0.4^2=0.8\\)；到 C 為 \\(1.2^2+(-1.6)^2=4\\)。最小的是 B。"
+    },
+    {
+      "question": "DiffuSeq 的 source anchoring 在每次反向更新後做什麼？",
+      "options": [
+        "把目標全部換成來源句",
+        "把 source 與 target 都換成 MASK",
+        "移除 source 的 embedding",
+        "把來源部分放回固定的來源 embedding，繼續去噪目標部分"
+      ],
+      "answer": 3,
+      "explanation": "DiffuSeq 對目標 embedding 做 partial noising。反向更新後把來源部分覆回原先的 embedding，讓每一輪繼續以同一份來源為條件。"
+    },
+    {
+      "question": "四個位置各自以 β₁=0.2、β₂=0.5 做兩步 absorbing MASK 前向變動。第二步後 MASK 數的期望是多少？",
+      "options": [
+        "0.8",
+        "2.4",
+        "2",
+        "4"
+      ],
+      "answer": 1,
+      "explanation": "單一位置保留原 token 的機率為 \\(0.8\\times0.5=0.4\\)，被遮住的機率為 0.6。四格 MASK 指標的期望加總為 \\(4(0.6)=2.4\\)。"
+    },
+    {
+      "question": "觀察到 MASK 後，揭露機率 r=2/3，模型預測乾淨 A/B 的機率為 (0.7,0.3)。前一步 A/B/MASK 的機率為何？",
+      "options": [
+        "(0.7,0.3,0)",
+        "(2/3,0,1/3)",
+        "(7/15,1/5,1/3)",
+        "(0.35,0.15,0.5)"
+      ],
+      "answer": 2,
+      "explanation": "A 的機率為 \\((2/3)(0.7)=7/15\\)，B 為 \\((2/3)(0.3)=1/5\\)，剩下 \\(1-r=1/3\\) 繼續保持 MASK。三者相加為 1。"
+    },
+    {
+      "question": "正解 A 在 t=2 被遮住的機率為 0.6；給定 MASK 的 KL 為 \\(-\\frac23\\log\\pi_A\\)。對前向狀態取期望後，\\(-\\log\\pi_A\\) 的係數是多少？",
+      "options": [
+        "0.4",
+        "2/3",
+        "0.6",
+        "1"
+      ],
+      "answer": 0,
+      "explanation": "未被遮住時兩個反向分布皆確定返回 A，KL 為 0。只有 0.6 的遮罩事件貢獻損失，係數為 \\(0.6\\times2/3=0.4\\)。"
+    },
+    {
+      "question": "正解 A、softmax 機率 (0.7,0.3)，損失為 \\(-\\frac23\\log\\pi_A\\)。對兩個 logits 的梯度與梯度下降方向為何？",
+      "options": [
+        "梯度 (0.2,−0.2)，提高 B",
+        "梯度 (−0.7,0.7)，提高 A",
+        "梯度 (0,0)，保持不變",
+        "梯度 (−0.2,0.2)，提高 A、降低 B"
+      ],
+      "answer": 3,
+      "explanation": "交叉熵對 logits 的梯度為預測減去 one-hot 目標，再乘權重：\\(\\frac23[(0.7,0.3)-(1,0)]=(-0.2,0.2)\\)。減去梯度後，A 的 logit 上升，B 下降。"
+    },
+    {
+      "question": "資料只有 00（0.7）與 11（0.3）。先獨立抽兩格，再保留第一輪信心較高的 token、精確重填另一格，最後 P(00) 是多少？",
+      "options": [
+        "0.7",
+        "0.91",
+        "0.49",
+        "0.58"
+      ],
+      "answer": 1,
+      "explanation": "第一輪 00、01、10、11 的機率為 0.49、0.21、0.21、0.09。混合的兩種情況都留機率 0.7 的 token 0，再補成 00，所以 \\(P(00)=0.49+0.21+0.21=0.91\\)。"
+    },
+    {
+      "question": "生成分布為 P(00)=0.91、P(11)=0.09，資料分布為 0.7、0.3。有效答案率與 total variation 各是多少？",
+      "options": [
+        "有效率 0.91，TV=0.09",
+        "有效率 0.7，TV=0.3",
+        "有效率 1，TV=0.21",
+        "有效率 1，TV=0"
+      ],
+      "answer": 2,
+      "explanation": "所有輸出都在兩種合法答案內，所以有效率為 1。TV 為 \\(\\frac12(|0.91-0.7|+|0.09-0.3|)=0.21\\)，量出兩種答案的比例偏移。"
+    },
+    {
+      "question": "MLP 實驗把 MM、只遮第一格、只遮第二格各給 1/3 機率，每例先對遮罩位置平均 CE。為什麼理論最佳 loss 是 H(0.7,0.3)/3？",
+      "options": [
+        "只有 MM 還有答案不確定性，另外兩種條件的最佳 CE 可趨近 0",
+        "因為資料中只有三個 token",
+        "因為兩個位置的 CE 一定相加成 3",
+        "因為 Adam 每三步才更新一次"
+      ],
+      "answer": 0,
+      "explanation": "全遮時每個位置的最佳分布都是 (0.7,0.3)，位置平均後的 CE 仍是 H。只遮一格時，另一格已透露完整答案，最佳 CE 可趨近 0。三種遮罩等權，故最佳總 loss 為 \\(H/3=0.203621434\\)。"
+    },
+    {
+      "question": "輸入 6 維、Linear(6,16)、Tanh、Linear(16,4) 的 MLP，兩層都含 bias，總共有多少參數？",
+      "options": [
+        "160",
+        "176",
+        "184",
+        "180"
+      ],
+      "answer": 3,
+      "explanation": "第一層有 \\(6\\times16+16=112\\) 個參數，第二層有 \\(16\\times4+4=68\\) 個，總和 180。Tanh 本身沒有可訓練參數。"
+    },
+    {
+      "question": "設定 T=5，前向保留機率 \\(a_t=1-t/T\\)。在 t=2，前向遮罩率 β₂ 與反向揭露率 r₂ 分別是多少？",
+      "options": [
+        "都是 1/2",
+        "1/4 與 1/2",
+        "1/2 與 1/4",
+        "都是 1/4"
+      ],
+      "answer": 1,
+      "explanation": "\\(\\beta_t=1/(T-t+1)\\)，因此 \\(\\beta_2=1/4\\)；反向看到 MASK 後，揭露率 \\(r_t=1/t\\)，所以 \\(r_2=1/2\\)。前者以前一個前向狀態為條件，後者以目前已遮住為條件。"
+    },
+    {
+      "question": "兩格平行揭露例子使用精確條件分布與 T=20 輪。有效答案率與對資料分布的 TV 約是多少？",
+      "options": [
+        "0.58 與 0.42",
+        "0.916 與 0.084",
+        "0.979 與 0.021",
+        "1 與 0"
+      ],
+      "answer": 2,
+      "explanation": "兩格同輪揭露的機率為 1/20，同輪時錯配率為 0.42，故有效率 \\(1-0.42/20=0.979\\)。四格分布對目標的偏差絕對值各為 \\(0.21/20\\)，TV 為 \\(0.42/20=0.021\\)。"
+    },
+    {
+      "question": "官方 MaskGIT 取樣器在 256 token、8 輪範例的最後一輪，內部狀態還留下 1 個 MASK，回傳的最後快照為何仍完整？",
+      "options": [
+        "完整 sampled_ids 在重遮罩前已存入 final_seqs，函式回傳這份快照",
+        "因為最後一個 MASK 直接當黑色像素",
+        "因為函式偷偷多做第 9 輪",
+        "因為回傳時把 MASK ID 改為 0"
+      ],
+      "answer": 0,
+      "explanation": "最後一輪先填完進入時的 49 個 MASK，再保存完整候選到 final_seqs，之後才為內部狀態選下一輪的遮罩。回傳的是前一步保存的完整候選，因此最後快照有 0 個 MASK。"
+    },
+    {
+      "question": "MaskGIT 分數為 \\(\\log p_i+\\tau g_i\\)。p=(0.6,0.55)、g=(−1,1)，只重遮一格：τ=0.5 與 τ=0 分別會遮哪個位置？",
+      "options": [
+        "都遮第 1 格",
+        "都遮第 2 格",
+        "先第 2 格，後第 1 格",
+        "先第 1 格，後第 2 格"
+      ],
+      "answer": 3,
+      "explanation": "τ=0.5 時兩分數約為 −1.010826、−0.097837，較低的是第 1 格。τ=0 時只剩 log 機率，約 −0.510826、−0.597837，較低的是第 2 格。這展示退火如何改變保留順序。"
+    }
+  ],
+  "related": [
+    "diffusion-posterior",
+    "diffusion-objective",
+    "generation-control",
+    "flow-matching",
+    "speech-generation",
+    "flow-matching-workshop"
+  ],
+  "updated": "2026-11-11",
+  "keywords": [
+    "Diffusion",
+    "DDIM",
+    "DDPM",
+    "sampling",
+    "eta",
+    "跳步",
+    "Gaussian variance",
+    "Mask-Predict",
+    "MaskGIT",
+    "Muse",
+    "D3PM",
+    "Diffusion-LM",
+    "DiffuSeq",
+    "WaveGrad",
+    "categorical diffusion"
+  ]
+}

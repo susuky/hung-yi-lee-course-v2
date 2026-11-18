@@ -1,0 +1,865 @@
+{
+  "id": "video-diffusion-temporal-2024",
+  "title": "影片怎麼保持連貫：時間去噪、長片延伸與評分",
+  "topic": "影像生成",
+  "summary": "從真正擬合的三格去噪器，算到共同雜訊、長片重疊視窗與條件評分；用十一組可重跑實驗追每個數字。",
+  "level": "進階",
+  "minutes": 150,
+  "prerequisites": [
+    "image-video-generation-2024",
+    "diffusion-basics"
+  ],
+  "routes": [
+    "generation"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "video-diffusion-survey-2024",
+      "title": "Video Diffusion Models: A Survey",
+      "year": 2024,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/2405.03150v1",
+      "pdf": "sources/papers/root-video-diffusion-survey-2405.03150v1.pdf",
+      "read": "v1全部39頁全文已讀，含參考文獻。原尺寸看第1、3、4、5、6、8、9、10、11、13、15、20、28頁；採Figure2、5、7、8、11五張原論文裁圖並逐張實看。時間與條件框架沿用綜述，具體方法與評分細節對照下列primary。"
+    },
+    {
+      "id": "fvd-original",
+      "title": "Towards Accurate Generative Models of Video: A New Metric & Challenges",
+      "year": 2018,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/1812.01717v2",
+      "pdf": "sources/papers/root-fvd-1812.01717v2.pdf",
+      "read": "第1–8頁全文已讀。採§2的影片特徵與Gaussian距離、§4.1的Kinetics-400 I3D logits選擇、§4.2的樣本量影響。講義程式以自訂小型特徵陣列計算Gaussian距離。"
+    },
+    {
+      "id": "videofusion-original",
+      "title": "VideoFusion: Decomposed Diffusion Models for High-Quality Video Generation",
+      "year": 2023,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/2303.08320v4",
+      "pdf": "sources/papers/root-videofusion-2303.08320v4.pdf",
+      "read": "第3–4頁全文已讀，採§3的共同base與逐格residual分解、base frame與λ、分工訓練與採樣。固定ρ的教學算例自行計算共變異數與差值變異數。"
+    },
+    {
+      "id": "genlvideo-original",
+      "title": "Gen-L-Video: Multi-Text to Long Video Generation via Temporal Co-Denoising",
+      "year": 2023,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/2305.18264v1",
+      "pdf": "sources/papers/root-genlvideo-2305.18264v1.pdf",
+      "read": "第3–7頁全文已讀，採§3.2全域影片切窗、各窗下一步latent候選，以及W置於平方範數內的加權最小化；§4採用的跨格設計亦核。視窗長度以左含右不含的索引獨立推算。"
+    },
+    {
+      "id": "flexible-diffusion-original",
+      "title": "Flexible Diffusion Modeling of Long Videos",
+      "year": 2022,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/2205.11495v3",
+      "pdf": "sources/papers/root-flexiblediffusion-2205.11495v3.pdf",
+      "read": "第3–7頁全文已讀，採Algorithm 1與§4的條件/目標影格、容量限制、真實影格索引和排程，及§5的CARLA座標估計、1秒速度、>10m/s OP與剔除異常後WD。隨機步行/bridge與一維位置例子由本篇自行建立。"
+    },
+    {
+      "id": "genai2024-image-course",
+      "title": "李弘毅2024生成式人工智慧：5/31影像的生成式AI",
+      "year": 2024,
+      "kind": "course",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/genai/2024-spring.php",
+      "read": "核對5/31官方列：上下兩支主片、兩篇Extra閱讀，以及VAE/GAN/Flow/Diffusion四支經典補充；本篇對應Video Diffusion Models: A Survey補充閱讀。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "what-is-fixed",
+      "title": "先決定這段影片有哪些東西已經給定",
+      "html": "\n<p>想讓一張照片動起來、接續五秒前的畫面、照著聲音讓人物開口，三件事都會用到影片生成；模型拿到的線索卻很不一樣。<strong>讀一個影片模型時，先把已知內容圈出來，再追它如何產生其他影格。</strong></p>\n<figure><a href=\"assets/papers/root-video-survey2024/tasks-map.webp\"><img src=\"assets/papers/root-video-survey2024/tasks-map.webp\" alt=\"綜述按條件與任務分出文字或圖片生成、影片補完、聲音條件，以及影片編輯\" width=\"1417\" height=\"850\" loading=\"lazy\"></a><figcaption>這張圖把條件直接放在生成結果旁邊。已有前段影格時是在往後補；已有稀疏影格時是在中間補。<a href=\"sources/papers/root-video-diffusion-survey-2405.03150v1.pdf#page=3\" target=\"_blank\" rel=\"noopener noreferrer\">綜述 Figure 2，p.3</a></figcaption></figure>\n<p>例如「一台紅車向右開」只給了文字；紅色車身、位置與每一刻的速度都要由模型選。給一張車子的照片，外觀有了更具體的依據。再給第 0 與第 64 格，問題就變成：中間 63 格要如何接上這兩端？</p>\n<p>這篇接著<a href=\"#/lesson/image-video-generation-2024\">圖片怎麼接成影片</a>往下走：先做一個會學係數的時間去噪實驗，再算長片延伸、重疊區域協調與評分。原課在 2024 年 5 月 31 日把這篇綜述列為補充閱讀。</p>"
+    },
+    {
+      "id": "two-time-axes",
+      "title": "影片的第幾格，和去噪的第幾步",
+      "html": "\n<p>影片模型同時有兩條時間軸。第一條是畫面播放的順序：第 0 格、第 1 格、一直到第 \\(F-1\\) 格。第二條是生成計算的進度：從大量雜訊，經過多步更新，逐漸得到乾淨畫面。</p>\n<p>以下用 \\(i\\) 表示<strong>影格位置</strong>，用 \\(s\\) 表示<strong>去噪步數</strong>。\\(z_s^{(i)}\\) 就是「第 \\(i\\) 格在去噪第 \\(s\\) 步的狀態」。同一個去噪步，可以同時握有整段影片的含雜訊版本：</p>\n<p>\\[z_s=\\big[z_s^{(0)},z_s^{(1)},\\ldots,z_s^{(F-1)}\\big].\\]</p>\n<p>模型讀取附近或遠處的影格，估計這一步該怎麼更新。當某一層讀到後面的影格時，它讀的是當前共同生成的狀態。要做只能接續過去的即時系統，則另行指定可讀影格的範圍。去噪的基本符號可回看<a href=\"#/lesson/diffusion-basics\">Diffusion：從加噪、訓練到逐步生成</a>。</p>"
+    },
+    {
+      "id": "cross-frame-information",
+      "title": "同一個位置，到底能從哪裡取得線索",
+      "html": "\n<p>把每格切成 patch 之後，可以先在單格內交換資訊，也可以沿著影格軸交換。讀圖時盯住粉紅色位置：綠色格子就是這次允許它讀的來源。</p>\n<figure><a href=\"assets/papers/root-video-survey2024/attention-types.webp\"><img src=\"assets/papers/root-video-survey2024/attention-types.webp\" alt=\"空間注意力、時間注意力、完整時空注意力與稀疏因果注意力各自可讀的 patch\" width=\"1300\" height=\"541\" loading=\"lazy\"></a><figcaption>左一橫向讀同一格；左二縱向讀同一座標；第三種讀整個時空；最右只挑選部分當下與過去的影格。<a href=\"sources/papers/root-video-diffusion-survey-2405.03150v1.pdf#page=10\" target=\"_blank\" rel=\"noopener noreferrer\">綜述 Figure 7，p.10</a></figcaption></figure>\n<p>只沿同一座標跨格讀取時，物體移動後可能已經跑到別的位置。先做空間混合、再跨格混合，可以讓線索經由兩段路徑傳過去。若要追特定物體，位置、運動線索及可讀範圍就會一起影響結果。前篇已用四個位置的矩陣把這條路徑算過；這裡改看它對去噪誤差的實際影響。</p>"
+    },
+    {
+      "id": "training-routes",
+      "title": "圖片能力與時間能力，分別從哪裡學來",
+      "html": "\n<p>綜述整理出三種常見訓練安排。直接用有文字的影片訓練，會同時學畫面與時間關係；混合圖片和影片，能讓大量圖文資料參與外觀學習；先訓練圖片模型，再用影片調整，則沿用已經學好的畫圖能力。</p>\n<figure><a href=\"assets/papers/root-video-survey2024/training-routes.webp\"><img src=\"assets/papers/root-video-survey2024/training-routes.webp\" alt=\"直接影片訓練、混合圖片與影片訓練，以及從圖片模型轉為影片模型的三種路徑\" width=\"1367\" height=\"417\" loading=\"lazy\"></a><figcaption>看資料箭頭：單張圖提供外觀與文字對應，影片額外提供跨格關係。<a href=\"sources/papers/root-video-diffusion-survey-2405.03150v1.pdf#page=11\" target=\"_blank\" rel=\"noopener noreferrer\">綜述 Figure 8，p.11</a></figcaption></figure>\n<p>實際讀模型時，接著找出「哪些參數會更新」。新增時間層、凍結空間層是一種選擇；整個網路一起微調也是一種選擇。這個選擇會改變資料需求與訓練成本。下面的小實驗把問題縮到兩組係數，直接比較有無前後格輸入。</p>"
+    },
+    {
+      "id": "learn-temporal-filter",
+      "title": "用十二格直線運動，真的訓練兩個小模型",
+      "html": "\n<p>每段影片是一個在直線上移動的點。先抽起點 \\(b\\) 與速度 \\(v\\)，產生 12 格乾淨位置 \\(x_i=b+v t_i\\)，再替各格加上標準差 \\(0.3\\) 的獨立 Gaussian 雜訊，得到 \\(y_i\\)。訓練集有 512 段，測試集另外抽 128 段。</p>\n<p>第一個模型只讀當前格；第二個模型讀前、中、後三格。兩者都用最小平方法擬合乾淨的中間位置：</p>\n<p>\\[\\hat x_i=a y_i+c,\\]</p>\n<p>\\[\\hat x_i=w_-y_{i-1}+w_0y_i+w_+y_{i+1}+c.\\]</p>\n<p>為了讓兩者評估同一批目標，只計算每段的第 1 到第 10 格。這次實際學到的單格係數約為 \\(a=0.94658,\\ c=-0.01190\\)；三格係數依序是 \\(0.32067,\\ 0.32161,\\ 0.33770\\)，偏置約 \\(-0.00879\\)。它學到的是：把附近三個帶雜訊的觀察合起來，估計中間的乾淨位置。</p>\n<p>這個實驗使用固定雜訊強度的一維線性去噪。完整影片 diffusion 會另外把去噪步數、圖像特徵與條件一起送入網路。</p>"
+    },
+    {
+      "id": "ordered-and-shuffled",
+      "title": "把時間順序打亂，三格模型會怎樣",
+      "html": "\n<p>保留原本順序時，三格模型的測試 MSE 為 <strong>0.03086</strong>，單格模型為 <strong>0.08738</strong>。現在把每支測試影片中間十格重新排列，乾淨目標和含雜訊輸入使用同一個排列，頭尾保持原位。</p>\n<figure><a href=\"assets/experiments/root-video-survey2024/temporal_fit.png\"><img src=\"assets/experiments/root-video-survey2024/temporal_fit.png\" alt=\"左圖比較一段未見過的直線運動預測，右圖比較兩模型在原順序及打亂順序下的測試誤差\" width=\"1514\" height=\"652\" loading=\"lazy\"></a><figcaption>原順序讓附近三格共享同一條運動軌跡。打亂後，三格模型仍沿用訓練時的係數，MSE 上升到 0.35549。單格模型看的輸入與目標配對保持相同，誤差仍為 0.08738。</figcaption></figure>\n<p>差異來自模型實際使用了什麼資訊。單格模型逐筆算 \\(ay_i+c\\)，重新排列只改變加總誤差的順序；三格模型的左右鄰居換了，輸出就跟著改變。</p>\n<p>也可以從資料假設推回去：等速運動滿足 \\(x_{i-1}+x_{i+1}=2x_i\\)。取三格平均時，乾淨部分仍是 \\(x_i\\)，三個獨立雜訊平均後的變異數是 \\(\\sigma^2/3\\)。這解釋了學到的三個權重為什麼接近三分之一。</p>"
+    },
+    {
+      "id": "what-changes-the-data",
+      "title": "取樣步幅會改變模型看到的動作",
+      "html": "\n<p>同一段原片，每隔一格取一張與每隔八格取一張，會形成不同的運動尺度。假設物體每秒移動 24 個像素：在 24 fps 下，相鄰格差 1 像素；以 6 fps 取樣，相鄰格差 4 像素。若模型同時訓練不同取樣率，資料或條件就要保留對應的時間資訊。</p>\n<p>切片還會決定文字描述是否真的覆蓋這段內容。「先打開盒子，再拿出杯子」若只截到拿杯子的後半段，整句描述與片段的動作範圍就不一致。剪接點、鏡頭切換、重複畫面也會改變相鄰格關係。</p>\n<p>因此準備資料時，先定義片段長度、取樣間隔、描述對應範圍與來源影片 ID，再從原片抽出視窗。下一個例子把來源 ID 的作用算得更具體。</p>"
+    },
+    {
+      "id": "window-leakage",
+      "title": "七個不同片段，可能含著同一批影格",
+      "html": "\n<p>取一支 64 格影片，以長度 16、步幅 8 切片，得到起點 \\(0,8,16,24,32,40,48\\) 的七個視窗。把第 0、2、4、6 個視窗當訓練，第 1、3、5 個當測試，看起來兩邊的片段編號都不同。</p>\n<figure><a href=\"assets/experiments/root-video-survey2024/clip_split.png\"><img src=\"assets/experiments/root-video-survey2024/clip_split.png\" alt=\"同一支64格影片切出的七個重疊視窗，訓練與測試視窗交錯排列\" width=\"1389\" height=\"727\" loading=\"lazy\"></a><figcaption>藍色訓練視窗合計覆蓋全部 64 格；橘色測試視窗有 48 個不同影格，這 48 格全部已經出現在訓練組。</figcaption></figure>\n<p>程式用集合交集算出，測試影格重疊比例是 \\(48/48=100\\%\\)。這種分法測到的內容，大量沿用模型在訓練時看過的原始畫面。</p>\n<p><strong>要評估新影片上的效果，先按來源影片分訓練與測試，再在各組裡切視窗。</strong>如果同一場拍攝拆成多個檔案，而目標是泛化到新場景，就再把分組單位提高到場景或拍攝批次。分組的邊界跟著你要測的泛化範圍走。</p>"
+    },
+    {
+      "id": "shared-noise-formula",
+      "title": "替不同影格保留一部分共同雜訊",
+      "html": "\n<p>現在把問題移到生成的起點。令 \\(b\\) 是所有影格共用的標準 Gaussian 雜訊，\\(r_i\\) 是第 \\(i\\) 格自己的標準 Gaussian 雜訊；各個 \\(r_i\\) 以及 \\(b\\) 相互獨立。用一個數 \\(0\\leq\\rho\\leq1\\) 決定混合比例：</p>\n<p>\\[\\epsilon_i=\\sqrt{\\rho}\\,b+\\sqrt{1-\\rho}\\,r_i.\\]</p>\n<p>根號讓每格的總變異數保持為 \\(1\\)：共同成分貢獻 \\(\\rho\\)，各格成分貢獻 \\(1-\\rho\\)。兩格共同擁有 \\(b\\)，因此它們的共變異數是 \\(\\rho\\)。這裡使用固定的 \\(\\rho\\) 做可重算的例子。</p>\n<p>代入 \\(\\rho=0.75\\)，共同成分係數約為 \\(0.8660\\)，各格成分係數為 \\(0.5\\)。係數的平方才是它們各自貢獻的變異數；把係數直接寫成 \\(0.75\\) 與 \\(0.25\\)，總變異數會變成 \\(0.625\\)。</p>"
+    },
+    {
+      "id": "noise-correlation",
+      "title": "單格看起來一樣，格與格之間可以差很多",
+      "html": "\n<p>計算相鄰兩格的差值時，共同成分會相消，留下兩份獨立的 residual：</p>\n<p>\\[\\epsilon_{i+1}-\\epsilon_i=\\sqrt{1-\\rho}(r_{i+1}-r_i),\\]</p>\n<p>\\[\\operatorname{Var}(\\epsilon_{i+1}-\\epsilon_i)=2(1-\\rho).\\]</p>\n<figure><a href=\"assets/experiments/root-video-survey2024/shared_noise.png\"><img src=\"assets/experiments/root-video-survey2024/shared_noise.png\" alt=\"三種共同雜訊比例的矩陣，以及單格變異數、跨格相關和差值變異數曲線\" width=\"1514\" height=\"889\" loading=\"lazy\"></a><figcaption>每一橫列是一格的雜訊，直行是相同座標。ρ 從 0 增至 1，單格變異數維持約 1，跨格相關上升，相鄰差值的變異數下降。</figcaption></figure>\n<p>預設 \\(\\rho=0.75\\) 時，相鄰差值的理論變異數是 \\(0.5\\)。設為 \\(1\\) 時，各格初始雜訊完全相同；後續每格如何更新，則由網路、影格位置與條件共同決定。</p>\n<p>這個旋鈕改變的是整段雜訊的聯合分布。訓練與採樣若採不同的跨格雜訊設計，模型收到的聯合輸入也隨之改變；實作時應把加噪公式、模型預測目標與採樣更新一起對上。</p>"
+    },
+    {
+      "id": "videofusion",
+      "title": "VideoFusion 把共同成分和各格變化分工",
+      "html": "\n<p>VideoFusion 使用同一個分解方向，將每格雜訊寫成共同 base noise 與各格 residual noise 的混合，比例使用可隨影格改變的 \\(\\lambda_i\\)。它再安排 base model 與 residual model，分別學習這兩部分。</p>\n<p>論文選中間影格作為 base frame，令該格 \\(\\lambda_i=1\\)。其他影格利用共享的 base estimate，再估計各自的 residual。在同一去噪步裡，共享 base 的計算可以供多格使用；更新策略也跟著這個分工設計。</p>\n<p>看這個方法時，沿著三個量讀就很清楚：訓練時加進去的 \\(b,r_i\\)，兩個網路各自被要求預測的量，以及採樣時重新組合它們的公式。前兩節的固定 \\(\\rho\\) 例子，是用來把其中的共變異數關係攤開。<a href=\"sources/papers/root-videofusion-2303.08320v4.pdf#page=3\" target=\"_blank\" rel=\"noopener noreferrer\">VideoFusion §3.1–3.4，p.3–4</a>。</p>"
+    },
+    {
+      "id": "image-conditions",
+      "title": "一張參考照片，可以從三種入口進入模型",
+      "html": "\n<p>給定第一張照片後，模型要把照片中的外觀帶到後續影格。綜述整理的入口包括：把影像特徵送入注意力、把編碼後的影像接到去噪輸入，以及同時提供影像與運動條件。</p>\n<figure><a href=\"assets/papers/root-video-survey2024/image-conditioning.webp\"><img src=\"assets/papers/root-video-survey2024/image-conditioning.webp\" alt=\"圖片條件透過注意力、輸入串接，或與光流共同進入影片生成模型\" width=\"1017\" height=\"359\" loading=\"lazy\"></a><figcaption>沿箭頭看照片在哪裡被使用。右邊多了 Optical Flow，明確提供畫面往哪裡移動的資訊。<a href=\"sources/papers/root-video-diffusion-survey-2405.03150v1.pdf#page=20\" target=\"_blank\" rel=\"noopener noreferrer\">綜述 Figure 11，p.20</a></figcaption></figure>\n<p>若任務要求第 0 格與輸入照片逐像素相同，就把「固定這一格」納入生成或輸出規則；若照片只提供角色外觀，則讓模型依指定構圖產生新影格。這兩種要求會帶來不同的條件設計。</p>\n<p>接著來看光流或已知位移到底幫忙對齊了什麼。用一個方塊向右移兩格，就能同時看到位置對齊與新露出區域。</p>"
+    },
+    {
+      "id": "warp-and-visibility",
+      "title": "方塊移動後，先把前一格搬到對的位置",
+      "html": "\n<p>建立一張 \\(12\\times12\\) 的灰階圖，放入 \\(2\\times2\\) 白色方塊。下一格讓畫面向右移兩格，左邊新露出的兩欄填成 \\(0.3\\)。直接逐像素比較兩格，MSE 是 \\(0.07056\\)。</p>\n<figure><a href=\"assets/experiments/root-video-survey2024/motion_visibility.png\"><img src=\"assets/experiments/root-video-survey2024/motion_visibility.png\" alt=\"白方塊前後兩格、位移後的前一格，以及標示可對照區域的遮罩\" width=\"1514\" height=\"439\" loading=\"lazy\"></a><figcaption>前一格右移後，方塊已經對齊。左側新露出的 24 個像素由下一格提供；剩餘 120 個像素才有前後對照。</figcaption></figure>\n<p>把前一格按已知位移搬過去，整張圖的 MSE 降為 \\(0.015\\)。這個殘差全來自新露出的兩欄：\\(24\\times0.3^2/144=0.015\\)。只在有來源對照的 120 個像素上計算，誤差就是 \\(0\\)。</p>\n<p>實際影片裡，遮擋與鏡頭移動都可能讓部分區域首次出現。評量對齊後的一致性時，記錄可見遮罩與有效像素數，就能知道這個分數是在比較哪些位置。</p>"
+    },
+    {
+      "id": "still-video-score",
+      "title": "一段完全不動的影片，會拿到什麼一致性分數",
+      "html": "\n<p>把第一格直接複製成第二格，相鄰兩格的原始像素 MSE 就是 \\(0\\)。如果指令要求方塊向右移動，這個結果裡，物體的位移仍然是零。</p>\n<p>用上一節已知的右移兩格規則對齊，再看可比較區域，這段靜止影片的 MSE 會變成 \\(0.06667\\)：原位置與目標位置共有 8 個不同的白色像素，\\(8/120=0.06667\\)。</p>\n<p><strong>評分要跟著要完成的動作走。</strong>要求靜止時，接近零的位移很合理；要求向右時，就同時量位移大小、方向，以及對齊後的外觀差異。這樣可以把「畫面穩定」與「動作到位」放在各自適用的觀察上。</p>"
+    },
+    {
+      "id": "cover-a-long-video",
+      "title": "用十六格視窗，覆蓋二百五十六格",
+      "html": "\n<p>假設模型一次處理 16 格，下一個視窗與上一個重疊 4 格，每次就能往後多覆蓋 12 格。視窗起點依序為 \\(0,12,24,\\ldots,240\\)，一共 21 個：</p>\n<p>\\[16+20\\times12=256.\\]</p>\n<p>每個視窗都預測 16 個位置，所以總共算了 \\(21\\times16=336\\) 個影格位置；其中 256 個是不同位置，另外 80 次落在重疊區域。後面若改成同時協調各視窗，就要決定這 80 次重複提案如何合併。</p>\n<p>若每個視窗跑 20 個去噪步，總工作量是 \\(21\\times20=420\\) 次視窗模型呼叫。這個數字先回答「總共做多少工作」；實際需要幾輪，還要看各視窗之間的依賴與能同時處理幾個。</p>"
+    },
+    {
+      "id": "hierarchical-frames",
+      "title": "先定兩端，再一層一層補中間",
+      "html": "\n<p>換一個安排：第 0 與第 64 格已經知道，先生成第 32 格，再同時生成第 16、48 格，然後生成第 8、24、40、56 格。每次把目前的區間再分成兩半。</p>\n<figure><a href=\"assets/experiments/root-video-survey2024/long_schedules.png\"><img src=\"assets/experiments/root-video-survey2024/long_schedules.png\" alt=\"左圖為256格影片的21個重疊視窗，右圖為兩端已知時逐層填入63格的六層排程\" width=\"1514\" height=\"789\" loading=\"lazy\"></a><figcaption>左邊數視窗覆蓋與重複工作；右邊數條件依賴的層數。同一層的中點都已有左右端點可用。</figcaption></figure>\n<p>六層各有 \\(1,2,4,8,16,32\\) 個待填位置，加起來是 63。兩端加上這 63 格，總共 65 格。若每個中點工作跑 20 步，總量是 1260 次呼叫；在各工作耗時相同、同層可以完全平行的設定下，依賴路徑長度是 \\(6\\times20=120\\) 輪。</p>\n<p>只容許同時跑 4 個工作時，六層分別需要 \\(1,1,1,2,4,8\\) 批，共 17 批；乘 20 步為 340 輪。這是排程算例，各工作定義為一個中點；前節的工作則是一個 16 格視窗。</p>"
+    },
+    {
+      "id": "flexible-conditioning",
+      "title": "每次挑哪些格來看，哪些格這次要生成",
+      "html": "\n<p>Flexible Diffusion Modeling 把一次呼叫拆成兩組影格：\\(Y\\) 是已知條件，\\(X\\) 是這次要產生的位置。兩組合計受到模型容量 \\(K\\) 限制：</p>\n<p>\\[|X|+|Y|\\leq K.\\]</p>\n<p>模型會收到影格角色的遮罩，以及它們在原影片裡的位置。譬如同樣餵三張圖，時間位置 \\((0,1,2)\\) 與 \\((0,32,64)\\) 對應的間隔不同；保留真正的 frame indices，才有辦法把間隔帶入時間關係。</p>\n<p>一份可執行的排程，需要讓每次使用的條件影格已經存在，並在整個流程裡覆蓋所有待生成位置。沿時間向前續接、先做稀疏骨架再填中間，都是在安排 \\(X\\) 與 \\(Y\\) 的順序。模型訓練時也要接觸相應的條件與目標組合。<a href=\"sources/papers/root-flexiblediffusion-2205.11495v3.pdf#page=3\" target=\"_blank\" rel=\"noopener noreferrer\">Flexible Diffusion Modeling Algorithm 1 與 §4，p.3–6</a>。</p>"
+    },
+    {
+      "id": "accumulated-drift",
+      "title": "一路接下去時，前面的偏差也會成為後面的條件",
+      "html": "\n<p>假設每次續接都拿上一段結尾當條件。上一段把物體往右多移了一點，下一段就從那個新位置繼續。為了單獨觀察這種累加，把每一步誤差設為獨立的零平均 Gaussian 擾動，標準差 \\(\\sigma=0.1\\)。</p>\n<p>走到第 \\(t\\) 步的累加誤差 \\(e_t\\)，變異數是 \\(t\\sigma^2\\)。64 步後的理論變異數為 \\(0.64\\)，標準差為 \\(0.8\\)。程式實際抽 10,000 條路徑，終點變異數為 \\(0.63677\\)。</p>\n<p>這個隨機步行例子用來觀察誤差如何沿時間相加。實際生成網路的誤差可能有偏向、相關性與非線性反應；量測時可以照樣把不同時間位置的誤差畫出來，看看偏差從哪裡開始累積。</p>"
+    },
+    {
+      "id": "bridge-constraints",
+      "title": "固定兩端以後，中間仍有可變動的空間",
+      "html": "\n<p>對同一條累加誤差路徑做這個轉換，讓頭尾都回到零：</p>\n<p>\\[\\tilde e_t=e_t-\\frac{t}{T}e_T.\\]</p>\n<p>在這個 Gaussian 例子中，新路徑在時間 \\(t\\) 的變異數為：</p>\n<p>\\[\\operatorname{Var}(\\tilde e_t)=\\sigma^2t\\left(1-\\frac{t}{T}\\right).\\]</p>\n<figure><a href=\"assets/experiments/root-video-survey2024/drift_bridge.png\"><img src=\"assets/experiments/root-video-survey2024/drift_bridge.png\" alt=\"累加誤差與固定兩端後的誤差標準差曲線，以及三組對應路徑\" width=\"1514\" height=\"689\" loading=\"lazy\"></a><figcaption>橘線的誤差標準差隨時間增加；綠線兩端為零，中間最大。實線來自 10,000 次抽樣，虛線為解析公式。</figcaption></figure>\n<p>代入 \\(T=64,\\ t=32,\\ \\sigma=0.1\\)，中點變異數是 \\(0.16\\)，標準差是 \\(0.4\\)；實跑變異數為 \\(0.15826\\)。端點固定之後，內部仍有許多可能路徑。</p>\n<p>這提供一個讀長片方法的角度：遠端錨點把「最後要接到哪裡」送回中間的生成步驟。接著再觀察中間動作、速度與外觀如何沿著這些條件變化。</p>"
+    },
+    {
+      "id": "one-global-noisy-video",
+      "title": "先讓所有短視窗看同一份長片狀態",
+      "html": "\n<p>Gen-L-Video 的 temporal co-denoising 先保留一份<strong>全域含雜訊影片</strong> \\(z_s\\)。在第 \\(s\\) 個去噪步，從這份狀態取出多個重疊視窗，各自使用短片模型與對應文字，提出下一步的候選。</p>\n<p>同一個全域影格可能同時出現在兩個視窗裡，所以會收到兩份候選。把所有候選依權重合併成全域的 \\(z_{s-1}\\)，下一步再從這個新狀態切出視窗，繼續去噪。<a href=\"sources/papers/root-genlvideo-2305.18264v1.pdf#page=6\" target=\"_blank\" rel=\"noopener noreferrer\">Gen-L-Video §3.2，p.5–6</a>。</p>\n<p>例如視窗 A 看第 0–3 格，視窗 B 看第 2–5 格。第 2、3 格的候選每一步都會碰面，合併結果又會成為下一步兩個視窗共同使用的輸入。相鄰片段因此有反覆交換資訊的機會。</p>\n<p>下面把一個 latent 座標當成標量，手算這一步的合併。實際影格包含許多空間位置與通道，會沿用相同的逐座標計算。</p>"
+    },
+    {
+      "id": "weighted-merge",
+      "title": "同一格收到兩個提案，怎麼得到合併值",
+      "html": "\n<p>令 \\(\\hat z_{ij}\\) 是第 \\(i\\) 個視窗對全域位置 \\(j\\) 提出的下一步候選，令 \\(a_{ij}\\) 是它的有效權重。要找共同值 \\(z_j\\)，可以最小化：</p>\n<p>\\[\\sum_{i:j\\in F_i}a_{ij}(z_j-\\hat z_{ij})^2.\\]</p>\n<p>對 \\(z_j\\) 微分、令結果為零，得到：</p>\n<p>\\[z_j=\\frac{\\sum_i a_{ij}\\hat z_{ij}}{\\sum_i a_{ij}}.\\]</p>\n<p>此處加總只包含覆蓋位置 \\(j\\) 的視窗。Gen-L-Video 把權重 \\(W\\) 放在平方範數裡，因此本節的有效權重為 \\(a=W^2\\)。讀公式時，先看權重位於平方的裡面還是外面，就能把實作的分子與分母對起來。<a href=\"sources/papers/root-genlvideo-2305.18264v1.pdf#page=6\" target=\"_blank\" rel=\"noopener noreferrer\">原論文的合併目標，p.6</a>。</p>\n<p>位置 2 若收到 \\(0.2\\)（權重 2）與 \\(0.8\\)（權重 1），合併值就是 \\((2\\times0.2+1\\times0.8)/3=0.4\\)。對只有一個視窗覆蓋的位置，分子與分母中的同一個權重會相消，保留該視窗的候選。</p>"
+    },
+    {
+      "id": "merge-a-whole-step",
+      "title": "把三個視窗的分子與分母全部列出來",
+      "html": "\n<p>取起點為 \\(0,2,4\\) 的三個長度 4 視窗，每個視窗的有效權重都設為 \\([1,2,2,1]\\)。三組候選依序為：</p>\n<pre class=\"code-block\" tabindex=\"0\" role=\"region\" aria-label=\"三個視窗的下一步候選\"><code>視窗 0 → 位置 0–3：0.1, 0.2, 0.2, 0.4\n視窗 1 → 位置 2–5：0.8, 0.6, 0.5, 0.7\n視窗 2 → 位置 4–7：0.9, 0.3, 0.2, 0.1</code></pre>\n<figure><a href=\"assets/experiments/root-video-survey2024/co_denoising.png\"><img src=\"assets/experiments/root-video-survey2024/co_denoising.png\" alt=\"三個局部視窗的下一步候選、黑色的加權合併曲線，以及每個全域位置的權重總和\" width=\"1389\" height=\"789\" loading=\"lazy\"></a><figcaption>黑線是這一步合併後的全域狀態。下圖分母只統計真正覆蓋該位置的視窗。</figcaption></figure>\n<p>八個位置的分母為 \\([1,2,3,3,3,3,2,1]\\)，合併結果分成前後四格來看：位置 0–3 約為 \\([0.1,0.2,0.4,0.5333]\\)，位置 4–7 約為 \\([0.6333,0.4333,0.2,0.1]\\)。代回加權平方損失得到 \\(0.48\\)；只把位置 2 再加 \\(0.1\\)，損失變成 \\(0.51\\)。</p>\n<p>改程式時可以先動其中一個候選，再追它影響哪個全域位置，以及該位置的分母。等這個八格例子都能對上，再把相同規則放進長片每一步的更新。</p>"
+    },
+    {
+      "id": "parallel-conditions",
+      "title": "四個工作同時跑時，哪些地方還得等待",
+      "html": "\n<p>前面 21 個視窗、每個 20 步，共有 420 次視窗模型呼叫。若採共同去噪，同一步的視窗都讀目前的全域狀態，容許一次處理 4 個視窗，就要分成 \\(\\lceil21/4\\rceil=6\\) 批。20 步共需要 \\(6\\times20=120\\) 輪呼叫，另加每步切片、合併與資料移動的時間。</p>\n<p>若改成「完成前段後，拿它的結尾作為下一段條件」，下一段要等待這個條件產生。該排程沿 21 個視窗串行前進，模型呼叫的依賴路徑便是 420 步。</p>\n<p>因此讀速度表時，先列出每次呼叫包含幾格、同時處理幾個視窗、哪些工作能重疊、哪些需要等前一步完成。硬體批次、每次呼叫耗時與合併成本再接到這張排程上，就能估算總時間。</p>"
+    },
+    {
+      "id": "editing-what-to-keep",
+      "title": "改影片時，先選要沿用的運動與構圖",
+      "html": "\n<p>影片編輯通常已經有一條可用的時間結構：人物在哪一格抬腿、鏡頭怎麼轉、背景何時露出。可以把來源影片的深度、姿態、運動或部分特徵當條件，再要求新的外觀。</p>\n<figure><a href=\"assets/papers/root-video-survey2024/temporal-components.webp\"><img src=\"assets/papers/root-video-survey2024/temporal-components.webp\" alt=\"綜述比較只給文字的逐格生成，以及以來源影片動作為參考的影片編輯\" width=\"1167\" height=\"841\" loading=\"lazy\"></a><figcaption>上排只給文字時，樣本的外觀與構圖差異很大。下方兩排對照來源影片與生成結果，可以沿時間追抬腿、跨越與落地的姿勢。<a href=\"sources/papers/root-video-diffusion-survey-2405.03150v1.pdf#page=8\" target=\"_blank\" rel=\"noopener noreferrer\">綜述 Figure 5，p.8</a></figcaption></figure>\n<p>例如要把影片中的人改成機器人，同時保留跨欄動作，可以先對照每格關節位置；要保留鏡頭路徑，就對照背景幾何與相機移動；要把指定物體保留下來，就比較物體區域的外觀。你想沿用的部分越具體，生成條件與評量項目也越容易對上。</p>"
+    },
+    {
+      "id": "audio-time",
+      "title": "聲音和嘴型次數相同，還要接上同一個時刻",
+      "html": "\n<p>做一個 12 格例子：聲音事件出現在第 2、6 格，嘴部事件出現在第 4、8 格。兩邊各有兩次事件，但嘴部整體晚了兩格。25 fps 下，每格是 40 毫秒，延遲就是 80 毫秒。</p>\n<figure><a href=\"assets/experiments/root-video-survey2024/audio_alignment.png\"><img src=\"assets/experiments/root-video-survey2024/audio_alignment.png\" alt=\"聲音與嘴部事件的時間序列，以及掃描不同延遲後的重疊範圍cosine\" width=\"1514\" height=\"614\" loading=\"lazy\"></a><figcaption>右圖將嘴部事件相對聲音移動後計分；延遲 2 格時，兩個事件同時對齊，cosine 約為 1。</figcaption></figure>\n<p>這裡的分數只使用事件脈衝與重疊範圍。真實說話影片會把更多嘴部形狀與音訊特徵納入模型；時間換算仍然一樣：<strong>先以相同取樣率對齊，再把影格差轉成毫秒。</strong></p>\n<p>把 Notebook 改成 30 fps、延遲 3 格，程式會得到 100 毫秒。事件次數保持相同，延遲的實際時間則跟著 fps 改變。</p>"
+    },
+    {
+      "id": "what-a-metric-compares",
+      "title": "評分之前，先把比較的兩邊寫下來",
+      "html": "\n<p>把「這個分數在比較什麼」寫成一行，通常就能決定要準備哪些資料。下面這些指標各自觀察不同的量。</p>\n<table><thead><tr><th>要觀察的內容</th><th>比較的兩邊</th><th>需要保留的資訊</th></tr></thead><tbody>\n<tr><td>指定影格是否接近參考</td><td>生成格與對應的真實格</td><td>同一時刻、對齊位置；例如 MSE／PSNR</td></tr>\n<tr><td>整批影片的特徵分布</td><td>真實影片集合與生成影片集合</td><td>固定特徵模型、樣本量與影片前處理</td></tr>\n<tr><td>是否做到文字指定動作</td><td>每個指令與它的影片</td><td>指令配對，以及方向、事件或位置目標</td></tr>\n<tr><td>運動後外觀是否接得上</td><td>對齊後的前後格</td><td>位移或光流、可見遮罩與有效像素</td></tr>\n<tr><td>聲音與畫面是否同步</td><td>同一時間軸上的音訊與視覺事件</td><td>fps、音訊時間與延遲</td></tr>\n</tbody></table>\n<p>FVD 原論文把「指定序列的偏差」與「影片集合的特徵分布」放在各自的評量設定裡討論。接下來用小陣列拆開集合距離的公式，再回到實際影片特徵。<a href=\"sources/papers/root-fvd-1812.01717v2.pdf#page=2\" target=\"_blank\" rel=\"noopener noreferrer\">FVD §2，p.2–3</a>。</p>"
+    },
+    {
+      "id": "gaussian-distance",
+      "title": "用平均與共變異數，描述一批影片特徵",
+      "html": "\n<p>先把每支影片轉成一個向量 \\(f(v)\\)。真實影片的特徵平均、共變異數記作 \\(\\mu_R,C_R\\)；生成影片的記作 \\(\\mu_G,C_G\\)。把兩批特徵各自配成 Gaussian 後，距離公式由兩部分組成：</p>\n<p>\\[D=\\|\\mu_R-\\mu_G\\|_2^2+D_{\\mathrm{cov}},\\]</p>\n<p>\\[A=C_R^{1/2}C_GC_R^{1/2},\\]</p>\n<p>\\[D_{\\mathrm{cov}}=\\operatorname{tr}(C_R+C_G-2A^{1/2}).\\]</p>\n<p>第一部分量平均位置差多少；第二部分量特徵的散布與相關結構差多少。這裡將矩陣乘積寫成對稱形式，程式便能以特徵值分解計算半正定矩陣的平方根。</p>\n<p>FVD 在影片特徵上使用這個 Gaussian 距離。以下三個實驗直接指定一維或二維特徵，讓公式每一步都能手算。<a href=\"sources/papers/root-fvd-1812.01717v2.pdf#page=2\" target=\"_blank\" rel=\"noopener noreferrer\">FVD Equation 2，p.2</a>。</p>"
+    },
+    {
+      "id": "one-dimensional-ten",
+      "title": "一維例子：三個數字就能算出距離十",
+      "html": "\n<p>真實特徵設為 \\([-1,0,1]\\)，生成特徵設為 \\([1,3,5]\\)。平均分別是 \\(0\\) 與 \\(3\\)。共變異數使用樣本分母 \\(n-1=2\\)，所以變異數分別是：</p>\n<p>\\[s_R^2=(1+0+1)/2=1,\\]</p>\n<p>\\[s_G^2=(4+0+4)/2=4.\\]</p>\n<p>一維的散布項可以寫成兩邊標準差相減後的平方：</p>\n<p>\\[D=(0-3)^2+(1-2)^2=10.\\]</p>\n<p>其中 9 來自平均位置，1 來自標準差。若改用分母 \\(n\\)，兩邊的變異數會變成 \\(2/3\\) 與 \\(8/3\\)，得到的數值也會改變。因此重算指標時，特徵、前處理和共變異數的分母都要一起記錄。</p>"
+    },
+    {
+      "id": "same-first-two-moments",
+      "title": "兩組特徵位置不同，平均和共變異數卻相同",
+      "html": "\n<p>第一組放在正方形的四個角：每個座標都是 \\(\\pm1\\)。第二組放在座標軸上：\\((\\pm\\sqrt2,0)\\) 與 \\((0,\\pm\\sqrt2)\\)。兩邊平均都是零，樣本共變異數也都是 \\(\\frac43I\\)。</p>\n<figure><a href=\"assets/experiments/root-video-survey2024/gaussian_moments.png\"><img src=\"assets/experiments/root-video-survey2024/gaussian_moments.png\" alt=\"左圖為平均與共變異數相同的角落點與軸端點，右圖為相同分布不同樣本量的距離\" width=\"1502\" height=\"689\" loading=\"lazy\"></a><figcaption>左圖的 Gaussian 距離在浮點誤差範圍內約為零；右圖稍後拆開有限樣本的影響。兩者分別改變分布形狀與抽樣數量。</figcaption></figure>\n<p>距離公式只使用平均與共變異數，代入這兩組資料後就得到 \\(0\\)；程式結果約為 \\(8.9\\times10^{-16}\\)。若改看第一個座標的四次方平均，角落組是 \\(1\\)，軸端組是 \\(2\\)，差異就出現了。</p>\n<p>所以要觀察特定失敗模式，就替它選擇對應的特徵與統計量。例如動作方向可以保留速度的正負號；突然加速可以保留速度變化；物體身份則要使用能區分外觀的表示。先說清楚需要觀察的變化，再決定如何壓成分數。</p>"
+    },
+    {
+      "id": "fvd-video-features",
+      "title": "FVD 用影片特徵，取哪一層也會改變結果",
+      "html": "\n<p>前面用的是手工特徵。FVD 原論文使用動作辨識網路 I3D，先把整段影片轉成特徵，再比較真實與生成兩批特徵的 Gaussian 距離。</p>\n<p>作者比較過 Kinetics-400、Kinetics-600 訓練的 I3D，以及最後 pooling 輸出和 logits 等取法；後續實驗選用 <strong>Kinetics-400 模型的 logits</strong>。這個選擇會影響哪些外觀與時間變化進入評分。<a href=\"sources/papers/root-fvd-1812.01717v2.pdf#page=6\" target=\"_blank\" rel=\"noopener noreferrer\">FVD §4.1，p.6</a>。</p>\n<p>重現一次影片評分時，把下面的設定一起留在結果旁：I3D 權重與輸出層、片段幀數與 fps、resize／crop、數值範圍、影片樣本數，以及已知 context 是否包含在送入特徵模型的片段內。比較兩個生成方法時，使用相同的設定與參考影片集合。</p>\n<p>若某個任務最在意特定動作或細微文字，便再加上對應的條件評量。下一節先處理一個連特徵模型都沒換，仍會讓距離變動的因素：樣本量。</p>"
+    },
+    {
+      "id": "finite-sample-distance",
+      "title": "兩邊來自同一個分布，抽樣距離仍會有正值",
+      "html": "\n<p>程式兩邊都從 \\(N(0,1)\\) 抽樣，分別用 8、32、128、512 筆資料估計平均與標準差，每種樣本量重複 400 次。理論上兩邊的母體分布完全相同；有限樣本估計出來的平均與標準差會略有差異。</p>\n<table><thead><tr><th>兩邊各抽幾筆</th><th>平均 Gaussian 距離</th></tr></thead><tbody>\n<tr><td>8</td><td>0.39121</td></tr>\n<tr><td>32</td><td>0.09475</td></tr>\n<tr><td>128</td><td>0.02238</td></tr>\n<tr><td>512</td><td>0.00558</td></tr>\n</tbody></table>\n<p>光是平均差的平方，期望值就有 \\(2/n\\)：兩批平均的變異數各為 \\(1/n\\)，相減後相加。樣本增加時，這部分估計誤差會下降。前圖右邊的色帶是本次實驗距離的第 10 到第 90 百分位。</p>\n<p>FVD 原論文也直接量過樣本量的影響。因此比較 FVD 時，先固定兩組使用的影片數；若要觀察抽樣波動，再使用多次抽樣的平均與分散程度。<a href=\"sources/papers/root-fvd-1812.01717v2.pdf#page=6\" target=\"_blank\" rel=\"noopener noreferrer\">FVD §4.2 與 Figure 4，p.6</a>。</p>"
+    },
+    {
+      "id": "swap-the-prompts",
+      "title": "把向左與向右的指令對調，整批影片保持原樣",
+      "html": "\n<p>準備八支影片：四支向右、四支向左；兩組的起點都為 \\([-1,-0.3,0.3,1]\\)，速度分別是 \\(+1\\) 與 \\(-1\\)。每支影片用「起點、帶符號速度」這個二維向量表示。</p>\n<p>接著把兩組指令全部對調：向左的影片配上「向右」，向右的影片配上「向左」。如果把八支影片混成一批，整個特徵集合完全相同，所以集合距離為 \\(0\\)。按指令拆開後，每組速度的平均差為 \\(2\\)，距離各是 \\(2^2=4\\)。</p>\n<figure><a href=\"assets/experiments/root-video-survey2024/conditional_distribution.png\"><img src=\"assets/experiments/root-video-survey2024/conditional_distribution.png\" alt=\"同一批向左與向右的軌跡，交換指令後整批距離零，但兩個條件內距離各為四\" width=\"1514\" height=\"589\" loading=\"lazy\"></a><figcaption>指令方向正確率由 100% 降到 0%，平均速度大小仍然是 1。這裡變動的是影片與指令的配對。</figcaption></figure>\n<p><strong>評估條件生成時，把條件與輸出配對一起帶進評分。</strong>可以依條件分組比較，或逐筆量動作方向、事件是否發生、指定物體是否出現。這個例子讓整批內容固定，只改配對，因此差異來源非常明確。</p>"
+    },
+    {
+      "id": "outlier-and-filtered-distance",
+      "title": "拿掉跳位的片段後，剩下的速度分布會很漂亮",
+      "html": "\n<p>設定物體每秒前進 1 公尺，位置依序是 \\(0,1,\\ldots,9\\)。生成版本只改一格：第 5 秒突然出現在 25 公尺，下一秒又回到 6 公尺。以相鄰一秒的位置差計算速度，就會得到：</p>\n<pre class=\"code-block\" tabindex=\"0\" role=\"region\" aria-label=\"九個一秒區間的速度\"><code>1, 1, 1, 1, 21, 19, 1, 1, 1  m/s</code></pre>\n<figure><a href=\"assets/experiments/root-video-survey2024/world_outliers.png\"><img src=\"assets/experiments/root-video-survey2024/world_outliers.png\" alt=\"位置圖中的一次跳位造成兩個異常速度；移除異常後其餘速度全部為一\" width=\"1514\" height=\"652\" loading=\"lazy\"></a><figcaption>九個區間裡有兩個大於 10 m/s，異常比例為 22.22%。移除這兩個之後，剩餘速度與參考一樣，Wasserstein 距離為 0。</figcaption></figure>\n<p>這時完整的讀法是：「異常區間 \\(2/9\\)，其餘區間的速度分布距離為 0。」把兩個數一起留下，就能看出正常段的速度吻合，同時知道影片中發生過多少次突跳。</p>"
+    },
+    {
+      "id": "measure-a-world",
+      "title": "把影片轉成位置，再量它是否沿著場景走",
+      "html": "\n<p>Flexible Diffusion Modeling 在 CARLA Town01 上訓練位置回歸器，從畫面估計車輛所在座標。取間隔一秒的位置估計速度，把超過 10 m/s 的估計列為異常；資料生成時的最高模擬速度為 3 m/s。</p>\n<p>它先回報全部速度估計中的異常百分比 OP，再移除那些異常，計算剩餘速度分布與原資料的 Wasserstein distance（WD）。前節用已知的一維位置重現了這個評分安排。<a href=\"sources/papers/root-flexiblediffusion-2205.11495v3.pdf#page=6\" target=\"_blank\" rel=\"noopener noreferrer\">Flexible Diffusion Modeling §5，p.6–7</a>。</p>\n<p>在真正的影片上，座標來自回歸器。若某一格的外觀已經崩壞，位置估計也可能突然跳走；因此遇到高速度區間，就回看該區間前後的畫面，確認是場景突變、運動異常，還是位置估計失準。圖上的異常時間點正好提供回看的位置。</p>\n<p>有了這種與任務相連的表示，就能把「這段世界看起來連貫」變成更具體的檢查：沿路地標、位置連續性、速度範圍，以及回到相同地點時的外觀。</p>"
+    },
+    {
+      "id": "watch-the-critical-moment",
+      "title": "回看影片時，直接找會改變判斷的那一刻",
+      "html": "\n<p>靜態圖可以先確認角色、構圖、遮罩與數值；需要判斷動作節奏時，把回看位置縮到具體事件。白方塊例子要看它從哪裡移到哪裡；跨欄影片要看抬腿、越過欄杆與落地；說話影片要聽聲音起點是否對上嘴部動作。</p>\n<p>如果在比較兩個方法，可以先固定相同指令與片長，把要看的項目分開記：物體外觀、動作方向、遮擋前後、背景連續性、聲畫延遲。遇到差異，再保存該時刻前後的幾格，並把判斷理由寫成一件可指認的事，例如「第 5 秒位置從 4 跳到 25 公尺」。</p>\n<p>這些紀錄可以和整批分數互相對照：分布分數變動時，回到具體片段找改變；片段出現異常時，看看哪個指標對它有反應。前面三組固定其他條件的算例，就是在練習這種對照。</p>"
+    },
+    {
+      "id": "run-notebook",
+      "title": "把十一組圖與數字在自己的電腦重跑",
+      "html": "\n<p>下載下面三個檔案，放在同一個專案的 <code>experiments</code> 資料夾，再開啟 Notebook，從上到下執行。所需套件是 NumPy、Matplotlib 與 IPython。</p>\n<ul>\n<li><a href=\"experiments/root_video_survey2024_follow_along.ipynb\" download>跟做 Notebook：內含執行輸出與 11 張圖</a></li>\n<li><a href=\"experiments/root_video_survey2024.py\" download>實驗程式：資料、擬合、排程與評分</a></li>\n<li><a href=\"experiments/root_video_survey2024_plot.py\" download>繪圖程式：從這次結果重畫各圖</a></li>\n<li><a href=\"experiments/output/root-video-survey2024/results.json\">本篇預設數值輸出</a></li>\n</ul>\n<p>Notebook 共 13 個程式格。設定集中在 <code>CONFIG_OVERRIDES</code>：先改輸入，再整份執行。每個圖的標題、曲線與數字都來自該次結果。預設執行會把輸出放在 <code>experiments/output/root-video-survey2024-notebook</code>。</p>\n<p>第一次可依序看三個位置：三格模型的係數、視窗合併的分母，以及指令交換前後的三個距離。這三處分別把時間資訊、共同更新與條件評量連到實際陣列。</p>"
+    },
+    {
+      "id": "change-the-inputs",
+      "title": "換成另一組設定，先算再看程式輸出",
+      "html": "\n<p>第二次實跑把 seed 改為 23、雜訊標準差改為 \\(0.5\\)，共同雜訊比例改為 \\(0.5\\)。長片改成 128 格、每個視窗長 12、重疊 4，去噪步數為 12。階層補格的已知端點改為第 0、32 格，中間有 31 格待補；同時執行的工作數改為 2。音訊改為 30 fps、嘴部延遲 3 格。</p>\n<table><thead><tr><th>觀察項目</th><th>預設</th><th>改設定後</th></tr></thead><tbody>\n<tr><td>單格模型測試 MSE</td><td>0.08738</td><td>0.21373</td></tr>\n<tr><td>三格模型測試 MSE</td><td>0.03086</td><td>0.08216</td></tr>\n<tr><td>打亂後三格 MSE</td><td>0.35549</td><td>0.33576</td></tr>\n<tr><td>長片視窗數</td><td>21</td><td>16</td></tr>\n<tr><td>預測影格位置總數</td><td>336</td><td>188</td></tr>\n<tr><td>兩端已知的階層層數</td><td>6</td><td>5</td></tr>\n<tr><td>聲畫延遲</td><td>80 ms</td><td>100 ms</td></tr>\n</tbody></table>\n<p>最後一個視窗從位置 120 開始，遇到 128 的結尾就停止，只有 8 格。因此位置總數是 \\(15\\times12+8=188\\)。這個邊界可以直接在程式的 <code>windows</code> 列表看到。</p>\n<p>先把這些數字算一次，再看<a href=\"experiments/output/root-video-survey2024/variant-results.json\">變體的完整數值</a>。接著只改一個參數，例如保持 seed 不變、把共同雜訊比例改成 1，會更容易追到是哪個因素改變了結果。</p>\n<p>另一組實跑把位置例子第 5 秒的位置改成 8 公尺。九個區間的速度變為 1、1、1、1、4、2、1、1、1，全部在 10 m/s 門檻內，所以 OP 為 0/9；速度 4 與 2 相對參考速度 1 的偏差合計為 4，WD 則是 4/9，約 0.44444。這組輸出把「超出門檻的次數」與「速度分布差多少」分別算了出來，完整設定在<a href=\"experiments/output/root-video-survey2024/peer-variant-results.json\">第三組實跑結果</a>。</p>\n"
+    },
+    {
+      "id": "read-the-next-model",
+      "title": "拿到另一個影片模型時，從這四處讀起",
+      "html": "\n<p>先找<strong>條件</strong>：文字、照片、已知影格、聲音或動作，哪些是輸入？接著找<strong>跨格資訊</strong>：模型在哪一層、用什麼位置或時間範圍交換內容？再找<strong>生成順序</strong>：整段一起更新、逐段續接、先疏後密，還是重疊視窗共同去噪？最後找<strong>評分配對</strong>：比較的是指定影格、整批影片，還是每個條件所對應的行為？</p>\n<p>如果讀到某個速度或品質數字，就把它放回這四個位置。120 輪來自特定工作大小與平行條件；距離 0 來自特定特徵與集合；80 毫秒來自 25 fps 下的兩格延遲。把數字的來源接回設定，方法就能一路追到可以動手改的地方。</p>\n<p>時空 token、注意力配對數與 Imagen 級聯生成可接回<a href=\"#/lesson/image-video-generation-2024\">圖片怎麼接成影片</a>。若要重算去噪更新與取樣器，接著讀<a href=\"#/lesson/diffusion-sampling\">Diffusion 的取樣方法</a>。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "第0與第64格已知，想補中間63格，主要已知條件是什麼？",
+      "options": [
+        "兩個端點影格及其位置",
+        "只有影片檔名",
+        "每格完整真實答案"
+      ],
+      "answer": 0,
+      "explanation": "端點影格提供外觀與位置條件；中間63格是這次要生成的部分。"
+    },
+    {
+      "question": "本文的 i 與 s 分別表示什麼？",
+      "options": [
+        "模型層數與資料筆數",
+        "影格位置與去噪步數",
+        "去噪步數與影格位置"
+      ],
+      "answer": 1,
+      "explanation": "i 沿播放順序移動，s 沿生成計算的去噪進度移動。"
+    },
+    {
+      "question": "同一去噪步的時間注意力，跨格讀到的內容通常是什麼？",
+      "options": [
+        "只有原始影片檔名",
+        "所有未來影格的人工正解",
+        "其他影格在該去噪步的狀態"
+      ],
+      "answer": 2,
+      "explanation": "整段影片共同保有當前含雜訊狀態，模型沿允許的範圍交換這些表示。"
+    },
+    {
+      "question": "只沿固定座標做 temporal attention，移動物體的線索可能需要哪種額外路徑？",
+      "options": [
+        "把fps永遠設成1",
+        "刪除所有影格位置資訊",
+        "先在空間位置間混合，再跨格傳遞"
+      ],
+      "answer": 2,
+      "explanation": "物體移動後可能位於別的座標；空間與時間混合能組成跨時間、跨位置的路徑。"
+    },
+    {
+      "question": "本文三格模型的可訓練參數有幾個？",
+      "options": [
+        "12個：每格一個權重",
+        "2個：一個斜率、一個偏置",
+        "4個：三個輸入權重、一個偏置"
+      ],
+      "answer": 2,
+      "explanation": "模型為 w_- y_(i-1)+w_0 y_i+w_+ y_(i+1)+c，共四個係數。"
+    },
+    {
+      "question": "預設時間去噪實驗的訓練與測試段數為多少？",
+      "options": [
+        "512與128",
+        "128與512",
+        "512與512"
+      ],
+      "answer": 0,
+      "explanation": "訓練用512段，測試另外抽128段，每段12格。"
+    },
+    {
+      "question": "為何兩個模型都只評估每段的中間十格？",
+      "options": [
+        "因為測試集只能有十筆",
+        "因為首尾一定沒有雜訊",
+        "讓三格模型有前後鄰居，且兩模型評估同一批目標"
+      ],
+      "answer": 2,
+      "explanation": "三格輸入需要左右鄰居；統一中間目標能讓誤差比較對齊。"
+    },
+    {
+      "question": "打亂測試中間影格時，本文如何處理乾淨目標和含雜訊輸入？",
+      "options": [
+        "只打亂含雜訊輸入",
+        "只打亂乾淨目標",
+        "兩者使用同一個排列，端點保持原位"
+      ],
+      "answer": 2,
+      "explanation": "每筆輸入與自己的乾淨目標保持配對，只改變時間鄰居。"
+    },
+    {
+      "question": "打亂之後，單格模型的MSE為何維持原值？",
+      "options": [
+        "每筆輸入與目標配對相同，只改變誤差加總順序",
+        "每格自動變回原順序",
+        "模型重新訓練到完全相同的答案"
+      ],
+      "answer": 0,
+      "explanation": "單格輸出只依賴當前輸入，重新排列不改變每筆誤差。"
+    },
+    {
+      "question": "等速運動加上獨立雜訊，取三格平均時的雜訊變異數是多少？",
+      "options": [
+        "3σ²",
+        "σ²",
+        "σ²/3"
+      ],
+      "answer": 2,
+      "explanation": "三個獨立雜訊的總變異數為3σ²，再除以平均係數分母的平方9。"
+    },
+    {
+      "question": "物體每秒移24像素，以6fps取樣，相鄰格平均差多少像素？",
+      "options": [
+        "4",
+        "1",
+        "24"
+      ],
+      "answer": 0,
+      "explanation": "24像素／秒除以6格／秒，得到每格4像素。"
+    },
+    {
+      "question": "64格影片以長16、步幅8切完整視窗，共得到幾段？",
+      "options": [
+        "7段",
+        "8段",
+        "6段"
+      ],
+      "answer": 0,
+      "explanation": "起點為0、8、16、24、32、40、48，共七個。"
+    },
+    {
+      "question": "七個視窗交錯分組的例子中，測試影格有多少已出現在訓練組？",
+      "options": [
+        "0/48，0%",
+        "24/48，50%",
+        "48/48，100%"
+      ],
+      "answer": 2,
+      "explanation": "偶數視窗合計覆蓋全部64格；三個測試視窗包含的48個不同影格全在其中。"
+    },
+    {
+      "question": "要測對新影片的泛化，切重疊視窗前應先如何分組？",
+      "options": [
+        "按每格檔案大小排序後交錯分組",
+        "按來源影片分訓練與測試",
+        "按視窗流水號交錯分組"
+      ],
+      "answer": 1,
+      "explanation": "來源影片先分開，再於各組內切視窗，能保留新影片的評估邊界。"
+    },
+    {
+      "question": "ρ=0.75時，共同與獨立雜訊的混合係數約為多少？",
+      "options": [
+        "0.75與0.25",
+        "0.8660與0.5",
+        "1與0"
+      ],
+      "answer": 1,
+      "explanation": "係數是sqrt(ρ)與sqrt(1−ρ)，平方後分別貢獻0.75和0.25的變異數。"
+    },
+    {
+      "question": "ε_i=sqrt(ρ)b+sqrt(1−ρ)r_i，獨立成分皆為單位變異數，單格總變異數是多少？",
+      "options": [
+        "ρ²+(1−ρ)²",
+        "2ρ",
+        "1"
+      ],
+      "answer": 2,
+      "explanation": "變異數為ρ+(1−ρ)=1，獨立成分的交叉項為零。"
+    },
+    {
+      "question": "相同設定中，不同影格的共變異數是多少？",
+      "options": [
+        "1−ρ",
+        "0，因為每格都有自己的r_i",
+        "ρ"
+      ],
+      "answer": 2,
+      "explanation": "只有共享的b產生跨格共變異數，其係數平方為ρ。"
+    },
+    {
+      "question": "ρ=0.75時，相鄰雜訊差值的理論變異數是多少？",
+      "options": [
+        "0.5",
+        "0.75",
+        "1.5"
+      ],
+      "answer": 0,
+      "explanation": "2(1−0.75)=0.5。共同成分在相減時消掉。"
+    },
+    {
+      "question": "ρ=1時，初始雜訊矩陣的各影格有什麼關係？",
+      "options": [
+        "各格完全獨立",
+        "所有數值都為零",
+        "各格完全相同"
+      ],
+      "answer": 2,
+      "explanation": "獨立成分係數為零，每格都只保留同一份b。"
+    },
+    {
+      "question": "VideoFusion選定base frame後，該格的λ設為多少？",
+      "options": [
+        "1",
+        "0",
+        "0.5"
+      ],
+      "answer": 0,
+      "explanation": "論文選中間影格作base frame，令其λ為1，用於共同base成分。"
+    },
+    {
+      "question": "若要求輸入照片逐像素成為輸出的第0格，設計時應如何表達這個要求？",
+      "options": [
+        "只比較整批影片的平均顏色",
+        "把固定第0格納入生成或輸出規則",
+        "只把影片長度設為1秒"
+      ],
+      "answer": 1,
+      "explanation": "精確保留某格是明確的輸出約束，可由生成或輸出步驟直接落實。"
+    },
+    {
+      "question": "12×12畫面右移兩格，新露出的兩欄共有多少像素？",
+      "options": [
+        "144",
+        "24",
+        "12"
+      ],
+      "answer": 1,
+      "explanation": "兩欄各有12個像素，所以是24。"
+    },
+    {
+      "question": "新露出的24個像素值為0.3，右移對齊後全圖MSE是多少？",
+      "options": [
+        "0.09",
+        "0.3",
+        "0.015"
+      ],
+      "answer": 2,
+      "explanation": "24×0.3²／144=0.015。"
+    },
+    {
+      "question": "排除新露出兩欄後，可比較的像素有多少？",
+      "options": [
+        "144",
+        "24",
+        "120"
+      ],
+      "answer": 2,
+      "explanation": "144−24=120。"
+    },
+    {
+      "question": "把第一格原樣複製成下一格，直接相鄰MSE是多少？",
+      "options": [
+        "0.06667",
+        "0",
+        "1"
+      ],
+      "answer": 1,
+      "explanation": "兩格像素完全相同，直接差值為零。"
+    },
+    {
+      "question": "同一段靜止影片若按指定右移兩格來評估，可見區域MSE為多少？",
+      "options": [
+        "8/120，約0.06667",
+        "24/144，約0.16667",
+        "0"
+      ],
+      "answer": 0,
+      "explanation": "原位置與指定目標位置共有8個不一致像素，除以120個有效像素。"
+    },
+    {
+      "question": "256格影片、每窗16格、重疊4格，需要多少個視窗？",
+      "options": [
+        "16",
+        "20",
+        "21"
+      ],
+      "answer": 2,
+      "explanation": "第一窗16格，其餘20窗各新增12格，16+20×12=256。"
+    },
+    {
+      "question": "21個16格視窗共有336次影格位置預測，其中重複了多少次？",
+      "options": [
+        "80",
+        "21",
+        "256"
+      ],
+      "answer": 0,
+      "explanation": "336−256=80，這些工作落在重疊位置。"
+    },
+    {
+      "question": "21個視窗各做20步，總模型呼叫工作量是多少？",
+      "options": [
+        "420",
+        "120",
+        "336"
+      ],
+      "answer": 0,
+      "explanation": "21×20=420次視窗模型呼叫。"
+    },
+    {
+      "question": "第0與第64格已知，二分補完中間需要生成多少格？",
+      "options": [
+        "63",
+        "64",
+        "65"
+      ],
+      "answer": 0,
+      "explanation": "總共65個位置，兩端已知，剩63個。"
+    },
+    {
+      "question": "補第0到64格的中間位置，二分排程有幾層？",
+      "options": [
+        "7",
+        "6",
+        "5"
+      ],
+      "answer": 1,
+      "explanation": "各層工作數1、2、4、8、16、32，共六層。"
+    },
+    {
+      "question": "六層工作數1、2、4、8、16、32，每工作20步、最多同時4個，呼叫輪數是多少？",
+      "options": [
+        "340",
+        "120",
+        "1260"
+      ],
+      "answer": 0,
+      "explanation": "各層批次為1、1、1、2、4、8，共17批；17×20=340。"
+    },
+    {
+      "question": "Flexible Diffusion Modeling一次呼叫的容量限制是什麼？",
+      "options": [
+        "|X|+|Y|≤K",
+        "只限制|X|，條件可以無限多",
+        "只限制影片總長"
+      ],
+      "answer": 0,
+      "explanation": "這次生成的位置與已知條件的位置合計受K限制。"
+    },
+    {
+      "question": "模型同樣收到三張圖，保留原始frame indices有什麼作用？",
+      "options": [
+        "讓共變異數分母固定為三",
+        "讓模型知道它們在原影片中的時間間隔",
+        "讓每張圖的像素數變多"
+      ],
+      "answer": 1,
+      "explanation": "(0,1,2)與(0,32,64)代表不同時間間隔。"
+    },
+    {
+      "question": "獨立零平均誤差每步σ=0.1，累加64步的理論變異數為多少？",
+      "options": [
+        "0.16",
+        "0.64",
+        "0.8"
+      ],
+      "answer": 1,
+      "explanation": "tσ²=64×0.01=0.64；0.8是標準差。"
+    },
+    {
+      "question": "兩端固定的bridge，T=64、t=32、σ=0.1，中點變異數是多少？",
+      "options": [
+        "0.4",
+        "0.64",
+        "0.16"
+      ],
+      "answer": 2,
+      "explanation": "σ²t(1−t/T)=0.01×32×0.5=0.16。"
+    },
+    {
+      "question": "e_t−(t/T)e_T在t=T時等於多少？",
+      "options": [
+        "e_T",
+        "0",
+        "2e_T"
+      ],
+      "answer": 1,
+      "explanation": "代入T後是e_T−e_T。"
+    },
+    {
+      "question": "Gen-L-Video共同去噪的視窗候選，何時進行合併？",
+      "options": [
+        "每個去噪步都合併成下一步全域狀態",
+        "等各段完整生成後才做一次",
+        "只在播放影片時合併"
+      ],
+      "answer": 0,
+      "explanation": "每步產生局部下一步候選，再合併全域狀態，供下一步重新切窗。"
+    },
+    {
+      "question": "本篇co-denoising八格例子合併的數值是什麼？",
+      "options": [
+        "原始音訊頻率",
+        "下一去噪步的latent候選",
+        "文字token索引"
+      ],
+      "answer": 1,
+      "explanation": "例子直接把每個局部下一步latent座標當成標量。"
+    },
+    {
+      "question": "損失寫成||W×(z−候選)||²，W=2時的有效平方誤差權重是多少？",
+      "options": [
+        "2",
+        "sqrt(2)",
+        "4"
+      ],
+      "answer": 2,
+      "explanation": "W位於平方裡，因此有效權重a=W²=4。"
+    },
+    {
+      "question": "位置2收到候選0.2（權重2）與0.8（權重1），合併後為多少？",
+      "options": [
+        "0.5",
+        "1.2",
+        "0.4"
+      ],
+      "answer": 2,
+      "explanation": "(2×0.2+1×0.8)/(2+1)=0.4。"
+    },
+    {
+      "question": "三個起點0、2、4的長4視窗，局部權重[1,2,2,1]，全域位置3的分母為多少？",
+      "options": [
+        "1",
+        "3",
+        "2"
+      ],
+      "answer": 1,
+      "explanation": "位置3收到視窗0的末位權重1，以及視窗1的第二位權重2，合計3。"
+    },
+    {
+      "question": "八格例子的加權解代回平方損失，得到多少？",
+      "options": [
+        "0",
+        "0.51",
+        "0.48"
+      ],
+      "answer": 2,
+      "explanation": "三個局部提案有不一致處，最小化後的總加權損失是0.48；再把一個合併值偏移0.1，變為0.51。"
+    },
+    {
+      "question": "共同去噪21個視窗、每步最多同時4個、共20步，需要多少模型呼叫輪？",
+      "options": [
+        "105",
+        "120",
+        "420"
+      ],
+      "answer": 1,
+      "explanation": "每步ceil(21/4)=6批，共6×20=120輪，另有切片與合併工作。"
+    },
+    {
+      "question": "逐段續接時，下一段為何需要等前一段？",
+      "options": [
+        "因為視窗重疊必定為零",
+        "因為它要使用前一段生成的結尾作條件",
+        "因為所有GPU都只能做一件事"
+      ],
+      "answer": 1,
+      "explanation": "這是排程中的資料依賴；先產生條件，後續工作才能使用。"
+    },
+    {
+      "question": "25fps下嘴部晚兩格，延遲幾毫秒？",
+      "options": [
+        "50",
+        "80",
+        "40"
+      ],
+      "answer": 1,
+      "explanation": "2/25秒=0.08秒=80毫秒。"
+    },
+    {
+      "question": "30fps下嘴部晚三格，延遲幾毫秒？",
+      "options": [
+        "100",
+        "120",
+        "90"
+      ],
+      "answer": 0,
+      "explanation": "3/30秒=0.1秒=100毫秒。"
+    },
+    {
+      "question": "[-1,0,1]和[1,3,5]，採n−1樣本變異數，Gaussian距離是多少？",
+      "options": [
+        "9",
+        "10",
+        "13"
+      ],
+      "answer": 1,
+      "explanation": "平均差平方為9，標準差差平方為(1−2)²=1，合計10。"
+    },
+    {
+      "question": "角落點與軸端點兩組資料，平均及共變異數相同，代入Gaussian距離得到什麼？",
+      "options": [
+        "0，程式有極小浮點誤差",
+        "只要點的位置不同就必定為1",
+        "必定大於4"
+      ],
+      "answer": 0,
+      "explanation": "公式只使用這兩階統計量；它們相同時，各項相消。"
+    },
+    {
+      "question": "這兩組資料的第一座標四次方平均分別為多少？",
+      "options": [
+        "都是1",
+        "0與4",
+        "1與2"
+      ],
+      "answer": 2,
+      "explanation": "角落組x=±1，四次方都為1；軸端組兩個x=±sqrt(2)、兩個為0，平均為2。"
+    },
+    {
+      "question": "FVD原論文後續選用哪個特徵設定？",
+      "options": [
+        "Kinetics-600的任意一層",
+        "Kinetics-400 I3D的logits",
+        "ImageNet Inception逐格平均"
+      ],
+      "answer": 1,
+      "explanation": "作者比較不同資料集訓練的I3D及輸出層，§4.1選用Kinetics-400 logits。"
+    },
+    {
+      "question": "比較兩個方法的FVD時，樣本量應如何處理？",
+      "options": [
+        "各自挑讓分數最低的樣本數",
+        "使用相同影片樣本數並記錄前處理",
+        "讓較好的方法使用較少影片"
+      ],
+      "answer": 1,
+      "explanation": "有限樣本會影響平均與共變異數估計，固定數量才能對齊比較。"
+    },
+    {
+      "question": "兩邊各抽n筆N(0,1)，兩個樣本平均差的平方期望值是多少？",
+      "options": [
+        "2/n",
+        "1/n²",
+        "n/2"
+      ],
+      "answer": 0,
+      "explanation": "兩批平均獨立，各有1/n變異數，相減後變異數合計2/n。"
+    },
+    {
+      "question": "把向左與向右影片的指令對調，本篇整批／條件內距離各是多少？",
+      "options": [
+        "整批0，兩個條件內各4",
+        "整批與條件內都0",
+        "整批4，條件內0"
+      ],
+      "answer": 0,
+      "explanation": "整批特徵集合沒變；每個條件內的平均速度由+1換成−1或反向，差平方為4。"
+    },
+    {
+      "question": "對調指令後，方向正確率與平均速度大小如何變化？",
+      "options": [
+        "正確率100%→0%，平均速度大小仍為1",
+        "正確率不變，速度大小變2",
+        "兩者都降成0"
+      ],
+      "answer": 0,
+      "explanation": "影片本身沒有改變，只改了它們所配對的指令。"
+    },
+    {
+      "question": "九個速度為1,1,1,1,21,19,1,1,1，以大於10為異常，OP是多少？",
+      "options": [
+        "1/9",
+        "2/9，約22.22%",
+        "2/7，約28.57%"
+      ],
+      "answer": 1,
+      "explanation": "全部九個速度估計中有兩個超過門檻，分母用九。"
+    },
+    {
+      "question": "移除21和19之後，與速度恆為1的參考分布相比，WD是多少？",
+      "options": [
+        "2",
+        "1",
+        "0"
+      ],
+      "answer": 2,
+      "explanation": "剩餘七個速度全部為1，與參考的速度分布一致。"
+    },
+    {
+      "question": "OP與移除異常後的WD應如何放在結果中？",
+      "options": [
+        "一起回報異常比例與剩餘分布距離",
+        "只顯示比較小的那一項",
+        "先刪異常，再用剩下的數量作OP分母"
+      ],
+      "answer": 0,
+      "explanation": "OP保留異常頻率，WD描述篩選後的速度分布，兩個數共同交代計算範圍。"
+    },
+    {
+      "question": "128格、視窗12、重疊4的變體，最後一窗從120開始，包含幾格？",
+      "options": [
+        "8",
+        "4",
+        "12"
+      ],
+      "answer": 0,
+      "explanation": "範圍為120到127，共8格，在128這個結尾停止。"
+    },
+    {
+      "question": "這個變體共有16個視窗，前15窗各12格、末窗8格，總預測位置數是多少？",
+      "options": [
+        "192",
+        "128",
+        "188"
+      ],
+      "answer": 2,
+      "explanation": "15×12+8=188，使用最後一窗的實際長度。"
+    }
+  ]
+}

@@ -1,0 +1,701 @@
+{
+  "id": "pointer-network-2017",
+  "title": "Pointer Network：從凸包選點，到把原文的詞帶進摘要",
+  "topic": "模型與架構",
+  "summary": "用原片的連續畫面讀懂動態候選、注意力選點、座標回饋與END，再跑完30參數的小模型。接著手算摘要的複製機率、gate與coverage梯度，並分清凸包的精確答案與面積評分。",
+  "level": "進階",
+  "minutes": 105,
+  "prerequisites": [
+    "attention-basics",
+    "seq2seq-training-decoding"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model",
+    "speech"
+  ],
+  "status": "ready",
+  "keywords": [
+    "Pointer Network",
+    "pointer-generator",
+    "convex hull",
+    "additive attention",
+    "copy mechanism",
+    "coverage",
+    "teacher forcing",
+    "dynamic vocabulary"
+  ],
+  "sources": [
+    {
+      "id": "VdOyqNQ9aww",
+      "title": "Pointer Network",
+      "year": 2017,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=VdOyqNQ9aww",
+      "transcript": "sources/transcripts/VdOyqNQ9aww.asr.json",
+      "read": "完整28段本機ASR，0–814.25秒；實際片長814.25415秒，23候選原幀逐張以960×720原尺寸檢視。YouTube說明註明Fall2017授課，2022課表再次引用。"
+    },
+    {
+      "id": "ml2020-pointer",
+      "title": "Pointer Network 官方九頁投影片（MLDS 2018 連結）",
+      "year": 2018,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/Pointer.pdf",
+      "local_pdf": "sources/pdf/ml2020-pointer.pdf",
+      "local_text": "sources/text/ml2020-pointer.json",
+      "read": "PDF第1–9頁全文；PPTX投影片及notes共15個文字parts完整閱讀。"
+    },
+    {
+      "id": "pointer2017-original2015",
+      "title": "Pointer Networks — Vinyals, Fortunato, Jaitly",
+      "year": 2015,
+      "kind": "paper",
+      "url": "https://papers.nips.cc/paper/5866-pointer-networks.pdf",
+      "local_pdf": "sources/papers/pointer2017-original2015.pdf",
+      "local_text": "sources/papers/pointer2017-original2015.json",
+      "read": "全文9頁；第4、5、7頁原尺寸圖表閱讀，核attention、回饋原始點、標籤順序、凸包兩指標與constrained beam。"
+    },
+    {
+      "id": "pointer2017-generator2017",
+      "title": "Get To The Point: Summarization with Pointer-Generator Networks — See, Liu, Manning",
+      "year": 2017,
+      "kind": "paper",
+      "url": "https://aclanthology.org/P17-1099.pdf",
+      "local_pdf": "sources/papers/pointer2017-generator2017.pdf",
+      "local_text": "sources/papers/pointer2017-generator2017.json",
+      "read": "全文11頁；第3、4頁原尺寸圖表閱讀，核最終混合機率、coverage輸入及loss、Table1非匿名資料與實驗設定。"
+    }
+  ],
+  "related": [
+    "seq2seq-training-decoding",
+    "transformer-generation",
+    "attention-basics",
+    "seq2seq-rnn-attention-2017"
+  ],
+  "updated": "2026-11-13",
+  "sections": [
+    {
+      "id": "choose-an-input",
+      "title": "答案直接指向這筆資料裡的位置",
+      "html": "<p><strong>Pointer Network 每一步在目前的輸入位置之間做選擇。</strong>輸入有 10 個點，就替這 10 個位置打分；換成 100 個點，同一套打分參數就掃過 100 個位置。</p><p>原課先用凸包來講這個想法：平面上散著一群點，想像把橡皮筋套在最外圍，拉緊後貼住的那些點，就是凸包的頂點。模型要依序指出這些頂點。</p><figure><a href=\"assets/frames/VdOyqNQ9aww/frame-000018.webp\"><img src=\"assets/frames/VdOyqNQ9aww/frame-000018.webp\" alt=\"十個平面點，綠色凸多邊形經過P4、P2、P7、P6、P5、P3；P1、P8、P9、P10在內部。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>沿綠邊走一圈會碰到 6 個頂點，內部的 4 個點不在輸出路徑上。輸入保留全部 10 個點，答案長度由這筆幾何形狀決定。 <a href=\"https://www.youtube.com/watch?v=VdOyqNQ9aww&amp;t=18s\">原片 0:18</a>。</figcaption></figure>"
+    },
+    {
+      "id": "coordinates-to-indices",
+      "title": "送進座標，拿回索引序列",
+      "html": "<p>每個輸入點是一個二維向量 \\(p_j=(x_j,y_j)^\\mathsf T\\)。輸出只要寫位置編號，就能把原來的點取回來；例如原片的答案是 4、2、7、6、5、3。</p><figure><a href=\"assets/frames/VdOyqNQ9aww/frame-000082.webp\"><img src=\"assets/frames/VdOyqNQ9aww/frame-000082.webp\" alt=\"下方把每個點的x與y座標送進NN，上方輸出4、2、7、6、5、3，左邊顯示同一個凸包。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先對照上方的 4、2、7、6、5、3，再回左圖走一圈。每個數字都對應一個已存在的輸入點。 <a href=\"https://www.youtube.com/watch?v=VdOyqNQ9aww&amp;t=82s\">原片 1:22</a>。</figcaption></figure><p>這種輸出格式把幾何約束放進模型的選項裡：選到位置 4，拿到的就是 \\(p_4\\) 的完整座標。接下來的問題是，如何讓選項數量跟著輸入長度變動。</p>"
+    },
+    {
+      "id": "fixed-dictionary",
+      "title": "固定字典要先決定有幾個輸出類別",
+      "html": "<p>一般 seq2seq decoder 會對一個固定字典做 softmax。若字典預先寫成 {1,2,3,4,END}，這一層每步產生五個分數。換成更多輸入點時，就得處理新增的位置編號。</p><figure><a href=\"assets/frames/VdOyqNQ9aww/frame-000177.webp\"><img src=\"assets/frames/VdOyqNQ9aww/frame-000177.webp\" alt=\"Encoder讀入四個點的座標，Decoder每步從固定集合1、2、3、4、END輸出；圖上依序選1、4、2。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>紅箭頭把 decoder 輸出接到固定字典。圖上 1、4、2 是三個連續輸出步驟。 <a href=\"https://www.youtube.com/watch?v=VdOyqNQ9aww&amp;t=177s\">原片 2:57</a>。</figcaption></figure><p>Pointer Network 把輸出層改成一個可以重複套用的配對函數：拿 decoder 的狀態，逐一和目前每個輸入位置比較。比較多少個位置，就得到多少個分數。</p>"
+    },
+    {
+      "id": "encode-the-points",
+      "title": "先替每個位置留下自己的表示",
+      "html": "<p>Encoder 依序讀取點的座標，保留每一個位置的隱藏狀態 \\(h_1,\\ldots,h_n\\)。這樣 decoder 在選點時，可以同時讀到不同位置的表示。原始 Pointer Networks 論文使用 LSTM；本文後面會用二維 tanh RNN 把數字算完整。</p><figure><a href=\"assets/frames/VdOyqNQ9aww/frame-000248.webp\"><img src=\"assets/frames/VdOyqNQ9aww/frame-000248.webp\" alt=\"四個點的座標各進入一個綠色encoder狀態h1至h4，狀態之間由左向右相連。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>下方是原始座標，上方是 encoder 算出的向量。四個位置都保留下來，供每一輪選點比較。 <a href=\"https://www.youtube.com/watch?v=VdOyqNQ9aww&amp;t=248s\">原片 4:08</a>。</figcaption></figure><p>RNN 也把輸入順序帶進表示。若重新排列輸入點，訓練答案的索引要跟著重編；模型收到的序列與隱藏狀態也會改變。</p>"
+    },
+    {
+      "id": "end-is-a-candidate",
+      "title": "把 END 也放進候選集合",
+      "html": "<p>課堂在真正的點前面加上一個特殊位置 0。它有自己的輸入向量與 encoder 狀態，意思是 END。四個幾何點加上 END，合計五個候選。</p><figure><a href=\"assets/frames/VdOyqNQ9aww/frame-000316.webp\"><img src=\"assets/frames/VdOyqNQ9aww/frame-000316.webp\" alt=\"來源最左新增索引0的END向量與h0；右上標出END，黃色decoder狀態z0在中間。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>現在可以比較 h⁰、h¹、h²、h³、h⁴。右側黃色 z⁰ 提供這一輪的查詢。原片稱它為 key；依本文的 query/key 分工，它扮演發出查詢的 decoder state。 <a href=\"https://www.youtube.com/watch?v=VdOyqNQ9aww&amp;t=316s\">原片 5:16</a>。</figcaption></figure><div class=\"math-block\">\\[\\mathcal C=\\{0,1,\\ldots,n\\},\\qquad |\\mathcal C|=n+1.\\]</div><p>這裡採課堂的 END 位置設計。後面的小模型把 END 向量固定為 (−1,−1)，其餘點放在 [0,1]²。</p>"
+    },
+    {
+      "id": "attention-is-the-output",
+      "title": "把配對分數變成選點機率",
+      "html": "<p>在第 \\(t\\) 步，用 decoder 狀態 \\(z_t\\) 去比對每一個 encoder 狀態 \\(h_j\\)。原論文使用 additive attention：先投影、相加、經過 tanh，再壓成一個分數。</p><div class=\"math-block\">\\[\\begin{gathered}\nu_{tj}=v^\\mathsf T\\tanh(W_hh_j+W_zz_t),\\\\\na_{tj}=\\frac{\\exp(u_{tj})}{\\sum_{k=0}^{n}\\exp(u_{tk})},\\\\\nP(c_t=j\\mid c_{&lt;t},p_{1:n})=a_{tj}.\n\\end{gathered}\\]</div><figure><a href=\"assets/frames/VdOyqNQ9aww/frame-000340.webp\"><img src=\"assets/frames/VdOyqNQ9aww/frame-000340.webp\" alt=\"五個來源狀態各得到一個注意力值，按END、1、2、3、4排列為0、0.5、0.3、0.2、0。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這五個數就是下一個輸出索引的機率分布。課堂示意在位置 1 放了 0.5，位置 2 放 0.3，位置 3 放 0.2。 <a href=\"https://www.youtube.com/watch?v=VdOyqNQ9aww&amp;t=340s\">原片 5:40</a>。</figcaption></figure><p>共用的 \\(W_h,W_z,v\\) 決定怎麼比較；輸入長度決定要比較幾次。公式來源見 <a href=\"sources/papers/pointer2017-original2015.pdf#page=4\">Pointer Networks §2.3</a>。</p>"
+    },
+    {
+      "id": "argmax-and-loss",
+      "title": "選最大值輸出，用正確位置的機率訓練",
+      "html": "<p>推論若採 greedy decoding，就挑這一輪機率最大的索引。上面的 0.5 最大，因此輸出 1。訓練時已有正確索引，可以直接讀取它的機率，計算 cross-entropy。</p><figure><a href=\"assets/frames/VdOyqNQ9aww/frame-000390.webp\"><img src=\"assets/frames/VdOyqNQ9aww/frame-000390.webp\" alt=\"五個注意力值上方用括號標argmax，最大值0.5對應位置1，上方Output顯示1。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先找到 0.5 所在的欄，再讀出欄位索引 1。訓練用整個機率分布計算 loss；圖上的 argmax 描述輸出時的選擇。 <a href=\"https://www.youtube.com/watch?v=VdOyqNQ9aww&amp;t=390s\">原片 6:30</a>。</figcaption></figure><div class=\"math-block\">\\[\\begin{gathered}\nc_t^*=1,\\qquad a_{t1}=0.5,\\\\\n\\ell_t=-\\log(0.5)\\approx0.693147.\n\\end{gathered}\\]</div><p>若正確位置只有 0.1 的機率，同一個式子會得到約 2.302585。正確位置越受模型支持，這一步的 loss 越小。</p>"
+    },
+    {
+      "id": "feed-the-selected-point",
+      "title": "選到 1 之後，把第 1 點的座標送回去",
+      "html": "<p>接下來 decoder 要知道自己剛才走到了哪個點。原始方法把選中位置的<strong>原始輸入向量</strong>取回來，作為下一步的 decoder 輸入。</p><figure><a href=\"assets/frames/VdOyqNQ9aww/frame-000430.webp\"><img src=\"assets/frames/VdOyqNQ9aww/frame-000430.webp\" alt=\"本輪輸出1；右側出現第1點的座標x1、y1，準備作為下一步輸入。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>輸出編號 1 後，右側取出 \\((x_1,y_1)\\)。這讓下一輪解碼能依剛選到的點繼續。 <a href=\"https://www.youtube.com/watch?v=VdOyqNQ9aww&amp;t=430s\">原片 7:10</a>。</figcaption></figure><figure><a href=\"assets/frames/VdOyqNQ9aww/frame-000450.webp\"><img src=\"assets/frames/VdOyqNQ9aww/frame-000450.webp\" alt=\"Decoder狀態z0、z1、z2依序相連，z1下方餵入點1座標；新注意力分布在點4放0.7，輸出4，下一步餵點4座標。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>現在最大的機率移到位置 4，輸出也變成 4。右側的連線把「選點 → 取回座標 → 更新 decoder → 再選點」接成一條路。 <a href=\"https://www.youtube.com/watch?v=VdOyqNQ9aww&amp;t=450s\">原片 7:30</a>。</figcaption></figure><p>這就是 autoregressive 的相依關係：後一步的機率會使用前面已選的點。細節可對照 <a href=\"sources/papers/pointer2017-original2015.pdf#page=4\">原論文 §2.3 的回饋輸入</a>。</p>"
+    },
+    {
+      "id": "when-to-stop",
+      "title": "END 被選到，這條序列就完成",
+      "html": "<p>每一輪都保留位置 0 的機率。當 greedy decoding 選到 END，便停止產生新的點。答案可以比輸入短，例如 10 個點的凸包只有 6 個頂點。</p><figure><a href=\"assets/frames/VdOyqNQ9aww/frame-000468.webp\"><img src=\"assets/frames/VdOyqNQ9aww/frame-000468.webp\" alt=\"右下說明END有最大注意力權重時結束；左側保留索引0對應END的候選。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>觀察最左邊的 END 欄：它和其他點一起競爭下一步的輸出。圖上仍是選出 4 的狀態，右下補上停止規則。 <a href=\"https://www.youtube.com/watch?v=VdOyqNQ9aww&amp;t=468s\">原片 7:48</a>。</figcaption></figure><p>若任務是旅行推銷員問題，解碼時可以依任務規則限制已拜訪的位置。原論文的較長 TSP 測試使用 constrained beam search，讓候選路徑符合每個城市恰好拜訪一次的要求。<a href=\"sources/papers/pointer2017-original2015.pdf#page=8\">原論文 §4.4</a>。</p>"
+    },
+    {
+      "id": "agree-on-the-label-order",
+      "title": "同一個凸包，先約好答案怎麼寫",
+      "html": "<p>原片的 10 點圖列出 4→2→7→6→5→3；原論文 Figure 2 使用同一個幾何凸包，從最低索引的頂點 2 開始，逆時針列成 2→4→3→5→6→7→2，再接結束符號。兩個序列走的都是同一圈邊界。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"把幾何答案轉成訓練序列時，要固定的規則\"><table><caption>把幾何答案轉成訓練序列時，要固定的規則</caption><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">本篇四點實算採用的規則</th></tr></thead><tbody><tr><th scope=\"row\">起點</th><td>凸包頂點中索引最小者</td></tr><tr><th scope=\"row\">方向</th><td>逆時針</td></tr><tr><th scope=\"row\">閉合</th><td>畫圖時把最後一點連回第一點；標籤不重複首點</td></tr><tr><th scope=\"row\">結束</th><td>最後輸出索引 0，也就是 END</td></tr></tbody></table></div><p>固定寫法之後，每一個 decoder 步驟都有明確的正確索引。資料標籤可以由精確的凸包演算法產生；原論文也用演算法建立監督資料。<a href=\"sources/papers/pointer2017-original2015.pdf#page=4\">§3.1 的序列規則</a>、<a href=\"sources/papers/pointer2017-original2015.pdf#page=5\">Figure 2</a>。</p>"
+    },
+    {
+      "id": "four-point-example",
+      "title": "換成四個點，從頭算一次",
+      "html": "<p>接下來用一份自製資料，把完整神經網路縮到 30 個參數。所有座標、初始權重與答案都固定，讀完就能在跟做本印出相同數字。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"本篇實算的四個幾何點\"><table><caption>本篇實算的四個幾何點</caption><thead><tr><th scope=\"col\">位置</th><th scope=\"col\">x</th><th scope=\"col\">y</th><th scope=\"col\">凸包上的角色</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>0</td><td>0</td><td>第一個頂點</td></tr><tr><th scope=\"row\">2</th><td>1</td><td>0</td><td>第二個頂點</td></tr><tr><th scope=\"row\">3</th><td>0.35</td><td>0.3</td><td>內部點</td></tr><tr><th scope=\"row\">4</th><td>0.2</td><td>1</td><td>第三個頂點</td></tr></tbody></table></div><p>這三個外圍頂點依逆時針順序是 1→2→4。加入停止符號後，訓練標籤為 \\([1,2,4,0]\\)。三角形底為 1、高為 1，面積是 0.5。</p><figure><a href=\"assets/figures/pointer-network-2017/hull-and-pointer.webp\"><img src=\"assets/figures/pointer-network-2017/hull-and-pointer.webp\" alt=\"左圖顯示四個點與1、2、4組成的三角凸包；右圖是四步對END與四個點的機率，每列合計1。\" width=\"1650\" height=\"660\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖先決定標籤；右圖是初始參數實際算出的機率。每一列代表一個輸出步驟，每一欄代表目前可以選的位置。表格裡的 gold 表示該步正確索引。</figcaption></figure>"
+    },
+    {
+      "id": "teacher-forced-inputs",
+      "title": "訓練時，每一輪先知道上一個正確點",
+      "html": "<p>本例使用 teacher forcing：每一步把上一個正確點的座標餵進 decoder。第一步還沒有先前的點，於是使用固定起始向量 BOS=(−1,1)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"四步的 decoder 輸入與正確輸出\"><table><caption>四步的 decoder 輸入與正確輸出</caption><thead><tr><th scope=\"col\">步驟</th><th scope=\"col\">送入 decoder 的向量</th><th scope=\"col\">本步正確索引</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>BOS = (−1,1)</td><td>1</td></tr><tr><th scope=\"row\">2</th><td>p₁ = (0,0)</td><td>2</td></tr><tr><th scope=\"row\">3</th><td>p₂ = (1,0)</td><td>4</td></tr><tr><th scope=\"row\">4</th><td>p₄ = (0.2,1)</td><td>0 = END</td></tr></tbody></table></div><p>例如第三步的輸入是第 2 點，這一步的答案是第 4 點。把「餵進去的上一點」與「正在預測的下一點」放在同一列，就能看出時間位移。推論時則由已選出的點接續，原片 7:30 的箭頭正是在做這件事。</p>"
+    },
+    {
+      "id": "thirty-parameters",
+      "title": "30 個參數分成三組",
+      "html": "<p>原論文用 LSTM，這份跟做本改用二維 tanh RNN。Encoder 與 decoder 各保留兩個狀態值，attention 也使用兩個隱藏單元。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"本例的可學參數\"><table><caption>本例的可學參數</caption><thead><tr><th scope=\"col\">模組</th><th scope=\"col\">參數</th><th scope=\"col\">個數</th></tr></thead><tbody><tr><th scope=\"row\">Encoder</th><td>A、B 各為2×2；bₑ長度2</td><td>10</td></tr><tr><th scope=\"row\">Decoder</th><td>C、D 各為2×2；b_d長度2</td><td>10</td></tr><tr><th scope=\"row\">Attention</th><td>W_h、W_z各為2×2；v長度2</td><td>10</td></tr><tr><th scope=\"row\">合計</th><td>六個矩陣、三個向量</td><td>30</td></tr></tbody></table></div><p>以下列出全部初始值。BOS 與 END 向量固定；候選索引由這筆資料提供。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"Pointer小模型的全部初始權重\"><code>A  = [[ 0.30, -0.20], [ 0.10, 0.40]]\nB  = [[ 0.20,  0.10], [-0.10, 0.30]]\nbe = [0.05, -0.02]\nC  = [[ 0.25,  0.15], [-0.20, 0.30]]\nD  = [[ 0.10, -0.15], [ 0.20, 0.20]]\nbd = [-0.03, 0.04]\nWh = [[ 0.40, -0.10], [ 0.20, 0.30]]\nWz = [[-0.20,  0.25], [ 0.15, 0.10]]\nv  = [0.60, -0.40]</code></pre>"
+    },
+    {
+      "id": "encoder-arithmetic",
+      "title": "Encoder：連 END 都算出自己的狀態",
+      "html": "<p>先編碼 END，再依序讀取四個點。為了和程式一致，下面把 encoder 狀態記為 \\(h_j\\)，編碼前的狀態 \\(h_{-1}=0\\)。</p><div class=\"math-block\">\\[\\begin{gathered}\nh_j=\\tanh(Ap_j+Bh_{j-1}+b_e),\\\\\nj=0,\\ldots,4.\n\\end{gathered}\\]</div><p>END 的 \\(p_0=(-1,-1)^\\mathsf T\\)，所以第一個狀態可以直接手算：</p><div class=\"math-block\">\\[\\begin{aligned}\nAp_0+b_e&amp;=(-0.05,-0.52)^\\mathsf T,\\\\\nh_0&amp;\\approx(-0.049958,-0.477700)^\\mathsf T.\n\\end{aligned}\\]</div><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"依序算完五個 encoder 狀態\"><table><caption>依序算完五個 encoder 狀態</caption><thead><tr><th scope=\"col\">位置</th><th scope=\"col\">h 的第一維</th><th scope=\"col\">h 的第二維</th></tr></thead><tbody><tr><th scope=\"row\">END / 0</th><td>−0.04995837</td><td>−0.47770001</td></tr><tr><th scope=\"row\">1</th><td>−0.00776152</td><td>−0.15700466</td></tr><tr><th scope=\"row\">2</th><td>0.32098712</td><td>0.03366203</td></tr><tr><th scope=\"row\">3</th><td>0.16114659</td><td>0.11252138</td></tr><tr><th scope=\"row\">4</th><td>−0.04648502</td><td>0.39494188</td></tr></tbody></table></div><p>第 1 點的座標是零向量，它的狀態仍會收到前一個狀態 \\(Bh_0\\) 與 bias。這也說明 RNN 如何把前面讀過的資訊帶到後面。</p>"
+    },
+    {
+      "id": "decoder-arithmetic",
+      "title": "Decoder：從最後的 encoder 狀態開始",
+      "html": "<p>把最後一個 encoder 狀態作為 \\(z_0=h_4\\)。令 \\(r_t\\) 表示本步餵進 decoder 的向量，也就是前面表格的第二欄。</p><div class=\"math-block\">\\[z_t=\\tanh(Cr_t+Dz_{t-1}+b_d).\\]</div><p>第一步使用 BOS=(−1,1)，代入後得到：</p><div class=\"math-block\">\\[\\begin{aligned}\nCr_1+Dz_0+b_d&\\approx\n\\begin{bmatrix}-0.193890\\\\0.609691\\end{bmatrix},\\\\\nz_1&\\approx\n\\begin{bmatrix}-0.191496\\\\0.543910\\end{bmatrix}.\n\\end{aligned}\\]</div><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"四個 decoder 狀態\"><table><caption>四個 decoder 狀態</caption><thead><tr><th scope=\"col\">步驟</th><th scope=\"col\">z 的第一維</th><th scope=\"col\">z 的第二維</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>−0.19149612</td><td>0.54390981</td></tr><tr><th scope=\"row\">2</th><td>−0.12999630</td><td>0.11003539</td></tr><tr><th scope=\"row\">3</th><td>0.18822377</td><td>−0.16253772</td></tr><tr><th scope=\"row\">4</th><td>0.21003029</td><td>0.29600680</td></tr></tbody></table></div><p>每一輪的查詢向量都會改變。下一節拿第一輪的 \\(z_1\\) 與位置 1 的 \\(h_1\\) 配對，算出一個完整分數。</p>"
+    },
+    {
+      "id": "one-attention-score",
+      "title": "位置 1 的分數 0.120030，從哪裡來？",
+      "html": "<p>先算兩個投影，再逐元素相加：</p><div class=\"math-block\">\\[\\begin{aligned}\nW_hh_1&\\approx\n\\begin{bmatrix}0.012596\\\\-0.048654\\end{bmatrix},\\\\\nW_zz_1&\\approx\n\\begin{bmatrix}0.174277\\\\0.025667\\end{bmatrix},\\\\\nW_hh_1+W_zz_1&\\approx\n\\begin{bmatrix}0.186873\\\\-0.022987\\end{bmatrix}.\n\\end{aligned}\\]</div><p>經過 tanh 後，兩個值約為 0.184727 與 −0.022983。最後由 \\(v=(0.6,-0.4)\\) 加權成一個數：</p><div class=\"math-block\">\\[\\begin{aligned}\nu_{1,1}\n&amp;=0.6(0.184727)-0.4(-0.022983)\\\\\n&amp;\\approx0.12002957.\n\\end{aligned}\\]</div><p>對 END 與其餘三個點重複同樣的運算，就會得到五個分數。這裡每次都是相同矩陣與向量，換的是目前拿來配對的 \\(h_j\\)。</p>"
+    },
+    {
+      "id": "first-distribution",
+      "title": "五個分數一起做 softmax",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"第一步的分數與機率\"><table><caption>第一步的分數與機率</caption><thead><tr><th scope=\"col\">候選位置</th><th scope=\"col\">score</th><th scope=\"col\">softmax 機率</th></tr></thead><tbody><tr><th scope=\"row\">END / 0</th><td>0.17039308</td><td>0.21266434</td></tr><tr><th scope=\"row\">1（正確）</th><td>0.12002957</td><td>0.20221906</td></tr><tr><th scope=\"row\">2</th><td>0.13455367</td><td>0.20517754</td></tr><tr><th scope=\"row\">3</th><td>0.09762464</td><td>0.19773873</td></tr><tr><th scope=\"row\">4</th><td>0.01578483</td><td>0.18220033</td></tr></tbody></table></div><p>softmax 的分母會加總這五個分數的指數。第一步的正確位置 1 目前只有約 20.22% 的機率，最大值還在 END；這組初始權重尚未學會選凸包。</p><p>訓練會使用正確索引 1 算出 loss，再從這個 loss 更新共用權重。下一步繼續按照 teacher forcing 餵入 \\(p_1\\)，讓四個步驟都能得到訓練訊號。</p>"
+    },
+    {
+      "id": "sequence-loss",
+      "title": "四個正確欄位，合成一個平均 loss",
+      "html": "<p>對四步機率矩陣，依序取出欄位 1、2、4、0，再計算負對數。這裡使用自然對數。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"一次 teacher-forced forward 的四筆 loss\"><table><caption>一次 teacher-forced forward 的四筆 loss</caption><thead><tr><th scope=\"col\">步驟</th><th scope=\"col\">正確位置</th><th scope=\"col\">正確位置機率</th><th scope=\"col\">−log P(gold)</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>1</td><td>0.20221906</td><td>1.59840373</td></tr><tr><th scope=\"row\">2</th><td>2</td><td>0.20563435</td><td>1.58165567</td></tr><tr><th scope=\"row\">3</th><td>4</td><td>0.18192634</td><td>1.70415338</td></tr><tr><th scope=\"row\">4</th><td>END / 0</td><td>0.21257806</td><td>1.54844602</td></tr></tbody></table></div><div class=\"math-block\">\\[\\begin{aligned}\nL&amp;=-\\frac14\\sum_{t=1}^{4}\\log a_{t,c_t^*}\\\\\n&amp;\\approx1.6081647010.\n\\end{aligned}\\]</div><p>第三步對正確位置的機率最低，對應的負對數也最大。第四步學的是停止：它把 END 當成正常的正確類別，一樣有一筆 loss。</p>"
+    },
+    {
+      "id": "backpropagate-the-pointer",
+      "title": "梯度怎麼從一個索引回到全部參數？",
+      "html": "<p>對每一個 score，softmax 搭配 cross-entropy 的導數是機率減去正確類別的 one-hot；這裡再除以四步平均的 4。</p><div class=\"math-block\">\\[\\frac{\\partial L}{\\partial u_{tj}}\n=\\frac{a_{tj}-\\mathbf1[j=c_t^*]}4.\\]</div><p>第一步的五個導數依 END、1、2、3、4 排列為：</p><div class=\"math-block\">\\[\\begin{bmatrix}0.053166\\\\-0.199445\\\\0.051294\\\\0.049435\\\\0.045550\\end{bmatrix}.\\]</div><p>這些導數再穿過 \\(v^\\mathsf T\\)、tanh 和兩個投影，分別回到 encoder 與 decoder。四步都使用同一套權重，各條路的貢獻會相加。實跑得到的 encoder 矩陣 A 梯度是：</p><div class=\"math-block\">\\[\\nabla_A L\\approx\n\\begin{bmatrix}\n0.01745105&amp;0.00639726\\\\\n-0.01543022&amp;-0.00672296\n\\end{bmatrix}.\\]</div><p>完整九組梯度可在 <a href=\"experiments/pointer_network_2017_follow_along.ipynb\">跟做本第 14 格</a>讀到。這一次全部 30 個參數的梯度 L2 長度約為 0.03858163。</p>"
+    },
+    {
+      "id": "one-sgd-update",
+      "title": "一起更新一次，四步平均如何改變？",
+      "html": "<p>用 learning rate=0.5，做一次 \\(\\theta\\leftarrow\\theta-0.5\\nabla L\\)。例如 A 的左上角從 0.3 變成 \\(0.3-0.5(0.01745105)\\approx0.29127447\\)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一筆資料，更新前後的正確位置機率\"><table><caption>同一筆資料，更新前後的正確位置機率</caption><thead><tr><th scope=\"col\">步驟／正確位置</th><th scope=\"col\">更新前</th><th scope=\"col\">更新後</th></tr></thead><tbody><tr><th scope=\"row\">1／1</th><td>0.20221906</td><td>0.20281646</td></tr><tr><th scope=\"row\">2／2</th><td>0.20563435</td><td>0.20475150</td></tr><tr><th scope=\"row\">3／4</th><td>0.18192634</td><td>0.18127485</td></tr><tr><th scope=\"row\">4／END</th><td>0.21257806</td><td>0.21425822</td></tr></tbody></table></div><figure><a href=\"assets/figures/pointer-network-2017/one-pointer-update.webp\"><img src=\"assets/figures/pointer-network-2017/one-pointer-update.webp\" alt=\"左圖比較四步正確位置機率，第一與第四步增加，第二第三步稍降；右圖平均cross-entropy從1.60816470降到1.60743159。\" width=\"1500\" height=\"630\" loading=\"lazy\" decoding=\"async\"></a><figcaption>更新依照四步的平均梯度進行。第一與第四步的改善，超過第二、三步的小幅下降，平均 loss 因而變小。</figcaption></figure><div class=\"math-block\">\\[\\begin{aligned}L_{\\rm before}&amp;=1.6081647010,\\\\L_{\\rm after}&amp;=1.6074315904.\\end{aligned}\\]</div><p>這份實算保存完整 forward、全部梯度與更新後權重。想追某一個參數，可以從它的新舊值反推這一步使用的導數，再回到對應的矩陣乘法。</p>"
+    },
+    {
+      "id": "seven-points-same-parameters",
+      "title": "輸入加到七個點，參數數量維持 30",
+      "html": "<p>在原來四點後面加上 (0.8,0.8)、(0.55,0.1)、(0.1,0.55)。Encoder 會多算三個位置，attention 也多算三個分數。相同的 30 個參數，第一步便產生八個候選機率：七個點加 END。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一模型的輸出形狀\"><table><caption>同一模型的輸出形狀</caption><thead><tr><th scope=\"col\">輸入</th><th scope=\"col\">本次計算幾步</th><th scope=\"col\">score 矩陣形狀</th></tr></thead><tbody><tr><th scope=\"row\">4點＋END</th><td>4步</td><td>4×5</td></tr><tr><th scope=\"row\">7點＋END</th><td>1步</td><td>1×8</td></tr></tbody></table></div><div class=\"math-block\">\\[\\begin{aligned}(a_{10},a_{11})&amp;\\approx(0.13642,\\ 0.12910),\\\\(a_{12},a_{13})&amp;\\approx(0.13010,\\ 0.12542),\\\\(a_{14},a_{15})&amp;\\approx(0.11554,\\ 0.11754),\\\\(a_{16},a_{17})&amp;\\approx(0.12534,\\ 0.12055).\\end{aligned}\\]</div><p>上式按索引 0–7 分行列出；八個數合在一起是一個分布。候選數改變時，softmax 的分母也跟著納入更多位置。要評估七點的凸包結果，接著建立七點的正確路徑、實際解碼，再依幾何答案評分。原論文正是把不同輸入長度分開測試。</p>"
+    },
+    {
+      "id": "original-hull-results",
+      "title": "原論文把精確成功率與面積分開列",
+      "html": "<p>課堂在凸包段落提到接近 100% 的表現。原論文 Table 1 有兩欄：<strong>Accuracy</strong> 看整個輸出多邊形是否正確；<strong>Area</strong> 看預測多邊形覆蓋真實凸包多少面積。先把兩欄放回一起讀。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原論文 Table 1 的凸包結果\"><table><caption>原論文 Table 1 的凸包結果</caption><thead><tr><th scope=\"col\">模型／訓練點數</th><th scope=\"col\">測試點數</th><th scope=\"col\">精確 polygon accuracy</th><th scope=\"col\">面積覆蓋</th></tr></thead><tbody><tr><th scope=\"row\">LSTM／50</th><td>50</td><td>1.9%</td><td>FAIL</td></tr><tr><th scope=\"row\">LSTM＋attention／50</th><td>50</td><td>38.9%</td><td>99.7%</td></tr><tr><th scope=\"row\">Ptr-Net／50</th><td>50</td><td>72.6%</td><td>99.9%</td></tr><tr><th scope=\"row\">Ptr-Net／5–50</th><td>50</td><td>69.6%</td><td>99.9%</td></tr><tr><th scope=\"row\">Ptr-Net／5–50</th><td>100</td><td>50.3%</td><td>99.9%</td></tr><tr><th scope=\"row\">Ptr-Net／5–50</th><td>500</td><td>1.3%</td><td>99.2%</td></tr></tbody></table></div><p>精確成功率把表示同一個幾何多邊形的序列視為同一答案。面積則只在沒有自交的 simple polygon 上計算；若超過 1% 的輸出不是 simple polygon，表格記為 FAIL。</p><p>訓練資料的點座標均勻取自 [0,1]²，5–50 表示訓練時混合這段長度。上述是論文模型的測試結果。<a href=\"sources/papers/pointer2017-original2015.pdf#page=6\">§4.2 的指標定義</a>、<a href=\"sources/papers/pointer2017-original2015.pdf#page=7\">Table 1</a>。</p>"
+    },
+    {
+      "id": "area-versus-vertices",
+      "title": "少掉一個細三角形，會失去多少面積？",
+      "html": "<p>用自製幾何例子看這兩欄。正方形的四角是 (0,0)、(1,0)、(1,1)、(0,1)，再加一個向右突出的點 (1.002,0.5)。真正凸包有五個頂點，多出的細三角形面積是 \\(1\\times0.002/2=0.001\\)。</p><div class=\"math-block\">\\[\\begin{aligned}\nA_{\\rm true}&amp;=1.001,\\qquad A_{\\rm square}=1,\\\\\n\\text{area coverage}&amp;=\\frac1{1.001}\\times100\\%\\\\\n&amp;\\approx99.9001\\%.\n\\end{aligned}\\]</div><figure><a href=\"assets/figures/pointer-network-2017/area-versus-exact-polygon.webp\"><img src=\"assets/figures/pointer-network-2017/area-versus-exact-polygon.webp\" alt=\"真實凸包有向右突出的第五點，預測只保留方形；右圖特別放大x軸，顯示被漏掉的細三角形。\" width=\"1500\" height=\"660\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖按照原比例畫，橘色與藍色邊界非常靠近。右圖放大 x 軸後，看清楚位於 (1.002,0.5) 的第五個頂點。預測少了這個點，精確 polygon 指標會記為錯誤；面積覆蓋是 99.9001%。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"突出距離 δ 不同時的兩個結果\"><table><caption>突出距離 δ 不同時的兩個結果</caption><thead><tr><th scope=\"col\">δ</th><th scope=\"col\">真正凸包面積</th><th scope=\"col\">預測方形面積</th><th scope=\"col\">面積覆蓋</th><th scope=\"col\">頂點答案</th></tr></thead><tbody><tr><th scope=\"row\">0.02</th><td>1.01</td><td>1</td><td>99.0099%</td><td>少1點</td></tr><tr><th scope=\"row\">0.002</th><td>1.001</td><td>1</td><td>99.9001%</td><td>少1點</td></tr><tr><th scope=\"row\">0.0002</th><td>1.0001</td><td>1</td><td>99.9900%</td><td>少1點</td></tr></tbody></table></div><p>若應用需要把邊界頂點完整列出，直接用精確多邊形成功率檢查；若任務在意覆蓋範圍，就另外保留面積比例。</p>"
+    },
+    {
+      "id": "three-uses-of-attention",
+      "title": "同一排注意力，可以接到不同的輸出",
+      "html": "<p>注意力先產生一排對來源位置的權重。後面怎麼使用它，決定模型在回答什麼問題。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"三種常見的接法\"><table><caption>三種常見的接法</caption><thead><tr><th scope=\"col\">接法</th><th scope=\"col\">注意力後面做什麼</th><th scope=\"col\">輸出表示什麼</th></tr></thead><tbody><tr><th scope=\"row\">讀取 context</th><td>用權重加總來源向量</td><td>一個內容向量</td></tr><tr><th scope=\"row\">Pointer Network</th><td>直接把位置權重當成候選分布</td><td>下一個來源索引</td></tr><tr><th scope=\"row\">Pointer-generator</th><td>把同詞位置的權重相加，再與字典分布混合</td><td>下一個輸出詞</td></tr></tbody></table></div><p>一般 cross-attention 的向量讀取，可接讀 <a href=\"#/lesson/transformer-generation?section=cross-numbers\">兩個目標位置如何讀三個來源位置</a>。接下來沿原片後半段，看看摘要模型如何同時保留「從字典生成」與「從來源複製」兩條路。</p>"
+    },
+    {
+      "id": "summary-two-branches",
+      "title": "人名已經寫在原文裡，摘要可以直接取用",
+      "html": "<p>原文可能出現字典外的人名、地名或數字。Pointer-generator 在 decoder 旁多接一條來源複製路徑：生成分支對固定字典給機率，複製分支依注意力從原文取詞。兩邊共同形成下一個詞的分布。</p><figure><a href=\"assets/frames/VdOyqNQ9aww/frame-000577.webp\"><img src=\"assets/frames/VdOyqNQ9aww/frame-000577.webp\" alt=\"左下是來源文章與encoder狀態，中間藍色attention讀出context；右側綠色vocabulary分布和左側copy路徑分別乘pgen與1-pgen，在上方加成Final Distribution。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>從下往上讀：來源狀態形成藍色 attention；同一排權重也讀出 context。右側模型產生綠色字典分布，中間黃色 p_gen 決定兩條路的比例，最後在最上方相加。 <a href=\"https://www.youtube.com/watch?v=VdOyqNQ9aww&amp;t=577s\">原片 9:37</a>。</figcaption></figure><p>這張圖出自 See、Liu、Manning 的 2017 論文。圖中的 Argentina 可從來源複製，2-0 這類字典外詞也會進入最終候選集合。<a href=\"sources/papers/pointer2017-generator2017.pdf#page=3\">Figure 3 與 §2.2</a>。</p>"
+    },
+    {
+      "id": "extended-vocabulary",
+      "title": "同一個詞出現兩次，就把兩個位置的機率相加",
+      "html": "<p>令 \\(g=p_{\\rm gen}\\)，固定字典分布為 \\(V(w)\\)，複製分布為 \\(C(w)\\)。複製分支先按詞彙合併所有同名位置，再形成最終分布。</p><div class=\"math-block\">\\[\\begin{aligned}\nC(w)&amp;=\\sum_{i:x_i=w}a_i,\\\\\nP(w)&amp;=gV(w)+(1-g)C(w).\n\\end{aligned}\\]</div><p>沿用 <a href=\"#/lesson/seq2seq-training-decoding?section=copy\">Seq2seq 的三詞例子</a>：來源為 [A,Z,A]，注意力為 [0.2,0.5,0.3]；字典 [A,B,C] 的機率為 [0.1,0.6,0.3]，生成權重 \\(g=0.4\\)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"把來源位置合併成詞，再混合兩條路\"><table><caption>把來源位置合併成詞，再混合兩條路</caption><thead><tr><th scope=\"col\">詞</th><th scope=\"col\">V(w)</th><th scope=\"col\">C(w)</th><th scope=\"col\">最終 P(w)</th></tr></thead><tbody><tr><th scope=\"row\">A</th><td>0.1</td><td>0.2＋0.3＝0.5</td><td>0.04＋0.30＝0.34</td></tr><tr><th scope=\"row\">B</th><td>0.6</td><td>0</td><td>0.24</td></tr><tr><th scope=\"row\">C</th><td>0.3</td><td>0</td><td>0.12</td></tr><tr><th scope=\"row\">Z</th><td>0</td><td>0.5</td><td>0.30</td></tr></tbody></table></div><p>最終字典是固定字典與來源詞的聯集 [A,B,C,Z]，四個機率合計 1。來源中的兩個 A 先合成一個詞的機率，輸出端便能把 A 與其他詞放在同一張表裡比較。</p>"
+    },
+    {
+      "id": "learn-the-gate",
+      "title": "答案只寫 A，模型也能學到兩條路的比例",
+      "html": "<p>訓練標籤只需要給正確的下一個詞，loss 直接算最終混合機率的負對數。若正確答案是 A，這一步就是 \\(-\\log0.34\\approx1.07880966\\)。</p><p>令 gate logit 為 \\(s\\)，\\(g=\\sigma(s)\\)。先把兩條分支目前的分布固定，對 gate 求偏導：</p><div class=\"math-block\">\\[\\begin{aligned}\nP&amp;=gV+(1-g)C,\\\\\n\\frac{\\partial(-\\log P)}{\\partial s}\n&amp;=\\frac{C-V}{P}\\,g(1-g).\n\\end{aligned}\\]</div><p>A 在複製分支的機率 0.5 高於字典分支的 0.1，因此導數是正的 0.282353。Gradient descent 會減小 \\(s\\)，讓生成權重 \\(g\\) 降低、複製權重增加。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"換一個正確詞，gate 的更新方向也會變\"><table><caption>換一個正確詞，gate 的更新方向也會變</caption><thead><tr><th scope=\"col\">Gold</th><th scope=\"col\">V</th><th scope=\"col\">C</th><th scope=\"col\">∂loss/∂s</th><th scope=\"col\">更新後 g（η=0.5）</th></tr></thead><tbody><tr><th scope=\"row\">A</th><td>0.1</td><td>0.5</td><td>0.28235294</td><td>0.36664394</td></tr><tr><th scope=\"row\">B</th><td>0.6</td><td>0</td><td>−0.6</td><td>0.47365813</td></tr><tr><th scope=\"row\">Z</th><td>0</td><td>0.5</td><td>0.4</td><td>0.35309436</td></tr></tbody></table></div><figure><a href=\"assets/figures/pointer-network-2017/copy-mixture-and-gate.webp\"><img src=\"assets/figures/pointer-network-2017/copy-mixture-and-gate.webp\" alt=\"左圖堆疊字典與複製對A、B、C、Z的貢獻；右圖顯示gold A、B、Z對gate logit的梯度分別為正、負、正。\" width=\"1500\" height=\"645\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖看機率從哪一條路來，右圖看答案如何推動 gate。梯度為正時減小 logit，梯度為負時提高 logit；這一格由同一個負對數目標產生。</figcaption></figure>"
+    },
+    {
+      "id": "both-branches-learn",
+      "title": "字典和注意力也一起收到梯度",
+      "html": "<p>現在把三個 attention logits、三個 vocabulary logits 與一個 gate logit 當成七個可更新的數。正確詞設為 A，對同一個 loss 反向傳播。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Gold=A 時，七個 logits 的梯度\"><table><caption>Gold=A 時，七個 logits 的梯度</caption><thead><tr><th scope=\"col\">參數組</th><th scope=\"col\">對應位置或詞</th><th scope=\"col\">梯度</th></tr></thead><tbody><tr><th scope=\"row\">attention logits</th><td>來源A、Z、A</td><td>−0.17647059、0.44117647、−0.26470588</td></tr><tr><th scope=\"row\">vocabulary logits</th><td>字典A、B、C</td><td>−0.10588235、0.07058824、0.03529412</td></tr><tr><th scope=\"row\">gate logit</th><td>生成權重 g</td><td>0.28235294</td></tr></tbody></table></div><p>兩個來源 A 的 attention logits 都被往上推，Z 的 logit 被往下推；字典中的 A 也增加支持度。生成與複製分支同時朝正確詞移動。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Learning rate=0.5 的兩個可重現更新\"><table><caption>Learning rate=0.5 的兩個可重現更新</caption><thead><tr><th scope=\"col\">更新方式</th><th scope=\"col\">更新後 P(A)</th><th scope=\"col\">更新後 loss</th></tr></thead><tbody><tr><th scope=\"row\">只更新 gate logit</th><td>0.35334242</td><td>1.04031765</td></tr><tr><th scope=\"row\">七個 logits 一起更新</th><td>0.40878375</td><td>0.89456898</td></tr></tbody></table></div><p>上表使用可獨立更新的輸出 logits 來看清分支導數。完整 pointer-generator 中，gate 由 context、decoder state 與 decoder input 算出；這些導數會再沿各自的神經網路回傳。<a href=\"sources/papers/pointer2017-generator2017.pdf#page=3\">原論文 Eq. 8–9</a>。</p>"
+    },
+    {
+      "id": "coverage-history",
+      "title": "Coverage 把「之前看過多少」留下來",
+      "html": "<p>原片把生成與複製的結合講完。接著沿同一篇論文的 §2.3，再看它如何處理摘要重複：保存前面每一步的 attention 總和，稱為 coverage。本文從第 1 步編號，第一步之前的 coverage 是零向量。</p><div class=\"math-block\">\\[c_t=\\sum_{\\tau=1}^{t-1}a_\\tau,\\qquad c_1=0.\\]</div><p>設三步注意力為 \\((0.2,0.5,0.3)\\)、\\((0.1,0.2,0.7)\\)、\\((0.05,0.05,0.9)\\)。每一步開始前，先讀取之前累積的向量：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"目前注意力與歷史累積\"><table><caption>目前注意力與歷史累積</caption><thead><tr><th scope=\"col\">步驟</th><th scope=\"col\">目前 a_t</th><th scope=\"col\">進入本步時的 c_t</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>(0.2,0.5,0.3)</td><td>(0,0,0)</td></tr><tr><th scope=\"row\">2</th><td>(0.1,0.2,0.7)</td><td>(0.2,0.5,0.3)</td></tr><tr><th scope=\"row\">3</th><td>(0.05,0.05,0.9)</td><td>(0.3,0.7,1.0)</td></tr></tbody></table></div><p>第三步的歷史向量合計為 2，因為它加總了前兩個各自合計為 1 的分布。每個位置的數值表示累積被注意多少。</p>"
+    },
+    {
+      "id": "coverage-loss",
+      "title": "用重疊量懲罰一直看相同位置",
+      "html": "<p>Coverage loss 把目前 attention 與歷史 coverage 逐位置取較小值，再加總。</p><div class=\"math-block\">\\[\\begin{aligned}\n\\ell_{{\\rm cov},t}&amp;=\\sum_i\\min(a_{ti},c_{ti}),\\\\\n\\ell_t&amp;=-\\log P(w_t^*)+\\lambda\\ell_{{\\rm cov},t}.\n\\end{aligned}\\]</div><p>第二步的三個重疊量是 0.1、0.2、0.3，合計 0.6。第一步沒有歷史，重疊為 0。第三步三個歷史值都高於目前 attention，因此重疊合計為 1。</p><figure><a href=\"assets/figures/pointer-network-2017/coverage-history.webp\"><img src=\"assets/figures/pointer-network-2017/coverage-history.webp\" alt=\"三張圖依序畫出第一至第三步的歷史coverage與目前attention，橘線是逐位置min，總重疊依序為0、0.6、1。\" width=\"1800\" height=\"570\" loading=\"lazy\" decoding=\"async\"></a><figcaption>灰色柱保存先前步驟，藍色柱是這一步的分布；橘色短線標出兩者的較小值。三步重疊加總為 1.6，平均為 0.533333。</figcaption></figure><p>每一步都有 \\(0\\leq\\ell_{{\\rm cov},t}\\leq1\\)，因為每一項都不大於目前的 \\(a_{ti}\\)，而目前 attention 合計為 1。原論文最終模型使用 \\(\\lambda=1\\)。<a href=\"sources/papers/pointer2017-generator2017.pdf#page=4\">coverage 定義與 Eq. 10–13</a>。</p>"
+    },
+    {
+      "id": "coverage-enters-the-score",
+      "title": "歷史量也會進入下一輪的注意力打分",
+      "html": "<p>See 等人的 coverage 還會直接加入 attention 的打分輸入，讓模型在決定這一步的注意力時讀到歷史：</p><div class=\"math-block\">\\[\\begin{aligned}q_{ti}&amp;=W_hh_i+W_zz_t+w_c c_{ti}+b,\\\\u_{ti}&amp;=v^\\mathsf T\\tanh(q_{ti}).\\end{aligned}\\]</div><p>其中 \\(c_{ti}\\) 是這個位置的歷史累積量，\\(w_c\\) 是可學向量，長度與 attention 的隱藏維度相同。這條輸入路徑和上一節的重疊 loss，一起訓練。</p><p>固定第二步的歷史 \\((0.2,0.5,0.3)\\)，只對本步的 attention logits 求重疊 loss 梯度，會得到 \\((0.07,0.14,-0.21)\\)。Gradient descent 因而把目前分布往第三個位置移動。</p><p>第三步則有一個很清楚的局部情況：三個歷史值都大於目前機率，所以每一項 min 都取目前機率，重疊量就是 \\(\\sum_i a_i=1\\)。在這個區域調整本步 logits，重疊 loss 的導數為零。跟做本保留這一格輸出，並把歷史輸入與重疊目標分別列出。</p><p>原論文先訓練 pointer-generator，再加入 coverage 做後續訓練。這個安排與 \\(\\lambda=1\\) 的設定可在 <a href=\"sources/papers/pointer2017-generator2017.pdf#page=6\">§5 的實驗細節</a>看到。</p>"
+    },
+    {
+      "id": "summary-results",
+      "title": "摘要的原始實驗，在哪些數字上看到變化？",
+      "html": "<p>下表取自 See 等人的原文資料版本 CNN/Daily Mail 測試集，使用論文 Table 1 的 ROUGE F1。ROUGE-1 比對單詞，ROUGE-2 比對相鄰雙詞，ROUGE-L 依共同子序列衡量重合。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原論文的非匿名資料結果\"><table><caption>原論文的非匿名資料結果</caption><thead><tr><th scope=\"col\">設定</th><th scope=\"col\">ROUGE-1</th><th scope=\"col\">ROUGE-2</th><th scope=\"col\">ROUGE-L</th></tr></thead><tbody><tr><th scope=\"row\">Seq2seq＋attention，50k字典</th><td>31.33</td><td>11.81</td><td>28.83</td></tr><tr><th scope=\"row\">Pointer-generator</th><td>36.44</td><td>15.66</td><td>33.42</td></tr><tr><th scope=\"row\">Pointer-generator＋coverage</th><td>39.53</td><td>17.28</td><td>36.38</td></tr><tr><th scope=\"row\">Lead-3：直接取原文前三句</th><td>40.34</td><td>17.70</td><td>36.57</td></tr></tbody></table></div><p>Pointer-generator 加上來源複製後，三欄都有提升；加入 coverage 後再往上增加。這組資料上的 Lead-3 分數也很高，把它一起放進表裡，可以看到直接擷取文章開頭的比較基準。</p><p>論文測試時使用 beam size 4；這些數字來自原論文的完整訓練。本文的小算例用來展開選點、混合機率與梯度，每一步的輸入都已明列。<a href=\"sources/papers/pointer2017-generator2017.pdf#page=6\">Table 1 與訓練設定</a>。</p>"
+    },
+    {
+      "id": "names-in-translation-and-chat",
+      "title": "翻譯與對話也能沿用來源中的名字",
+      "html": "<p>原片最後把同樣想法放到翻譯與聊天。句子的語法與用詞可以由生成分支處理，來源中要保留的名稱則可沿複製分支帶到輸出。</p><figure><a href=\"assets/frames/VdOyqNQ9aww/frame-000797.webp\"><img src=\"assets/frames/VdOyqNQ9aww/frame-000797.webp\" alt=\"上半部的英法翻譯將三個人名地名用同色框相連；下半部對話將使用者名字用藍框接到機器回應中的相同名字。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先看相同顏色的框：對應名稱沿著複製路徑保留下來；周圍的句子則有各自的輸出文字。下方把這個機制用在剛出現在使用者輸入裡的名字。 <a href=\"https://www.youtube.com/watch?v=VdOyqNQ9aww&amp;t=797s\">原片 13:17</a>。</figcaption></figure><p>如果來源裡同一個名字出現兩次，輸出這個名字的 copy 機率同樣要把兩個位置加起來。位置層級的 attention 與詞彙層級的輸出，可以用前面 [A,Z,A] 的表逐欄對照。</p>"
+    },
+    {
+      "id": "run-the-pointer",
+      "title": "把完整例子跑出來，再追一條梯度",
+      "html": "<p>本篇的 <a href=\"experiments/pointer_network_2017_follow_along.ipynb\">28 格跟做本</a>含 13 格程式，已全部執行並保存輸出。它從四點資料開始，依序印出 encoder、decoder、分數、機率、loss 與全部參數梯度，再算複製分支和 coverage。</p><p>完整程式是 <a href=\"experiments/pointer_network_2017.py\">pointer_network_2017.py</a>。在專案根目錄執行：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"在Windows執行Pointer Network完整實算\"><code>.\\.qa\\torch-env\\Scripts\\python.exe experiments/pointer_network_2017.py</code></pre><p>程式會更新 <a href=\"experiments/output/pointer-network-2017/results.json\">results.json</a>，並產生本文五張數值圖。使用 NumPy 與 PyTorch 的 float64、CPU 計算。</p><p>若只想追 30 個參數的一次更新，可以直接呼叫同一個函式：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"印出Pointer第一次更新的狀態與梯度\"><code>from experiments.pointer_network_2017 import pointer_step\n\nresult = pointer_step()\nprint(result[&quot;encoded_before&quot;])\nprint(result[&quot;first_step_point1_detail&quot;])\nprint(result[&quot;parameter_gradients&quot;][&quot;A&quot;])\nprint(result[&quot;mean_loss_before&quot;], result[&quot;mean_loss_after&quot;])</code></pre><p>讀程式時先對照三個地方：encoder 每讀一點就保存一次狀態；attention 沿候選位置做 softmax；teacher forcing 以 <code>source[target]</code> 取回上一個正確點的座標。</p>"
+    },
+    {
+      "id": "change-one-input",
+      "title": "改三個數字，看看哪一步先改變",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"可以接著做的三個改動\"><table><caption>可以接著做的三個改動</caption><thead><tr><th scope=\"col\">改動</th><th scope=\"col\">先預測會發生什麼</th><th scope=\"col\">回到哪裡檢查</th></tr></thead><tbody><tr><th scope=\"row\">把第3點移到(0.8,0.8)</th><td>凸包改成1→2→3→4，最後接END</td><td>先改標籤，再觀察輸出步數與loss</td></tr><tr><th scope=\"row\">保留資料，輸入順序重新排列</th><td>點的編號與RNN狀態都改變</td><td>重新編好正確索引，對照encoder states</td></tr><tr><th scope=\"row\">來源詞改成[A,Z,Z]</th><td>copy機率成為A:0.2、Z:0.8；g=.4時P(Z)=.48</td><td>把同詞位置加總，再算最終分布</td></tr></tbody></table></div><p>第三個改動還有一個好算的結果：Z 在固定字典中的機率是 0，因此 \\(P(Z)=(1-g)C(Z)\\)。固定 attention 時，對 gate logit 的負對數梯度會化簡成 \\(g\\)，本例就是 0.4。</p>"
+    },
+    {
+      "id": "video-and-paper-map",
+      "title": "需要回看時，直接到這幾段",
+      "html": "<p>這段影片是 2017 秋季 MLDS 的 Pointer Network 補充，2017 年 11 月 18 日上傳，2022 課表再次引用。原片約 13 分 34 秒；全文口述、官方九頁投影片與 PPTX 備註都已讀取。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原片與本文的對照\"><table><caption>原片與本文的對照</caption><thead><tr><th scope=\"col\">時間</th><th scope=\"col\">主題</th><th scope=\"col\">本篇閱讀入口</th></tr></thead><tbody><tr><th scope=\"row\">0:00–1:37</th><td>凸包與索引輸出</td><td><a href=\"#/lesson/pointer-network-2017?section=choose-an-input\">從凸包開始</a></td></tr><tr><th scope=\"row\">1:37–4:22</th><td>固定字典、encoder與END</td><td><a href=\"#/lesson/pointer-network-2017?section=fixed-dictionary\">候選數如何跟輸入變動</a></td></tr><tr><th scope=\"row\">4:22–4:57</th><td>現場確認錄影狀態</td><td>接續讀下一段。</td></tr><tr><th scope=\"row\">4:57–8:21</th><td>注意力選點、回饋座標、停止</td><td><a href=\"#/lesson/pointer-network-2017?section=attention-is-the-output\">一輪一輪選點</a></td></tr><tr><th scope=\"row\">8:21–12:10</th><td>摘要的生成與複製</td><td><a href=\"#/lesson/pointer-network-2017?section=summary-two-branches\">兩條路的機率與梯度</a></td></tr><tr><th scope=\"row\">12:10–13:34</th><td>翻譯與聊天的名稱複製</td><td><a href=\"#/lesson/pointer-network-2017?section=names-in-translation-and-chat\">名字如何帶進輸出</a></td></tr></tbody></table></div><p>官方資料：<a href=\"sources/pdf/ml2020-pointer.pdf\">九頁投影片</a>、<a href=\"sources/pptx/ml2020-pointer.pptx\">PPTX</a>。方法原文：<a href=\"sources/papers/pointer2017-original2015.pdf\">Pointer Networks（2015）</a>、<a href=\"sources/papers/pointer2017-generator2017.pdf\">Get To The Point（2017）</a>。本文的 coverage 與原始實驗表接自這兩篇論文。</p><p>想再看解碼時整條路徑如何評分，可接讀 <a href=\"#/lesson/seq2seq-training-decoding?section=beam-search\">Beam search</a>；想把這個介面接到 Transformer，則看 <a href=\"#/lesson/transformer-generation?section=cross-attention\">Decoder 如何查詢 Encoder</a>。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "Pointer Network 每一步主要在什麼集合裡選答案？",
+      "options": [
+        "固定的全球單字表",
+        "所有可能的二維實數座標",
+        "這筆輸入的各個位置",
+        "訓練資料檔案的名稱"
+      ],
+      "answer": 2,
+      "explanation": "每個來源位置得到一個分數，softmax 後直接成為輸出索引的機率。"
+    },
+    {
+      "question": "本篇有四個幾何點，並把 END 放在索引0，每步有幾個候選？",
+      "options": [
+        "5個",
+        "4個",
+        "8個",
+        "30個"
+      ],
+      "answer": 0,
+      "explanation": "四個點加上一個 END，共五個位置。"
+    },
+    {
+      "question": "同樣採用一個 END 位置，輸入改成100個點，每步的分數向量有多長？",
+      "options": [
+        "5",
+        "10000",
+        "30",
+        "101"
+      ],
+      "answer": 3,
+      "explanation": "共用打分函數掃過100個點與END；softmax長度跟著候選數改變。"
+    },
+    {
+      "question": "凸包例子的輸入向量 p_j 裝的是什麼？",
+      "options": [
+        "輸出句子的第j個詞",
+        "第j點的原始x、y座標",
+        "整個凸包面積",
+        "第j個optimizer的學習率"
+      ],
+      "answer": 1,
+      "explanation": "每個點先用自己的座標表示，再由encoder轉成隱藏狀態。"
+    },
+    {
+      "question": "為了讓每輪都能比較所有位置，encoder 要留下什麼？",
+      "options": [
+        "只有最後一個正確答案",
+        "每個來源位置的隱藏狀態",
+        "只有最大座標的點",
+        "每個輸出詞的ROUGE分數"
+      ],
+      "answer": 1,
+      "explanation": "Pointer在每一步分別和h0到hn打分，因此需要保留各位置表示。"
+    },
+    {
+      "question": "原片把黃色z標成key；依本文的query/key分工，它在做什麼？",
+      "options": [
+        "儲存每個來源詞的字典編號",
+        "直接給出下一個點的座標",
+        "以decoder狀態發出這一輪的查詢",
+        "保存整個測試集的答案"
+      ],
+      "answer": 2,
+      "explanation": "z會逐一和來源狀態配對，在本文扮演query角色。"
+    },
+    {
+      "question": "課堂分布按END、1、2、3、4排列為(0,.5,.3,.2,0)，greedy會選哪個索引？",
+      "options": [
+        "1",
+        "END",
+        "2",
+        "4"
+      ],
+      "answer": 0,
+      "explanation": "最大機率0.5在索引1。"
+    },
+    {
+      "question": "正確索引的機率是0.5，使用自然對數的單步cross-entropy約為多少？",
+      "options": [
+        "0.5",
+        "1.5",
+        "2.302585",
+        "0.693147"
+      ],
+      "answer": 3,
+      "explanation": "−log(0.5)=log2，約0.693147。"
+    },
+    {
+      "question": "原始Pointer Network選到位置1後，下一步回饋哪個輸入？",
+      "options": [
+        "所有位置座標的未加權平均",
+        "位置1在字典中的英文名稱",
+        "位置1的原始輸入向量p₁",
+        "這一步的loss數值"
+      ],
+      "answer": 2,
+      "explanation": "原論文取回被選位置對應的原始輸入；在凸包例子中就是x1、y1。"
+    },
+    {
+      "question": "採greedy decoding時，本篇如何決定何時停止？",
+      "options": [
+        "每次都固定輸出與輸入一樣多步",
+        "第一次loss小於1就停止",
+        "當選出的下一個索引是END",
+        "看到內部點就停止"
+      ],
+      "answer": 2,
+      "explanation": "END參與同一個候選分布，被選到便結束。"
+    },
+    {
+      "question": "自製四點資料中的P3=(0.35,0.3)，位於哪裡？",
+      "options": [
+        "凸包最右側",
+        "由P1、P2、P4形成的三角形內部",
+        "END的特殊位置",
+        "三角形外部右上方"
+      ],
+      "answer": 1,
+      "explanation": "三角形頂點為(0,0)、(1,0)、(0.2,1)，P3位於內部。"
+    },
+    {
+      "question": "本篇四點實算採最低索引起點、逆時針、畫圖才閉合，正確輸出序列是？",
+      "options": [
+        "[1,2,4,0]",
+        "[1,2,3,4]",
+        "[0,1,2,4]",
+        "[4,4,4,0]"
+      ],
+      "answer": 0,
+      "explanation": "依序走三個凸包頂點，再輸出索引0作為END。"
+    },
+    {
+      "question": "上述四步teacher forcing中，第3步送入decoder的是什麼？",
+      "options": [
+        "第4點的座標(0.2,1)",
+        "第3點的座標(0.35,0.3)",
+        "END向量(-1,-1)",
+        "第2點的座標(1,0)"
+      ],
+      "answer": 3,
+      "explanation": "第三步預測位置4，輸入是前一步的正確點2。"
+    },
+    {
+      "question": "六個2×2矩陣與三個長度2的向量，共有多少可學參數？",
+      "options": [
+        "18",
+        "30",
+        "24",
+        "36"
+      ],
+      "answer": 1,
+      "explanation": "六個矩陣有24個數，三個向量另有6個，總共30。"
+    },
+    {
+      "question": "END向量為(-1,-1)，本篇算出 Ap₀+bₑ=(-.05,-.52)，h₀約為？",
+      "options": [
+        "(-0.049958,-0.477700)",
+        "(-.05,-.52)完全不變",
+        "(0.049958,0.477700)",
+        "(1,1)"
+      ],
+      "answer": 0,
+      "explanation": "encoder還要逐元素通過tanh，得到這兩個值。"
+    },
+    {
+      "question": "位置1第一步的attention隱藏值約(0.184727,-0.022983)，v=(.6,-.4)，score約為？",
+      "options": [
+        "0.120030",
+        "0.101643",
+        "0.5",
+        "-0.120030"
+      ],
+      "answer": 0,
+      "explanation": "0.6×0.184727+(−0.4)×(−0.022983)約為0.120030。"
+    },
+    {
+      "question": "初始參數的第一步，正確位置1的機率約為多少？",
+      "options": [
+        "0.5",
+        "0.212664",
+        "0.202219",
+        "1"
+      ],
+      "answer": 2,
+      "explanation": "0.212664是END的機率；位置1的機率為0.202219。"
+    },
+    {
+      "question": "四個單步loss約1.598404、1.581656、1.704153、1.548446，平均約為？",
+      "options": [
+        "6.432659",
+        "0.402041",
+        "1.704153",
+        "1.608165"
+      ],
+      "answer": 3,
+      "explanation": "四個負對數相加後除以4。"
+    },
+    {
+      "question": "平均四步loss時，某個score u_tj的梯度為？",
+      "options": [
+        "a_tj−one_hot_j，永遠不除步數",
+        "(a_tj−one_hot_j)/4",
+        "4(a_tj−one_hot_j)",
+        "argmax(a_tj)"
+      ],
+      "answer": 1,
+      "explanation": "softmax與cross-entropy先給機率減one-hot，再依平均四步除以4。"
+    },
+    {
+      "question": "A左上角初值0.3、梯度0.01745105，learning rate=.5，更新後約為？",
+      "options": [
+        "0.30872553",
+        "0.28254895",
+        "0.01745105",
+        "0.29127447"
+      ],
+      "answer": 3,
+      "explanation": "0.3−0.5×0.01745105。"
+    },
+    {
+      "question": "本篇30參數一起更新後，平均loss從1.60816470變成多少？",
+      "options": [
+        "1.60743159",
+        "0",
+        "0.89456898",
+        "6.43265880"
+      ],
+      "answer": 0,
+      "explanation": "重新用同一組四步標籤算forward，得到1.60743159；0.89456898屬於後面的copy head例子。"
+    },
+    {
+      "question": "這次更新後，第2、3步的正確位置機率略降，平均loss卻下降，原因是？",
+      "options": [
+        "程式把兩個較差步驟刪除了",
+        "loss只計算第4步",
+        "共用參數按四步平均梯度更新，第1、4步的改善補過其餘兩步的變化",
+        "teacher forcing自動把機率設為1"
+      ],
+      "answer": 2,
+      "explanation": "四步都仍在目標裡；同一組參數影響多個位置，整體比較由平均負對數決定。"
+    },
+    {
+      "question": "七個點加END，只算第一個輸出步驟，score矩陣形狀是？",
+      "options": [
+        "7×7",
+        "1×8",
+        "8×30",
+        "1×30"
+      ],
+      "answer": 1,
+      "explanation": "一列代表一個輸出步驟，八欄代表七點與END。"
+    },
+    {
+      "question": "原論文Ptr-Net訓練50點、測試50點的兩欄結果是？",
+      "options": [
+        "精確polygon accuracy 72.6%，面積覆蓋99.9%",
+        "兩欄都是99.9%",
+        "精確72.6%，面積1.3%",
+        "精確99.9%，面積72.6%"
+      ],
+      "answer": 0,
+      "explanation": "Table1把精確多邊形成功率與面積覆蓋分開列。"
+    },
+    {
+      "question": "正方形面積1，右側多出的細三角形面積.001；只預測正方形的覆蓋率約為？",
+      "options": [
+        "99%",
+        "100.1%",
+        "72.6%",
+        "99.9001%"
+      ],
+      "answer": 3,
+      "explanation": "1/1.001×100%，約99.9001%。"
+    },
+    {
+      "question": "原論文凸包表格中的面積欄，什麼情況會記為FAIL？",
+      "options": [
+        "任何一個頂點索引不是1",
+        "面積覆蓋低於99.9%",
+        "訓練與測試長度不同",
+        "超過1%的輸出形成自交等非simple polygon"
+      ],
+      "answer": 3,
+      "explanation": "§4.2只在simple polygon上算面積；非simple輸出超過1%時報FAIL。"
+    },
+    {
+      "question": "來源[A,Z,A]、attention[.2,.5,.3]，copy分支對A的機率是多少？",
+      "options": [
+        "0.2",
+        "0.3",
+        "0.5",
+        "0.06"
+      ],
+      "answer": 2,
+      "explanation": "A出現在兩個來源位置，機率.2+.3=.5。"
+    },
+    {
+      "question": "上述copy分支配上g=.4、V(A)=.1，最終P(A)是多少？",
+      "options": [
+        "0.04",
+        "0.34",
+        "0.30",
+        "0.54"
+      ],
+      "answer": 1,
+      "explanation": "生成貢獻.4×.1=.04，複製貢獻.6×.5=.30，合計.34。"
+    },
+    {
+      "question": "Z不在固定字典中，copy分支C(Z)=.5、g=.4，最終P(Z)是多少？",
+      "options": [
+        "0",
+        "0.20",
+        "0.30",
+        "0.50"
+      ],
+      "answer": 2,
+      "explanation": "Z的生成分支機率為0，因此P(Z)=(1−.4)×.5=.30。"
+    },
+    {
+      "question": "Gold=A，V=.1、C=.5、g=.4，gate logit的loss梯度為正。Gradient descent會怎麼移動g？",
+      "options": [
+        "降低g，增加copy權重",
+        "提高g，增加vocabulary權重",
+        "把g直接設成0",
+        "把兩個分支都設成.5"
+      ],
+      "answer": 0,
+      "explanation": "正導數讓logit往下更新，sigmoid輸出的g也下降。"
+    },
+    {
+      "question": "Gold=B，V(B)=.6、C(B)=0、g=.4，對gate logit的loss梯度是多少？",
+      "options": [
+        "0.6",
+        "−0.6",
+        "0.4",
+        "0"
+      ],
+      "answer": 1,
+      "explanation": "代入(C−V)g(1−g)/P，P=.24，得到−.6。"
+    },
+    {
+      "question": "Gold=A時，只更新gate logit與七個logits一起更新，哪一組實算正確？",
+      "options": [
+        "兩者都固定為.34",
+        "兩者都等於1",
+        "分別為.24與.12",
+        "P(A)分別約.353342與.408784"
+      ],
+      "answer": 3,
+      "explanation": "字典與attention分支同時更新後，也把支持度往A移動。"
+    },
+    {
+      "question": "來源改成[A,Z,Z]、attention仍為[.2,.5,.3]、g=.4，P(Z)是多少？",
+      "options": [
+        "0.48",
+        "0.30",
+        "0.12",
+        "0.80"
+      ],
+      "answer": 0,
+      "explanation": "兩個Z的位置合計.8，乘上copy權重.6得到.48。"
+    },
+    {
+      "question": "對固定attention、字典外的gold Z，令P(Z)=(1−g)C(Z)，gate logit梯度可以化簡成？",
+      "options": [
+        "1−g",
+        "C(Z)",
+        "g",
+        "0"
+      ],
+      "answer": 2,
+      "explanation": "對−log(1−σ(s))求導，得到σ(s)=g。"
+    },
+    {
+      "question": "前兩步attention為(.2,.5,.3)與(.1,.2,.7)，進入第3步時coverage是多少？",
+      "options": [
+        "(.05,.05,.9)",
+        "(.15,.35,.5)",
+        "(.3,.7,1.0)",
+        "(1,1,1)"
+      ],
+      "answer": 2,
+      "explanation": "coverage是之前attention的總和，逐位置相加。"
+    },
+    {
+      "question": "第二步a=(.1,.2,.7)、c=(.2,.5,.3)，coverage loss是多少？",
+      "options": [
+        "1.0",
+        "0.6",
+        "1.6",
+        "0.3"
+      ],
+      "answer": 1,
+      "explanation": "逐位置min為.1、.2、.3，再相加得到.6。"
+    },
+    {
+      "question": "每步attention合計1，sum min(a_i,c_i)的上界是多少？",
+      "options": [
+        "來源位置數n",
+        "歷史步數t",
+        "無上界",
+        "1"
+      ],
+      "answer": 3,
+      "explanation": "每個min都不大於目前a_i，所以總和不大於sum a_i=1。"
+    },
+    {
+      "question": "固定第3步歷史c=(.3,.7,1)，目前a=(.05,.05,.9)。只對本步attention logits求coverage loss梯度，局部結果是？",
+      "options": [
+        "零，因為此區域的loss等於sum a_i=1",
+        "每一格都是1",
+        "全部是−1",
+        "等於c本身"
+      ],
+      "answer": 0,
+      "explanation": "三個min都選目前的a；softmax分布總和固定為1，因此對這些logits的局部導數為0。"
+    },
+    {
+      "question": "See等人的模型如何在打分時使用coverage？",
+      "options": [
+        "把所有舊位置永久刪除",
+        "把可學向量w_c乘上位置的歷史量c_ti，加入attention隱藏層",
+        "每一步把attention設為均勻",
+        "只把coverage寫進檔名"
+      ],
+      "answer": 1,
+      "explanation": "原論文Eq11把歷史量作為attention的額外輸入，另外配合重疊loss。"
+    },
+    {
+      "question": "把四點例子的P3移到(.8,.8)，沿本篇標籤協定，新答案應為？",
+      "options": [
+        "[1,2,4,0]",
+        "[3,0]",
+        "[0,1,2,3,4]",
+        "[1,2,3,4,0]"
+      ],
+      "answer": 3,
+      "explanation": "新P3落在原三角形右上方，成為新的凸包頂點；依逆時針順序經過1、2、3、4，再輸出END。"
+    }
+  ],
+  "order": 22.5
+}

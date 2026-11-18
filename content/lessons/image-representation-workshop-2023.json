@@ -1,0 +1,966 @@
+{
+  "id": "image-representation-workshop-2023",
+  "title": "HW3 的兩份報告：改一張照片，再打開 CNN 的特徵地圖",
+  "topic": "基礎與訓練",
+  "summary": "用官方 Food-11 真跑兩組 CNN，從六張增強照片、模型切層一路做到中層與頂層 t-SNE。把散點圖接回原照片，找出報告程式裡會改變結論的細節。",
+  "level": "實作",
+  "minutes": 130,
+  "prerequisites": [
+    "cnn",
+    "image-classification-workshop",
+    "pytorch-training-loop"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "keywords": [
+    "2023 HW3",
+    "Food-11",
+    "CNN",
+    "data augmentation",
+    "t-SNE",
+    "PCA",
+    "feature extraction",
+    "validation",
+    "TTA",
+    "ensemble",
+    "squeeze",
+    "perplexity"
+  ],
+  "sources": [
+    {
+      "id": "ml2023-hw3-video",
+      "title": "【機器學習2023】HW3 — Image Classification",
+      "url": "https://www.youtube.com/watch?v=nm3aNToIolQ",
+      "year": 2023,
+      "kind": "video",
+      "read": "44:29.668 全片本機 medium CPU int8 ASR 85段全文已讀；135候選幀、12張接觸表全看，40張原尺寸候選已看，原正式36張均已檢視。本次正文採用此片35張，切片畫面改用同場直播原幀。"
+    },
+    {
+      "id": "ml2023-hw3-slides",
+      "title": "2023 HW03 官方投影片（30頁）",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2023-course-data/HW03.pdf",
+      "year": 2023,
+      "kind": "slides",
+      "pdf": "sources/pdf/root-ml2023-hw03-slides.pdf",
+      "read": "30頁文字與連結全文、全部頁面接觸圖已讀；Q1/Q2與CNN區塊頁10–12另看原尺寸。"
+    },
+    {
+      "id": "ml2023-hw3-colab",
+      "title": "2023 HW3 官方 Colab（32格）",
+      "url": "https://colab.research.google.com/drive/15A_8ilH-6-T3HOmSFrKbjDinBJl-s-16",
+      "year": 2023,
+      "kind": "code",
+      "read": "32格source與保存輸出完整讀取；18程式格逐格核對。副本 sources/notebooks/root-ml2023-hw03-official.ipynb。直接執行官方Classifier定義並重播切片、labels覆寫與squeeze。"
+    },
+    {
+      "id": "ml2023-hw3-data",
+      "title": "官方 Colab 指定的 Food-11 資料包",
+      "url": "https://www.dropbox.com/s/up5q1gthsz3v0dq/food-11.zip?dl=1",
+      "year": 2023,
+      "kind": "data",
+      "read": "1,163,525,370 bytes；實際盤點 training 10000、validation 3643、testing 3000。保存檔案清單與本次660/330/3張抽樣清單。"
+    },
+    {
+      "id": "ml2023-hw3-rotation",
+      "title": "torchvision RandomRotation",
+      "url": "https://docs.pytorch.org/vision/stable/generated/torchvision.transforms.RandomRotation.html",
+      "year": 2026,
+      "kind": "documentation",
+      "read": "官方0.29參數頁已讀；degrees正負範圍、預設NEAREST與fill=0。"
+    },
+    {
+      "id": "ml2023-hw3-perspective",
+      "title": "torchvision RandomPerspective",
+      "url": "https://docs.pytorch.org/vision/stable/generated/torchvision.transforms.RandomPerspective.html",
+      "year": 2026,
+      "kind": "documentation",
+      "read": "官方0.29參數頁已讀；distortion_scale、p與填色設定。"
+    },
+    {
+      "id": "ml2023-hw3-tsne",
+      "title": "scikit-learn TSNE",
+      "url": "https://scikit-learn.org/stable/modules/generated/sklearn.manifold.TSNE.html",
+      "year": 2026,
+      "kind": "documentation",
+      "read": "1.9.1官方參數說明已讀；init、perplexity、learning_rate auto、max_iter、early_exaggeration與PCA前處理建議。"
+    },
+    {
+      "id": "ml2023-hw3-follow",
+      "title": "官方 Food-11 雙組 CNN 與兩層特徵跟跑",
+      "url": "experiments/root_ml2023_hw3_follow_along.ipynb",
+      "year": 2026,
+      "kind": "code",
+      "read": "資料／訓練與繪圖兩支程式全文、29格Notebook的source與全部文字輸出已讀。預設和p=10公開變體各15程式格、10個fresh PNG，全部重新執行且無stderr；20張輸出圖均原尺寸檢視。"
+    },
+    {
+      "id": "ml2023-hw3-crop",
+      "title": "torchvision RandomResizedCrop.get_params 原始碼",
+      "url": "https://docs.pytorch.org/vision/stable/_modules/torchvision/transforms/transforms.html#RandomResizedCrop.get_params",
+      "year": 2026,
+      "kind": "code",
+      "read": "獨立 peer 完整讀取 0.29 get_params；本機 0.29.2+cpu 重播十次候選與中心裁切，512×342 原圖得到 376×342、面積73.4375%。"
+    },
+    {
+      "id": "ml2023-hw3-live",
+      "title": "機器學習 20230310：HW3 投影片、Notebook 與問答",
+      "url": "https://www.youtube.com/watch?v=IogvO3VSv7U",
+      "year": 2023,
+      "kind": "video",
+      "read": "完整直播291段ASR全文已讀；HW3範圍1:39:03–2:27:49，與獨立HW3影片逐段對照。新增直播Notebook取特徵原幀；依2:20:47–2:21:45口述更正討論區bonus：每篇0.1分，上限2分／20篇。對照紀錄：sources/notes/ml2023-prompting-evening-20261113.md。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "two-reports",
+      "title": "先看這次要交出的兩種證據",
+      "html": "<p>2023 HW3 一邊訓練食物分類器，一邊要求你回答兩個很具體的問題：<strong>照片經過增強後變成什麼樣子？CNN 的中層與頂層，又把哪些照片放在一起？</strong>讀完這篇，你會有六張同來源的變形照片、同一批驗證資料的兩層特徵圖，以及能對著圖說清楚的觀察。</p><figure><a href=\"assets/frames/nm3aNToIolQ/00020.webp\"><img src=\"assets/frames/nm3aNToIolQ/00020.webp\" width=\"1280\" height=\"720\" alt=\"作業開場用 CNN 把輸入影像映射成類別\" loading=\"eager\" decoding=\"async\"></a><figcaption>原課用影像分類開場。本篇接著做 2023 年新增的報告要求。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=20s\">原片 0:20</a></figcaption></figure><p>我們會真跑官方 CNN：從原始訓練集抽 660 張、原始驗證集抽 330 張，做固定影像與隨機增強兩組對照。最後回到完整作業要求，說明 3,643 張驗證照片應如何取特徵。下載、Dataset、訓練迴圈與 CSV 的完整入門流程可接著讀<a href=\"#/lesson/image-classification-workshop\">影像分類實作</a>。</p>"
+    },
+    {
+      "id": "food11-splits",
+      "title": "10,000、3,643、3,000 張照片各做什麼",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/00040.webp\"><img src=\"assets/frames/nm3aNToIolQ/00040.webp\" width=\"1280\" height=\"720\" alt=\"Food-11 作業列出 training 10000、validation 3643、testing 3000\" loading=\"lazy\" decoding=\"async\"></a><figcaption>官方資料切分。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=40s\">原片 0:40</a></figcaption></figure><table><thead><tr><th>原始資料夾</th><th>張數</th><th>這裡拿來做什麼</th></tr></thead><tbody><tr><td>training</td><td>10,000</td><td>更新 CNN 參數</td></tr><tr><td>validation</td><td>3,643</td><td>選 checkpoint；報告 Q2 的照片來源</td></tr><tr><td>testing</td><td>3,000</td><td>依檔名順序產出提交預測</td></tr></tbody></table><p>訓練與驗證檔名開頭的整數是 0–10 的類別，例如 <code>0_1144.jpg</code> 的標籤是 0。圖裡保留數字標籤與實際檔名，方便回到原圖。盤子裡常同時有好幾種食物；看錯主要食物時，先打開照片和檔名一起確認。</p><figure><a href=\"assets/figures/root-ml2023-hw3/food11-classes.png\"><img src=\"assets/figures/root-ml2023-hw3/food11-classes.png\" width=\"872\" height=\"716\" alt=\"11 個數字類別各展示一張實際訓練照片與檔名\" loading=\"lazy\" decoding=\"async\"></a><figcaption>本次從官方 2023 訓練資料選出的照片。資料清單保存在 inventory.json。</figcaption></figure>"
+    },
+    {
+      "id": "report-one",
+      "title": "Q1：同一張照片，至少五個不同結果",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/00160.webp\"><img src=\"assets/frames/nm3aNToIolQ/00160.webp\" width=\"1280\" height=\"720\" alt=\"報告第一題要求一張影像經隨機增強產生至少五種結果並解釋操作\" loading=\"lazy\" decoding=\"async\"></a><figcaption>投影片的 Q1 要求。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=160s\">原片 2:40</a></figcaption></figure><p>先固定一張來源照片，再讓同一條隨機 transform 重複執行。報告裡放來源圖、至少五張結果圖，寫出每個操作改了什麼、為什麼分類標籤仍合理。這樣讀者才看得出變化來自裁切、翻轉、顏色或幾何變形。</p><p>助教在 29:54–30:50 口頭補充了<strong>五種操作</strong>，其中 <code>Resize</code> 與 <code>ToTensor</code> 不列入五種。影片也允許報告用的 transform 和最終訓練設定不同。本篇因此保留一條三種隨機操作的訓練設定，另做符合口頭要求的五種操作報告設定。</p><figure><a href=\"assets/frames/nm3aNToIolQ/01800.webp\"><img src=\"assets/frames/nm3aNToIolQ/01800.webp\" width=\"1280\" height=\"720\" alt=\"Colab 在 Report Question 1 區塊示範對同一張影像使用 transform\" loading=\"lazy\" decoding=\"async\"></a><figcaption>口頭補充發生在這段報告程式說明；五張結果與五種操作分別寫清楚。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=1800s\">原片 30:00</a></figcaption></figure>"
+    },
+    {
+      "id": "training-views",
+      "title": "先看訓練時真的餵進去的六張照片",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/00600.webp\"><img src=\"assets/frames/nm3aNToIolQ/00600.webp\" width=\"1280\" height=\"720\" alt=\"資料增強投影片說明每輪改變輸入，並提供 torchvision transforms 連結與變換示例\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每次讀取影像時，隨機操作重新抽樣。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=600s\">原片 10:00</a></figcaption></figure><figure><a href=\"assets/figures/root-ml2023-hw3/six-augmentation-views.png\"><img src=\"assets/figures/root-ml2023-hw3/six-augmentation-views.png\" width=\"950\" height=\"538\" alt=\"同一張來源照片旁放固定縮放與六張訓練增強結果\" loading=\"lazy\" decoding=\"async\"></a><figcaption>本次訓練設定：RandomResizedCrop、RandomHorizontalFlip、ColorJitter；六次呼叫使用 seed 6766–6771。</figcaption></figure><p>三個隨機操作依序是：抽取裁切區域、以 0.5 機率水平翻轉、調整亮度／對比／飽和度／色相。最後轉成張量。裁切的 <code>scale=(0.8,1.0)</code> 指每次<strong>候選面積</strong>從原圖的 80%–100% 抽樣，再配合 0.9–1.1 的寬高比試放；連續十次放不下時，<a href=\"https://docs.pytorch.org/vision/stable/_modules/torchvision/transforms/transforms.html#RandomResizedCrop.get_params\">torchvision 原碼</a>會改用符合寬高比邊界的中心裁切。</p><p>這個分支真的會出現在本次資料裡：<code>train/0_3857.jpg</code> 原圖寬 512、高 342，使用相同裁切設定、seed=6766，得到寬 376、高 342 的中心區域，面積為原圖的 73.4375%，再縮成 128×128。六張展示圖的構圖與顏色也依各次抽樣改變；模型每次遇到這個檔名時，看到的像素跟著變。</p><p>觀察裁切時，可以問：主體還在嗎？若食物被切光，只剩盤緣或桌面，原標籤就失去影像依據。把裁切範圍收回來，比盲目增加操作種類更有幫助。</p>"
+    },
+    {
+      "id": "five-operation-report",
+      "title": "把 Q1 的五種操作直接列出來",
+      "html": "<figure><a href=\"assets/figures/root-ml2023-hw3/report-five-transforms.png\"><img src=\"assets/figures/root-ml2023-hw3/report-five-transforms.png\" width=\"717\" height=\"539\" alt=\"同一張照片經五種隨機操作產生六個報告結果\" loading=\"lazy\" decoding=\"async\"></a><figcaption>報告專用 transform。每張圖重新呼叫完整流程，seed 6866–6871。</figcaption></figure><table><thead><tr><th>操作</th><th>這次設定</th><th>在圖上找什麼</th></tr></thead><tbody><tr><td>RandomResizedCrop</td><td>128×128；候選面積 0.8–1.0；寬高比 0.9–1.1</td><td>盤子邊界與食物佔比</td></tr><tr><td>RandomHorizontalFlip</td><td>p=0.5</td><td>左右配菜是否互換</td></tr><tr><td>RandomRotation</td><td>−15° 到 +15°</td><td>盤子傾斜與邊角填色</td></tr><tr><td>ColorJitter</td><td>亮度／對比／飽和度 0.2；色相 0.05</td><td>白盤與食物色澤</td></tr><tr><td>RandomPerspective</td><td>distortion_scale=0.12；p=0.5</td><td>透視造成的形狀變化</td></tr></tbody></table><p>這裡的「五種」指流程裡五種隨機操作；有機率開關的操作在某次呼叫可能略過。每張結果圖都是整條流程的輸出。Rotation 的角度範圍與 Perspective 的機率依<a href=\"https://docs.pytorch.org/vision/stable/generated/torchvision.transforms.RandomRotation.html\">torchvision Rotation 文件</a>及<a href=\"https://docs.pytorch.org/vision/stable/generated/torchvision.transforms.RandomPerspective.html\">Perspective 文件</a>設定。</p>"
+    },
+    {
+      "id": "report-two",
+      "title": "Q2：把同一批驗證照片送到中層與頂層",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/00200.webp\"><img src=\"assets/frames/nm3aNToIolQ/00200.webp\" width=\"1280\" height=\"720\" alt=\"報告第二題要求以原始 validation 資料比較 CNN 中層與頂層的 t-SNE\" loading=\"lazy\" decoding=\"async\"></a><figcaption>Q2 要兩張特徵視覺化圖與解釋。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=200s\">原片 3:20</a></figcaption></figure><p>Q2 指定助教原始 validation set。先選一個訓練好的 checkpoint，讓每張驗證照片經過相同的固定前處理，再分別收集中層與頂層特徵。每一層各跑一次 t-SNE，點的顏色使用同一份真實標籤。</p><p>最容易比較的做法是把兩張圖並排，保留相同類別顏色和圖片順序。這份講義的圖以 330 張子集示範完整流程；照原作業交報告時，把輸入換成原始 3,643 張驗證照片。兩個層次各自輸出一張圖，並記錄 checkpoint、層位置、特徵形狀與 t-SNE 設定。</p>"
+    },
+    {
+      "id": "which-layer",
+      "title": "中層在第三個 block；頂層停在全連接層之前",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/00260.webp\"><img src=\"assets/frames/nm3aNToIolQ/00260.webp\" width=\"1280\" height=\"720\" alt=\"官方 CNN 程式以紅色圈住前兩個區塊、綠色圈住第三個、藍色圈住後兩個\" loading=\"lazy\" decoding=\"async\"></a><figcaption>紅、綠、藍標示的是 CNN 區段。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=260s\">原片 4:20</a></figcaption></figure><figure><a href=\"assets/frames/nm3aNToIolQ/01600.webp\"><img src=\"assets/frames/nm3aNToIolQ/01600.webp\" width=\"1280\" height=\"720\" alt=\"Colab 顯示 Classifier 定義、輸入形狀與 CNN 第一區塊，底部接到第二區塊\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每個 block 由四個 module 組成。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=1600s\">原片 26:40</a></figcaption></figure><p>輸入為 <code>[B,3,128,128]</code>。每個 block 都做 Conv、BatchNorm、ReLU、MaxPool，池化把高和寬減半。第三個 block 結束後得到 <code>[B,256,16,16]</code>；第五個 block 結束後得到 <code>[B,512,4,4]</code>。</p><p>攤平後，中層每張照片有 65,536 個數值，頂層有 8,192 個。頂層通道更多，空間位置更少，所以總維度反而下降。兩者都還在全連接分類器之前。</p>"
+    },
+    {
+      "id": "slice-replay",
+      "title": "把 12、13、20、21 都跑一次，就知道切到哪裡",
+      "html": "<figure><a href=\"assets/frames/IogvO3VSv7U/frame-007900.webp\"><img src=\"assets/frames/IogvO3VSv7U/frame-007900.webp\" width=\"1280\" height=\"720\" alt=\"直播 Notebook 以 model.cnn[:index] 取中間層特徵，展平後送入 t-SNE\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先用 CNN 的一段取特徵，再把每張照片展平成一列。index 決定停在哪個 module，下面用實際 shape 對照四種切法。 <a href=\"https://www.youtube.com/watch?v=IogvO3VSv7U&amp;t=7900s\">3 月 10 日直播 2:11:40</a></figcaption></figure><p>影片口述會提到 13 與 21；官方 <code>nn.Sequential</code> 的實際長度是 20。Python 切片右端不包含，直接印 shape 最清楚：</p><table><thead><tr><th>切片</th><th>兩張照片的實測輸出</th><th>停在哪裡</th></tr></thead><tbody><tr><td><code>cnn[:12]</code></td><td>[2,256,16,16]</td><td>第三個 MaxPool 之後</td></tr><tr><td><code>cnn[:13]</code></td><td>[2,512,16,16]</td><td>第四個 Conv 之後</td></tr><tr><td><code>cnn[:20]</code></td><td>[2,512,4,4]</td><td>第五個 MaxPool 之後</td></tr><tr><td><code>cnn[:21]</code></td><td>[2,512,4,4]</td><td>超過長度，仍取完整 CNN</td></tr></tbody></table><p>本次中層採 <code>[:12]</code>，頂層採 <code>[:20]</code>。這個決定對應投影片的 block 分界；若採其他位置，報告把 module 與 shape 寫出來，讀者便能重做相同實驗。</p>"
+    },
+    {
+      "id": "cnn-classifier",
+      "title": "8,192 個特徵如何走到 11 個分數",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/01640.webp\"><img src=\"assets/frames/nm3aNToIolQ/01640.webp\" width=\"1280\" height=\"720\" alt=\"官方 forward 先執行 cnn、攤平，再送進 fc\" loading=\"lazy\" decoding=\"async\"></a><figcaption>CNN 與分類器在 forward 裡串起來。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=1640s\">原片 27:20</a></figcaption></figure><figure><a href=\"assets/frames/nm3aNToIolQ/02180.webp\"><img src=\"assets/frames/nm3aNToIolQ/02180.webp\" width=\"1280\" height=\"720\" alt=\"問答再次定位 CNN 頂層與後面的 fully connected classifier\" loading=\"lazy\" decoding=\"async\"></a><figcaption>Q2 的頂層停在藍色 CNN 區段後、fc 前。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=2180s\">原片 36:20</a></figcaption></figure><p>官方分類器依序是 8,192→1,024→512→11。最後 11 個輸出是 logits，CrossEntropyLoss 直接接收它們與整數標籤。本次直接執行官方 Notebook 的 Classifier 定義，共 <strong>12,833,803 個參數</strong>。</p><p>Q2 擷取的是送進第一個全連接層之前的 8,192 維向量。若拿最後 11 個 logits 作圖，你回答的就變成「分類分數如何分布」，報告應另外標明這個位置。</p>"
+    },
+    {
+      "id": "controlled-run",
+      "title": "這次只讓訓練照片的變化方式不同",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/01580.webp\"><img src=\"assets/frames/nm3aNToIolQ/01580.webp\" width=\"1280\" height=\"720\" alt=\"官方 Notebook 的 test transform 使用固定縮放與 ToTensor\" loading=\"lazy\" decoding=\"async\"></a><figcaption>驗證與抽特徵都使用固定的 128×128 影像。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=1580s\">原片 26:20</a></figcaption></figure><p>我們從原始 training 每類選 60 張、validation 每類選 30 張，共 660／330 張。seed=6666；選圖先依完整路徑排序，再用各 split 的固定亂數器抽樣。兩組 CNN 載入<strong>相同初始參數</strong>，共用 seed=6669 排出的 batch 順序。</p><table><thead><tr><th>固定組</th><th>增強組</th><th>兩組共同設定</th></tr></thead><tbody><tr><td>Resize(128,128)→ToTensor</td><td>裁切→水平翻轉→顏色變化→ToTensor</td><td>batch=22；80 次 optimizer update；Adam lr=0.0003；weight decay=0.00001；gradient clip=10</td></tr></tbody></table><p>每 30 次 update 約看完一次這 660 張訓練照片，80 次約為 2⅔ 輪。兩組每 20 次 update 都在相同 330 張固定視角照片上評估；依正確張數選 checkpoint，同分時再比較平均交叉熵。</p>"
+    },
+    {
+      "id": "actual-training",
+      "title": "短訓練的結果：固定組 93 張，增強組 85 張",
+      "html": "<figure><a href=\"assets/figures/root-ml2023-hw3/training-comparison.png\"><img src=\"assets/figures/root-ml2023-hw3/training-comparison.png\" width=\"1588\" height=\"542\" alt=\"兩組 CNN 的訓練交叉熵、驗證正確率與驗證交叉熵曲線\" loading=\"lazy\" decoding=\"async\"></a><figcaption>兩組各 80 次更新；驗證均為相同 330 張固定視角照片。</figcaption></figure><table><thead><tr><th>更新次數</th><th>固定組答對</th><th>增強組答對</th></tr></thead><tbody><tr><td>20</td><td>31／330</td><td>37／330</td></tr><tr><td>40</td><td>68／330</td><td>55／330</td></tr><tr><td>60</td><td>77／330</td><td>85／330</td></tr><tr><td>80</td><td>93／330</td><td>80／330</td></tr></tbody></table><p>選出的固定組是第 80 次更新，正確率 28.18%；增強組是第 60 次更新，正確率 25.76%。在這個小資料、短預算條件下，固定組先學得比較好。想判斷增強是否值得用，下一個實驗就延長兩組共同的更新預算，觀察曲線何時交叉，再決定是否保留。</p><p>後面所有特徵圖都來自這兩個選出的 checkpoint。圖和模型表現一起看，才知道這些向量是在什麼訓練階段取得。</p>"
+    },
+    {
+      "id": "loss-versus-correct",
+      "title": "loss 降了，答對張數卻少了五張",
+      "html": "<p>增強組從第 60 次到第 80 次更新，驗證平均交叉熵從 2.16098 降到 2.07908，但答對張數由 85 降到 80。原因在兩個指標的計分方式：accuracy 只問最高分是不是正解；交叉熵逐張看正解被分配多少機率。</p><p>例如一張正解原先機率 0.20、後來變成 0.35，仍可能排第二名。accuracy 這張一直算錯，交叉熵卻已改善。相反地，幾張原本勉強領先的正解退到第二名，正確張數便下降。</p><p>這次選模規則事先設定為「答對最多」，因此留下第 60 次的增強模型。若目標改為機率品質，就要事先決定用交叉熵選模，並把選到的 checkpoint 寫進報告。</p>"
+    },
+    {
+      "id": "confusion",
+      "title": "打開混淆矩陣，看看 25% 到底錯在哪",
+      "html": "<figure><a href=\"assets/figures/root-ml2023-hw3/validation-confusion.png\"><img src=\"assets/figures/root-ml2023-hw3/validation-confusion.png\" width=\"1253\" height=\"646\" alt=\"固定組與增強組的 11×11 混淆矩陣，格內標示實際張數\" loading=\"lazy\" decoding=\"async\"></a><figcaption>橫軸為預測類別、縱軸為真實類別；每一列都有 30 張照片。</figcaption></figure><p>固定組把類別 3 的 30 張照片裡 22 張判成 10，類別 9 一張也沒答對。增強組在類別 1 答對 12 張，固定組為 0；但類別 4 從固定組的 17 張降成增強組的 0 張。</p><p>因此這兩個模型的差異可以寫得很具體：「固定組整體答對較多，增強組改善了類別 1，卻明顯犧牲類別 4。」接著優先打開這幾列的原照片，看看是否有容易混淆的外觀，再提出下一個待測假設。</p>"
+    },
+    {
+      "id": "extract-features",
+      "title": "抽特徵時，把影像、順序與模型模式固定住",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/01880.webp\"><img src=\"assets/frames/nm3aNToIolQ/01880.webp\" width=\"1280\" height=\"720\" alt=\"報告程式先載入 checkpoint 並設為 eval 模式\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先載入要分析的權重，再抽取特徵。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=1880s\">原片 31:20</a></figcaption></figure><pre><code>model.load_state_dict(checkpoint)\nmodel.eval()\nwith torch.no_grad():\n    mid = model.cnn[:12](images).flatten(1)\n    top = model.cnn[:20](images).flatten(1)</code></pre><p><code>eval()</code> 讓 BatchNorm 使用已累積的統計量；<code>no_grad()</code> 省去這次觀察用不到的梯度紀錄。兩層共用同一個固定 Resize 的 batch，DataLoader 設 <code>shuffle=False</code>，特徵旁邊一起存檔名與真實標籤。</p><p>本次儲存的中層矩陣為 <code>[330,65536]</code>，頂層矩陣為 <code>[330,8192]</code>。第 i 列在兩張矩陣裡都指向同一張照片；之後看到一個奇怪的點，就能用這個列索引找回原圖。</p>"
+    },
+    {
+      "id": "pca-before-tsne",
+      "title": "先縮到 50 維，再替 330 張照片排座位",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/01940.webp\"><img src=\"assets/frames/nm3aNToIolQ/01940.webp\" width=\"1280\" height=\"720\" alt=\"官方示範將特徵攤平後使用 TSNE 的 PCA 初始化\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原範例使用 init='pca'；本次另外明寫前處理的 PCA 50。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=1940s\">原片 32:20</a></figcaption></figure><pre><code>reduced = PCA(n_components=50, svd_solver=\"randomized\",\n              random_state=42).fit_transform(features)\nxy = TSNE(n_components=2, perplexity=30,\n          init=\"pca\", random_state=42,\n          learning_rate=\"auto\", max_iter=1000\n         ).fit_transform(reduced)</code></pre><p>第一行把輸入特徵壓成 50 維，改變 t-SNE 用來算相似度的資料。第二行的 <code>init=\"pca\"</code> 則設定<strong>二維座標的起點</strong>。若只寫第二行、直接送入 65,536 維特徵，t-SNE 仍會在那些原始維度上建立鄰近機率。</p><p>本次不做 whitening，兩層分別 fit 自己的 PCA。scikit-learn 1.9.1 使用 Barnes–Hut、angle=0.5，auto learning rate 實際為 50；迭代設定 1,000，輸出的最後索引是 999。公式與四點實算在<a href=\"#/lesson/neighbor-embedding\">鄰居嵌入講義</a>。</p>"
+    },
+    {
+      "id": "fixed-layer-maps",
+      "title": "固定組的兩張圖：頂層出現局部聚集",
+      "html": "<figure><a href=\"assets/figures/root-ml2023-hw3/fixed-mid-top-tsne.png\"><img src=\"assets/figures/root-ml2023-hw3/fixed-mid-top-tsne.png\" width=\"1633\" height=\"717\" alt=\"固定組以相同 330 張驗證照片繪出中層與頂層 t-SNE，perplexity 30\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左：第三個 block 後 65,536 維；右：第五個 block 後 8,192 維。先各自 PCA 50，再 t-SNE。</figcaption></figure><p>中層圖裡 11 種顏色大範圍混合。頂層右側可看到一塊紫色類別 8 較集中的區域，但其餘多處仍交錯。可先寫成：「頂層出現部分同類照片的局部聚集；整體尚未形成 11 個清楚分離的區塊。」</p><p>下一步直接數鄰居。在原始特徵空間，每張照片最近 10 張裡的同類比例，中層平均 13.39%，頂層 17.36%。這提供了比「看起來更整齊」更明確的依據。</p>"
+    },
+    {
+      "id": "augmented-layer-maps",
+      "title": "增強組也畫兩層，沿用完全相同的條件",
+      "html": "<figure><a href=\"assets/figures/root-ml2023-hw3/augmented-mid-top-tsne.png\"><img src=\"assets/figures/root-ml2023-hw3/augmented-mid-top-tsne.png\" width=\"1633\" height=\"717\" alt=\"增強組在相同驗證資料與 t-SNE 設定下的中層及頂層地圖\" loading=\"lazy\" decoding=\"async\"></a><figcaption>使用第 60 次更新選出的增強模型；perplexity=30。</figcaption></figure><p>增強組同樣有多色混合，頂層右側也有較密集的紫色區域。原始中層特徵的同類鄰居比例為 13.03%，頂層為 15.15%。頂層比中層高，提升幅度小於這次固定組。</p><p>四張圖都只用真實類別著色，類別標籤沒有送進 PCA 或 t-SNE。報告可以把「原始特徵裡的同類鄰居」與「投影後的顏色分布」連起來，說明哪些觀察在兩種看法下都成立。</p>"
+    },
+    {
+      "id": "pca-map",
+      "title": "PCA 的兩個座標與 t-SNE 的兩個座標",
+      "html": "<figure><a href=\"assets/figures/root-ml2023-hw3/pca-and-tsne.png\"><img src=\"assets/figures/root-ml2023-hw3/pca-and-tsne.png\" width=\"1633\" height=\"718\" alt=\"增強模型頂層特徵的前兩個 PCA 座標與 PCA50 後 t-SNE 地圖並排\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一組頂層特徵，兩種二維視圖。</figcaption></figure><p>左圖直接取 PCA 的前兩個方向，盡量保留全體資料的變異。右圖先保留 50 個 PCA 方向，再讓 t-SNE 調整二維座標，重點放在局部相似關係。</p><p>右圖把一些局部團塊拉開，閱讀時就挑一個小團塊，回頭找其中照片。若你的問題是模型是否把兩類食物分清楚，還要看原始特徵的類別鄰居與分類混淆矩陣；這三張圖回答的細節可以互相接上。</p>"
+    },
+    {
+      "id": "count-neighbors",
+      "title": "每個點問十個鄰居：有多少人還在身邊？",
+      "html": "<p>對第 i 張照片，先在原始特徵中找最近的 10 張，記為 \\(N_i^\\mathrm{high}\\)；再在二維圖中找最近的 10 張，記為 \\(N_i^\\mathrm{map}\\)。重疊的數量除以 10，再對所有照片平均：</p>\\[\nR=\\frac{1}{330\\times10}\\sum_{i=1}^{330}\n\\left|N_i^\\mathrm{high}\\cap N_i^\\mathrm{map}\\right|.\n\\]<p>例如一張照片原本的 10 個鄰居有 4 個留在圖上，它貢獻 0.4。另一個指標是「最近 10 張裡有幾張與查詢照片同標籤」。前者追蹤同一批照片，後者追蹤同類照片。</p><p>本次 11 類各 30 張。任意挑一張其他照片，同類比例是 29／329≈8.81%；同類鄰居比例可以和這個均勻抽樣參考值並看。最近鄰計算會排除照片自己。</p>"
+    },
+    {
+      "id": "neighbor-results",
+      "title": "頂層的鄰居留下較多，地圖仍改動了不少關係",
+      "html": "<figure><a href=\"assets/figures/root-ml2023-hw3/neighbor-comparison.png\"><img src=\"assets/figures/root-ml2023-hw3/neighbor-comparison.png\" width=\"1356\" height=\"679\" alt=\"四組特徵的 PCA 與二維鄰居保留率，以及原空間和地圖的同類鄰居比例\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每張照片取最近 10 張；所有比例分母均為 330×10。</figcaption></figure><table style=\"min-width:620px\"><thead><tr><th>模型／層</th><th>PCA50 留下原鄰居</th><th>二維圖留下原鄰居</th><th>原特徵同類鄰居</th><th>圖上同類鄰居</th></tr></thead><tbody><tr><td>固定／中層</td><td>73.79%</td><td>32.67%</td><td>13.39%</td><td>14.27%</td></tr><tr><td>固定／頂層</td><td>93.27%</td><td>46.94%</td><td>17.36%</td><td>16.55%</td></tr><tr><td>增強／中層</td><td>76.24%</td><td>33.06%</td><td>13.03%</td><td>14.48%</td></tr><tr><td>增強／頂層</td><td>95.55%</td><td>46.94%</td><td>15.15%</td><td>15.24%</td></tr></tbody></table><p>頂層的 PCA50 已留下約 93%–96% 的原鄰居，降成二維後剩約 47%。中層在 PCA50 這一步就掉得比較多。因此看到中層地圖顏色更混雜時，可以先分開觀察「CNN 特徵本身」與「兩次降維造成的改動」。</p>"
+    },
+    {
+      "id": "look-at-photos",
+      "title": "那個點到底是什麼？把鄰居照片排出來",
+      "html": "<figure><a href=\"assets/figures/root-ml2023-hw3/nearest-photos.png\"><img src=\"assets/figures/root-ml2023-hw3/nearest-photos.png\" width=\"1027\" height=\"428\" alt=\"查詢照片 0_1144.jpg 與原始頂層、二維地圖各五張最近鄰照片\" loading=\"lazy\" decoding=\"async\"></a><figcaption>增強模型頂層。上排：8,192 維最近鄰；下排：perplexity=30 的二維最近鄰。每排第一張為同一張查詢照片。</figcaption></figure><p>查詢照片是盤中的蛋料理。原始頂層最靠近的五張，依序可看到杯子蛋糕、炒飯、白飯、奶油盒與起司；地圖上的五張則變成杯子蛋糕、蛋吐司、牛奶杯、奶油與另一張牛奶。</p><p>兩排前五名只重疊杯子蛋糕這一張。這次模型可能受到淺色食物、盤子與背景外觀影響；這是從照片提出的下一個待測假設。若要追下去，可以固定同一張食物照片，分別改背景或裁掉盤緣，再觀察原始頂層距離如何變。</p><p>照片牆為方便閱讀只列五個鄰居；前一節的整體比例使用十個。</p>"
+    },
+    {
+      "id": "perplexity-change",
+      "title": "只把 perplexity 從 30 改成 10",
+      "html": "<figure><a href=\"assets/figures/root-ml2023-hw3/perplexity10-augmented-mid-top-tsne.png\"><img src=\"assets/figures/root-ml2023-hw3/perplexity10-augmented-mid-top-tsne.png\" width=\"1633\" height=\"717\" alt=\"相同增強模型的兩層特徵改用 perplexity 10 後的地圖\" loading=\"lazy\" decoding=\"async\"></a><figcaption>公開變體完整重跑；資料、訓練、checkpoint 與 PCA 設定保持相同。</figcaption></figure><p>增強組中層的原鄰居保留率由 33.06% 變為 32.79%，頂層由 46.94% 變為 47.39%。圖的形狀變動很大，整體鄰居保留率卻只小幅變動。</p><p>固定組中層為 31.94%、頂層為 45.55%。這組比較可直接支持：「在這批照片與設定下，頂層較中層保留更多原鄰居」；至於某一團位在左上或右下，可以把它的檔名列出來，追蹤成員是否相同。</p>"
+    },
+    {
+      "id": "perplexity-photos",
+      "title": "同一張蛋料理，這次四個近鄰留下來了",
+      "html": "<figure><a href=\"assets/figures/root-ml2023-hw3/perplexity10-nearest-photos.png\"><img src=\"assets/figures/root-ml2023-hw3/perplexity10-nearest-photos.png\" width=\"1027\" height=\"418\" alt=\"perplexity 10 的照片牆，原頂層與地圖前五名有四張相同\" loading=\"lazy\" decoding=\"async\"></a><figcaption>上排原特徵鄰居固定；下排改用 perplexity=10 的地圖。</figcaption></figure><p>這次前五名重疊四張：杯子蛋糕、白飯、奶油盒與炒飯。這一張查詢照片在 p=10 的局部排列更接近原特徵空間；整體 330 張的十鄰居保留率仍是前節的 47.39%。局部案例與整體平均一起列，讀者就知道這個改善發生在哪個範圍。</p><p>p=30 與 p=10 也會改變高維鄰近機率 P，兩次輸出的 KL 值因此是在不同目標上計分。比較參數時，這裡採用共同定義的原鄰居保留率，並對照照片。</p>"
+    },
+    {
+      "id": "write-observation",
+      "title": "一段可以照著結構寫的 Q2 觀察",
+      "html": "<p>「使用相同 330 張原始驗證子集照片與增強模型第 60 次更新的 checkpoint。中層取第三個 block 後的 65,536 維，頂層取第五個 block 後的 8,192 維；各自 PCA50 後，以 p=30、PCA 初始化、seed=42 畫圖。頂層有部分同色局部聚集，原特徵的同類十鄰居比例由中層 13.03% 增為 15.15%。二維圖保留原鄰居的比例分別為 33.06% 與 46.94%。查詢照片 0_1144 的地圖近鄰含杯子蛋糕與牛奶；我會再檢查盤子和淺色背景是否影響特徵距離。」</p><p>這段有資料、模型、層位置、繪圖設定、數值、可回查的照片與下一個實驗。換成你的完整驗證結果後，依同樣順序填入實際觀察，報告就有清楚的依據。</p>"
+    },
+    {
+      "id": "label-overwrite",
+      "title": "官方最後一格：標籤被改成只有一個元素",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/02040.webp\"><img src=\"assets/frames/nm3aNToIolQ/02040.webp\" width=\"1280\" height=\"720\" alt=\"官方 scatter 範例依 labels 等於各類別的遮罩選點\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這段先依類別選點；後續程式格還有一個要修的變數覆寫。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=2040s\">原片 34:00</a></figcaption></figure><p>官方 Notebook 最後一格先畫完整類別，後面的另一段又執行 <code>labels = [0]</code>。此時原本每張照片一個標籤的清單已被覆寫。下一次拿它產生布林遮罩，只會得到長度 1；拿來索引 N 張照片的座標，就會出現長度不符。</p><pre><code>class_ids = [0]                 # 想顯示的類別\nall_labels = np.asarray(labels) # 每張照片的真實標籤\nfor class_id in class_ids:\n    mask = all_labels == class_id\n    plt.scatter(xy[mask, 0], xy[mask, 1])</code></pre><p>本次另重播了 <code>Python list == np.int64</code>：NumPy scalar 的反向比較在這個情境會產生逐元素結果。真正可重現的錯誤是後段 <code>labels=[0]</code> 改掉了整份標籤。把「選哪些類別」與「每張照片是哪一類」取成不同變數名，就能直接解決。</p>"
+    },
+    {
+      "id": "squeeze-singleton",
+      "title": "最後一批只有一張時，squeeze 會連 batch 軸一起拿掉",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/01760.webp\"><img src=\"assets/frames/nm3aNToIolQ/01760.webp\" width=\"1280\" height=\"720\" alt=\"官方推論程式對 argmax 結果使用 squeeze 再轉 list\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這裡的 squeeze 在 batch=1 時會改變容器形狀。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=1760s\">原片 29:20</a></figcaption></figure><p>對兩張照片，<code>argmax(...).squeeze().tolist()</code> 會得到 list；只剩一張時卻得到單一整數，後面的 <code>extend</code> 會失敗。直接寫 <code>argmax(dim=1).tolist()</code>，結果就一直是一張照片一個元素。</p><p>特徵也有同樣問題：<code>[1,D]</code> 經 <code>np.squeeze</code> 變成 <code>[D]</code>，再 <code>extend</code> 會把 D 個數值當成 D 筆樣本。抽特徵時使用 <code>flatten(1)</code>，每批存成矩陣，最後沿 axis=0 串接。</p><p>官方完整測試集 3,000 張、batch=64 時，末批有 56 張；這個設定沒有觸發單張情況。本篇另外用一張樣本重播，讓你換 batch size 或測試小批資料時知道會發生什麼。</p>"
+    },
+    {
+      "id": "original-training-config",
+      "title": "回到官方訓練格：每個數字放在哪裡",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/01660.webp\"><img src=\"assets/frames/nm3aNToIolQ/01660.webp\" width=\"1280\" height=\"720\" alt=\"官方 Notebook 列出 batch size 64、8 epochs、patience 5 與 optimizer 設定\" loading=\"lazy\" decoding=\"async\"></a><figcaption>官方範例的預設訓練設定。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=1660s\">原片 27:40</a></figcaption></figure><figure><a href=\"assets/frames/nm3aNToIolQ/01700.webp\"><img src=\"assets/frames/nm3aNToIolQ/01700.webp\" width=\"1280\" height=\"720\" alt=\"訓練迴圈畫面顯示 forward、cross entropy、清梯度與 backward\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先看資料流，再看記錄與選模。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=1700s\">原片 28:20</a></figcaption></figure><p>官方預設 batch=64、epochs=8、patience=5；Adam learning rate=0.0003、weight decay=0.00001，梯度範數上限 10。原始程式每批順序是前向、算 loss、清梯度、反向、clip、step。seed 格固定 NumPy 與 PyTorch／CUDA；若另外使用 Python <code>random</code> 抽樣，也要在那個抽樣流程指定 seed。</p><p>本篇為了在 CPU 上重跑完整對照，改用 660／330 張與 80 次更新。程式把這些設定保存在結果資料夾，讀曲線時就能對照實際訓練量。</p>"
+    },
+    {
+      "id": "batch-average",
+      "title": "3,643 張驗證照片的平均，分母要用照片數",
+      "html": "<p>官方驗證程式先算每批平均，再對 batch 等權平均。3,643 張照片用 batch=64，會有 56 批 64 張，最後一批 59 張。等權平均讓最後一批每張照片的權重比前面高 \\(64/59\\approx1.085\\) 倍。</p><p>要得到每張照片等權的平均 loss，累加每批平均乘上該批張數：</p>\\[\\begin{aligned}\n\\bar{\\ell}&=\\frac{\\sum_b n_b\\,\\bar{\\ell}_b}{\\sum_b n_b}\\\\\n\\mathrm{accuracy}&=\\frac{\\sum_b \\mathrm{correct}_b}{\\sum_b n_b}\n\\end{aligned}\\]<p>本篇的評估函式直接累加 loss 總和、答對張數和實際張數。若驗證 DataLoader 又開 shuffle，等權 batch 平均還會讓最後 59 張的成員改變；以樣本數加權後，每張照片的計分方式一致。</p>"
+    },
+    {
+      "id": "checkpoint-log",
+      "title": "checkpoint、耐心值與一個空白 log",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/01720.webp\"><img src=\"assets/frames/nm3aNToIolQ/01720.webp\" width=\"1280\" height=\"720\" alt=\"官方驗證後存最佳模型、更新 stale，並在 with open 區塊內 print\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這一格同時影響選到的模型、停止時機與紀錄。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=1720s\">原片 28:40</a></figcaption></figure><p>官方使用 <code>valid_acc &gt; best_acc</code> 才存檔，初始 best_acc=0。若第一次評估恰好全錯，就不會產生最佳模型檔；可在首次評估時直接保存，再用後續結果比較。<code>stale &gt; patience</code> 且 patience=5，實際會在連續第六次未改善時停止。</p><p>同一格以 <code>with open(...)</code> 開啟 log，裡面的 <code>print</code> 卻沒有 <code>file=f</code>。文字因此出現在畫面，檔案仍空白。需要文字檔時，先以 <code>with open(path, &quot;a&quot;, encoding=&quot;utf-8&quot;) as f:</code> 取得檔案物件，再於區塊內執行 <code>print(message, file=f)</code>；本次實驗則將每次評估存成 JSON，曲線直接使用那些數值。</p>"
+    },
+    {
+      "id": "csv-order",
+      "title": "提交檔的第 0 列對應哪張照片",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/00100.webp\"><img src=\"assets/frames/nm3aNToIolQ/00100.webp\" width=\"1280\" height=\"720\" alt=\"Kaggle 提交格式為 Id、Category，Id 使用四位數序號\" loading=\"lazy\" decoding=\"async\"></a><figcaption>預測順序要與檔名排序一致。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=100s\">原片 1:40</a></figcaption></figure><figure><a href=\"assets/frames/nm3aNToIolQ/02380.webp\"><img src=\"assets/frames/nm3aNToIolQ/02380.webp\" width=\"1280\" height=\"720\" alt=\"Kaggle Input 頁顯示測試資料夾與測試影像清單\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原始 testing 共有 3,000 張。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=2380s\">原片 39:40</a></figcaption></figure><p>完整輸出表頭為 <code>Id,Category</code>，Id 依序為 0000–2999。先依測試檔名排序，再逐張推論；DataLoader 保持 <code>shuffle=False</code>。在 Windows 取檔名用 <code>Path(path).name</code> 或 <code>stem</code>，可直接處理反斜線路徑。</p><p>本次小實驗取 0000、1499、2999 三張，實際輸出類別 0、1、8，示範輸入檔名到輸出列的對應。這三張沒有公開真實標籤，因此結果表保存預測類別與來源檔名，供你檢查流程。</p>"
+    },
+    {
+      "id": "tta-views",
+      "title": "TTA：讓同一個模型多看幾個角度",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/00720.webp\"><img src=\"assets/frames/nm3aNToIolQ/00720.webp\" width=\"1280\" height=\"720\" alt=\"Test Time Augmentation 示意同一張測試圖產生多個視角後合併預測\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每個分支共用同一組模型權重。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=720s\">原片 12:00</a></figcaption></figure><figure><a href=\"assets/frames/nm3aNToIolQ/00780.webp\"><img src=\"assets/frames/nm3aNToIolQ/00780.webp\" width=\"1280\" height=\"720\" alt=\"影片以增強結果 0.2 加固定視角 0.8 示範 TTA 合併\" loading=\"lazy\" decoding=\"async\"></a><figcaption>影片的 0.2／0.8 是一個可調整的組合例子。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=780s\">原片 13:00</a></figcaption></figure><p>TTA 在推論時對同一張照片產生數個增強視角，分別跑模型，再合併預測。影片例子把增強視角的平均結果乘 0.2、固定視角乘 0.8。先在驗證集測試這個組合，記錄答對張數與每張照片需要的推論次數。</p><p>裁切若把主要食物切掉，那個視角可能拉低正確類別的分數。實作時先把增強結果排成照片牆，確認每個視角保留什麼，再決定加權。Q2 的兩層比較仍使用同一個固定視角，讓座標差異集中在模型層次。</p>"
+    },
+    {
+      "id": "ensemble",
+      "title": "多個模型合併時，先說清楚合併的是什麼",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/00820.webp\"><img src=\"assets/frames/nm3aNToIolQ/00820.webp\" width=\"1280\" height=\"720\" alt=\"Ensemble 投影片以不同 seed、資料切分與模型架構建立多個模型\" loading=\"lazy\" decoding=\"async\"></a><figcaption>多樣性可以來自訓練起點、資料或架構。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=820s\">原片 13:40</a></figcaption></figure><figure><a href=\"assets/frames/nm3aNToIolQ/00940.webp\"><img src=\"assets/frames/nm3aNToIolQ/00940.webp\" width=\"1280\" height=\"720\" alt=\"影片比較 logits、probability 與 voting 的集成方式\" loading=\"lazy\" decoding=\"async\"></a><figcaption>三種合併會給出不同決策。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=940s\">原片 15:40</a></figcaption></figure><p>平均 logits 直接加總各模型未正規化的分數；平均 probability 先各自 softmax；投票則每個模型只交一個類別。某個模型的 logits 尺度特別大時，直接平均會讓它影響較強。先在相同驗證照片上比較這三個做法，才知道哪一種組合適合這批模型。</p><p>本篇固定組與增強組在不同類別各有長短，混淆矩陣能幫你挑選值得試的組合。要做集成實驗，就再實際合併逐張輸出，列出新增答對與新增答錯的照片。</p>"
+    },
+    {
+      "id": "cross-validation",
+      "title": "切成不同折時，先安排好每張照片的角色",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/00900.webp\"><img src=\"assets/frames/nm3aNToIolQ/00900.webp\" width=\"1280\" height=\"720\" alt=\"Cross-validation 圖示以不同資料區塊訓練與驗證\" loading=\"lazy\" decoding=\"async\"></a><figcaption>不同折的驗證照片應與該折訓練照片分開。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=900s\">原片 15:00</a></figcaption></figure><p>把有標籤資料分成數折，每次保留一折評估、其他折訓練，可以得到多個模型與每張照片未參與自身模型訓練時的預測。選模型或調集成權重時，把照片來自哪一折也一起保存。</p><p>2023 報告 Q2 的取圖來源已指定助教原始 validation。若你另做了交叉驗證，報告仍明寫這一張特徵圖使用哪個 checkpoint、該 checkpoint 看過哪些照片，以及 Q2 的原始驗證照片如何取出。</p>"
+    },
+    {
+      "id": "architecture-choices",
+      "title": "換模型前，先看 128×128 經過多少次池化",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/00660.webp\"><img src=\"assets/frames/nm3aNToIolQ/00660.webp\" width=\"1280\" height=\"720\" alt=\"投影片列出 torchvision 模型，範例參數寫 weights=False\" loading=\"lazy\" decoding=\"async\"></a><figcaption>舊投影片參數拼法在實作時依目前 API 改寫。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=660s\">原片 11:00</a></figcaption></figure><figure><a href=\"assets/frames/nm3aNToIolQ/00960.webp\"><img src=\"assets/frames/nm3aNToIolQ/00960.webp\" width=\"1280\" height=\"720\" alt=\"投影片說明資料增強、擴大模型，以及含 max pooling 的架構選擇\" loading=\"lazy\" decoding=\"async\"></a><figcaption>空間尺寸一路縮小，會影響最後全連接層需要的維度。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=960s\">原片 16:00</a></figcaption></figure><p>官方五次 2×2 MaxPool 把 128→64→32→16→8→4。若再多池化一次，攤平維度就從 512×4×4 變成 512×2×2，後面的 Linear 輸入維度也要跟著改。每改一個 block，先拿兩張照片做一次前向，把每層 shape 印出來。</p><p>投影片的 torchvision 範例寫 <code>weights=False</code>；使用目前 API 從隨機權重開始時採 <code>weights=None</code>。2023 作業限制預訓練權重，選架構時要把初始化方式一併列進實驗設定。現有<a href=\"#/lesson/image-classification-workshop\">影像分類實作</a>已補上版本與殘差網路的跟跑範例。</p>"
+    },
+    {
+      "id": "training-tips",
+      "title": "記憶體不足時，把一個大 batch 拆開算",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/01000.webp\"><img src=\"assets/frames/nm3aNToIolQ/01000.webp\" width=\"1280\" height=\"720\" alt=\"Tips 列出 label smoothing、dropout、batch normalization 和 gradient accumulation\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先決定你要解決的是過擬合、梯度更新或記憶體問題。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=1000s\">原片 16:40</a></figcaption></figure><p>影片問答建議以 gradient accumulation 累積 8 或 16 個 microbatch。做法是先清梯度，每個 microbatch 算 loss 後按累積次數縮放、反向傳播；到約定的邊界才 clip 與 optimizer step。若最後不足一整組，使用該組實際樣本數決定平均權重。</p><p>BatchNorm 每次前向仍只看到當下的 microbatch，統計量會受到小 batch 影響。當你改變 microbatch 大小時，把驗證曲線也一起重看。Label smoothing 可調整目標分布、Dropout 可改變訓練時的隨機遮蔽；一次選一項，才容易追到改善來源。</p>"
+    },
+    {
+      "id": "historical-baselines",
+      "title": "2023 的 baseline 與時間估計",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/00420.webp\"><img src=\"assets/frames/nm3aNToIolQ/00420.webp\" width=\"1280\" height=\"720\" alt=\"官方列出四階 baseline 與約略訓練時間\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這是當年課程提供的目標與硬體情境。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=420s\">原片 7:00</a></figcaption></figure><table><thead><tr><th>當年階段</th><th>分數門檻</th><th>投影片估計時間</th></tr></thead><tbody><tr><td>Simple</td><td>0.637</td><td>0.5–1 小時</td></tr><tr><td>Medium</td><td>0.700</td><td>1.5–2 小時</td></tr><tr><td>Strong</td><td>0.814</td><td>10–12 小時</td></tr><tr><td>Boss</td><td>0.874</td><td>40 小時以上</td></tr></tbody></table><p>重做課程時，用這張表理解當年從基本訓練走到模型組合的工作量。本篇 CPU 小實驗記錄的是 330 張子集的驗證結果；完整競賽門檻則使用當年指定的競賽評分。安排實驗時先固定資料與運算預算，再逐項測試增強、模型和集成。</p>"
+    },
+    {
+      "id": "historical-rubric",
+      "title": "當年的評分、期限與兩份報告",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/00520.webp\"><img src=\"assets/frames/nm3aNToIolQ/00520.webp\" width=\"1280\" height=\"720\" alt=\"官方評分將八項 baseline 各乘 0.5，另有 code 2 分與 report 4 分\" loading=\"lazy\" decoding=\"async\"></a><figcaption>當年的作業滿分結構。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=520s\">原片 8:40</a></figcaption></figure><figure><a href=\"assets/frames/nm3aNToIolQ/00560.webp\"><img src=\"assets/frames/nm3aNToIolQ/00560.webp\" width=\"1280\" height=\"720\" alt=\"規則投影片列出提交限制與禁止事項\" loading=\"lazy\" decoding=\"async\"></a><figcaption>保留 2023 年原始規則，方便還原作業情境。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=560s\">原片 9:20</a></figcaption></figure><p>當年配分為八個 baseline 項目各 0.5 分、程式 2 分、報告 4 分，共 10 分。截止時間是 2023-03-31 23:59（UTC+8）。Kaggle 每日五次提交、早上八點重置，最後選兩份結果；模型、資料與合作限制以當年 HW03 投影片為準。</p><p>報告四分對應 Q1 增強展示與 Q2 特徵視覺化。現在自行跟做時，可把成功標準放在能重跑資料→訓練→抽特徵→圖與觀察的完整流程；每張圖都有模型、資料、設定和可回查的輸出。</p>"
+    },
+    {
+      "id": "code-submission",
+      "title": "程式與執行環境：影片後段在補哪些操作",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/00320.webp\"><img src=\"assets/frames/nm3aNToIolQ/00320.webp\" width=\"1280\" height=\"720\" alt=\"Code submission 頁說明程式繳交內容\" loading=\"lazy\" decoding=\"async\"></a><figcaption>保留當年需交程式的要求。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=320s\">原片 5:20</a></figcaption></figure><figure><a href=\"assets/frames/nm3aNToIolQ/01080.webp\"><img src=\"assets/frames/nm3aNToIolQ/01080.webp\" width=\"1280\" height=\"720\" alt=\"FAQ 說明程式須能產生其中一份最佳 Kaggle 結果\" loading=\"lazy\" decoding=\"async\"></a><figcaption>當年問答明確說明程式對應的提交範圍。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=1080s\">原片 18:00</a></figcaption></figure><figure><a href=\"assets/frames/nm3aNToIolQ/02300.webp\"><img src=\"assets/frames/nm3aNToIolQ/02300.webp\" width=\"1280\" height=\"720\" alt=\"Kaggle 介面示範從 Code 頁找到 Notebook\" loading=\"lazy\" decoding=\"async\"></a><figcaption>影片也示範 Kaggle Code／Input 的位置。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=2300s\">原片 38:20</a></figcaption></figure><p>當年最後選兩份 Kaggle 結果，程式繳交只需對應其中一份。把資料路徑、模型定義、前處理、選到的 checkpoint 和推論合併方式留齊，讀者才能從程式得到同一種提交格式。</p><p>影片 40:40 之後補充 Gradescope 加入課程、討論區與 bonus 操作；<a href=\"https://www.youtube.com/watch?v=IogvO3VSv7U&amp;t=8447s\">3 月 10 日直播 2:20:47</a> 說明：每篇獲助教按讚的有效貼文，加總成績 0.1 分，上限為總成績 2 分，也就是最多計入 20 篇。這些頁面作為 2023 行政流程保留，學習時從資料與 Notebook 開始即可。</p>"
+    },
+    {
+      "id": "download-and-run",
+      "title": "把這次實驗從第一格跑到最後一格",
+      "html": "<figure><a href=\"assets/frames/nm3aNToIolQ/01540.webp\"><img src=\"assets/frames/nm3aNToIolQ/01540.webp\" width=\"1280\" height=\"720\" alt=\"Colab 下載 food-11.zip 並準備資料夾\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原作業的下載與資料位置。 <a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=1540s\">原片 25:40</a></figcaption></figure><p>開啟<a href=\"experiments/root_ml2023_hw3_follow_along.ipynb\">預設跟跑 Notebook</a>，依序執行 15 個程式格：讀官方資料、選樣本、產生增強圖、建立原 CNN、訓練兩組、抽兩層特徵、PCA／t-SNE、計算鄰居、輸出照片牆與三張測試照片的 CSV。這份已保存完整執行輸出，共十張新繪製的圖。</p><p><a href=\"experiments/output/root-ml2023-hw3/variant/follow_along.ipynb\">p=10 的公開變體</a>只改 perplexity，再從頭跑過。程式位於<a href=\"experiments/root_ml2023_hw3.py\">資料與訓練模組</a>及<a href=\"experiments/root_ml2023_hw3_plots.py\">投影與繪圖模組</a>；結果放在 <code>experiments/output/root-ml2023-hw3/</code>。這次使用 PyTorch 2.15.0+cpu、torchvision 0.29.2+cpu、scikit-learn 1.9.1，CPU 四執行緒。</p>"
+    },
+    {
+      "id": "return-to-video",
+      "title": "需要回影片時，直接跳這幾段",
+      "html": "<table><thead><tr><th>你正在處理的問題</th><th>原片位置</th><th>講義對應</th></tr></thead><tbody><tr><td>Q1／Q2 題意</td><td><a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=150s\">2:30 起</a></td><td>兩份報告與層位置</td></tr><tr><td>TTA、ensemble、cross-validation</td><td><a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=700s\">11:40 起</a></td><td>多視角與模型合併</td></tr><tr><td>五種增強操作的口頭補充</td><td><a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=1794s\">29:54 起</a></td><td>Q1 五種操作</td></tr><tr><td>實際抽特徵與畫圖</td><td><a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=1880s\">31:20 起</a></td><td>切片、PCA 與標籤</td></tr><tr><td>後段作業行政問答</td><td><a href=\"https://www.youtube.com/watch?v=nm3aNToIolQ&amp;t=2440s\">40:40 起</a></td><td>繳交與當年規則</td></tr></tbody></table><p>24:03–25:12 穿插的 Prompt Search／APE 問答，已接到<a href=\"#/lesson/prompting-and-finetuning-2023\">把語言模型用起來</a>的自動提示搜尋段落。接著學 t-SNE 時，直接讀<a href=\"#/lesson/neighbor-embedding\">把鄰居放回身邊</a>，裡面會把這篇用到的機率、梯度與參數逐步算出來。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "Q1 要讓讀者看出隨機增強的效果，照片應如何挑？",
+      "options": [
+        "各挑一張不同食物照片",
+        "固定一張來源照片，重複呼叫 transform",
+        "固定同一張已增強結果，複製五次"
+      ],
+      "answer": 1,
+      "explanation": "同來源照片能讓裁切、色彩與幾何變化直接比較。"
+    },
+    {
+      "question": "影片口頭補充的五種操作，如何計入 Resize 與 ToTensor？",
+      "options": [
+        "各算兩種操作",
+        "只要結果有五張，操作不限",
+        "這兩項不列入五種增強操作"
+      ],
+      "answer": 2,
+      "explanation": "29:54–30:50 補充五種操作；投影片另外要求至少五個不同結果。"
+    },
+    {
+      "question": "一個含五種操作的隨機流程，每張輸出一定執行五種變化嗎？",
+      "options": [
+        "每種都必須執行一次",
+        "只會執行其中一種",
+        "有機率開關的操作可能略過"
+      ],
+      "answer": 2,
+      "explanation": "例如水平翻轉 p=0.5，某次呼叫可以不翻。"
+    },
+    {
+      "question": "裁切後只剩桌面，原食物標籤仍沿用。下一步最有幫助的是？",
+      "options": [
+        "縮小裁切幅度並重新查看結果圖",
+        "再增加旋轉角度",
+        "把桌面當成該類食物的重要特徵"
+      ],
+      "answer": 0,
+      "explanation": "先讓增強圖保有可支持原標籤的主體。"
+    },
+    {
+      "question": "本篇訓練組與 Q1 報告組的 transform 如何安排？",
+      "options": [
+        "兩組都只有 Resize",
+        "報告圖直接拿不同食物代替",
+        "訓練三種隨機操作，報告另用五種"
+      ],
+      "answer": 2,
+      "explanation": "影片允許報告 transform 與最終訓練設定不同；本篇明列兩條流程。"
+    },
+    {
+      "question": "RandomRotation(15) 在本篇使用的抽樣範圍是？",
+      "options": [
+        "−15° 到 +15°",
+        "0° 到 15°",
+        "固定旋轉 15°"
+      ],
+      "answer": 0,
+      "explanation": "torchvision 的單一 degrees 數值表示正負範圍。"
+    },
+    {
+      "question": "Q2 指定哪批照片作為特徵圖來源？",
+      "options": [
+        "任選模型訓練得最好的十張",
+        "助教原始 validation set",
+        "Kaggle 隱藏測試標籤"
+      ],
+      "answer": 1,
+      "explanation": "題目指定原始驗證集；本篇用其中330張示範，完整報告可換回3643張。"
+    },
+    {
+      "question": "比較兩層特徵時，最重要的列對應是？",
+      "options": [
+        "先依 t-SNE 的 x 座標排序再配對",
+        "第 i 列在兩層都指向同一張照片",
+        "兩層各自隨機打散且不存索引"
+      ],
+      "answer": 1,
+      "explanation": "共用檔名、標籤與順序，才能逐張比較。"
+    },
+    {
+      "question": "官方 CNN 第三個 block 結束後，一張照片的特徵形狀是？",
+      "options": [
+        "512×16×16",
+        "512×4×4",
+        "256×16×16"
+      ],
+      "answer": 2,
+      "explanation": "五個block各有一次MaxPool；第三次池化後邊長16。"
+    },
+    {
+      "question": "為何頂層通道較多，攤平維度卻更少？",
+      "options": [
+        "通道都被刪除",
+        "全連接層把標籤填進特徵",
+        "空間大小從16×16縮成4×4"
+      ],
+      "answer": 2,
+      "explanation": "中層65536維，頂層8192維；空間縮小幅度超過通道增加幅度。"
+    },
+    {
+      "question": "cnn[:13] 比 cnn[:12] 多了哪一段？",
+      "options": [
+        "第四個 Conv",
+        "第三個 MaxPool",
+        "第一個 Linear"
+      ],
+      "answer": 0,
+      "explanation": "Sequential右端不含，index12是第四個Conv。"
+    },
+    {
+      "question": "長度20的 cnn 使用 [:21] 會如何？",
+      "options": [
+        "一定拋出IndexError",
+        "自動多建立一層",
+        "取到全部20個module"
+      ],
+      "answer": 2,
+      "explanation": "Python切片超出右端會截到現有長度。"
+    },
+    {
+      "question": "本篇 Q2 的頂層向量取在哪裡？",
+      "options": [
+        "最後11個logits之後",
+        "第五個MaxPool後、第一個Linear前",
+        "輸入影像轉Tensor之前"
+      ],
+      "answer": 1,
+      "explanation": "這裡對應官方藍色頂層CNN區段。"
+    },
+    {
+      "question": "兩組訓練共用初始權重與 batch 順序，主要是為了什麼？",
+      "options": [
+        "讓兩組永遠得到相同梯度",
+        "讓比較集中在影像增強方式",
+        "保證增強組較好"
+      ],
+      "answer": 1,
+      "explanation": "影像仍不同，因此梯度會不同；其他共同條件有助於解讀差異。"
+    },
+    {
+      "question": "660 張訓練照片、batch=22，80 次更新約多少輪？",
+      "options": [
+        "80輪",
+        "約1/3輪",
+        "2又2/3輪"
+      ],
+      "answer": 2,
+      "explanation": "一輪30次更新，80/30=2.6667。"
+    },
+    {
+      "question": "這次固定組選到哪個 checkpoint？",
+      "options": [
+        "第80次更新，93/330答對",
+        "第20次更新，31/330答對",
+        "第60次更新，85/330答對"
+      ],
+      "answer": 0,
+      "explanation": "固定組四次評估中，第80次答對最多；85/330屬增強組。"
+    },
+    {
+      "question": "增強組最後一次的 CE 更低，為何仍選第60次？",
+      "options": [
+        "第60次的圖比較漂亮",
+        "最後一次模型檔壞了",
+        "事先採答對張數優先，第60次85張高於第80次80張"
+      ],
+      "answer": 2,
+      "explanation": "選模標準在實驗前固定；這次以正確張數為主。"
+    },
+    {
+      "question": "一張正解機率0.20升到0.35但仍排第二，指標會如何？",
+      "options": [
+        "accuracy一定改善",
+        "CE一定不變",
+        "CE改善，這張accuracy仍算錯"
+      ],
+      "answer": 2,
+      "explanation": "CE看正解機率，accuracy只看最高分類別。"
+    },
+    {
+      "question": "混淆矩陣中固定組的類別3→10有22，意思是？",
+      "options": [
+        "類別10的正確率為22%",
+        "第22張照片是類別3",
+        "30張真實類別3中有22張預測為10"
+      ],
+      "answer": 2,
+      "explanation": "縱軸是真實類別、橫軸是預測類別，格內為張數。"
+    },
+    {
+      "question": "兩組總正確率接近，仍值得看各類結果的原因是？",
+      "options": [
+        "增強組類別1改善，類別4卻明顯下降",
+        "混淆矩陣能推算隱藏測試標籤",
+        "總正確率沒有任何資訊"
+      ],
+      "answer": 0,
+      "explanation": "逐類結果能指出後續應查看哪些照片。"
+    },
+    {
+      "question": "抽特徵使用 eval()，對這個CNN的BatchNorm有何影響？",
+      "options": [
+        "刪除BatchNorm參數",
+        "自動把所有特徵歸零",
+        "使用累積的統計量"
+      ],
+      "answer": 2,
+      "explanation": "eval模式改變BN的統計量使用方式。"
+    },
+    {
+      "question": "no_grad() 在抽特徵時的主要作用是？",
+      "options": [
+        "自動切成eval模式",
+        "停止建立此次前向的梯度紀錄",
+        "把模型權重永久凍結並存檔"
+      ],
+      "answer": 1,
+      "explanation": "模型模式仍由eval設定；no_grad省去不需要的梯度圖。"
+    },
+    {
+      "question": "shape為[1,D]時要保留一張照片一列，適合哪個操作？",
+      "options": [
+        "flatten(1)或沿batch軸串接矩陣",
+        "先轉成D個樣本",
+        "不指定軸的squeeze後extend"
+      ],
+      "answer": 0,
+      "explanation": "flatten(1)只攤平batch之後的維度。"
+    },
+    {
+      "question": "先做 PCA(n_components=50)，改變的是什麼？",
+      "options": [
+        "最終類別標籤的數量",
+        "建立t-SNE鄰近機率的輸入特徵",
+        "模型訓練的epoch數"
+      ],
+      "answer": 1,
+      "explanation": "t-SNE接收的是330×50矩陣。"
+    },
+    {
+      "question": "TSNE(init='pca') 設定的是什麼？",
+      "options": [
+        "保證輸入先降為50維",
+        "先把類別標籤做PCA",
+        "二維座標的初始位置"
+      ],
+      "answer": 2,
+      "explanation": "輸入降維需要另外明寫PCA前處理。"
+    },
+    {
+      "question": "兩層特徵維度不同，本篇的 PCA 如何 fit？",
+      "options": [
+        "每層各自fit到50維",
+        "只對標籤fit",
+        "把兩層直接上下相接再fit"
+      ],
+      "answer": 0,
+      "explanation": "各層維度與特徵意義不同，分別建立投影。"
+    },
+    {
+      "question": "圖上的類別顏色如何進入計算？",
+      "options": [
+        "用於著色與事後統計，未送入PCA或t-SNE",
+        "直接作為t-SNE目標類別",
+        "控制每個點的初始座標"
+      ],
+      "answer": 0,
+      "explanation": "類別用於原先分層抽樣及事後解讀；降維只接收特徵。"
+    },
+    {
+      "question": "固定組頂層的同類鄰居比中層高，這次數值約為？",
+      "options": [
+        "17.36%對13.39%",
+        "46.94%對32.67%",
+        "93.27%對73.79%"
+      ],
+      "answer": 0,
+      "explanation": "後兩組分別是PCA與二維圖的原鄰居保留率。"
+    },
+    {
+      "question": "鄰居保留率 R 計算的是？",
+      "options": [
+        "原空間與地圖最近鄰集合的重疊比例",
+        "圖上正確分類的照片比例",
+        "PCA保留的變異比例"
+      ],
+      "answer": 0,
+      "explanation": "它追蹤同一批照片是否仍在鄰居名單中。"
+    },
+    {
+      "question": "330張照片各取10鄰居，整體保留率的分母是？",
+      "options": [
+        "330",
+        "3300",
+        "110"
+      ],
+      "answer": 1,
+      "explanation": "每張照片提供10個鄰居位置，總計330×10。"
+    },
+    {
+      "question": "最近鄰列表要如何處理查詢照片自己？",
+      "options": [
+        "只在頂層排除",
+        "排除自己",
+        "永遠排第一並計分"
+      ],
+      "answer": 1,
+      "explanation": "否則每張都自帶一個必中的鄰居。"
+    },
+    {
+      "question": "均衡11類各30張，隨機挑一張其他照片，同類機率為？",
+      "options": [
+        "29/329",
+        "30/330",
+        "1/330"
+      ],
+      "answer": 0,
+      "explanation": "排除查詢照片後，同類剩29張，全部剩329張。"
+    },
+    {
+      "question": "頂層 PCA50 保留約95.55%原鄰居，二維圖約46.94%，先看哪一步影響較大？",
+      "options": [
+        "標籤排序這一步",
+        "原始圖片讀檔這一步",
+        "PCA50到二維t-SNE這一步"
+      ],
+      "answer": 2,
+      "explanation": "這次頂層在PCA階段保留較多，二維呈現改動更多近鄰。"
+    },
+    {
+      "question": "原鄰居保留率高，與同類鄰居比例高，如何分別閱讀？",
+      "options": [
+        "前者問同一批照片，後者問同標籤照片",
+        "前者只適用分類正確的照片",
+        "兩者必定數值相同"
+      ],
+      "answer": 0,
+      "explanation": "一個追蹤身份、一個追蹤類別，定義與分母都要寫清楚。"
+    },
+    {
+      "question": "照片牆的上排與下排各列五張，整體統計用多少鄰居？",
+      "options": [
+        "11個",
+        "10個",
+        "5個"
+      ],
+      "answer": 1,
+      "explanation": "照片牆縮成五張便於閱讀；統計一直使用十鄰居。"
+    },
+    {
+      "question": "查詢0_1144在p=30的前五名中，與原頂層重疊幾張？",
+      "options": [
+        "1張",
+        "4張",
+        "5張"
+      ],
+      "answer": 0,
+      "explanation": "杯子蛋糕留在兩個前五名名單中。"
+    },
+    {
+      "question": "改成p=10，同一查詢的前五名重疊幾張？",
+      "options": [
+        "4張",
+        "0張",
+        "1張"
+      ],
+      "answer": 0,
+      "explanation": "杯子蛋糕、炒飯、白飯與奶油盒在兩列中重疊。"
+    },
+    {
+      "question": "從照片牆懷疑模型依賴盤子顏色，下一個實驗是？",
+      "options": [
+        "固定食物、改背景或裁掉盤緣，再看特徵距離",
+        "直接宣稱模型只看盤子",
+        "把所有盤子照片的標籤改為同類"
+      ],
+      "answer": 0,
+      "explanation": "這樣能測試外觀線索對距離的影響。"
+    },
+    {
+      "question": "p=30與p=10的KL值，為何本篇另外用原鄰居保留率比較？",
+      "options": [
+        "perplexity只改圖的顏色",
+        "KL永遠是零",
+        "perplexity改變了高維P，共同比例更容易對照"
+      ],
+      "answer": 2,
+      "explanation": "兩次最佳化的目標機率不同。"
+    },
+    {
+      "question": "公開p=10變體中，哪些條件保持相同？",
+      "options": [
+        "連CNN架構也一起換掉",
+        "資料、訓練、checkpoint與PCA設定",
+        "只有圖片顏色"
+      ],
+      "answer": 1,
+      "explanation": "只改perplexity，才能直接觀察它對座標與鄰居的影響。"
+    },
+    {
+      "question": "官方最後畫圖格的 labels=[0] 有什麼實際影響？",
+      "options": [
+        "覆寫每張照片的標籤，遮罩只剩長度1",
+        "替所有照片重新正確標註",
+        "自動只顯示類別0且保留全部標籤"
+      ],
+      "answer": 0,
+      "explanation": "類別選擇列表與逐張標籤應使用不同變數。"
+    },
+    {
+      "question": "要只畫類別0，適合的寫法是？",
+      "options": [
+        "用座標第0列當全部類別0",
+        "class_ids=[0]；mask=all_labels==class_id",
+        "先把all_labels改成[0]"
+      ],
+      "answer": 1,
+      "explanation": "保留完整標籤，依要顯示的類別產生N長度遮罩。"
+    },
+    {
+      "question": "本次重播 list == np.int64 的結果是？",
+      "options": [
+        "在這個情境可產生逐元素結果",
+        "一定拋出語法錯誤",
+        "一定只回傳單一False"
+      ],
+      "answer": 0,
+      "explanation": "NumPy scalar反向比較有作用；可重現故障來自後續標籤覆寫。"
+    },
+    {
+      "question": "單張推論 argmax(...).squeeze().tolist() 會得到什麼？",
+      "options": [
+        "二維矩陣",
+        "永遠是一個元素的list",
+        "單一整數"
+      ],
+      "answer": 2,
+      "explanation": "去掉長度1的batch軸後，tolist回傳scalar。"
+    },
+    {
+      "question": "單張推論要讓 extend 一直收到 list，如何寫？",
+      "options": [
+        "先squeeze所有維度",
+        "argmax(dim=1).tolist()",
+        "把預測轉成float"
+      ],
+      "answer": 1,
+      "explanation": "argmax只去掉類別維度，保留batch維度。"
+    },
+    {
+      "question": "完整3000張測試集、batch64，最後一批幾張？",
+      "options": [
+        "64張",
+        "56張",
+        "1張"
+      ],
+      "answer": 1,
+      "explanation": "3000=46×64+56；本篇另外用單張測試捕捉squeeze行為。"
+    },
+    {
+      "question": "官方3643張驗證、batch64，最後一批幾張？",
+      "options": [
+        "3張",
+        "56張",
+        "59張"
+      ],
+      "answer": 2,
+      "explanation": "3643=56×64+59。"
+    },
+    {
+      "question": "各batch平均再等權平均，最後59張的每張權重相較64張批次為？",
+      "options": [
+        "64/59倍",
+        "59/64倍",
+        "完全相同"
+      ],
+      "answer": 0,
+      "explanation": "每個batch總權重相同，較小batch的單張權重較大。"
+    },
+    {
+      "question": "正確的逐照片平均 loss 怎麼算？",
+      "options": [
+        "只平均所有batch的平均",
+        "各批平均乘張數後加總，再除總張數",
+        "只看最後一批平均"
+      ],
+      "answer": 1,
+      "explanation": "每張照片因此有相同權重。"
+    },
+    {
+      "question": "stale > patience 且 patience=5，連續未改善第幾次會停？",
+      "options": [
+        "第4次",
+        "第6次",
+        "第5次"
+      ],
+      "answer": 1,
+      "explanation": "比較式是大於；等於5時還不滿足。"
+    },
+    {
+      "question": "with open(log) 後只 print(message)，文字送到哪？",
+      "options": [
+        "自動送入該log",
+        "預設標準輸出",
+        "同時送往所有開啟檔案"
+      ],
+      "answer": 1,
+      "explanation": "需要file=f才會寫入指定檔案。"
+    },
+    {
+      "question": "best_acc初始0且只有acc>best_acc才存，首次全錯會如何？",
+      "options": [
+        "自動重新訓練",
+        "必定存下首次checkpoint",
+        "不會存下首次checkpoint"
+      ],
+      "answer": 2,
+      "explanation": "首次直接存檔後再比較，可讓第一個評估也留下可用模型。"
+    },
+    {
+      "question": "完整提交檔的欄位與Id範圍是？",
+      "options": [
+        "Class,Score；0到10",
+        "Id,Category；0000到2999",
+        "Image,Label；1到3000"
+      ],
+      "answer": 1,
+      "explanation": "提交行序要對應排序後的測試檔名。"
+    },
+    {
+      "question": "Windows路徑取得影像檔名，適合使用？",
+      "options": [
+        "Path(path).name或stem",
+        "取字串最後一個字元",
+        "固定split('/')[-1]並假設所有分隔符相同"
+      ],
+      "answer": 0,
+      "explanation": "Path依平台路徑語意處理檔名。"
+    },
+    {
+      "question": "影片TTA例子的0.2與0.8分別乘哪一項？",
+      "options": [
+        "訓練loss與測試loss",
+        "增強視角平均與固定視角",
+        "兩個不同資料集的標籤"
+      ],
+      "answer": 1,
+      "explanation": "影片示範0.2增強平均加0.8固定視角。"
+    },
+    {
+      "question": "TTA與多模型ensemble的模型權重如何安排？",
+      "options": [
+        "TTA只用真實標籤投票",
+        "TTA多視角共用模型；ensemble使用多組模型",
+        "兩者都必須每張圖重訓"
+      ],
+      "answer": 1,
+      "explanation": "依影片示意分辨是改輸入視角還是組合模型。"
+    },
+    {
+      "question": "某模型logits尺度特別大，直接平均時可能如何？",
+      "options": [
+        "對合併結果影響較強",
+        "自動被剔除",
+        "完全不影響"
+      ],
+      "answer": 0,
+      "explanation": "可在驗證集比較logit平均、機率平均與投票。"
+    },
+    {
+      "question": "交叉驗證模型的評估照片應如何安排？",
+      "options": [
+        "只按圖的顏色分折",
+        "所有照片先訓練再任選一折評估",
+        "該折驗證照片未參與該折模型訓練"
+      ],
+      "answer": 2,
+      "explanation": "保存fold來源，才能解讀每張照片的預測條件。"
+    },
+    {
+      "question": "128×128連做五次2倍池化，最後邊長為？",
+      "options": [
+        "16",
+        "8",
+        "4"
+      ],
+      "answer": 2,
+      "explanation": "128→64→32→16→8→4。"
+    },
+    {
+      "question": "再多一次池化，Linear輸入為何也要改？",
+      "options": [
+        "類別數自動翻倍",
+        "512×4×4變成512×2×2",
+        "池化會增加通道四倍"
+      ],
+      "answer": 1,
+      "explanation": "攤平後維度會改變，前向shape能直接驗證。"
+    },
+    {
+      "question": "目前torchvision從隨機權重建立模型，對應本篇的參數是？",
+      "options": [
+        "weights='all'",
+        "weights=None",
+        "weights=False作為預訓練權重名稱"
+      ],
+      "answer": 1,
+      "explanation": "舊投影片的拼法已在講義依目前API改寫。"
+    },
+    {
+      "question": "累積多個microbatch梯度時，BatchNorm每次看到哪些資料？",
+      "options": [
+        "整份驗證集",
+        "當次microbatch",
+        "自動把所有microbatch拼起來"
+      ],
+      "answer": 1,
+      "explanation": "梯度可累積，BN的前向統計仍按實際microbatch計算。"
+    },
+    {
+      "question": "2023報告Q1與Q2合計占當年幾分？",
+      "options": [
+        "4分",
+        "2分",
+        "8分"
+      ],
+      "answer": 0,
+      "explanation": "當年配分是baseline四分、code兩分、report四分。"
+    },
+    {
+      "question": "一段可重做的Q2觀察最需要保留什麼？",
+      "options": [
+        "只附最高Kaggle分數",
+        "只寫圖很好看",
+        "資料與checkpoint、層位置、投影設定、具體數值和照片"
+      ],
+      "answer": 2,
+      "explanation": "這些資訊讓讀者能重做相同圖，並追查觀察所指的照片。"
+    }
+  ],
+  "related": [
+    "image-classification-workshop",
+    "cnn",
+    "neighbor-embedding",
+    "normalization"
+  ],
+  "updated": "2026-11-13"
+}

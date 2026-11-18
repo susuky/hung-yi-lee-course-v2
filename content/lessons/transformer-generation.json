@@ -1,0 +1,465 @@
+{
+  "id": "transformer-generation",
+  "title": "Transformer 怎麼讀懂輸入，再一步步產生輸出？",
+  "topic": "推論與架構",
+  "summary": "把 encoder、decoder、三種 attention 與遮罩接起來，手算 LayerNorm、FFN 和 cross-attention，再跑一個會輸出「機器學習」的小模型。",
+  "level": "基礎",
+  "minutes": 105,
+  "order": 21,
+  "keywords": [
+    "Transformer",
+    "encoder decoder",
+    "seq2seq",
+    "自迴歸",
+    "non-autoregressive NAT",
+    "causal mask",
+    "cross-attention",
+    "LayerNorm",
+    "FFN",
+    "teacher forcing",
+    "EOS"
+  ],
+  "prerequisites": [
+    "attention-basics",
+    "position-encoding"
+  ],
+  "routes": [
+    "foundations",
+    "local-llm",
+    "train-small-model",
+    "speech"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "n9TlOhRjYoc",
+      "title": "2021 Transformer（上）",
+      "url": "https://www.youtube.com/watch?v=n9TlOhRjYoc",
+      "year": 2021,
+      "kind": "video",
+      "read": "公開繁中字幕 884 段全文閱讀（2.18–1958.70 秒）；原片 1967.659 秒。涵蓋所有應用、encoder、殘差、LayerNorm 與前後正規化脈絡。"
+    },
+    {
+      "id": "N6aRv06iv2g",
+      "title": "2021 Transformer（下）",
+      "url": "https://www.youtube.com/watch?v=N6aRv06iv2g",
+      "year": 2021,
+      "kind": "video",
+      "read": "公開繁中字幕 1676 段全文閱讀（0.99–3658.42 秒）；原片 3633.575 秒，字幕超出片尾部分為課末提問與休息安排。decoder、NAT、cross-attention 與全部訓練技巧分由本篇及訓練解碼篇說明。"
+    },
+    {
+      "id": "ml2021-seq2seq-v9",
+      "title": "Transformer 原投影片",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2021-course-data/seq2seq_v9.pdf",
+      "year": 2021,
+      "kind": "slides",
+      "pdf": "sources/pdf/ml2021-seq2seq-v9.pdf",
+      "read": "完整閱讀 60 頁文字；實際選圖取自上下集影片，逐張核對原尺寸畫面。"
+    },
+    {
+      "id": "attention-is-all-you-need",
+      "title": "Attention Is All You Need",
+      "url": "https://arxiv.org/abs/1706.03762",
+      "kind": "paper",
+      "year": 2017,
+      "read": "架構第 3 節與訓練第 5 節，核對 post-norm、移位目標、FFN 與投影形狀。"
+    },
+    {
+      "id": "torch-transformer",
+      "title": "PyTorch Transformer 與 LayerNorm 文件",
+      "url": "https://docs.pytorch.org/docs/2.15/generated/torch.nn.Transformer.html",
+      "kind": "documentation",
+      "year": 2026,
+      "read": "Transformer 形狀與遮罩；LayerNorm 的最後維度、母體變異數、epsilon、gamma/beta；TransformerEncoder 的 dense 設定。"
+    },
+    {
+      "id": "zmOuJkH9l9M",
+      "title": "[ML 2021 (English version)] Lecture 12: Transformer (1/2)",
+      "url": "https://www.youtube.com/watch?v=zmOuJkH9l9M",
+      "year": 2021,
+      "kind": "video",
+      "transcript": "sources/transcripts/zmOuJkH9l9M.en-orig.json",
+      "read": "完整閱讀2050段自動en-orig字幕及60頁官方PDF；原片2097.760363秒，末字幕2099.52秒，超出1.759637秒。20候選全部960×720原尺寸檢視，採11張；全片對照見transformer-en2021-map。"
+    },
+    {
+      "id": "transformer-en2021-orderfree-2017v3",
+      "title": "Order-Free RNN with Visual Attention for Multi-Label Classification（v3）",
+      "url": "https://arxiv.org/abs/1707.05495v3",
+      "year": 2017,
+      "kind": "paper",
+      "local_pdf": "sources/papers/transformer-en2021-orderfree-2017v3.pdf",
+      "local_text": "sources/papers/transformer-en2021-orderfree-2017v3.json",
+      "read": "全文8頁；p4–5原尺寸閱讀，核對sigmoid BCE、全標籤初始候選池、移除已輸出標籤與beam/停止條件。"
+    },
+    {
+      "id": "transformer-en2021-orderfree-2019v1",
+      "title": "Order-free Learning Alleviating Exposure Bias in Multi-label Classification（v1）",
+      "url": "https://arxiv.org/abs/1909.03434v1",
+      "year": 2019,
+      "kind": "paper",
+      "local_pdf": "sources/papers/transformer-en2021-orderfree-2019v1.pdf",
+      "local_text": "sources/papers/transformer-en2021-orderfree-2019v1.json",
+      "read": "全文12頁；p3–4原尺寸閱讀，核對Table1、reward與最佳後續策略、raw model probability/抽樣遮罩、Eq10 KL。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "seq2seq-output",
+      "title": "先決定要輸出什麼，再決定要寫多長",
+      "html": "<p>給模型一段「你好嗎」的聲音，輸入可能有幾百個聲學向量，輸出只有三個中文字。換成翻譯，「機器學習」四個字可以變成 <em>machine learning</em> 兩個詞。輸入和輸出的長度各有自己的理由，模型還要學會何時收尾。</p><p>這就是 sequence-to-sequence，簡稱 seq2seq。記來源為 \\(X=(x_1,\\ldots,x_S)\\)，目標為 \\(Y=(y_1,\\ldots,y_T)\\)。\\(S\\) 是來源長度，\\(T\\) 是目標 token 數；token 可以是字、子詞、聲學片段或其他離散單位。這篇先沿原課程的語音辨識例子，把一段聲音轉成「機器學習」，再把同一套計算移到翻譯。</p><figure><a href=\"assets/frames/n9TlOhRjYoc/frame-000120.webp\"><img src=\"assets/frames/n9TlOhRjYoc/frame-000120.webp\" alt=\"一排聲學向量輸入，輸出你、好、嗎三個中文字\" loading=\"lazy\"></a><figcaption>輸入有多少段聲音、輸出有幾個字，可以各自改變。Decoder 要依內容決定輸出長度。 <a href=\"https://www.youtube.com/watch?v=n9TlOhRjYoc&t=120s\" target=\"_blank\" rel=\"noopener\">原片 2:00</a></figcaption></figure><p>課堂的台語例子更能看出「目標怎麼定義」的影響：輸入說的是台語，訓練標籤若是中文字幕，模型學到的是台語聲音到中文語意的轉換。下圖中，「母湯」的聲音對到「不行」；資料配對已經決定了系統要做語音翻譯。</p><figure><a href=\"assets/frames/n9TlOhRjYoc/frame-000370.webp\"><img src=\"assets/frames/n9TlOhRjYoc/frame-000370.webp\" alt=\"台語聲音配中文字幕形成語音翻譯資料\" loading=\"lazy\"></a><figcaption>同一段台語聲音可以有台語逐字稿，也可以有中文翻譯。這門課的示例以戲劇中文字幕作為輸出標籤。 <a href=\"https://www.youtube.com/watch?v=n9TlOhRjYoc&t=370s\" target=\"_blank\" rel=\"noopener\">原片 6:10</a></figcaption></figure><p>原片也給出錯例：「我有幫廠長拜託」和「我拜託廠長了」用到相近詞彙，人物關係卻變了。讀 seq2seq 的結果時，除了看字有沒有出現，也要追「誰做了什麼」。後面 decoder 的前綴條件與來源 attention，正是在計算這些關係。</p><figure><a href=\"assets/frames/n9TlOhRjYoc/frame-000535.webp\"><img src=\"assets/frames/n9TlOhRjYoc/frame-000535.webp\" alt=\"台語翻譯模型的輸出與正確答案比較\" loading=\"lazy\"></a><figcaption>最後一組例子把「拜託廠長」換成「幫廠長拜託」，因此整句意思改變。圖中 Answer 是講者提供的正確答案。 <a href=\"https://www.youtube.com/watch?v=n9TlOhRjYoc&t=535s\" target=\"_blank\" rel=\"noopener\">原片 8:55</a></figcaption></figure>"
+    },
+    {
+      "id": "next-token",
+      "title": "從 BEGIN 開始，把自己的輸出接回去",
+      "html": "<p>Encoder 先把聲音整理成一排向量。Decoder 的第一個輸入是開始符號，課堂寫 BEGIN，常見名稱是 BOS。它先輸出一個涵蓋整個詞彙表的機率分布：這個位置接「機」有多大機率？接「習」有多大機率？</p><figure><a href=\"assets/frames/N6aRv06iv2g/frame-000180.webp\"><img src=\"assets/frames/N6aRv06iv2g/frame-000180.webp\" alt=\"BEGIN 進入 decoder，產生第一個輸出向量\" loading=\"lazy\"></a><figcaption>開始符號提供第一個解碼位置。左側 encoder 的來源表示已經準備好，decoder 每一步都可以讀取。 <a href=\"https://www.youtube.com/watch?v=N6aRv06iv2g&t=180s\" target=\"_blank\" rel=\"noopener\">原片 3:00</a></figcaption></figure><figure><a href=\"assets/frames/N6aRv06iv2g/frame-000300.webp\"><img src=\"assets/frames/N6aRv06iv2g/frame-000300.webp\" alt=\"第一個位置的詞彙機率表，機的機率為0.8\" loading=\"lazy\"></a><figcaption>黃色向量經過輸出投影與 softmax，變成詞彙表上的分布。圖上的數字是講者用來說明第一步的示意值。 <a href=\"https://www.youtube.com/watch?v=N6aRv06iv2g&t=300s\" target=\"_blank\" rel=\"noopener\">原片 5:00</a></figcaption></figure><p>假設這一步選「機」，下一步的前綴就變成 BEGIN、機，然後選「器」。再把「器」接回去，繼續產生「學」「習」。這種前一步的選擇會進入下一步計算的流程叫<strong>自迴歸</strong>，英文是 autoregressive，簡稱 AT。</p><p>把這件事寫成機率，整句的分數就是沿路條件機率相乘：</p><div class=\"math-block\">\\[\\begin{gathered}\np_\\theta(Y,\\mathrm{EOS}\\mid X)\\\\\n=\\prod_{t=1}^{T+1}p_\\theta(y_t\\mid y_1,\\ldots,y_{t-1},X),\\\\\ny_{T+1}=\\mathrm{EOS}.\n\\end{gathered}\\]</div><p>\\(\\theta\\) 是模型參數，EOS 是結束符號。每一步的條件裡都有來源 \\(X\\)，也有已經選出的目標前綴。這裡的 \\(T\\) 計算正文 token；乘積再多一項 EOS。</p><figure><a href=\"assets/frames/N6aRv06iv2g/frame-000510.webp\"><img src=\"assets/frames/N6aRv06iv2g/frame-000510.webp\" alt=\"機器學習各步輸出透過紅色虛線回饋到下一步輸入\" loading=\"lazy\"></a><figcaption>紅色虛線就是自迴歸依賴：選出的字會變成後面位置真正看到的輸入。下一次分布會跟著這個前綴改變。 <a href=\"https://www.youtube.com/watch?v=N6aRv06iv2g&t=510s\" target=\"_blank\" rel=\"noopener\">原片 8:30</a></figcaption></figure><figure><a href=\"assets/frames/N6aRv06iv2g/frame-001000.webp\"><img src=\"assets/frames/N6aRv06iv2g/frame-001000.webp\" alt=\"機器學習之後的第五步輸出END\" loading=\"lazy\"></a><figcaption>產生「習」之後，下一步仍會再做一次分類，這次學的是選出 END。生成程式遇到 EOS 就停止，另設最大步數處理持續生成的情況。 <a href=\"https://www.youtube.com/watch?v=N6aRv06iv2g&t=1000s\" target=\"_blank\" rel=\"noopener\">原片 16:40</a></figcaption></figure>"
+    },
+    {
+      "id": "encoder-shapes",
+      "title": "Encoder 保留一排位置，Decoder 決定另一排位置",
+      "html": "<p>先把 shape 寫清楚，架構圖上的箭頭就容易跟了。這篇每個 token 佔矩陣一列；向量寬度用 \\(d\\)，批次大小用 \\(B\\)。一個來源長度為 \\(S\\) 的樣本，embedding 是 \\(S\\times d\\)。加上位置資訊後，encoder 一層一層處理，最後仍輸出 \\(H\\in\\mathbb R^{S\\times d}\\)。每個位置的內容變豐富，位置數維持 \\(S\\)。</p><figure><a href=\"assets/frames/n9TlOhRjYoc/frame-001510.webp\"><img src=\"assets/frames/n9TlOhRjYoc/frame-001510.webp\" alt=\"四個輸入向量經過多個encoder block，仍有四個輸出向量\" loading=\"lazy\"></a><figcaption>圖上的每個 block 都接收整排向量並輸出整排向量。往上疊層增加處理深度，四個來源位置一直保留下來。 <a href=\"https://www.youtube.com/watch?v=n9TlOhRjYoc&t=1510s\" target=\"_blank\" rel=\"noopener\">原片 25:10</a></figcaption></figure><p>Decoder 的長度則由「這次餵進去多少個目標前綴 token」決定。若一次餵 BEGIN、機、器，共三個位置，它會算出三列 logits；生成時取最後一列，作為「已看到 BEGIN、機、器，接下來寫什麼」的分布。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Encoder 保留一排位置，Decoder 決定另一排位置表格\"><table style=\"min-width:600px\"><thead><tr><th>張量</th><th>含 batch 的形狀</th><th>每列代表什麼</th></tr></thead><tbody><tr><td>來源 embedding</td><td>\\(B\\times S\\times d\\)</td><td>一個來源位置</td></tr><tr><td>Encoder 輸出 \\(H\\)</td><td>\\(B\\times S\\times d\\)</td><td>含來源上下文的位置表示</td></tr><tr><td>Decoder 輸入</td><td>\\(B\\times T'\\times d\\)</td><td>一個已給定的目標前綴位置</td></tr><tr><td>Decoder logits</td><td>\\(B\\times T'\\times V\\)</td><td>對下一個 token 的 \\(V\\) 個分數</td></tr></tbody></table></div><p>\\(T'\\) 是本次 decoder 輸入長度，\\(V\\) 是詞彙表大小。原始 Transformer 把文字 embedding 乘上 \\(\\sqrt d\\)，再加位置向量；本文實驗沿用這個設定。位置資訊怎麼設計，可接著讀<a href=\"#/lesson/position-encoding\">位置編碼</a>。</p><p>投影矩陣統一採 PyTorch Linear 的形狀：\\(W_Q\\in\\mathbb R^{d_k\\times d}\\)。單一欄向量是 \\(q=W_Qx\\)；把 token 排成矩陣後，同一件事寫成 \\(Q=XW_Q^\\top\\)。後面所有 \\(K,V\\) 都沿用這個方向。</p>"
+    },
+    {
+      "id": "block",
+      "title": "一個 block：先交流，再逐位置加工",
+      "html": "<p>Self-attention 讓每個位置依內容加權讀取其他位置，得到新的表示。殘差連接把舊表示加回來，接著做 LayerNorm。然後前饋網路 FFN 對每個位置各做一次非線性轉換，再加殘差、做正規化。原片一段一段加出這些零件。</p><figure><a href=\"assets/frames/n9TlOhRjYoc/frame-001585.webp\"><img src=\"assets/frames/n9TlOhRjYoc/frame-001585.webp\" alt=\"Self-attention輸出和原輸入相加形成殘差\" loading=\"lazy\"></a><figcaption>繞過 attention 的旁路保留原輸入，與子層結果相加。兩條路相加時，向量寬度要一致。 <a href=\"https://www.youtube.com/watch?v=n9TlOhRjYoc&t=1585s\" target=\"_blank\" rel=\"noopener\">原片 26:25</a></figcaption></figure><figure><a href=\"assets/frames/n9TlOhRjYoc/frame-001765.webp\"><img src=\"assets/frames/n9TlOhRjYoc/frame-001765.webp\" alt=\"attention後與FFN後各有一組殘差與LayerNorm\" loading=\"lazy\"></a><figcaption>右側補上 FFN、加回輸入、LayerNorm 之後，才形成完整的 encoder block。 <a href=\"https://www.youtube.com/watch?v=n9TlOhRjYoc&t=1765s\" target=\"_blank\" rel=\"noopener\">原片 29:25</a></figcaption></figure><p>以原始 post-norm 寫法，令 \\(Z\\) 是目前這排向量，則一層為</p><div class=\"math-block\">\\[\\begin{aligned}U&=\\mathrm{LN}_1\\!\\left(Z+\\mathrm{MHA}(Z,Z,Z)\\right),\\\\H&=\\mathrm{LN}_2\\!\\left(U+\\mathrm{FFN}(U)\\right).\\end{aligned}\\]</div><p>MHA 是 multi-head attention；三個 \\(Z\\) 表示 query、key、value 都由這排表示投影而來。兩個 LN 各有自己的參數。不同 encoder 層也各自學自己的 attention 與 FFN 權重。</p><p>FFN 的權重在同一層內由所有位置共用。取兩個位置，做一個寬度 \\(2\\to3\\to2\\) 的小例子：</p><div class=\"math-block\">\\[\\begin{gathered}\nX=\\begin{bmatrix}1&-1\\\\2&0\\end{bmatrix},\\\\\nW_1=\\begin{bmatrix}1&1\\\\1&-1\\\\-1&0\\end{bmatrix},\n\\quad b_1=(0,0,1),\\\\\nW_2=\\begin{bmatrix}1&0&1\\\\0&1&-1\\end{bmatrix},\n\\quad b_2=(0.5,-0.5).\n\\end{gathered}\\]</div><p>先算 \\(XW_1^\\top+b_1\\)，把負值用 ReLU 改成零，得到兩列 \\((0,2,0)\\)、\\((2,2,0)\\)。再乘 \\(W_2^\\top\\) 並加 \\(b_2\\)：</p><div class=\"math-block\">\\[\\begin{aligned}\n\\mathrm{FFN}(X)&=\\begin{bmatrix}0.5&1.5\\\\2.5&1.5\\end{bmatrix},\\\\\nX+\\mathrm{FFN}(X)&=\\begin{bmatrix}1.5&0.5\\\\4.5&1.5\\end{bmatrix}.\n\\end{aligned}\\]</div><p>第一個位置的 FFN 計算只用了第一列。位置之間的資訊交流已由前面的 attention 完成；FFN 接手每列的特徵轉換。</p>"
+    },
+    {
+      "id": "layer-norm",
+      "title": "LayerNorm：拿一個 token 的四個數字算一次",
+      "html": "<p>假設某個位置在殘差相加後是 \\(x=(1,2,3,4)\\)。LayerNorm 沿這個位置的<strong>特徵維度</strong>算平均與變異數：</p><div class=\"math-block\">\\[\\begin{aligned}\n\\mu&=\\frac{1+2+3+4}{4}=2.5,\\\\\n\\sigma^2&=\\frac{(-1.5)^2+(-0.5)^2}{4}\\\\\n&\\quad+\\frac{0.5^2+1.5^2}{4}\\\\\n&=1.25.\n\\end{aligned}\\]</div><p>先取 \\(\\epsilon=0\\)、縮放為 1、平移為 0，方便手算：</p><div class=\"math-block\">\\[\\frac{x-\\mu}{\\sqrt{1.25}}\n\\approx\\begin{bmatrix}-1.34164\\\\-0.44721\\\\0.44721\\\\1.34164\\end{bmatrix}.\\]</div><p>每個 token 各自算一組 \\(\\mu,\\sigma^2\\)，因此同一 batch 換了另一個句子，也不會進入這個位置的統計量。完整的 LayerNorm 還會加 \\(\\epsilon\\) 並學習逐維的 \\(\\gamma,\\beta\\)：</p><div class=\"math-block\">\\[\\mathrm{LN}(x)_j=\\gamma_j\\frac{x_j-\\mu}{\\sqrt{\\sigma^2+\\epsilon}}+\\beta_j.\\]</div><p>\\(\\epsilon\\) 避免分母在變異數為零時變成零；\\(\\gamma_j\\) 決定第 \\(j\\) 維的縮放，\\(\\beta_j\\) 決定平移。PyTorch 的預設 \\(\\epsilon=10^{-5}\\)，變異數除以特徵數 \\(d\\)。程式也實算 \\(\\gamma=(1,2,1,0.5)\\)、\\(\\beta=(0,1,-1,0)\\)，結果為 \\((-1.34164,0.10558,-0.55279,0.67082)\\)。</p><figure><a href=\"assets/frames/n9TlOhRjYoc/frame-001718.webp\"><img src=\"assets/frames/n9TlOhRjYoc/frame-001718.webp\" alt=\"單一向量的各特徵先求平均與標準差，再做LayerNorm\" loading=\"lazy\"></a><figcaption>右側框的是一個位置裡面的向量。投影片分子誤印成 \\(x'_i-m\\)，講者口頭修正為 \\(x_i-m\\)；上面的手算沿修正後的輸入值。 <a href=\"https://www.youtube.com/watch?v=n9TlOhRjYoc&t=1718s\" target=\"_blank\" rel=\"noopener\">原片 28:38</a></figcaption></figure><p><a href=\"https://docs.pytorch.org/docs/2.15/generated/torch.nn.LayerNorm.html\" target=\"_blank\" rel=\"noopener\">LayerNorm 文件</a>中的 normalized_shape 指定最後幾個維度。對 \\(B\\times S\\times d\\) 的文字表示使用 <code>nn.LayerNorm(d)</code>，正好每個位置各算一次。</p>"
+    },
+    {
+      "id": "norm-order",
+      "title": "把正規化移到前面，計算路徑也跟著改",
+      "html": "<p>原始圖把 LayerNorm 放在殘差相加後，叫 post-norm。另一種常見寫法把它移進子層前，叫 pre-norm。用同一個子層 \\(F\\) 比較：</p><div class=\"math-block\">\\[\\begin{aligned}\\text{post-norm:}\\quad&y=\\mathrm{LN}(x+F(x)),\\\\\\text{pre-norm:}\\quad&y=x+F(\\mathrm{LN}(x)).\\end{aligned}\\]</div><p>看第二行，旁路上的 \\(x\\) 直接加到輸出；第一行則連同子層結果一起進 LayerNorm。因此移動 LN 會改變訊號與梯度經過的函數。讀模型實作時，先沿殘差旁路畫出真正經過哪些運算，就容易追到差異。</p><figure><a href=\"assets/frames/n9TlOhRjYoc/frame-001908.webp\"><img src=\"assets/frames/n9TlOhRjYoc/frame-001908.webp\" alt=\"post-norm和pre-norm兩種殘差與LayerNorm排列\" loading=\"lazy\"></a><figcaption>左圖先相加再 LN；右圖先 LN 再進 attention 或 FFN，旁路一路保留。課堂也把 PowerNorm 列為另一條正規化研究方向。 <a href=\"https://www.youtube.com/watch?v=n9TlOhRjYoc&t=1908s\" target=\"_blank\" rel=\"noopener\">原片 31:48</a></figcaption></figure><figure><a href=\"assets/frames/n9TlOhRjYoc/frame-001825.webp\"><img src=\"assets/frames/n9TlOhRjYoc/frame-001825.webp\" alt=\"原始Transformer encoder的embedding、位置編碼與重複block\" loading=\"lazy\"></a><figcaption>這篇實跑沿原始 post-norm block。輸入位置向量在底部加入，每層包含兩次 Add & Norm。 <a href=\"https://www.youtube.com/watch?v=n9TlOhRjYoc&t=1825s\" target=\"_blank\" rel=\"noopener\">原片 30:25</a></figcaption></figure>"
+    },
+    {
+      "id": "mask",
+      "title": "Causal mask：把未來位置的權重設成零",
+      "html": "<p>現在輪到 decoder。在準備輸出下一個字時，已經選出的前綴可讀，未來還沒選出的字尚未存在。平行訓練時，我們會把整排目標輸入放進矩陣，所以要把這個可見範圍寫進 attention。</p><figure><a href=\"assets/frames/N6aRv06iv2g/frame-000620.webp\"><img src=\"assets/frames/N6aRv06iv2g/frame-000620.webp\" alt=\"decoder最底部attention多出Masked標記\" loading=\"lazy\"></a><figcaption>遮罩施加在 decoder 的 self-attention。原片暫時蓋住中間的 cross-attention，先讓讀者看清楚前綴內部的可見範圍。 <a href=\"https://www.youtube.com/watch?v=N6aRv06iv2g&t=620s\" target=\"_blank\" rel=\"noopener\">原片 10:20</a></figcaption></figure><figure><a href=\"assets/frames/N6aRv06iv2g/frame-000720.webp\"><img src=\"assets/frames/N6aRv06iv2g/frame-000720.webp\" alt=\"第二個query只讀第一和第二個key與value\" loading=\"lazy\"></a><figcaption>圖中的 \\(q^2\\) 只連到 \\(k^1,k^2\\)，輸出由 \\(v^1,v^2\\) 加權組成。右邊第三、第四位置尚未加入這個位置的計算。 <a href=\"https://www.youtube.com/watch?v=N6aRv06iv2g&t=720s\" target=\"_blank\" rel=\"noopener\">原片 12:00</a></figcaption></figure><p>令 \\(M_{ij}=0\\) 當 \\(j\\le i\\)，而 \\(M_{ij}=-\\infty\\) 當 \\(j>i\\)。\\(i\\) 是輸出位置，\\(j\\) 是被讀取的位置。先把 mask 加到分數，再沿每列做 softmax：</p><div class=\"math-block\">\\[\\begin{aligned}\nA&=\\operatorname{softmax}_{\\text{row}}\\!\\left(\\frac{QK^\\top}{\\sqrt{d_k}}+M\\right),\\\\\nO&=AV.\n\\end{aligned}\\]</div><p>因為 \\(\\exp(-\\infty)=0\\)，被遮的權重會變零，剩下的候選再正規化。拿三個位置、所有原分數都為零、value 分別為 \\(1,2,4\\) 來算：</p><div class=\"math-block\">\\[\\begin{aligned}\nM&=\\begin{bmatrix}0&-\\infty&-\\infty\\\\0&0&-\\infty\\\\0&0&0\\end{bmatrix},\\\\\nA&=\\begin{bmatrix}1&0&0\\\\1/2&1/2&0\\\\1/3&1/3&1/3\\end{bmatrix},\\\\\nO&=\\begin{bmatrix}1\\\\1.5\\\\7/3\\end{bmatrix}.\n\\end{aligned}\\]</div><p>把第三個 value 從 4 換成 40，前兩個輸出仍是 \\(1,1.5\\)，第三個才變成 \\(43/3\\)。若全部位置都可見，三列輸出就都從 \\(7/3\\) 變成 \\(43/3\\)。這個改未來值、檢查前面輸出是否改變的小實驗，也放進了可執行程式。</p><p>在本文使用的 <code>nn.Transformer</code>，布林 mask 的 <code>True</code> 表示禁止讀取，因此 <code>torch.triu(..., diagonal=1)</code> 形成上三角禁止區。浮點 mask 則直接加上 \\(0\\) 或 \\(-\\infty\\)。</p>"
+    },
+    {
+      "id": "cross-attention",
+      "title": "Cross-attention：Decoder 發問，Encoder 提供內容",
+      "html": "<p>Decoder 的前綴表示回答「目前寫到哪裡」，encoder 的輸出回答「來源裡有什麼」。Cross-attention 把這兩邊接起來：query 由 decoder 當前狀態產生，key/value 由 encoder 輸出產生。</p><figure><a href=\"assets/frames/N6aRv06iv2g/frame-001468.webp\"><img src=\"assets/frames/N6aRv06iv2g/frame-001468.webp\" alt=\"cross-attention兩個輸入箭頭來自encoder，一個來自decoder\" loading=\"lazy\"></a><figcaption>藍圈的兩條路提供來源 key/value；綠圈的路帶來目標前綴 query。因此這一層可用目前的解碼狀態，重新挑選要讀的來源資訊。 <a href=\"https://www.youtube.com/watch?v=N6aRv06iv2g&t=1468s\" target=\"_blank\" rel=\"noopener\">原片 24:28</a></figcaption></figure><p>令 \\(D\\in\\mathbb R^{T'\\times d}\\) 是 decoder self-attention 後的表示，\\(H\\in\\mathbb R^{S\\times d}\\) 是 encoder 最後一層的輸出。對單一 head：</p><div class=\"math-block\">\\[\\begin{aligned}\nQ&=DW_Q^\\top\\in\\mathbb R^{T'\\times d_k},\\\\\nK&=HW_K^\\top\\in\\mathbb R^{S\\times d_k},\\\\\nV&=HW_V^\\top\\in\\mathbb R^{S\\times d_v},\\\\\nO&=\\operatorname{softmax}_{\\text{row}}\\!\\left(QK^\\top/\\sqrt{d_k}\\right)V,\\\\\nO&\\in\\mathbb R^{T'\\times d_v}.\n\\end{aligned}\\]</div><p>所以 cross-attention 的分數矩陣是 \\(T'\\times S\\)：每個目標位置，對每個來源位置打分。在這門課的完整句子翻譯設定中，來源整句已提供，decoder 可以讀取所有有效來源位置；來源 padding 另外用遮罩排除。</p><figure><a href=\"assets/frames/N6aRv06iv2g/frame-001545.webp\"><img src=\"assets/frames/N6aRv06iv2g/frame-001545.webp\" alt=\"第一個decoder query與三個encoder key打分，再將對應value加權\" loading=\"lazy\"></a><figcaption>來源向量 \\(a^1,a^2,a^3\\) 各產生 key/value。BEGIN 經 decoder 的 masked self-attention 後產生第一個 \\(q\\)，再對來源三處分配權重。 <a href=\"https://www.youtube.com/watch?v=N6aRv06iv2g&t=1545s\" target=\"_blank\" rel=\"noopener\">原片 25:45</a></figcaption></figure><figure><a href=\"assets/frames/N6aRv06iv2g/frame-001610.webp\"><img src=\"assets/frames/N6aRv06iv2g/frame-001610.webp\" alt=\"讀入機之後形成第二個query，重新讀相同來源key與value\" loading=\"lazy\"></a><figcaption>新增「機」後得到新的 \\(q'\\)。同一個 decoder 層仍可使用相同的來源 key/value，權重則隨新 query 改變。 <a href=\"https://www.youtube.com/watch?v=N6aRv06iv2g&t=1610s\" target=\"_blank\" rel=\"noopener\">原片 26:50</a></figcaption></figure>"
+    },
+    {
+      "id": "cross-numbers",
+      "title": "兩個目標位置，手算如何讀三個來源位置",
+      "html": "<p>把上節圖換成可算的數字。取 \\(d_k=d_v=2\\)，兩個 query 與三組 key/value 為：</p><div class=\"math-block\">\\[\\begin{gathered}\nQ=\\begin{bmatrix}\\sqrt2\\ln2&0\\\\-\\sqrt2\\ln2&0\\end{bmatrix},\\\\\nK=\\begin{bmatrix}0&0\\\\1&0\\\\2&0\\end{bmatrix},\n\\quad\nV=\\begin{bmatrix}1&0\\\\0&1\\\\2&2\\end{bmatrix}.\n\\end{gathered}\\]</div><p>第一個 query 和三個 key 內積，再除以 \\(\\sqrt2\\)，分數依序是 \\(0,\\ln2,2\\ln2\\)。取指數變成 \\(1,2,4\\)，總和為 7，因此權重是 \\((1/7,2/7,4/7)\\)。第二個 query 剛好反向，分數為 \\(0,-\\ln2,-2\\ln2\\)，正規化後變成 \\((4/7,2/7,1/7)\\)。</p><div class=\"math-block\">\\[\\begin{aligned}\nA&=\\frac17\\begin{bmatrix}1&2&4\\\\4&2&1\\end{bmatrix},\\\\\nO=AV&=\\frac17\\begin{bmatrix}9&10\\\\6&4\\end{bmatrix}.\n\\end{aligned}\\]</div><p>第一列怎麼來？第一維是 \\((1\\times1+2\\times0+4\\times2)/7=9/7\\)；第二維是 \\((1\\times0+2\\times1+4\\times2)/7=10/7\\)。第一個 query 多讀第三個來源，所以結果比較接近 \\((2,2)\\)。第二個 query 多讀第一個來源，第一維則相對突出。</p><p>兩個 query 看的是<strong>同一份來源</strong>，讀回來的內容卻不同。這正好對應翻譯時每寫一個目標 token，就依目前的語法與語意狀態向原文取資料。</p><p>換成語音可以直接看 alignment 圖。下面每列是一個輸出字母，每欄是一個聲音時間位置；深色代表權重較大。產生 h、o、w 時，主要讀取的位置逐漸往右移。</p><figure><a href=\"assets/frames/N6aRv06iv2g/frame-001850.webp\"><img src=\"assets/frames/N6aRv06iv2g/frame-001850.webp\" alt=\"語音輸入時間對上逐字母輸出的attention熱圖\" loading=\"lazy\"></a><figcaption>原片引用 Listen, Attend and Spell 的 LSTM encoder–decoder 結果示範 cross-attention。深色區從左上移向右下，表示讀取的聲音位置隨輸出推進；同一個讀圖方式也可用來檢查 Transformer 的 cross-attention。 <a href=\"https://www.youtube.com/watch?v=N6aRv06iv2g&t=1850s\" target=\"_blank\" rel=\"noopener\">原片 30:50</a></figcaption></figure>"
+    },
+    {
+      "id": "decoder-stack",
+      "title": "把三個子層接成一個完整 Decoder block",
+      "html": "<p>目前我們已經有三種工作：在目標前綴內交換資訊、讀取來源資訊、逐位置轉換特徵。原始 decoder 依序做這三件事，每件事後都加殘差與 LayerNorm：</p><div class=\"math-block\">\\[\\begin{aligned}U&=\\mathrm{LN}_1(D+\\mathrm{MHA}_{\\rm causal}(D,D,D)),\\\\C&=\\mathrm{LN}_2(U+\\mathrm{MHA}_{\\rm cross}(U,H,H)),\\\\D_{\\rm next}&=\\mathrm{LN}_3(C+\\mathrm{FFN}(C)).\\end{aligned}\\]</div><p>\\(D\\) 是這一層的目標表示，\\(H\\) 是 encoder 最後一層的來源表示。Multi-head 會把各 head 的結果串接，再用輸出矩陣投回寬度 \\(d\\)，所以可以和殘差相加。</p><p>原始 Transformer 的每個 decoder 層都讀同一份 \\(H\\)，各層則有自己的 cross-attention 投影矩陣。因此「來源都是 encoder 最後輸出」和「每層算出自己的 key/value」可以同時成立。當來源固定時，同一層的來源 key/value 也能在多個解碼步驟之間重用。</p><figure><a href=\"assets/frames/N6aRv06iv2g/frame-001910.webp\"><img src=\"assets/frames/N6aRv06iv2g/frame-001910.webp\" alt=\"原始每層decoder讀encoder頂層，以及其他層間連接研究\" loading=\"lazy\"></a><figcaption>右上角是原始連接方式：encoder 頂層輸出分送到各 decoder 層。下方是課堂列出的其他研究設計，可以逐條追箭頭，找出每個 decoder 層究竟讀哪個來源層。 <a href=\"https://www.youtube.com/watch?v=N6aRv06iv2g&t=1910s\" target=\"_blank\" rel=\"noopener\">原片 31:50</a></figcaption></figure><p>最後的 decoder 向量 \\(d_t\\) 經過詞彙投影 \\(W_{\\rm vocab}\\in\\mathbb R^{V\\times d}\\)，產生 \\(z_t=W_{\\rm vocab}d_t+b\\)。\\(z_t\\) 就是 logits；再算 \\(p_t=\\mathrm{softmax}(z_t)\\) 得到下一個 token 的分布。兩個詞彙 logit 相差 \\(\\ln2\\)，機率比就會是 \\(2:1\\)。</p><p>若採 decoder-only 架構，prompt 和後續答案可排在同一條 causal 序列中，藉 self-attention 讀取先前內容。這門課主圖採 encoder–decoder：來源、目標分成兩排，透過 cross-attention 接起來。閱讀模型設定時，先找出資料被放在哪一排，就能接回這些公式。</p>"
+    },
+    {
+      "id": "teacher-forcing",
+      "title": "訓練時，把正確答案往右移一格",
+      "html": "<p>訓練資料已經知道正確答案是「機器學習」。所以我們能一次準備好五個 decoder 輸入位置：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"訓練時，把正確答案往右移一格表格\"><table style=\"min-width:600px\"><thead><tr><th>位置</th><th>餵入的 token</th><th>該位置要預測</th></tr></thead><tbody><tr><td>1</td><td>BEGIN</td><td>機</td></tr><tr><td>2</td><td>機</td><td>器</td></tr><tr><td>3</td><td>器</td><td>學</td></tr><tr><td>4</td><td>學</td><td>習</td></tr><tr><td>5</td><td>習</td><td>EOS</td></tr></tbody></table></div><p>這叫 teacher forcing：餵入的前綴採用資料中的正確 token。第 3 列輸入是「器」，它能透過 causal attention 讀 BEGIN、機、器，目標則是接下來的「學」。把輸入和標籤對齊成同一個字，就會改掉正在學的任務。</p><figure><a href=\"assets/frames/N6aRv06iv2g/frame-002200.webp\"><img src=\"assets/frames/N6aRv06iv2g/frame-002200.webp\" alt=\"訓練時decoder底部的機器學習來自ground truth\" loading=\"lazy\"></a><figcaption>橘色 Ground Truth 指向 decoder 輸入；上方則是每個位置的預測目標。輸入、標籤相差一格，最後還要訓練 EOS。 <a href=\"https://www.youtube.com/watch?v=N6aRv06iv2g&t=2200s\" target=\"_blank\" rel=\"noopener\">原片 36:40</a></figcaption></figure><p>每列的輸入已知，causal mask 也固定，因此所有位置可以放在同一個矩陣運算裡完成。本文的兩層小模型，整句一次計算與逐步餵入各段正確前綴，logits 最大差異為 \\(6.66\\times10^{-16}\\)。這是在 dropout 關閉、相同位置編碼與相同參數下的實跑結果。</p><p>生成時，下一步輸入要等這一步選出 token 才會知道。訓練時的矩陣平行計算，利用的就是整條正確前綴已經備妥。每個位置怎麼算 cross-entropy、padding 怎麼從分母排掉，會在<a href=\"#/lesson/seq2seq-training-decoding\">訓練與解碼篇</a>接著手算。</p>"
+    },
+    {
+      "id": "nat",
+      "title": "NAT 把生成位置也一起算，長度先安排好",
+      "html": "<p>自迴歸生成每次先選一個 token，再把結果接回去。非自迴歸生成（non-autoregressive，NAT）則準備好一排位置，讓多個輸出同時產生。原片用每個位置都餵 BEGIN 的圖來說明：第 2 個輸出的位置已經存在，可以和第 1 個位置一起運算。</p><figure><a href=\"assets/frames/N6aRv06iv2g/frame-001170.webp\"><img src=\"assets/frames/N6aRv06iv2g/frame-001170.webp\" alt=\"AT接前一步輸出，NAT各位置預先放入BEGIN\" loading=\"lazy\"></a><figcaption>左邊每個輸入取自上一個輸出；右邊先排好各個位置，再一起預測。每個位置仍需位置資訊等區分訊號，讓相同 BEGIN 可以對應不同輸出位置。 <a href=\"https://www.youtube.com/watch?v=N6aRv06iv2g&t=1170s\" target=\"_blank\" rel=\"noopener\">原片 19:30</a></figcaption></figure><p>這時要先回答「準備幾個位置」。課堂列出兩種安排：由另一個預測器估計長度 \\(T\\)，或先產生較長的序列，讀到第一個 EOS 就取前面的部分。對語音合成，也可以透過預測的持續時間或總長度，調整聲音的快慢。</p><p>例如固定每個聲學輸出 frame 對應同樣時間，200 個 frame 改成 100 個 frame，總時長就減半。當輸出位置與語音時長有這種直接對應時，改長度就成為控制速度的方法；模型仍要為新的位置安排產生相應聲學內容。</p><figure><a href=\"assets/frames/N6aRv06iv2g/frame-001400.webp\"><img src=\"assets/frames/N6aRv06iv2g/frame-001400.webp\" alt=\"NAT一次輸出多個位置，第一個END之後忽略，並指出multimodality問題\" loading=\"lazy\"></a><figcaption>課堂把平行計算與長度控制列為 NAT 的優點，接著提出 multimodality：同一個輸入可能有多組連貫的答案，各位置要協調選同一組。 <a href=\"https://www.youtube.com/watch?v=N6aRv06iv2g&t=1400s\" target=\"_blank\" rel=\"noopener\">原片 23:20</a></figcaption></figure>"
+    },
+    {
+      "id": "nat-modes",
+      "title": "同一句有兩種合理說法，逐格選可能拼成第三種",
+      "html": "<p>用一個兩位置的例子看 multimodality。固定同一個來源 \\(X\\) 和長度 2，正確分布只有兩種完整答案：\\(AB\\) 與 \\(CD\\)，各佔一半。第一個位置是 \\(A\\) 或 \\(C\\)，第二個位置是 \\(B\\) 或 \\(D\\)。</p><p>本例採條件獨立輸出的 NAT：\\(p(y_1,y_2\\mid X,T)=p(y_1\\mid X,T)p(y_2\\mid X,T)\\)。由正確聯合分布加總得到兩側 marginal，都是 \\(0.5/0.5\\)。因此相乘會得到：</p><table><thead><tr><th>完整輸出</th><th>正確分布</th><th>獨立輸出模型</th></tr></thead><tbody><tr><td>AB</td><td>0.5</td><td>0.25</td></tr><tr><td>AD</td><td>0</td><td>0.25</td></tr><tr><td>CB</td><td>0</td><td>0.25</td></tr><tr><td>CD</td><td>0.5</td><td>0.25</td></tr></tbody></table><p>每個位置都學到了正確的邊際分布，獨立抽樣卻把一半機率放到 \\(AD,CB\\) 這兩種混搭。AT 可以先以各半機率選 \\(A/C\\)，再令 \\(p(B\\mid A,X)=1\\)、\\(p(D\\mid C,X)=1\\)，使兩個位置一起選定同一種說法。</p><p>對答案 \\(AB\\)，AT 的負對數機率是 \\(-\\ln0.5\\approx0.6931\\)；這個 NAT 的則是 \\(-\\ln0.25\\approx1.3863\\)。程式從聯合分布重新算 marginal、乘積與有效答案的總機率，修改兩種答案的比例後也能重算。這是補充算例，讓原片點出的 multimodality 有一個可以親手驗證的機制。</p>"
+    },
+    {
+      "id": "other-outputs",
+      "title": "把答案排成序列，問答、句法樹與多標籤都能接進來",
+      "html": "<p>上集先花了不少時間談應用，因為「序列」可以裝的內容很多。把問題與文章串成輸入，答案當成目標，就能用 seq2seq 做問答。問題也可以寫成「翻成德文」「寫摘要」「判斷情緒」，讓同一種輸入輸出介面描述多種任務。</p><figure><a href=\"assets/frames/n9TlOhRjYoc/frame-000845.webp\"><img src=\"assets/frames/n9TlOhRjYoc/frame-000845.webp\" alt=\"翻譯、摘要、推論、情緒判斷以問題與context表示\" loading=\"lazy\"></a><figcaption>表格每列換了任務，下面的介面仍是 question、context 進入 seq2seq，產生 answer。資料中的問題文字會告訴模型這次要做什麼。 <a href=\"https://www.youtube.com/watch?v=n9TlOhRjYoc&t=845s\" target=\"_blank\" rel=\"noopener\">原片 14:05</a></figcaption></figure><p>句法樹則可轉成含括號的字串。以原片的 <em>deep learning is very powerful</em> 為例，NP 裝名詞片語，VP 裝動詞片語，ADJV 裝形容詞片語，外層 S 裝整句：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"把答案排成序列，問答、句法樹與多標籤都能接進來：程式碼\"><code>(S (NP deep learning) (VP is (ADJV very powerful)))</code></pre><p>遇到開括號就進入一個節點，閉括號就完成它。這個表示法把樹的層次保存在序列裡，decoder 因而可以逐 token 產生結構。資料處理需讓標籤與括號有一致編碼；生成後再按括號還原樹。</p><figure><a href=\"assets/frames/n9TlOhRjYoc/frame-001090.webp\"><img src=\"assets/frames/n9TlOhRjYoc/frame-001090.webp\" alt=\"句法樹對應上方含S NP VP ADJV的括號序列\" loading=\"lazy\"></a><figcaption>最上方字串保存了下方樹的父子關係。每個閉括號都對應一個節點完成，輸出順序由這個序列化規則決定。 <a href=\"https://www.youtube.com/watch?v=n9TlOhRjYoc&t=1090s\" target=\"_blank\" rel=\"noopener\">原片 18:10</a></figcaption></figure><p>多標籤分類也能把類別排成輸出序列，例如文章同時屬於「科技」「教育」，就產生兩個類別 token 再接 EOS。這裡要訂好類別的輸出順序，或者在訓練目標中處理等價排列，讓同一組標籤的表達方式一致。</p><figure><a href=\"assets/frames/n9TlOhRjYoc/frame-001325.webp\"><img src=\"assets/frames/n9TlOhRjYoc/frame-001325.webp\" alt=\"不同文件有不同數量的標籤，seq2seq輸出多個類別\" loading=\"lazy\"></a><figcaption>每份文件的標籤數可以不同。使用序列輸出後，長度決定與各標籤選擇都進入 decoder 的任務。 <a href=\"https://www.youtube.com/watch?v=n9TlOhRjYoc&t=1325s\" target=\"_blank\" rel=\"noopener\">原片 22:05</a></figcaption></figure><p>課堂也把 DETR 物件偵測列為延伸：來源是影像特徵，輸出位置再各自預測類別與框的位置。讀這類架構時，先辨認每個位置代表一段文字、一個物件或一段聲音，再追相同的 attention 資料流。</p>"
+    },
+    {
+      "id": "set-likelihood-en2021",
+      "title": "A、B 和 B、A，都指向同一組標籤",
+      "html": "<p>假設一張圖片同時屬於 A、B 兩類。模型按順序輸出標籤時，A→B→EOS 和 B→A→EOS 都能交出集合 {A,B}。可是訓練資料若固定寫 A→B，逐步 cross-entropy 就會把「第一步選 B」當成偏離這條標籤序列。要怎麼讓訓練目標承認兩種順序？</p><figure><a href=\"assets/frames/zmOuJkH9l9M/frame-001470.webp\"><img src=\"assets/frames/zmOuJkH9l9M/frame-001470.webp\" alt=\"多標籤分類把不同數量的類別逐個送出，旁邊列出2017與2019兩篇order-free學習論文。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>一個物件可以有多個標籤，輸出長度也可能不同。採 seq2seq 時，除了決定要輸出哪些標籤，還要決定訓練如何處理它們的順序。 <a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=1470s\" target=\"_blank\" rel=\"noopener\">24:30</a></figcaption></figure><p>用下面這個小模型算清楚。每個標籤最多選一次；起點可以選 A、B 或 EOS，選過 A 後只剩 B 與 EOS，選過 B 後只剩 A 與 EOS。兩個標籤都選過，就以機率 1 輸出 EOS。這些條件機率是本篇指定的教學數字。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"三個前綴下，各自有哪些選項\"><table><caption>三個前綴下，各自有哪些選項</caption><thead><tr><th scope=\"col\">前綴</th><th scope=\"col\">下一步分布</th><th scope=\"col\">可學 logits</th></tr></thead><tbody><tr><th scope=\"row\">空前綴</th><td>A：0.5；B：0.3；EOS：0.2</td><td>3個</td></tr><tr><th scope=\"row\">A</th><td>B：0.6；EOS：0.4</td><td>2個</td></tr><tr><th scope=\"row\">B</th><td>A：0.8；EOS：0.2</td><td>2個</td></tr><tr><th scope=\"row\">AB 或 BA</th><td>EOS：1</td><td>此例固定，沒有參數</td></tr></tbody></table></div><p>整棵樹只有五條完整路徑。沿路相乘，就能算出每條路徑的機率：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"五條路徑、四種集合\"><table><caption>五條路徑、四種集合</caption><thead><tr><th scope=\"col\">完整路徑</th><th scope=\"col\">沿路相乘</th><th scope=\"col\">機率</th><th scope=\"col\">得到的集合</th></tr></thead><tbody><tr><th scope=\"row\">EOS</th><td>0.2</td><td>0.20</td><td>空集合</td></tr><tr><th scope=\"row\">A→EOS</th><td>0.5×0.4</td><td>0.20</td><td>{A}</td></tr><tr><th scope=\"row\">B→EOS</th><td>0.3×0.2</td><td>0.06</td><td>{B}</td></tr><tr><th scope=\"row\">A→B→EOS</th><td>0.5×0.6×1</td><td>0.30</td><td>{A,B}</td></tr><tr><th scope=\"row\">B→A→EOS</th><td>0.3×0.8×1</td><td>0.24</td><td>{A,B}</td></tr></tbody></table></div><figure><a href=\"assets/figures/transformer-english2021/01-sequences-and-sets.png\"><img src=\"assets/figures/transformer-english2021/01-sequences-and-sets.png\" alt=\"左側列出五條輸出序列的機率；右側將AB與BA合成集合{A,B}，機率為0.54。\" width=\"1938\" height=\"850\" loading=\"lazy\" decoding=\"async\"></a><figcaption>AB 與 BA 是兩個互斥的輸出事件，都交出同一個集合。把它們相加，集合 {A,B} 的機率就是 0.30＋0.24＝0.54；五條路徑與四種集合的機率總和都等於 1。</figcaption></figure><p>現在把三種訓練目標寫出來。令 \\(p=P(AB\\,{\\rm EOS})=0.30\\)、\\(r=P(BA\\,{\\rm EOS})=0.24\\)，使用自然對數：</p><div class=\"math-block\">\\[\\begin{aligned}\nL_{\\rm AB}&amp;=-\\log p \\approx1.203973,\\\\\nL_{\\rm avg}&amp;=-\\tfrac12(\\log p+\\log r)\\approx1.315545,\\\\\nL_{\\rm set}&amp;=-\\log(p+r)\\approx0.616186.\n\\end{aligned}\\]</div><p>第一列固定採 AB；第二列對應每次等機率選 AB 或 BA 當訓練標籤；第三列直接提高「交出這個集合」的機率。第二列是先取負對數再平均，第三列是先加總路徑機率再取負對數，運算順序會改變梯度。</p><p>這裡枚舉兩種順序，是為了把目標展開。若集合有 \\(m\\) 個互異標籤，完整順序有 \\(m!\\) 種。下一節用七個 logits 追梯度，再接到原片引用的 order-free 學習方法。</p>"
+    },
+    {
+      "id": "set-gradient-en2021",
+      "title": "七個 logits：固定順序會把梯度推向哪裡？",
+      "html": "<p>用三組 softmax 表示上一節的機率。把初始機率各取對數，就得到一組能還原原分布的 logits。七個參數按「起點 A、B、EOS；A 後 B、EOS；B 後 A、EOS」排列：</p><div class=\"math-block\">\\[\\begin{aligned}\nz_{\\varnothing}&amp;=(\\log0.5,\\log0.3,\\log0.2),\\\\\nz_A&amp;=(\\log0.6,\\log0.4),\\\\\nz_B&amp;=(\\log0.8,\\log0.2).\n\\end{aligned}\\]</div><p>先看固定 AB 的第一步。正確標籤是 A，softmax 搭配 cross-entropy 的梯度為 \\(P-\\text{one-hot}\\)，所以起點三個 logits 的梯度是 \\((-0.5,0.3,0.2)\\)。Gradient descent 會提高 A 的 logit、壓低 B 與 EOS。BA 路徑的第一步也使用這個 B 機率，因此它會跟著下降。</p><p>集合目標的梯度則會把兩條正確路徑一起帶進來：</p><div class=\"math-block\">\\[\\begin{aligned}\n\\nabla L_{\\rm set}\n&=\\frac{p}{p+r}\\nabla(-\\log p)\\\\\n&\\quad+\\frac{r}{p+r}\\nabla(-\\log r),\\\\\n\\frac{p}{p+r}&=\\frac59,\\\\\n\\frac{r}{p+r}&=\\frac49.\n\\end{aligned}\\]</div><p>這個權重來自目前兩條路徑的機率。平均兩種標籤順序的目標，則固定給兩條路徑各 \\(1/2\\)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一組初值，七個 logits 的梯度\"><table><caption>同一組初值，七個 logits 的梯度</caption><thead><tr><th scope=\"col\">參數</th><th scope=\"col\">固定AB</th><th scope=\"col\">兩種順序平均</th><th scope=\"col\">集合機率</th></tr></thead><tbody><tr><th scope=\"row\">起點A</th><td>−0.500000</td><td>0</td><td>−0.055556</td></tr><tr><th scope=\"row\">起點B</th><td>0.300000</td><td>−0.200000</td><td>−0.144444</td></tr><tr><th scope=\"row\">起點EOS</th><td>0.200000</td><td>0.200000</td><td>0.200000</td></tr><tr><th scope=\"row\">A後B</th><td>−0.400000</td><td>−0.200000</td><td>−0.222222</td></tr><tr><th scope=\"row\">A後EOS</th><td>0.400000</td><td>0.200000</td><td>0.222222</td></tr><tr><th scope=\"row\">B後A</th><td>0</td><td>−0.100000</td><td>−0.088889</td></tr><tr><th scope=\"row\">B後EOS</th><td>0</td><td>0.100000</td><td>0.088889</td></tr></tbody></table></div><p>讓三種目標各從相同初值出發，以 \\(\\eta=0.2\\) 做一次 \\(z\\leftarrow z-\\eta\\nabla L\\)，重新算整條路徑的機率：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"各做一次更新後，哪條路徑得到更多機率\"><table><caption>各做一次更新後，哪條路徑得到更多機率</caption><thead><tr><th scope=\"col\">目標</th><th scope=\"col\">P(AB EOS)</th><th scope=\"col\">P(BA EOS)</th><th scope=\"col\">兩條路徑合計</th><th scope=\"col\">自己的loss：前→後</th></tr></thead><tbody><tr><th scope=\"row\">更新前</th><td>0.300000</td><td>0.240000</td><td>0.540000</td><td>—</td></tr><tr><th scope=\"row\">固定AB</th><td>0.343037</td><td>0.220023</td><td>0.563060</td><td>1.203973→1.069917</td></tr><tr><th scope=\"row\">兩種順序平均</th><td>0.308163</td><td>0.250666</td><td>0.558828</td><td>1.315545→1.280381</td></tr><tr><th scope=\"row\">集合機率</th><td>0.311996</td><td>0.247157</td><td>0.559153</td><td>0.616186→0.581333</td></tr></tbody></table></div><figure><a href=\"assets/figures/transformer-english2021/02-objective-gradients.png\"><img src=\"assets/figures/transformer-english2021/02-objective-gradients.png\" alt=\"上半部比較三種目標對七個logits的梯度；下半部疊出更新前後AB與BA的機率。\" width=\"1906\" height=\"1138\" loading=\"lazy\" decoding=\"async\"></a><figcaption>固定 AB 的更新把 AB 從 0.30 推到約 0.343，同時把 BA 從 0.24 壓到約 0.220；另外兩種更新在這組數字下都提高了兩條路徑。三種目標的一步集合機率都上升，幅度由各自的梯度與這次步長共同決定。</figcaption></figure><p>再改一個地方：將起點 A、B 的機率互換成 (0.3,0.5,0.2)，其餘條件機率保持原值。AB 變成 0.18，BA 變成 0.40。兩者乘積仍是 0.072，因此平均負對數仍為 1.315545；兩者加總變成 0.58，集合 loss 降為 0.544727。這個例子可以直接看出兩種目標在看哪個量。</p><p><a href=\"experiments/transformer_english2021_follow_along.ipynb\">23 格跟做本</a>的第 4–12 格包含這個完整模型、三組梯度與改動後的結果。完整程式為 <a href=\"experiments/transformer_english2021.py\">transformer_english2021.py</a>，保存數值在 <a href=\"experiments/output/transformer-english2021/results.json\">results.json</a>。也可以從專案根目錄直接印出三組更新：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"重算三種集合標籤目標\"><code>from experiments.transformer_english2021 import two_label_example\n\nexample = two_label_example(rate=0.2)\nfor row in example[\"updates\"]:\n    print(row[\"objective\"], row[\"gradient\"])\n    print(row[\"path_probabilities_after\"][3:5])\n    print(row[\"loss_before\"], row[\"loss_after\"])</code></pre>"
+    },
+    {
+      "id": "order-free-en2021",
+      "title": "先答錯了 C，下一步仍然可以把 A、D 補上",
+      "html": "<p>原片引用的 2019 論文，把標籤順序接到另一個實際問題：推論時模型會走到自己產生的前綴，其中可能有錯誤。若正確集合是 {A,B,D}，模型卻先輸出 B、C，接下來可以如何教它？</p><p>Tsai 與 Lee 使用 Optimal Completion Distillation（OCD）：看目前已經輸出的內容，計算接下來哪些選擇能得到最好的完整答案，再用這個目標策略教模型。在這個前綴裡，A、D 還沒輸出；把它們補齊，就能把剩下的遺漏補好。<a href=\"sources/papers/transformer-en2021-orderfree-2019v1.pdf#page=3\">2019 v1，第 3–4 頁</a>。</p><p>論文的集合 reward 是漏掉標籤與多出錯誤標籤的負總數。令正確集合為 \\(Y\\)，完整預測的標籤集合為 \\(\\hat Y\\)：</p><div class=\"math-block\">\\[R(Y,\\hat Y)=-|Y\\setminus\\hat Y|-|\\hat Y\\setminus Y|.\\]</div><p>在 B、C 後直接結束，漏 A、D 且多 C，reward 是 −3。若接 A、D 再結束，最後集合為 {A,B,C,D}，只多 C，reward 是 −1。因此，在 B、C 這個狀態，A 和 D 都是能達到最佳後續結果的動作。跟做本第 16 格把四個標籤的所有短後續逐一列出，實際算出這個最大值。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原文 Table 1 的路徑與目標策略\"><table><caption>原文 Table 1 的路徑與目標策略</caption><thead><tr><th scope=\"col\">已生成的前綴</th><th scope=\"col\">尚未輸出的正確標籤</th><th scope=\"col\">目標q(A,B,C,D,EOS)</th><th scope=\"col\">這條示例路徑接著輸出</th></tr></thead><tbody><tr><th scope=\"row\">空前綴</th><td>A、B、D</td><td>(1/3,1/3,0,1/3,0)</td><td>B</td></tr><tr><th scope=\"row\">B</th><td>A、D</td><td>(1/2,0,0,1/2,0)</td><td>C</td></tr><tr><th scope=\"row\">B、C</th><td>A、D</td><td>(1/2,0,0,1/2,0)</td><td>A</td></tr><tr><th scope=\"row\">B、C、A</th><td>D</td><td>(0,0,0,1,0)</td><td>D</td></tr><tr><th scope=\"row\">B、C、A、D</th><td>已補齊</td><td>(0,0,0,0,1)</td><td>EOS</td></tr></tbody></table></div><p>表中的 q 對最佳動作平均分配機率，對應原文溫度趨近零的目標策略；所有正確標籤都出現後，目標改為 EOS。錯誤 C 已經在前綴裡，後續目標照目前狀態繼續計算。</p><h3>模型分布、抽樣分布與訓練目標</h3><p>接著替這五個前綴各指定一列模型機率 p。每一列有五個獨立 logits，共 25 個參數。原文的 Eq. 3 給出原始模型分布；Eq. 4–5 在抽樣時遮掉已輸出的標籤；Eq. 10 則用原始 p 計算目標策略與模型的 KL。</p><figure><a href=\"assets/figures/transformer-english2021/03-ocd-prefix-targets.png\"><img src=\"assets/figures/transformer-english2021/03-ocd-prefix-targets.png\" alt=\"五個前綴分別有原始模型機率、遮掉已輸出標籤後的抽樣機率，以及OCD目標策略三張表。\" width=\"2258\" height=\"866\" loading=\"lazy\" decoding=\"async\"></a><figcaption>看 B 這一列：原始模型給 C 的機率是 0.50；把已輸出的 B 遮掉後，剩餘總量是 0.90，所以抽到 C 的機率變成 0.50/0.90＝5/9。目標 q 則把機率各分一半給 A、D。</figcaption></figure><p>固定 B 這個前綴時，cross-entropy 是：</p><div class=\"math-block\">\\[\\begin{aligned}\n{\\rm CE}(q,p)&amp;=-\\tfrac12\\log0.15-\\tfrac12\\log0.20\\\\\n&amp;\\approx1.753279,\\\\\nH(q)&amp;=\\log2\\approx0.693147,\\\\\n{\\rm KL}(q\\Vert p)&amp;={\\rm CE}(q,p)-H(q)\\\\\n&amp;\\approx1.060132.\n\\end{aligned}\\]</div><p>固定這條路徑和 q，目標熵 H(q) 與模型 logits 無關，因此 CE 與 KL 的梯度相同。以每步求和的方式把五列加起來，CE 為 5.355917、目標熵合計 2.484907，KL 為 2.871011。原文對模型抽到的路徑取期望；這個跟做例子固定一條路徑，展開其中一次局部更新。</p><p>對 B 這列，梯度直接是 p−q：</p><div class=\"math-block\">\\[\\nabla_z{\\rm CE}\n=\\begin{bmatrix}-0.35\\\\0.10\\\\0.50\\\\-0.30\\\\0.05\\end{bmatrix}.\\]</div><p>用學習率 0.2 同時更新五列的 logits，B 這列的 C 機率從 0.50 降到 0.464885，A 從 0.15 升到 0.165309，D 從 0.20 升到 0.218219。五步 CE 合計降為 5.150278，KL 合計降為 2.665371。</p><p>最後一列也很有意思：B、C、A、D 都已輸出，抽樣遮罩只留下 EOS，抽樣機率因此是 1；原始模型對 EOS 的機率仍是 0.8，這步 loss 是 \\(-\\log0.8\\approx0.223144\\)。跟做本第 22 格逐列列出原始機率和遮罩機率算出的 loss，可以直接對照原文 Eq. 3–5 與 10 的角色。</p><h3>同樣叫 order-free，兩篇論文怎麼安排？</h3><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原片列出的兩篇方法，按原文版本對照\"><table><caption>原片列出的兩篇方法，按原文版本對照</caption><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">每一步的訓練訊號</th><th scope=\"col\">候選與結束方式</th></tr></thead><tbody><tr><th scope=\"row\">Chen 等人，2017 v3</th><td>每步用 sigmoid 多標籤 BCE，對完整的多標籤答案學習；LSTM接前一步信心值、context與已選標籤。</td><td>第5頁 Eq.9–10 的初始候選池是全部類別；逐步挑選並移除已產生標籤。測試使用beam search，依機率門檻或最大標籤數停止。</td></tr><tr><th scope=\"row\">Tsai、Lee，2019 v1</th><td>沿模型生成的前綴，對尚未輸出的正確標籤建立最佳後續策略，再以KL教模型。</td><td>輸出空間包含標籤與EOS；抽樣時遮掉已輸出標籤，正確標籤齊全時目標為EOS。</td></tr></tbody></table></div><p>這份對照依 <a href=\"sources/papers/transformer-en2021-orderfree-2017v3.pdf#page=5\">2017 v3 第 5 頁</a>與 <a href=\"sources/papers/transformer-en2021-orderfree-2019v1.pdf#page=3\">2019 v1 第 3–4 頁</a>的方法定義。2017 v3 的候選池從全體類別開始；2019 related work 對前作的文字概述與這個版本有差異，實作時直接對照上述公式。</p><p>要接回一般文字 decoder 的訓練，讀 <a href=\"#/lesson/seq2seq-training-decoding?section=exposure-bias\">錯誤前綴如何改變後一步</a>與 <a href=\"#/lesson/seq2seq-training-decoding?section=scheduled-sampling\">Scheduled Sampling 的餵入方式</a>；要看另一種集合輸出，則看 <a href=\"#/lesson/attention-applications?section=vision-models\">DETR 的物件 queries 與配對</a>。</p>"
+    },
+    {
+      "id": "speech-output",
+      "title": "輸出換成聲音，最後一層也要跟著換",
+      "html": "<p>文字輸出的最後一步在詞彙表上做分類。語音合成的目標可以是一排連續的聲學特徵，decoder 每個位置就預測特徵向量，後端再把聲學表示轉成波形。輸出頭與訓練損失跟著資料型態設計，encoder–decoder 的「讀來源、逐位置產生目標」流程仍然能沿用。</p><p>上集的台語合成示例採兩段處理：先把中文轉成台語拼音，再由拼音產生語音。圖中展示帶 attention 的 RNN 式語音合成器，右上角 vocoder 把聲學表示轉成可播放的聲音。</p><figure><a href=\"assets/frames/n9TlOhRjYoc/frame-000640.webp\"><img src=\"assets/frames/n9TlOhRjYoc/frame-000640.webp\" alt=\"台語語音合成示例及RNN encoder–decoder與vocoder架構\" loading=\"lazy\"></a><figcaption>聲學輸出再通過 vocoder 形成波形。原片播放兩句台語，包含停頓與語調；要聽音色時可由這張圖直接回到原片。 <a href=\"https://www.youtube.com/watch?v=n9TlOhRjYoc&t=640s\" target=\"_blank\" rel=\"noopener\">原片 10:40</a></figcaption></figure><p>這也解釋了下集為何把「長度控制」「attention 是否往前走」「漏字或重複」放在一起討論：每一步要對準來源的哪一段，會直接影響聲音有沒有把文字唸完。<a href=\"#/lesson/seq2seq-training-decoding\">訓練與解碼篇</a>會把原片的漏字例子轉成可讀的 alignment 矩陣。</p>"
+    },
+    {
+      "id": "decoding",
+      "title": "模型給分布，解碼規則決定這次走哪條路",
+      "html": "<p>到這裡，模型已經會對下一個 token 給分。選擇規則可以有幾種：greedy 每步取最高機率；beam search 保留幾條候選前綴，繼續比較完整路徑分數；sampling 則按分布抽樣。這些規則讀取同一個模型產生的分布，改變的是如何選下一步。</p><p>原片的樹有一個很清楚的結果：greedy 走 \\(A\\to B\\to B\\)，分數 \\(0.6^3=0.216\\)；先選 \\(B\\)，後面再選兩個 \\(B\\)，分數是 \\(0.4\\times0.9^2=0.324\\)。保留兩條候選，就有機會讓第二條路走到後面。</p><figure><a href=\"assets/frames/N6aRv06iv2g/frame-002980.webp\"><img src=\"assets/frames/N6aRv06iv2g/frame-002980.webp\" alt=\"紅色greedy路徑與綠色高總機率路徑\" loading=\"lazy\"></a><figcaption>根節點先選 A 的局部機率較高；綠色路徑後面兩步各有 0.9，因此三步相乘後的分數較高。 <a href=\"https://www.youtube.com/watch?v=N6aRv06iv2g&t=2980s\" target=\"_blank\" rel=\"noopener\">原片 49:40</a></figcaption></figure><p>Sampling 常搭配 temperature：\\(p_i(\\tau)=\\exp(z_i/\\tau)/\\sum_j\\exp(z_j/\\tau)\\)，其中 \\(z_i\\) 是 logit，\\(\\tau>0\\)。降低 \\(\\tau\\) 會拉開 logits 的差距，分布更集中；提高 \\(\\tau\\) 會使分布較平坦。</p><p>若原本三個候選機率是 \\((0.6,0.3,0.1)\\)，取 \\(\\tau=0.5\\) 等於先平方再正規化，得到約 \\((0.7826,0.1957,0.0217)\\)。完整的 beam 候選表、EOS 計分、top-k/top-p 與原片的文字重複例子，都在<a href=\"#/lesson/seq2seq-training-decoding\">訓練與解碼篇</a>逐步展開。</p>"
+    },
+    {
+      "id": "run-model",
+      "title": "跑一次完整小模型，對照每條箭頭",
+      "html": "<p>可執行程式放在 <a href=\"experiments/math_transformer_seq2seq.py\">math_transformer_seq2seq.py</a>，數值保存在 <a href=\"experiments/output/math-transformer-seq2seq/results.json\">results.json</a>。它包含前面的手算，以及真正的兩層 encoder、兩層 decoder：寬度 \\(d=4\\)、2 個 head、FFN 隱層寬度 8，dropout 為 0，CPU float64。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"跑一次完整小模型，對照每條箭頭：程式碼\"><code>.qa/torch-env/Scripts/python.exe experiments/math_transformer_seq2seq.py</code></pre><p>小模型的來源 ID 是 <code>[7,8,9,0]</code>，最後的 0 是 padding；decoder 輸入是 <code>[1,2,3,4,5]</code>，標籤是 <code>[2,3,4,5,6]</code>。此例指定 1 為 BOS，2–5 為機、器、學、習，6 為 EOS。embedding 將 ID 轉成向量，encoder 讀來源，decoder 按 causal mask 讀前綴，再透過 cross-attention 讀 encoder。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"跑一次完整小模型，對照每條箭頭表格\"><table style=\"min-width:600px\"><thead><tr><th>改動或比較</th><th>實跑結果</th></tr></thead><tbody><tr><td>整句一次算／逐段前綴算</td><td>最大 logits 差 \\(6.66\\times10^{-16}\\)</td></tr><tr><td>改第 4、5 個輸入 token</td><td>前 3 列 logits 差 0</td></tr><tr><td>改來源 padding 的 ID，保留兩處來源遮罩</td><td>logits 差 0</td></tr><tr><td>同樣改 padding，讓所有來源位置可見</td><td>最大 logits 差約 0.38337</td></tr></tbody></table></div><p>「兩處來源遮罩」是 encoder self-attention 的 <code>src_key_padding_mask</code>，以及 decoder cross-attention 的 <code>memory_key_padding_mask</code>。前者讓有效來源位置不讀 padding，後者讓 decoder 不讀那個 padding 位置的 encoder 輸出。這份實驗採 dense encoder 路徑，padding 位置本身仍可產生非零向量，所以讀取端的遮罩有明確作用。</p><p>接著只拿這一組固定來源與目標，做 120 次 SGD 更新，學習率 0.08。平均 token loss 從 2.70847 降到 0.05366；再從 BOS 開始，逐步取 argmax 並回饋，得到 <code>[1,2,3,4,5,6]</code>，也就是 BOS、機、器、學、習、EOS。這一段可以用來觀察單筆資料如何被學進模型，改成完整翻譯資料集的訓練流程則接<a href=\"#/lesson/machine-translation-workshop\">機器翻譯作業</a>。</p><p>想先動手改一個地方，可以把第三個來源位置也遮掉，再看輸出分數怎麼變；或把輸出層的某一個 bias 增加 1，觀察那個 token 的機率如何被拉高。沿著來源、前綴、attention、logits、選擇這五步走，就能定位每個變動發生在哪裡。</p>"
+    },
+    {
+      "id": "transformer-en2021-map",
+      "title": "英文上半段：從不同輸出格式走到 Encoder",
+      "html": "<p>2022 課表引用的這支英文 Transformer 上半段，從不同的 seq2seq 任務走到 encoder。下表按完整影片安排閱讀位置；官方投影片對應第 1–21 頁。數學步驟可沿本篇直接讀，語音示範則保留原片入口。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Transformer 1/2：完整影片與講義位置\"><table><caption>Transformer 1/2：完整影片與講義位置</caption><thead><tr><th scope=\"col\">原片範圍</th><th scope=\"col\">投影片</th><th scope=\"col\">內容</th><th scope=\"col\">閱讀位置</th></tr></thead><tbody><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=0s\" target=\"_blank\" rel=\"noopener\">0:00–1:30</a></th><td>1–2</td><td>輸入、輸出長度如何決定</td><td><a href=\"#/lesson/transformer-generation?section=seq2seq-output\">可變長度的輸出</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=90s\" target=\"_blank\" rel=\"noopener\">1:30–4:39</a></th><td>2</td><td>語音辨識、文字翻譯與語音翻譯</td><td><a href=\"#/lesson/transformer-generation?section=seq2seq-output\">任務如何定義序列</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=279s\" target=\"_blank\" rel=\"noopener\">4:39–7:37</a></th><td>3–4</td><td>台語語音搭配華語字幕；資料雜訊</td><td><a href=\"#/lesson/transformer-generation?section=speech-output\">語音與文字的配對</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=457s\" target=\"_blank\" rel=\"noopener\">7:37–10:30</a></th><td>5</td><td>台語辨識／翻譯的四個示範</td><td><a href=\"#/lesson/transformer-generation?section=speech-output\">辨認輸出意思，見下方原片圖</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=630s\" target=\"_blank\" rel=\"noopener\">10:30–12:35</a></th><td>6</td><td>華語文字經台羅再合成台語</td><td><a href=\"#/lesson/transformer-generation?section=speech-output\">台語合成的兩階段</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=755s\" target=\"_blank\" rel=\"noopener\">12:35–16:38</a></th><td>7–8</td><td>聊天、問答與把NLP任務寫成文字</td><td><a href=\"#/lesson/transformer-generation?section=seq2seq-output\">輸入問題與context，產生答案</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=998s\" target=\"_blank\" rel=\"noopener\">16:38–18:32</a></th><td>9</td><td>實際任務中的模型選擇與課程連結</td><td><a href=\"#/lesson/transformer-generation?section=encoder-shapes\">Encoder保留每個來源位置</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=1112s\" target=\"_blank\" rel=\"noopener\">18:32–22:28</a></th><td>10–12</td><td>把句法樹寫成括號序列</td><td><a href=\"#/lesson/transformer-generation?section=other-outputs\">樹的線性表示</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=1348s\" target=\"_blank\" rel=\"noopener\">22:28–24:41</a></th><td>13</td><td>多標籤分類與兩篇order-free論文</td><td><a href=\"#/lesson/transformer-generation?section=set-likelihood-en2021\">集合機率</a>、<a href=\"#/lesson/transformer-generation?section=order-free-en2021\">錯誤前綴後的目標</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=1481s\" target=\"_blank\" rel=\"noopener\">24:41–25:19</a></th><td>14</td><td>DETR物件偵測</td><td><a href=\"#/lesson/attention-applications?section=vision-models\">物件queries與集合配對</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=1519s\" target=\"_blank\" rel=\"noopener\">25:19–26:26</a></th><td>15–16</td><td>Encoder／decoder與Transformer</td><td><a href=\"#/lesson/transformer-generation?section=encoder-shapes\">來源序列的形狀</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=1586s\" target=\"_blank\" rel=\"noopener\">26:26–28:28</a></th><td>17–18</td><td>Self-attention、逐位置FFN與堆疊</td><td><a href=\"#/lesson/transformer-generation?section=block\">一個block的完整計算</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=1708s\" target=\"_blank\" rel=\"noopener\">28:28–29:32</a></th><td>19</td><td>Residual connection</td><td><a href=\"#/lesson/transformer-generation?section=block\">把原向量加回來</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=1772s\" target=\"_blank\" rel=\"noopener\">29:32–31:12</a></th><td>19</td><td>LayerNorm的計算軸</td><td><a href=\"#/lesson/transformer-generation?section=layer-norm\">沿同一位置的特徵計算</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=1872s\" target=\"_blank\" rel=\"noopener\">31:12–33:15</a></th><td>19–20</td><td>第二次residual／norm與原始encoder圖</td><td><a href=\"#/lesson/transformer-generation?section=block\">FFN後的更新</a>、<a href=\"#/lesson/attention-basics?section=permutation\">位置資訊</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=1995s\" target=\"_blank\" rel=\"noopener\">33:15–34:18</a></th><td>21</td><td>Pre-LN與Post-LN</td><td><a href=\"#/lesson/transformer-generation?section=norm-order\">LayerNorm插入的位置</a></td></tr><tr><th scope=\"row\"><a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=2058s\" target=\"_blank\" rel=\"noopener\">34:18–34:57</a></th><td>21</td><td>PowerNorm參考與encoder段落收束</td><td><a href=\"#/lesson/transformer-generation?section=norm-order\">沿公式比較normalization的位置</a></td></tr></tbody></table></div><details><summary>把語音、樹與物件改寫成模型能輸出的序列</summary><figure><a href=\"assets/frames/zmOuJkH9l9M/frame-000248.webp\"><img src=\"assets/frames/zmOuJkH9l9M/frame-000248.webp\" alt=\"語音辨識、文字翻譯和語音翻譯並排；各任務的輸入與輸出序列長度可以不同。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>語音輸入的影格數與文字輸出的字數各自決定。文字翻譯也一樣：四個中文字可以對應兩個英文詞；decoder 要同時學內容與停止時機。 <a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=248s\" target=\"_blank\" rel=\"noopener\">4:08</a></figcaption></figure><figure><a href=\"assets/frames/zmOuJkH9l9M/frame-000407.webp\"><img src=\"assets/frames/zmOuJkH9l9M/frame-000407.webp\" alt=\"台語語音以辨識或翻譯得到不同文字，資料來源是鄉土劇的語音與華語字幕，列出1500小時訓練資料。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一段台語，若要輸出台語文字，是語音辨識；若要輸出華語意思，就成了語音翻譯。課堂以鄉土劇語音和華語字幕配對，使用約 1,500 小時資料訓練這個方向。 <a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=407s\" target=\"_blank\" rel=\"noopener\">6:47</a></figcaption></figure><figure><a href=\"assets/frames/zmOuJkH9l9M/frame-000620.webp\"><img src=\"assets/frames/zmOuJkH9l9M/frame-000620.webp\" alt=\"四句台語示範的文字輸出，後兩句另外列出正確意思。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>前兩句順利產生可讀的華語；後兩句顯示意思會錯在哪裡：第三句把「膩」辨成「生」，第四句改變了誰拜託誰。若想直接聽對應聲音，可開 <a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=542s\" target=\"_blank\" rel=\"noopener\">9:02</a> 與 <a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=578s\" target=\"_blank\" rel=\"noopener\">9:38</a>。 <a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=620s\" target=\"_blank\" rel=\"noopener\">10:20</a></figcaption></figure><figure><a href=\"assets/frames/zmOuJkH9l9M/frame-000705.webp\"><img src=\"assets/frames/zmOuJkH9l9M/frame-000705.webp\" alt=\"台語語音合成投影片呈現Tacotron架構與示範句，資料來源為台灣媠聲2.0。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>課堂的使用方式先將華語文字轉成台羅，再由台語合成模型產生聲音。這把「要說哪些台語音節」與「如何發成聲音」接成兩個可訓練的步驟；本篇 <a href=\"#/lesson/transformer-generation?section=speech-output\">語音輸出</a> 已展開這個流程。 <a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=705s\" target=\"_blank\" rel=\"noopener\">11:45</a></figcaption></figure><figure><a href=\"assets/frames/zmOuJkH9l9M/frame-000877.webp\"><img src=\"assets/frames/zmOuJkH9l9M/frame-000877.webp\" alt=\"表格將翻譯、摘要、自然語言推論、情感判斷等任務排成Question、Context、Answer三欄。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把任務要求放進 question，把資料放進 context，輸出就能統一寫成 answer。情感分類的答案可能只有一個標籤，摘要則是一整段文字；輸出格式決定模型需要生成多少內容。 <a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=877s\" target=\"_blank\" rel=\"noopener\">14:37</a></figcaption></figure><figure><a href=\"assets/frames/zmOuJkH9l9M/frame-001228.webp\"><img src=\"assets/frames/zmOuJkH9l9M/frame-001228.webp\" alt=\"下方句法樹以S、NP、VP、ADJV分組，上方用帶括號的序列表示同一棵樹。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>括號保存父子關係，類別名稱保存節點種類。逐個讀取這串 token，就能把樹重新組回來；因此 decoder 可以用序列方式產生結構化答案。 <a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=1228s\" target=\"_blank\" rel=\"noopener\">20:28</a></figcaption></figure><figure><a href=\"assets/frames/zmOuJkH9l9M/frame-001500.webp\"><img src=\"assets/frames/zmOuJkH9l9M/frame-001500.webp\" alt=\"DETR圖把影像特徵接入transformer，由多個object queries分別輸出類別與框。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每個物件 query 提出一個類別與框的候選。訓練時要把預測候選配對到目標物件，完整數值入口在 <a href=\"#/lesson/attention-applications?section=vision-models\">DETR 的集合輸出</a>；標籤集合的另一種處理則見前面的 <a href=\"#/lesson/transformer-generation?section=set-likelihood-en2021\">兩種順序實算</a>。 <a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=1500s\" target=\"_blank\" rel=\"noopener\">25:00</a></figcaption></figure></details><details><summary>沿 encoder 圖追 attention、residual 與 LayerNorm</summary><figure><a href=\"assets/frames/zmOuJkH9l9M/frame-001840.webp\"><img src=\"assets/frames/zmOuJkH9l9M/frame-001840.webp\" alt=\"LayerNorm示意在同一個位置的K個特徵內計算平均與標準差，旁邊保留self-attention與residual相加。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>平均與標準差沿同一位置的特徵維度計算。原片稍後口頭更正分子應使用原來的 xᵢ；本文 <a href=\"#/lesson/transformer-generation?section=layer-norm\">LayerNorm 算例</a> 使用 (xᵢ−μ)/√(σ²+ε)，再接可學的 γ、β。 <a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=1840s\" target=\"_blank\" rel=\"noopener\">30:40</a></figcaption></figure><figure><a href=\"assets/frames/zmOuJkH9l9M/frame-001964.webp\"><img src=\"assets/frames/zmOuJkH9l9M/frame-001964.webp\" alt=\"原始Transformer encoder的多頭注意力、Add＆Norm、Feed Forward、第二次Add＆Norm與位置編碼完整呈現。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>沿圖由下往上讀，一次 block 先讓各位置交換資訊，再由 FFN 各自改寫特徵；兩段都有 residual 與 normalization。位置編碼在堆疊前加入，幫模型區分同一個詞出現在哪個位置。 <a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=1964s\" target=\"_blank\" rel=\"noopener\">32:44</a></figcaption></figure><figure><a href=\"assets/frames/zmOuJkH9l9M/frame-002030.webp\"><img src=\"assets/frames/zmOuJkH9l9M/frame-002030.webp\" alt=\"投影片並排比較Post-LN與Pre-LN的正規化位置，列出LayerNorm研究及PowerNorm參考。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>換成 Pre-LN 時，正規化放進各子層的輸入端，residual 主路的接法也跟著改變。用 <a href=\"#/lesson/transformer-generation?section=norm-order\">本篇兩種順序的公式</a> 對照這張圖，就能沿相同向量追每一個加號。 <a href=\"https://www.youtube.com/watch?v=zmOuJkH9l9M&amp;t=2030s\" target=\"_blank\" rel=\"noopener\">33:50</a></figcaption></figure></details><p>全片長度為 34:57.76，自動英文字幕最後延伸到 34:59.52。閱讀時按實際片尾收束。官方 <a href=\"sources/pdf/ml2021-seq2seq-v9.pdf\">60 頁投影片</a>同時涵蓋上下兩支影片；下一支的 decoder 與訓練方法，接到 <a href=\"#/lesson/seq2seq-training-decoding?section=decoder-en2021-map\">英文版下半段閱讀表</a>。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "來源長度 S=7、decoder 本次輸入長度 T′=4，單一 head 的 cross-attention 分數矩陣是什麼形狀？",
+      "options": [
+        "7×7",
+        "4×7",
+        "4×4"
+      ],
+      "answer": 1,
+      "explanation": "每個目標 query 對每個來源 key 打分，所以 QKᵀ 的列數是 4、欄數是 7。乘上 7×d_v 的 V，回到 4×d_v。"
+    },
+    {
+      "question": "本篇投影矩陣 W_Q 的形狀為 [d_k,d]，每個 token 佔 X 的一列，Q 如何計算？",
+      "options": [
+        "Q=XW_Q",
+        "Q=W_QX",
+        "Q=XW_Qᵀ"
+      ],
+      "answer": 2,
+      "explanation": "X 是 S×d，W_Qᵀ 是 d×d_k，因此乘積為 S×d_k。這與單一欄向量 q=W_Qx 是同一組權重。"
+    },
+    {
+      "question": "對 x=(1,2,3,4) 做本文的 LayerNorm 手算，平均與變異數是多少？",
+      "options": [
+        "平均2.5、變異數1.25",
+        "平均2.5、變異數5/3",
+        "平均0、變異數1"
+      ],
+      "answer": 0,
+      "explanation": "平均為10/4=2.5。四個平方偏差合計5，LayerNorm 以4為分母，得到1.25；標準化後才接近平均0、變異數1。"
+    },
+    {
+      "question": "同一層 FFN 處理兩個 token 時，權重如何安排？",
+      "options": [
+        "每個位置各有一套無關權重",
+        "所有位置共用這一層的 FFN 權重",
+        "FFN 把整個句子所有位置攤平成一個輸入"
+      ],
+      "answer": 1,
+      "explanation": "FFN 逐位置使用同一組 W₁、b₁、W₂、b₂。上一個 attention 子層先交換位置間資訊，FFN 再分別轉換各位置特徵。"
+    },
+    {
+      "question": "三個 value 為1、2、4，原attention logits皆為0。加causal mask後，第二個輸出是多少？",
+      "options": [
+        "7/3",
+        "2",
+        "1.5"
+      ],
+      "answer": 2,
+      "explanation": "第二列只看前兩個位置，softmax 權重各為1/2，輸出是(1+2)/2=1.5。第三個位置被遮住。"
+    },
+    {
+      "question": "Cross-attention 權重(1/7,2/7,4/7)，value依序(1,0)、(0,1)、(2,2)，輸出為何？",
+      "options": [
+        "(9/7,10/7)",
+        "(1/7,2/7)",
+        "(7,7)"
+      ],
+      "answer": 0,
+      "explanation": "第一維為(1+0+8)/7=9/7，第二維為(0+2+8)/7=10/7。權重加總為1，輸出是三個 value 的加權平均。"
+    },
+    {
+      "question": "正確句子是機器學習；第3個decoder輸入位置是器，teacher forcing 的該位置標籤應是？",
+      "options": [
+        "器",
+        "學",
+        "EOS"
+      ],
+      "answer": 1,
+      "explanation": "輸入向右移一格。第3列可看到BEGIN、機、器，目標是預測下一個學。EOS 是第5列的標籤。"
+    },
+    {
+      "question": "固定來源下，AB、CD各有0.5機率。若各位置使用正確marginal獨立抽樣，AB與CD合計機率是多少？",
+      "options": [
+        "1",
+        "0.75",
+        "0.5"
+      ],
+      "answer": 2,
+      "explanation": "第一位置A/C各0.5，第二位置B/D各0.5，所以四種組合各0.25。AB和CD合計0.5，另外0.5落到AD與CB。"
+    },
+    {
+      "question": "原始 encoder–decoder Transformer 中，各 decoder 層一般讀哪一份來源表示？",
+      "options": [
+        "Encoder 最後一層的輸出，各 decoder 層再用自己的投影權重",
+        "只讀相同層號的 encoder 輸出",
+        "每層隨機抽一段來源"
+      ],
+      "answer": 0,
+      "explanation": "原始架構把encoder頂層H交給各decoder層。各層的W_K與W_V是各自的參數，因此得到的來源key/value可以不同。"
+    },
+    {
+      "question": "基礎分布(0.6,0.3,0.1)把temperature從1降到0.5後，最大候選機率約為？",
+      "options": [
+        "0.6",
+        "0.7826",
+        "0.4727"
+      ],
+      "answer": 1,
+      "explanation": "以logit除以0.5等於把原機率平方後正規化：0.36/(0.36+0.09+0.01)=0.7826087。0.4727對應本例temperature=2。"
+    },
+    {
+      "question": "集合{A,B}可以由AB EOS或BA EOS交出，兩條路徑機率分別.30與.24，集合機率是多少？",
+      "options": [
+        "0.072",
+        "0.54",
+        "0.27"
+      ],
+      "answer": 1,
+      "explanation": "兩個完整輸出事件互斥，對應同一集合，因此相加為.54。"
+    },
+    {
+      "question": "固定AB標籤，使用自然對數的loss是多少？",
+      "options": [
+        "約0.616186",
+        "約1.427116",
+        "約1.203973"
+      ],
+      "answer": 2,
+      "explanation": "固定AB的loss為−log.30。"
+    },
+    {
+      "question": "每次等機率選AB或BA當訓練標籤，期望loss的公式是？",
+      "options": [
+        "−log(.30×.24)/4",
+        "−log(.30+.24)",
+        "−(log.30+log.24)/2"
+      ],
+      "answer": 2,
+      "explanation": "兩種標籤序列各以1/2機率出現，所以平均兩個負對數。"
+    },
+    {
+      "question": "集合loss的梯度，在這組初值給AB與BA各多少權重？",
+      "options": [
+        "5/9與4/9",
+        "各1/2",
+        "0.30與0.24"
+      ],
+      "answer": 0,
+      "explanation": "將各路徑機率除以集合機率.54，得到.30/.54與.24/.54。"
+    },
+    {
+      "question": "固定AB的一次更新，起點B的logit梯度為+.3；gradient descent會如何移動它？",
+      "options": [
+        "提高B的logit",
+        "降低B的logit",
+        "保持原值"
+      ],
+      "answer": 1,
+      "explanation": "z←z−η∇L，因此正梯度讓B的logit降低；BA路徑的起點機率也跟著受影響。"
+    },
+    {
+      "question": "七個logits模型從相同初值以η=.2更新，固定AB的BA路徑機率如何變化？",
+      "options": [
+        ".24降到約.220023",
+        ".24升到約.343037",
+        "保持.24"
+      ],
+      "answer": 0,
+      "explanation": "約.343037是更新後AB的機率；BA降到約.220023。"
+    },
+    {
+      "question": "起點A/B機率互換後，AB=.18、BA=.40。為何兩種順序平均的負對數保持相同？",
+      "options": [
+        "因為它們相乘仍是.072",
+        "因為它們相加仍是.54",
+        "因為EOS固定為1，所有loss都不變"
+      ],
+      "answer": 0,
+      "explanation": "平均負對數為−1/2 log(pr)，乘積維持.072；加總則從.54變成.58。"
+    },
+    {
+      "question": "正確集合{A,B,D}，已輸出B,C。在2019 Table1的OCD目標中，下一步怎麼分配？",
+      "options": [
+        "只讓EOS機率為1",
+        "C的機率為1",
+        "A與D各1/2，其餘為0"
+      ],
+      "answer": 2,
+      "explanation": "A、D尚未出現，兩者都能接上最佳完整答案。"
+    },
+    {
+      "question": "在B,C前綴後直接EOS，reward=−漏掉數−多出數，結果是多少？",
+      "options": [
+        "−1",
+        "−3",
+        "−2"
+      ],
+      "answer": 1,
+      "explanation": "漏A、D兩個，加上錯誤C一個，合計−3。"
+    },
+    {
+      "question": "在B,C後補A、D再EOS，最好的完整reward是多少？",
+      "options": [
+        "0",
+        "−1",
+        "−3"
+      ],
+      "answer": 1,
+      "explanation": "正確標籤全部補齊，剩下多出的C，reward為−1。"
+    },
+    {
+      "question": "前綴B的raw p=(.15,.10,.50,.20,.05)，遮掉B後抽到C的機率是多少？",
+      "options": [
+        ".50",
+        ".40",
+        "5/9"
+      ],
+      "answer": 2,
+      "explanation": "可抽樣的總量是1−.10=.90，C為.50/.90=5/9。"
+    },
+    {
+      "question": "B前綴的q對A、D各給.5。原始p的CE與KL分別約是多少？",
+      "options": [
+        "CE=1.753279，KL=1.060132",
+        "CE=1.060132，KL=1.753279",
+        "CE=KL=1.753279"
+      ],
+      "answer": 0,
+      "explanation": "KL=CE−H(q)，此時H(q)=log2≈.693147。"
+    },
+    {
+      "question": "B,C,A,D之後，抽樣只剩EOS，但raw p(EOS)=.8。按2019 Eq10算的單步loss約為？",
+      "options": [
+        "1",
+        "0",
+        ".223144"
+      ],
+      "answer": 2,
+      "explanation": "Eq10使用原始模型分布，−log.8≈.223144。"
+    },
+    {
+      "question": "2017 Order-Free RNN v3第5頁，初始候選池與訓練loss如何定義？",
+      "options": [
+        "候選只含正確標籤，loss是2019的KL",
+        "候選含全部類別，每步以sigmoid多標籤BCE學完整答案",
+        "候選只有EOS，loss是平方誤差"
+      ],
+      "answer": 1,
+      "explanation": "這是2017 v3的Eq8–10設定，與2019按模型前綴建立最佳後續策略的做法各有定義。"
+    }
+  ],
+  "related": [
+    "attention-basics",
+    "seq2seq-training-decoding",
+    "machine-translation-workshop",
+    "position-encoding",
+    "kv-cache",
+    "pretrain-alignment",
+    "constituency-parsing-2020",
+    "bert-introduction-finetuning-2020"
+  ],
+  "updated": "2026-11-13"
+}

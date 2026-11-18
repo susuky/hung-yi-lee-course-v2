@@ -1,0 +1,608 @@
+{
+  "id": "gan-f-divergence-2018",
+  "title": "f-GAN：從分布的差異，推回判別器的目標函數",
+  "topic": "影像生成",
+  "summary": "沿2018 General Framework，把KL、凸共軛與兩批樣本的平均接成同一條推導。用三格分布實算判別器下界、生成器更新，再看reverse KL、模式塌縮與多生成器混合。",
+  "level": "進階",
+  "minutes": 100,
+  "prerequisites": [
+    "gan"
+  ],
+  "routes": [
+    "generation",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "keywords": [
+    "f-GAN",
+    "f-divergence",
+    "Fenchel conjugate",
+    "凸共軛",
+    "KL",
+    "reverse KL",
+    "Jensen",
+    "density ratio",
+    "variational lower bound",
+    "mode collapse",
+    "mode dropping",
+    "ensemble",
+    "2018 GAN"
+  ],
+  "sources": [
+    {
+      "id": "av1bqilLsyQ",
+      "title": "GAN Lecture 5 (2018): General Framework",
+      "url": "https://www.youtube.com/watch?v=av1bqilLsyQ",
+      "year": 2018,
+      "kind": "video",
+      "read": "creator zh-TW全359 cues，0–1503.70秒；實際媒體1503.910023秒。31候選原幀全部960×720原生檢視。全片定義、共軛、變分界、mode collapse/dropping與ensemble均逐段對讀。"
+    },
+    {
+      "id": "ml2020-fgan",
+      "title": "MLDS 2018：fGAN General Framework",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/fGAN.pdf",
+      "year": 2018,
+      "kind": "slides",
+      "pdf": "sources/pdf/ml2020-fgan.pdf",
+      "read": "全11頁文字與影片對照。catalog沿用ml2020 ID；官方URL及原授課年份為2018。PDF p2的KL/reverse KL圖在影片後半才講；影片另含mode collapse/dropping及ensemble畫面。"
+    },
+    {
+      "id": "gan2018-fgan-1606.00709v1",
+      "title": "Nowozin, Cseke & Tomioka：f-GAN",
+      "url": "https://arxiv.org/abs/1606.00709v1",
+      "year": 2016,
+      "kind": "paper",
+      "pdf": "sources/papers/gan2018-fgan-1606.00709v1.pdf",
+      "read": "v1全17頁全文；p3–4原頁檢視，核式2–8、Table1/2、p11–12擴充表與p15–16受限生成器例子。本文直接代入定義，將表中JS一列的生成函數標為2JS，Pearson分母採q；版本差異留閱讀紀錄。"
+    },
+    {
+      "id": "mlds2018-general-framework-course",
+      "title": "MLDS 2018 官方課表：General Framework",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/mlds/2018-spring.php",
+      "year": 2018,
+      "kind": "course",
+      "read": "mlds2018-spring-t05-r006的原始影片與PDF連結；同片亦由2022 r007引用。"
+    },
+    {
+      "id": "mlds2018-fgan-pptx",
+      "title": "fGAN 官方 PPTX：14張投影片與講者備註",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/fGAN.pptx",
+      "year": 2018,
+      "kind": "slides",
+      "pptx": "sources/pptx/mlds2018-fgan-pptx.pptx",
+      "read": "14張投影片及9份備註全文；後3張接mode collapse、mode switching與ensemble。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "choose-the-distribution-question",
+      "title": "判別器的 loss，是從哪裡來的？",
+      "html": "<p>在 <a href=\"#/lesson/gan\">基本 GAN</a>，我們讓判別器提高真圖的分數、壓低生成圖的分數，再讓生成器追著高分走。那組 log loss 和 JS divergence 連在一起。現在把問題往前推一步：<strong>如果我們想讓生成分布接近資料的 KL，判別器該怎麼評分？</strong></p><p>2018 年這一講給的是一種造出目標函數的方法。先挑比較分布的規則 \\(f\\)，替它找一個叫做「凸共軛」的函數，最後得到兩批樣本都算得出的平均值。原本式子裡的密度比，會在推導途中消掉。</p><p>我們用同一組三格分布走完整條路：先直接算出真正的 KL，再訓練只有三個參數的判別器，最後更新生成機率。你會看見判別器學到了什麼，也能指出哪一步正在把生成分布推回目標。</p>"
+    },
+    {
+      "id": "three-boxes",
+      "title": "先把圖片縮成三個盒子",
+      "html": "<p>暫時把資料分成 A、B、C 三種。\\(P\\) 是資料的分布，\\(Q\\) 是目前生成器的分布；每欄加總都等於 1。這組數字也出現在 <a href=\"#/lesson/gan-wasserstein\">GAN 與 Wasserstein 講義</a>，這次用它追判別器的來源。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"先把圖片縮成三個盒子\"><table><caption id=\"fgan-three-boxes\">本篇固定使用的教學分布</caption><thead><tr><th scope=\"col\">類型</th><th scope=\"col\">資料 p</th><th scope=\"col\">生成 q</th><th scope=\"col\">比值 p/q</th></tr></thead><tbody><tr><th scope=\"row\">A</th><td>0.2</td><td>0.6</td><td>1/3</td></tr><tr><th scope=\"row\">B</th><td>0.5</td><td>0.1</td><td>5</td></tr><tr><th scope=\"row\">C</th><td>0.3</td><td>0.3</td><td>1</td></tr></tbody></table></div><p>A 被生成得太多，B 太少，C 的比例剛好。比值 \\(p/q\\) 把這個方向寫成數字：大於 1 表示資料相對較多，小於 1 表示生成器相對較多。</p><p>本篇的手算使用正機率與自然對數。放到連續圖片空間時，表格裡的機率改成密度、加總改成積分；後面用樣本平均的形式保持相同。</p>"
+    },
+    {
+      "id": "one-f-many-divergences",
+      "title": "把比值送進 f，就得到一種比較方式",
+      "html": "<figure><a href=\"assets/frames/av1bqilLsyQ/frame-000145.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-000145.webp\" alt=\"f-divergence 定義為對 q(x)f(p(x)/q(x)) 積分，旁列 f 凸與 f(1)=0\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>比值先進入 f，再以 Q 的權重平均。f 決定不同位置的比例差異要付出多少代價。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=145s\" target=\"_blank\" rel=\"noopener\">原片 2:25</a>）</figcaption></figure><p>離散版寫成：</p>\\[D_f(P\\|Q)=\\sum_iq_i f\\!\\left(\\frac{p_i}{q_i}\\right).\\]<p>這裡的小寫 \\(f\\) 是你選的凸函數，負責把一個比值轉成代價；生成圖片的網路仍叫 \\(G\\)。例如選 \\(f(u)=u\\log u\\)，就會得到 KL。</p><p>凸函數的圖形向上彎，兩點之間的弦在曲線上方。課堂要求 \\(f(1)=0\\)：當兩個分布相同，每個比值都是 1，算出的差異自然是 0。</p>"
+    },
+    {
+      "id": "jensen-step",
+      "title": "為什麼整體不會小於零",
+      "html": "<figure><a href=\"assets/frames/av1bqilLsyQ/frame-000285.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-000285.webp\" alt=\"完整非負性推導：Jensen 不等式把 f 移到加權平均之外，最後得到 f(1)=0\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這裡的關鍵是 q 的總和為 1，因此它們可以當加權平均的權重。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=285s\" target=\"_blank\" rel=\"noopener\">原片 4:45</a>）</figcaption></figure><p>令 \\(r_i=p_i/q_i\\)。這些比值在 \\(Q\\) 下的平均值是：</p>\\[\\begin{aligned}\\sum_iq_ir_i&=\\sum_iq_i\\frac{p_i}{q_i}\\\\&=\\sum_ip_i=1.\\end{aligned}\\]<p>凸函數的 Jensen 不等式告訴我們：先套函數再平均，會大於或等於先平均再套函數。因此：</p>\\[\\begin{aligned}D_f(P\\|Q)&=\\sum_iq_if(r_i)\\\\&\\ge f\\!\\left(\\sum_iq_ir_i\\right)\\\\&=f(1)=0.\\end{aligned}\\]<p>沿用三格例子，\\(0.6(1/3)+0.1(5)+0.3(1)=1\\)，可以直接檢查平均這一步。KL 的 \\(u\\log u\\) 是嚴格凸的，正權重下要取等號，所有比值都得相同；它們的平均又是 1，所以 \\(P=Q\\)。</p><p>如果選的是直線 \\(f(u)=u-1\\)，整個式子會變成 \\(\\sum_i(p_i-q_i)=0\\)，對每一對分布都是零。想用「零差異」辨認分布相同時，KL 這種嚴格凸的選擇就有明確的等號條件。</p>"
+    },
+    {
+      "id": "substitute-f",
+      "title": "同一張機率表，KL 和 reverse KL 算出不同數字",
+      "html": "<figure><a href=\"assets/frames/av1bqilLsyQ/frame-000345.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-000345.webp\" alt=\"三列分別把 u log u、負 log u、(u−1)平方代入，得到 KL、reverse KL、分母為 q 的 chi-square\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每一列都從同一個 q·f(p/q) 出發。把 q 與 p/q 相乘的那一步寫出來，方向就不容易顛倒。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=345s\" target=\"_blank\" rel=\"noopener\">原片 5:45</a>）</figcaption></figure><p>以 KL 為例：</p>\\[\\begin{aligned}D_f(P\\|Q)&=\\sum_iq_i\\frac{p_i}{q_i}\\log\\frac{p_i}{q_i}\\\\&=\\sum_ip_i\\log\\frac{p_i}{q_i}.\\end{aligned}\\]<p>三格的貢獻是 \\(0.2\\log(1/3)\\)、\\(0.5\\log5\\)、\\(0.3\\log1\\)，合計 <strong>0.584996498</strong>。A 這一格的貢獻為負；前一節證明的是整個加權和非負。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一張機率表，KL 和 reverse KL 算出不同數字\"><table><caption id=\"fgan-divergence-values\">同一組 P、Q，直接代入定義</caption><thead><tr><th scope=\"col\">選的 f(u)</th><th scope=\"col\">得到的式子</th><th scope=\"col\">數值</th></tr></thead><tbody><tr><th scope=\"row\">\\(u\\log u\\)</th><td>\\(\\sum p_i\\log(p_i/q_i)\\)</td><td>0.584996498</td></tr><tr><th scope=\"row\">\\(-\\log u\\)</th><td>\\(\\sum q_i\\log(q_i/p_i)\\)</td><td>0.498223582</td></tr><tr><th scope=\"row\">\\((u-1)^2\\)</th><td>\\(\\sum(p_i-q_i)^2/q_i\\)</td><td>1.866666667</td></tr></tbody></table></div><p>reverse KL 使用 \\(Q\\) 加權，因此會改變哪些位置的代價比較重。等一下的兩個候選生成器，會讓這個差別直接改變選擇結果。</p>"
+    },
+    {
+      "id": "hold-t-search-u",
+      "title": "共軛先做一件事：固定 t，挑出最高的值",
+      "html": "<p>下一個名字是 <strong>Fenchel conjugate，凸共軛</strong>。先把它看成一個計算問題：固定數字 \\(t\\)，試各種 \\(u\\)，計算 \\(ut-f(u)\\)，取最高能到達的值。</p>\\[f^*(t)=\\sup_{u\\in\\operatorname{dom}f}\\{ut-f(u)\\}.\\]<p>\\(\\sup\\) 是最小上界；最高值實際能取到時，就和 \\(\\max\\) 相同。原片使用 max，我們接下來的 KL 例子每個有限 \\(t\\) 都能找到最高點。</p><figure><a href=\"assets/frames/av1bqilLsyQ/frame-000447.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-000447.webp\" alt=\"固定 t1 後，三個候選 x 對應三個橘點，最高點標為 f星(t1)\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先固定橫軸上的 t₁，垂直比較不同候選值。圖中的 x 是共軛裡的候選數字；本篇改叫 u，讓它與資料樣本 x 分開。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=447s\" target=\"_blank\" rel=\"noopener\">原片 7:27</a>）</figcaption></figure><p>在這張圖，\\(x_1t_1-f(x_1)\\) 最高，所以 \\(x_1\\) 贏。這一步改變的是候選 \\(u\\)；\\(t_1\\) 已固定。算完這個位置，才換下一個 \\(t\\)。</p>"
+    },
+    {
+      "id": "winner-changes",
+      "title": "t 換了，贏家也可以換",
+      "html": "<figure><a href=\"assets/frames/av1bqilLsyQ/frame-000472.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-000472.webp\" alt=\"t1 的最高點來自 x1，t2 的最高點改來自 x3\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>右邊重新排了一次候選值；同一個 u 沒有一路包辦所有 t。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=472s\" target=\"_blank\" rel=\"noopener\">原片 7:52</a>）</figcaption></figure><p>\\(f^*\\) 要記下的是「每個 \\(t\\) 對應的最高值」。在 \\(t_1\\) 贏的候選，到 \\(t_2\\) 可能被另一個候選超過。把所有 \\(t\\) 都這樣算過，就畫出整條 \\(f^*(t)\\)。</p><p>這也預告了判別器稍後的工作：每個資料位置 \\(x\\) 可以需要不同的 \\(t\\)。網路要從 \\(x\\) 決定輸出多少，而不是替整批資料選同一個數。</p>"
+    },
+    {
+      "id": "lines-to-envelope",
+      "title": "把候選連成直線，就看見上包絡",
+      "html": "<figure><a href=\"assets/frames/av1bqilLsyQ/frame-000530.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-000530.webp\" alt=\"每個固定候選 x 對應一條 xt−f(x) 直線，多條直線互相交會\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>固定 u 時，ut−f(u) 對 t 是直線；u 決定斜率，−f(u) 決定截距。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=530s\" target=\"_blank\" rel=\"noopener\">原片 8:50</a>）</figcaption></figure><figure><a href=\"assets/frames/av1bqilLsyQ/frame-000562.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-000562.webp\" alt=\"紅色折線沿著所有候選直線的最高處，標出 f星(t1) 和 f星(t2)\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>紅線在每個橫座標都選最高的候選，這條輪廓叫上包絡。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=562s\" target=\"_blank\" rel=\"noopener\">原片 9:22</a>）</figcaption></figure><p>只畫幾條線時，上包絡是折線；候選變得連續而密集時，可能形成平滑曲線。上包絡是凸的：你沿著 \\(t\\) 往右走，被選中的線會接到更大的斜率。</p><p>原片這裡用一般凸函數示意，所以線有正、負斜率。下一個 KL 例子的候選 \\(u\\) 是正數，畫出的候選直線斜率也都為正。</p>"
+    },
+    {
+      "id": "kl-conjugate",
+      "title": "把原片略過的微分算完：為什麼會出現 exp(t−1)",
+      "html": "<figure><a href=\"assets/frames/av1bqilLsyQ/frame-000652.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-000652.webp\" alt=\"u log u 的候選直線上方標出 f星(t)=exp(t−1)\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把所有正數 u 都納入候選，最高值會形成指數曲線。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=652s\" target=\"_blank\" rel=\"noopener\">原片 10:52</a>）</figcaption></figure><p>選 \\(f(u)=u\\log u\\)，固定 \\(t\\) 後，要最大化：</p>\\[h_t(u)=ut-u\\log u,\\qquad u\\gt0.\\]<p>對 \\(u\\) 微分，找到斜率為零的位置：</p>\\[\\begin{aligned}h_t'(u)&=t-\\log u-1,\\\\h_t'(u)=0&\\Rightarrow\\log u=t-1,\\\\u^*&=e^{t-1}.\\end{aligned}\\]<p>再看二階導數 \\(h_t''(u)=-1/u\\lt0\\)，這個位置確實是最大值。把 \\(u^*\\) 代回原式：</p>\\[\\begin{aligned}f^*(t)&=e^{t-1}t-e^{t-1}(t-1)\\\\&=e^{t-1}.\\end{aligned}\\]<figure><a href=\"assets/frames/av1bqilLsyQ/frame-000676.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-000676.webp\" alt=\"原片完整列出 h 的微分、u=exp(t−1) 及代回後的抵銷\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原片快速翻過的證明就在這一頁。先求最佳 u，再代回最高值，兩個步驟各自有用途。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=676s\" target=\"_blank\" rel=\"noopener\">原片 11:16</a>）</figcaption></figure><p>例如 \\(t=2\\)，最佳候選是 \\(u=e\\)，最高值也是 \\(e\\)。一個是在說「選哪個 u」，另一個是在說「最後多高」；這個例子剛好得到同一數字。</p>"
+    },
+    {
+      "id": "finite-envelope-example",
+      "title": "只試 0.1、1、10，還差多少？",
+      "html": "<p>沿用原片的三個候選 \\(u=0.1,1,10\\)。固定 \\(t=2\\)，分別代入 \\(2u-u\\log u\\)：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"只試 0.1、1、10，還差多少？\"><table><caption id=\"fgan-envelope-values\">固定 t=2 的候選比較</caption><thead><tr><th scope=\"col\">候選 u</th><th scope=\"col\">ut−u log u</th></tr></thead><tbody><tr><th scope=\"row\">0.1</th><td>0.430258509</td></tr><tr><th scope=\"row\">1</th><td>2.000000000</td></tr><tr><th scope=\"row\">10</th><td>−3.025850930</td></tr><tr><th scope=\"row\">真正最佳 u=e</th><td>2.718281828</td></tr></tbody></table></div><p>只看前三個候選，最高值是 2；加入 \\(u=e\\) 後，就到真正的 \\(f^*(2)=e\\)。<strong>選項範圍會影響你能把最高值推到多高。</strong>稍後把候選換成神經網路能表達的函數，也會遇到同一個問題。</p><figure><a href=\"assets/figures/gan-f-divergence-2018/01-conjugate-envelope.png\"><img src=\"assets/figures/gan-f-divergence-2018/01-conjugate-envelope.png\" alt=\"三條候選直線的橘色上包絡低於藍色指數曲線，在 t=2 時分別為2與2.718282\" width=\"1367\" height=\"812\" loading=\"lazy\" decoding=\"async\"></a><figcaption>本篇實算圖。藍線允許所有 u>0，橘線只允許原片的三個候選；t=2 的差距由上表直接算出。</figcaption></figure>"
+    },
+    {
+      "id": "turn-conjugate-around",
+      "title": "把共軛反過來，就得到一條可用的下界",
+      "html": "<figure><a href=\"assets/frames/av1bqilLsyQ/frame-000727.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-000727.webp\" alt=\"f 與 f星互為共軛，左右兩個最大化式子以雙向箭頭連接\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>對本篇使用的閉凸函數，再取一次共軛會回到 f。接下來把右邊式子用到密度比上。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=727s\" target=\"_blank\" rel=\"noopener\">原片 12:07</a>）</figcaption></figure><p>對這些函數，可以把 \\(f\\) 寫回：</p>\\[f(u)=\\sup_t\\{ut-f^*(t)\\}.\\]<p>所以你先隨便挑一個合法 \\(t\\)，都會得到：</p>\\[f(u)\\ge ut-f^*(t).\\]<p>這叫 Fenchel–Young 不等式。它的幾何意思很簡單：\\(ut-f^*(t)\\) 是一條位在 \\(f(u)\\) 下方的直線。把斜率挑得剛好，直線就會碰上曲線。</p><p>對可微的 \\(f\\)，碰上曲線的斜率是 \\(t=f'(u)\\)。以 KL 為例，\\(u=5\\) 時 \\(t=1+\\log5=2.609438\\)，代回可得 \\(5t-e^{t-1}=5\\log5=8.047190\\)。如果只挑 \\(t=1\\)，下界是 \\(5-1=4\\)，中間還留著明顯差距。</p>"
+    },
+    {
+      "id": "critic-selects-t",
+      "title": "每個資料位置，交給網路選一個 t",
+      "html": "<figure><a href=\"assets/frames/av1bqilLsyQ/frame-000776.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-000776.webp\" alt=\"將 f 的輸入換成 p(x)/q(x)，積分裡出現對 t 的最大化\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把上一節的 u 換成密度比。這時每個資料位置 x 都有自己的比值。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=776s\" target=\"_blank\" rel=\"noopener\">原片 12:56</a>）</figcaption></figure><p>現在回到分布。在第 \\(i\\) 格，把 \\(u_i=p_i/q_i\\) 代進不等式，並挑一個分數 \\(T_i\\)：</p>\\[f(p_i/q_i)\\ge(p_i/q_i)T_i-f^*(T_i).\\]<p>\\(T_i\\) 可以由網路 \\(T(x_i)\\) 產生。它看到一筆樣本，輸出一個數字，嘗試替這個位置找到好的斜率。原片把這個網路叫 \\(D\\)；這裡用 \\(T\\)，稍後才把輸出在 0 到 1 之間的真假機率叫 \\(D\\)。</p><figure><a href=\"assets/frames/av1bqilLsyQ/frame-000878.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-000878.webp\" alt=\"原式的 t 被 D(x) 取代，等號改為大於等於；下方註明 D 輸入x輸出t\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>網路替每個 x 提出一個 t。把這個選擇代回去，就得到該網路能做到的下界。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=878s\" target=\"_blank\" rel=\"noopener\">原片 14:38</a>）</figcaption></figure><p>讀這張圖時，把原片的 \\(D(x)\\) 換成 \\(T(x)\\) 即可。KL 的 \\(T\\) 可以是負數，也可以大於 1；我們接下來會算到 \\(-0.098612\\) 和 \\(2.609438\\)。</p>"
+    },
+    {
+      "id": "density-ratio-cancels",
+      "title": "真正省事的地方：p/q 消掉了",
+      "html": "<p>對每格乘上 \\(q_i\\)，再全部加起來：</p>\\[q_i f(p_i/q_i)\\ge p_iT_i-q_if^*(T_i).\\]<p>全部加起來後，得到：</p>\\[\\begin{aligned}D_f(P\\|Q)&\\ge J(T),\\\\J(T)&=\\sum_ip_iT_i\\\\&\\quad-\\sum_iq_if^*(T_i).\\end{aligned}\\]<p>令右邊為 \\(J(T)\\)。第一項是資料分布下 \\(T\\) 的平均，第二項是生成分布下 \\(f^*(T)\\) 的平均。<strong>最後計算的式子已經不需要逐點提供 p/q。</strong></p><figure><a href=\"assets/frames/av1bqilLsyQ/frame-000918.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-000918.webp\" alt=\"下界展開後成為積分 p(x)D(x) 減去積分 q(x)f星(D(x))，上方標近似最大化\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>p/q 前面的 q 抵銷後，兩項各自成為一種分布的加權平均。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=918s\" target=\"_blank\" rel=\"noopener\">原片 15:18</a>）</figcaption></figure><p>我們會訓練 \\(T\\) 把 \\(J(T)\\) 推高。在三格例子，每格都有獨立參數，足以找到讓等號成立的三個值；若網路限制某些格子必須共用分數，最高能到達的位置會跟著改變。</p>"
+    },
+    {
+      "id": "from-expectation-to-batch",
+      "title": "兩批樣本各算平均，就能訓練",
+      "html": "<figure><a href=\"assets/frames/av1bqilLsyQ/frame-000961.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-000961.webp\" alt=\"兩個積分被寫成 E_P[D(x)] 與 E_Q[f星(D(x))]\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>第一個平均看真實樣本；第二個平均看生成樣本，且先套 f星再平均。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=961s\" target=\"_blank\" rel=\"noopener\">原片 16:01</a>）</figcaption></figure><p>把上一節改寫成期望值：</p>\\[\\begin{aligned}J(T)&=\\mathbb E_{x\\sim P}[T(x)]\\\\&\\quad-\\mathbb E_{\\tilde x\\sim Q}[f^*(T(\\tilde x))].\\end{aligned}\\]<p>訓練時，從資料抽 \\(B_P\\) 筆、從生成器抽 \\(B_Q\\) 筆，就用：</p>\\[\\begin{aligned}\\widehat J(T)&=\\frac1{B_P}\\sum_{j=1}^{B_P}T(x_j)\\\\&\\quad-\\frac1{B_Q}\\sum_{k=1}^{B_Q}f^*(T(\\tilde x_k)).\\end{aligned}\\]<p>兩支各自取平均，所以兩邊 batch 大小可以不同。若寫成一個大 batch 的總平均，相對權重就會隨兩邊筆數改變。對 KL，第二項要先逐筆算 \\(\\exp(T-1)\\)，再取平均。</p><figure><a href=\"assets/frames/av1bqilLsyQ/frame-001005.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-001005.webp\" alt=\"期望式下方標出 Samples from P 與 Samples from Q，再把P/Q換成資料/生成分布\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這就是生成器只要會取樣，也能參與這個目標函數的原因。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=1005s\" target=\"_blank\" rel=\"noopener\">原片 16:45</a>）</figcaption></figure><p>例如 \\(T=(0,2)\\) 兩個分數，先算指數再平均是 \\((e^{-1}+e)/2=1.543081\\)；先平均分數再取指數是 \\(e^0=1\\)。程式要對應前者。</p>"
+    },
+    {
+      "id": "optimal-kl-critic",
+      "title": "最佳判別器，把比例差異寫進分數",
+      "html": "<p>KL 的目標是：</p>\\[J(T)=\\sum_ip_iT_i-\\sum_iq_ie^{T_i-1}.\\]<p>對每個 \\(T_i\\) 微分：</p>\\[\\begin{aligned}\\frac{\\partial J}{\\partial T_i}&=p_i-q_ie^{T_i-1},\\\\p_i=q_ie^{T_i-1}&\\Rightarrow e^{T_i-1}=p_i/q_i,\\\\T_i^*&=1+\\log(p_i/q_i).\\end{aligned}\\]<p>二階導數為 \\(-q_ie^{T_i-1}\\lt0\\)，所以這個駐點是最大值。沿用三格分布：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"最佳判別器，把比例差異寫進分數\"><table><caption id=\"fgan-optimal-t\">KL 最佳 T 與各格的兩項貢獻</caption><thead><tr><th scope=\"col\">格子</th><th scope=\"col\">T*</th><th scope=\"col\">p·T*</th><th scope=\"col\">q·exp(T*−1)</th></tr></thead><tbody><tr><th scope=\"row\">A</th><td>−0.098612</td><td>−0.019722</td><td>0.2</td></tr><tr><th scope=\"row\">B</th><td>2.609438</td><td>1.304719</td><td>0.5</td></tr><tr><th scope=\"row\">C</th><td>1</td><td>0.3</td><td>0.3</td></tr></tbody></table></div><p>第一項合計 \\(1.584996498\\)，第二項合計 1；相減恰好是 <strong>KL = 0.584996498</strong>。生成不足的 B 得到最高分，生成過量的 A 最低，比例相同的 C 得到 1。</p><p>這個 1 是 \\(f'(1)\\)。如果用 \\(T\\) 的大小判斷某處資料相對較多，KL 的比較門檻在 1；原始 GAN 的真假機率門檻則在 0.5。</p>"
+    },
+    {
+      "id": "constant-critic",
+      "title": "T 全部輸出零時，為什麼目標是負的？",
+      "html": "<p>假設三格都輸出 \\(T_i=0\\)。第一項為零，第二項是 \\(\\sum_iq_ie^{-1}=e^{-1}\\)，所以 \\(J=-0.367879441\\)。把所有分數一起調到 1，則得到 \\(J=1-1=0\\)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"T 全部輸出零時，為什麼目標是負的？\"><table><caption id=\"fgan-constant-t\">同一對 P、Q，換不同的判別器</caption><thead><tr><th scope=\"col\">T 的設定</th><th scope=\"col\">J(T)</th></tr></thead><tbody><tr><th scope=\"row\">全部輸出 0</th><td>−0.367879441</td></tr><tr><th scope=\"row\">全部輸出 1</th><td>0</td></tr><tr><th scope=\"row\">各格最佳值 T*</th><td>0.584996498</td></tr></tbody></table></div><p>這裡要追的是判別器把下界拉高的過程。\\(D_f\\ge0\\) 是分布的性質；目前網路交出的下界可以在零以下。固定 P、Q 後，目標值上升，表示變分下界提高、距離真正差異的缺口縮小。常數 T 從 0 調到 1，就是先把分數基準調到合適的位置。</p><p>在影像訓練的紀錄裡，可以同時保留固定生成樣本與判別器更新前後的值，讀出這次上升來自哪一側的改動。</p>"
+    },
+    {
+      "id": "train-three-scores",
+      "title": "真的把三個分數學出來",
+      "html": "<p>固定 \\(P,Q\\)，從三個零開始，對 \\(J\\) 做梯度上升。學習率設為 0.5，每一步都用前面推好的 \\(p-q\\exp(T-1)\\)：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"三個判別器分數的更新程式\"><code>import numpy as np\n\np = np.array([.2, .5, .3])\nq = np.array([.6, .1, .3])\nt = np.zeros(3)\nfor step in range(500):\n    t += .5 * (p - q * np.exp(t - 1))\n\nprint(t)\nprint(p @ t - q @ np.exp(t - 1))</code></pre><p>輸出約為 \\((-0.098612,\\ 2.609438,\\ 1)\\) 與 \\(0.584996498\\)，正好對回手算。中間過程如下：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"真的把三個分數學出來\"><table><caption id=\"fgan-critic-steps\">固定生成器時，判別器逐步提高 J</caption><thead><tr><th scope=\"col\">更新次數</th><th scope=\"col\">J(T)</th></tr></thead><tbody><tr><th scope=\"row\">0</th><td>−0.367879441</td></tr><tr><th scope=\"row\">1</th><td>−0.243992438</td></tr><tr><th scope=\"row\">5</th><td>0.176424008</td></tr><tr><th scope=\"row\">10</th><td>0.481105619</td></tr><tr><th scope=\"row\">25</th><td>0.584794094</td></tr><tr><th scope=\"row\">50</th><td>0.584996429</td></tr><tr><th scope=\"row\">500</th><td>0.584996498</td></tr></tbody></table></div><p>第一步 B 的梯度是 \\(0.5-0.1/e\\approx0.463212\\)，乘上 0.5 後，B 分數從 0 升到 0.231606。它是生成器少給最多的那一格，所以很快往上走。</p>"
+    },
+    {
+      "id": "tied-critic",
+      "title": "把 A、B 看成同一種，會漏掉整個差異",
+      "html": "<p>現在讓網路只知道「這筆屬於 A 或 B」與「這筆屬於 C」。A、B 必須共用分數 \\(c\\)，C 使用另一個分數 \\(d\\)。從這個網路看到的資料來說：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"把 A、B 看成同一種，會漏掉整個差異\"><table><caption id=\"fgan-tied-groups\">合併後的機率</caption><thead><tr><th scope=\"col\">網路看見的類型</th><th scope=\"col\">P</th><th scope=\"col\">Q</th></tr></thead><tbody><tr><th scope=\"row\">A+B</th><td>0.7</td><td>0.7</td></tr><tr><th scope=\"row\">C</th><td>0.3</td><td>0.3</td></tr></tbody></table></div><p>因此目標變成：</p>\\[\\begin{aligned}J(c,d)&=0.7[c-e^{c-1}]\\\\&\\quad+0.3[d-e^{d-1}].\\end{aligned}\\]<p>每一項都在分數等於 1 時取得最高值 0，所以最佳結果是 \\(c=d=1,\\ J=0\\)。原本三格的 KL 仍是 0.584996498；合併後，A 多出的 0.4 和 B 少掉的 0.4 正好相抵。</p><figure><a href=\"assets/figures/gan-f-divergence-2018/02-critic-capacity.png\"><img src=\"assets/figures/gan-f-divergence-2018/02-critic-capacity.png\" alt=\"上圖A多出0.4而B少掉0.4；下圖獨立三分數逼近KL，共用A/B分數的曲線停在0\" width=\"1367\" height=\"1082\" loading=\"lazy\" decoding=\"async\"></a><figcaption>本篇實算圖。兩組判別器都從零開始、都用學習率0.5；差別是它們能否把A與B分開評分。</figcaption></figure><p>這個例子讓「判別器的表達能力」變得具體。想抓出某種生成錯誤，就讓輸入表示、網路與觀察尺度能區分造成錯誤的特徵。若關鍵資訊在前處理時已經被合併，延長這個兩分數模型的訓練，最高值仍是零。</p>"
+    },
+    {
+      "id": "conjugate-domain",
+      "title": "換成 reverse KL，輸出層也跟著換",
+      "html": "<p>挑 \\(f(u)=-\\log u\\) 時，共軛是：</p>\\[f^*(t)=\\sup_{u\\gt0}\\{ut+\\log u\\}.\\]<p>固定 \\(t\\lt0\\)，對 \\(u\\) 微分得到 \\(t+1/u=0\\)，所以 \\(u^*=-1/t\\)。代回去：</p>\\[f^*(t)=-1-\\log(-t),\\qquad t\\lt0.\\]<p>若 \\(t\\ge0\\)，把 \\(u\\) 往大處移動，就能一直提高 \\(ut+\\log u\\)。因此我們會把網路原始分數 \\(v(x)\\) 轉成：</p>\\[T(x)=-e^{-v(x)}.\\]<p>這樣輸出自然落在負數範圍。再把兩個函數合起來，就有很簡潔的式子：</p>\\[\\begin{aligned}f^*(T(x))&=-1-\\log(e^{-v(x)})\\\\&=v(x)-1.\\end{aligned}\\]<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"換成 reverse KL，輸出層也跟著換\"><table><caption id=\"fgan-reverse-domain\">原始分數到 reverse KL 目標的對應</caption><thead><tr><th scope=\"col\">v</th><th scope=\"col\">T=−exp(−v)</th><th scope=\"col\">f*(T)=v−1</th></tr></thead><tbody><tr><th scope=\"row\">−2</th><td>−7.389056</td><td>−3</td></tr><tr><th scope=\"row\">0</th><td>−1</td><td>−1</td></tr><tr><th scope=\"row\">2</th><td>−0.135335</td><td>1</td></tr></tbody></table></div><p>程式直接計算合成後的 \\(v-1\\)，步驟最清楚。<a href=\"sources/papers/gan2018-fgan-1606.00709v1.pdf#page=4\">原論文第4頁</a>也把各種共軛的定義域與輸出轉換排在一起。換 loss 時，可以沿「原始分數 v → 合法 T → f*(T)」逐步對照。</p>"
+    },
+    {
+      "id": "recover-original-gan",
+      "title": "把基本 GAN 的 log loss 推回來",
+      "html": "<p>要接回熟悉的 GAN，選下面這個在 \\(u=1\\) 為零的函數：</p>\\[\\begin{aligned}f_2(u)&=u\\log u\\\\&\\quad-(u+1)\\log\\frac{u+1}{2}.\\end{aligned}\\]<p>把它代進 \\(\\sum q_if_2(p_i/q_i)\\)，得到 \\(2\\,\\mathrm{JS}(P,Q)\\)。這裡特別保留係數 2，讓後面的常數和既有 GAN 推導對得上。</p><p>它的導數與共軛為：</p>\\[\\begin{aligned}f_2'(u)&=\\log\\frac{2u}{u+1},\\\\f_2^*(t)&=-\\log(2-e^t),\\\\&\\hspace{1em}t\\lt\\log2.\\end{aligned}\\]<p>令 \\(D(x)=\\sigma(v(x))\\)，再令 \\(T(x)=\\log(2D(x))\\)。代入後，目標中的負共軛項是 \\(-f_2^*(T(x))=\\log(2(1-D(x)))\\)。於是：</p>\\[\\begin{aligned}J(T)&=\\mathbb E_P[\\log D(x)]\\\\&\\quad+\\mathbb E_Q[\\log(1-D(x))]\\\\&\\quad+\\log4.\\end{aligned}\\]<p>前兩項就是基本 GAN 的判別器目標。最佳時，三格例子的 \\(D^*=(0.25,\\ 5/6,\\ 0.5)\\)，原目標為 −1.136093149；加上 \\(\\log4\\) 得到 0.250201212，正好是 \\(2\\,\\mathrm{JS}\\)。</p><p>常數 \\(\\log4\\) 把「分布相同」的最佳值移到零，對參數的梯度則保持相同。原論文表中的 GAN 列採未平移的函數；本節從 \\(f_2(1)=0\\) 開始，把兩種寫法接在一起。</p>"
+    },
+    {
+      "id": "same-kl-shifted-scores",
+      "title": "同樣在算 KL，最佳分數也能差一個常數",
+      "html": "<p>讀不同實作時，你也可能遇到 \\(f(u)=u\\log u-u+1\\)。把多出的兩項放回分布公式：</p>\\[\\sum_iq_i(-p_i/q_i+1)=-1+1=0.\\]<p>所以這個選擇仍然得到 KL。它的共軛變成 \\(e^t-1\\)，最佳分數則是 \\(\\log(p_i/q_i)\\)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同樣在算 KL，最佳分數也能差一個常數\"><table><caption id=\"fgan-kl-conventions\">兩種完全相同的 KL 表示</caption><thead><tr><th scope=\"col\">f(u)</th><th scope=\"col\">最佳 T</th><th scope=\"col\">比例相同時的分數</th></tr></thead><tbody><tr><th scope=\"row\">\\(u\\log u\\)</th><td>\\(1+\\log(p/q)\\)</td><td>1</td></tr><tr><th scope=\"row\">\\(u\\log u-u+1\\)</th><td>\\(\\log(p/q)\\)</td><td>0</td></tr></tbody></table></div><p>三格最佳分數從 \\((-0.098612,2.609438,1)\\) 整體減去 1，變成 \\((-1.098612,1.609438,0)\\)，目標值仍是 0.584996498。</p><p>因此要重現一份程式的分數，先看它使用哪個 \\(f\\) 與 \\(f^*\\)。分數的零點、輸出範圍和真假機率，都能從這一對函數追出來。</p>"
+    },
+    {
+      "id": "generator-objective",
+      "title": "判別器往上推，生成器往下走",
+      "html": "<figure><a href=\"assets/frames/av1bqilLsyQ/frame-001060.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-001060.webp\" alt=\"上方為判別器最大化兩個期望之差，下方生成器再最小化這個最大值\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>固定生成器時，T提高分布差異的下界；固定T時，G改變生成樣本，降低同一目標。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=1060s\" target=\"_blank\" rel=\"noopener\">原片 17:40</a>）</figcaption></figure><p>把 \\(Q\\) 寫成生成器參數 \\(\\theta\\) 決定的 \\(Q_\\theta\\)，整個目標就是：</p>\\[\\min_\\theta\\max_\\omega J(\\theta,\\omega).\\]<p>\\(\\omega\\) 是判別器參數。更新它時固定生成器，做梯度上升；更新 \\(\\theta\\) 時固定判別器，做梯度下降。真實資料那一項不含生成器，所以 G 這一步只需要處理：</p>\\[L_G=-\\mathbb E_z[f^*(T(G_\\theta(z)))].\\]<p>以 KL 為例，它是 \\(-\\mathbb E_z\\exp(T(G_\\theta(z))-1)\\)。梯度沿 \\(f^*\\)、\\(T\\)、\\(G\\) 一路回傳，告訴生成器往哪裡移動樣本。</p><p>這裡採原始變分目標。<a href=\"sources/papers/gan2018-fgan-1606.00709v1.pdf#page=6\">原論文第6頁式10</a>另討論提高 \\(\\mathbb E_Q T(x)\\) 的生成器更新，延續基本 GAN 的 non-saturating 想法；要對照數值時，先固定採用哪一條更新式。</p>"
+    },
+    {
+      "id": "one-generator-step",
+      "title": "讓生成器是三個 logits，就能把更新算到底",
+      "html": "<p>我們先讓生成器直接控制 A、B、C 的機率：\\(q=\\operatorname{softmax}(\\eta)\\)。使用完整三格的精確加總，便能對 \\(\\eta\\) 直接微分。</p><p>固定剛才的最佳 \\(T^*\\)，記 \\(a_i=f^*(T_i^*)\\)。目標裡和生成器有關的是 \\(-\\sum_iq_ia_i\\)，導數為：</p>\\[\\frac{\\partial J}{\\partial\\eta_j}=-q_j\\left(a_j-\\sum_iq_ia_i\\right).\\]<p>KL 的最佳判別器給出 \\(a_i=p_i/q_i\\)，而 \\(\\sum_iq_ia_i=1\\)，所以這一步簡化為：</p>\\[\\nabla_\\eta J=q-p=(0.4,-0.4,0).\\]<p>從 \\(\\eta=\\log q\\) 出發，用學習率 0.5 減去梯度，再取 softmax：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"讓生成器是三個 logits，就能把更新算到底\"><table><caption id=\"fgan-generator-step\">一次生成器更新</caption><thead><tr><th scope=\"col\">量</th><th scope=\"col\">A</th><th scope=\"col\">B</th><th scope=\"col\">C</th></tr></thead><tbody><tr><th scope=\"row\">更新前 q</th><td>0.6</td><td>0.1</td><td>0.3</td></tr><tr><th scope=\"row\">logit 梯度</th><td>0.4</td><td>−0.4</td><td>0</td></tr><tr><th scope=\"row\">更新後 q</th><td>0.537826</td><td>0.133724</td><td>0.328451</td></tr></tbody></table></div><p>A 的 logit 降低，B 升高；C 的 logit 保持原值，但 softmax 的共同分母改變了，所以 C 機率也從 0.3 變成 0.328451。真正 KL 從 <strong>0.584996498 降到 0.434391831</strong>。</p><p>用舊 \\(T^*\\) 評新 \\(Q\\)，得到的下界是 0.408652560。它已經低於新 KL，下一輪判別器會重新拉近這段差距。</p>"
+    },
+    {
+      "id": "alternate-to-match",
+      "title": "把兩邊接起來，機率慢慢回到資料比例",
+      "html": "<p>完整小實驗每輪先用學習率 0.5 更新判別器 20 次，再用學習率 0.2 更新生成器一次。判別器沿用上一輪的參數，生成器仍從 \\(Q=(0.6,0.1,0.3)\\) 起步。圖的第 0 點已做第一組判別器更新；第 120 點是在 120 次生成器更新後，再刷新判別器取得的評估。</p><figure><a href=\"assets/figures/gan-f-divergence-2018/03-generator-updates.png\"><img src=\"assets/figures/gan-f-divergence-2018/03-generator-updates.png\" alt=\"左圖一次最佳T下的生成器更新；右圖120輪交替更新使KL與判別器下界一起靠近零\" width=\"1667\" height=\"737\" loading=\"lazy\" decoding=\"async\"></a><figcaption>本篇實算圖。左圖使用生成器學習率0.5，只走一步；右圖使用0.2，並在每一步前重新訓練T。兩種設定分別對應前一節手算與完整訓練。</figcaption></figure><p>120 次生成器更新後，\\(Q\\) 約為 \\((0.200475,0.499829,0.299695)\\)，KL 為 \\(7.4819\\times10^{-7}\\)。此時三個 T 分數都靠近 1，表示每一格的資料／生成比例都靠近 1。</p><p>把跟做本的判別器改成 A、B 共用分數，再觀察生成器會收到什麼訊號。初始時合併後的兩組比例已相同，最佳共用 T 都為 1，生成器梯度就會是零；三格裡 A、B 的交換錯誤會留下來。</p>"
+    },
+    {
+      "id": "continuous-generator",
+      "title": "真的從 z 產生樣本，梯度怎麼穿過去？",
+      "html": "<p>三格例子直接對完整機率表微分。再做一個連續版：資料 \\(P=\\mathcal N(1,1)\\)，生成器為 \\(G_\\mu(z)=z+\\mu\\)，其中 \\(z\\sim\\mathcal N(0,1)\\)。開始時 \\(\\mu=-1\\)，所以生成資料中心在 −1，目標中心在 1。</p><p>兩個變異數同為 1 的高斯，log 密度比可由平方展開得到：</p>\\[\\begin{aligned}\\log p(x)&=-\\tfrac12(x-1)^2-c,\\\\\\log q_\\mu(x)&=-\\tfrac12(x-\\mu)^2-c,\\\\c&=\\tfrac12\\log(2\\pi).\\end{aligned}\\]<p>相減時常數 c 抵銷，得到：</p>\\[\\log\\frac{p(x)}{q_\\mu(x)}=(1-\\mu)x+\\frac{\\mu^2-1}{2}.\\]<p>因此在 \\(\\mu=-1\\) 時，最佳 KL 判別器是 \\(T^*(x)=1+2x\\)。固定這條直線，生成器的每筆 loss 為 \\(-\\exp(2(z+\\mu))\\)。沿樣本路徑微分：</p>\\[\\frac{\\partial L_G(z)}{\\partial\\mu}=-2e^{2(z+\\mu)}.\\]<p>標準高斯滿足 \\(\\mathbb E[e^{az}]=e^{a^2/2}\\)；把指數與高斯密度合併、完成平方，就能得到這個式子。代入 \\(a=2,\\mu=-1\\)，平均梯度為：</p>\\[-2e^{-2}\\mathbb E[e^{2z}]=-2.\\]<p>學習率 0.2 的一步更新把 \\(\\mu\\) 由 −1 推到 −0.6。這兩個高斯的 KL 是 \\((1-\\mu)^2/2\\)，因此由 2 降到 1.28。從 \\(z\\) 到 \\(G_\\mu(z)\\)，再經 \\(T\\) 與指數函數，整條梯度路徑都能照著算。</p>"
+    },
+    {
+      "id": "finite-batch-estimate",
+      "title": "單批分數比真正 KL 高，先看平均用了哪些樣本",
+      "html": "<p>前面的下界 \\(J(T)\\le D_f(P\\|Q)\\) 比較的是母體期望。實際 batch 用的是抽到的樣本比例。固定同一組最佳 \\(T^*\\)，設計兩批各 32 筆真樣本、32 筆生成樣本：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"單批分數比真正 KL 高，先看平均用了哪些樣本\"><table><caption id=\"fgan-batch-counts\">兩組手設批次；各括號依 A、B、C 排列</caption><thead><tr><th scope=\"col\">批次</th><th scope=\"col\">真樣本筆數</th><th scope=\"col\">生成樣本筆數</th><th scope=\"col\">估計 J</th></tr></thead><tbody><tr><th scope=\"row\">A</th><td>(8,18,6)</td><td>(22,2,8)</td><td>0.838989087</td></tr><tr><th scope=\"row\">B</th><td>(4,14,14)</td><td>(16,7,9)</td><td>0.025135884</td></tr></tbody></table></div><p>第一批真樣本中的 B 比較多，生成樣本中的 B 比較少。B 的 \\(T^*\\) 很高，\\(f^*(T^*)=5\\) 也大；這兩個比例改動一起把估計值推高。第二批則有較多生成 B，第二項平均被拉高，差值就降下來。</p><figure><a href=\"assets/figures/gan-f-divergence-2018/05-expectation-and-batches.png\"><img src=\"assets/figures/gan-f-divergence-2018/05-expectation-and-batches.png\" alt=\"母體目標為0.584996，手設批次A為0.838989，批次B為0.025136\" width=\"1247\" height=\"737\" loading=\"lazy\" decoding=\"async\"></a><figcaption>本篇實算圖。兩批都是為了解釋平均方式而指定的計數；使用同一個T，沒有重新訓練判別器。</figcaption></figure><p>所以讀訓練曲線時，先固定模型，再用足夠的評估樣本估兩個平均。若要比較不同 checkpoint，沿用相同的評估規則，才能辨認哪些變化來自模型、哪些來自這一批的組成。</p>"
+    },
+    {
+      "id": "kl-picks-a-model",
+      "title": "KL 與 reverse KL，真的會選到不同生成器",
+      "html": "<figure><a href=\"assets/frames/av1bqilLsyQ/frame-001346.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-001346.webp\" alt=\"藍色資料分布有兩個峰；左側綠色高斯較寬，右側綠色高斯集中在左峰\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>圖中的生成器被限制成一個峰。選不同的分布差異，會改變它要把有限的表達能力放在哪裡。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=1346s\" target=\"_blank\" rel=\"noopener\">原片 22:26</a>）</figcaption></figure><p>把圖縮成「左群、中間、右群」三格。資料是 \\(P=(0.49,0.02,0.49)\\)。這次限定生成器只能在兩個候選中選一個：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"KL 與 reverse KL，真的會選到不同生成器\"><table><caption id=\"fgan-restricted-candidates\">指定模型家族中的兩個候選</caption><thead><tr><th scope=\"col\">候選</th><th scope=\"col\">Q</th><th scope=\"col\">KL(P‖Q)</th><th scope=\"col\">KL(Q‖P)</th><th scope=\"col\">JS</th></tr></thead><tbody><tr><th scope=\"row\">分散到三格</th><td>(0.33,0.34,0.33)</td><td>0.330742</td><td>0.702386</td><td>0.101856</td></tr><tr><th scope=\"row\">集中在左側</th><td>(0.96,0.02,0.02)</td><td>1.237811</td><td>0.581653</td><td>0.173347</td></tr></tbody></table></div><p><strong>KL 選第一個，reverse KL 選第二個。</strong>KL 很在意資料右群有 0.49、生成卻只給 0.02，光是這格就貢獻 \\(0.49\\log(0.49/0.02)\\)。reverse KL 則由生成比例加權，第一個候選在中間放了 0.34，對上資料的 0.02，會付出 \\(0.34\\log17\\) 的代價。</p><figure><a href=\"assets/figures/gan-f-divergence-2018/04-kl-directions.png\"><img src=\"assets/figures/gan-f-divergence-2018/04-kl-directions.png\" alt=\"兩張柱狀圖比較左右群的覆蓋與中間多出的機率，標出各自KL及reverse KL\" width=\"1667\" height=\"737\" loading=\"lazy\" decoding=\"async\"></a><figcaption>本篇自設三格例子。候選集合只有這兩個分布，因此可以把所有選項算完，再決定哪個目標偏好哪個候選。</figcaption></figure><p>這組候選的 JS 也選第一個。判斷取捨最直接的方式，就是固定模型家族、把實際候選代入目標。若把 \\(Q=P\\) 加入候選，表中三種 divergence 都會選它，值都為零。</p><p><a href=\"sources/papers/gan2018-fgan-1606.00709v1.pdf#page=15\">原論文第15–16頁</a>用單一高斯近似混合高斯，也展示了這種模型家族受限時的差異。</p>"
+    },
+    {
+      "id": "mode-collapse",
+      "title": "原片的 mode collapse，先從覆蓋範圍看",
+      "html": "<figure><a href=\"assets/frames/av1bqilLsyQ/frame-001138.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-001138.webp\" alt=\"左邊藍星散布在多處、橘星集中一小群；右邊是課堂搭配的動漫生成圖格\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖把覆蓋縮小畫得很清楚：真實資料有很多位置，生成樣本聚到其中一小帶。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=1138s\" target=\"_blank\" rel=\"noopener\">原片 18:58</a>）</figcaption></figure><p>Mode collapse 指生成結果集中到很窄的範圍。換很多 \\(z\\)，輸出仍反覆靠近同一類樣子。讀原片這個例子時，左邊橘星的分布最容易抓住核心；右邊圖格則讓你回到實際圖片，檢查臉型、構圖與局部樣式有多少重複。</p><p>如果三格生成器把全部機率放在 A，就相當於只剩一種輸出。想知道訓練時覆蓋是否縮小，可以固定一組 \\(z\\)，按 checkpoint 排圖，再追蹤各種樣貌的比例。<a href=\"#/lesson/gan-evaluation-conditional\">生成評估講義</a>有抽不到稀有類型、FID 與品質／覆蓋的完整算例。</p><p>課堂在這裡談到改換 divergence 後仍遇到塌縮的經驗。前面的實算已經給出兩個可以分開追的原因：生成器能表達哪些分布，以及判別器能辨認哪些差異。訓練過程再加上兩邊追逐的更新動態，適合一起看圖格與固定條件下的數值。</p>"
+    },
+    {
+      "id": "mode-switching-frames",
+      "title": "這一輪有人臉，下一輪卻換掉一整群",
+      "html": "<figure><a href=\"assets/frames/av1bqilLsyQ/frame-001190.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-001190.webp\" alt=\"Mode Dropping 頁面先顯示 iteration t 的兩排人臉，上方橘星只覆蓋左側群\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>第一個狀態先給出這一輪會生成的樣貌。上方星點示意另一群真實資料還沒有被覆蓋。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=1190s\" target=\"_blank\" rel=\"noopener\">原片 19:50</a>）</figcaption></figure><figure><a href=\"assets/frames/av1bqilLsyQ/frame-001209.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-001209.webp\" alt=\"原先iteration t圖格下方新增iteration t+1，整排影像色調與外觀一起改變\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>第二個狀態把更新後的輸出直接放在舊輸出下方，方便逐欄對照。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=1209s\" target=\"_blank\" rel=\"noopener\">原片 20:09</a>）</figcaption></figure><figure><a href=\"assets/frames/av1bqilLsyQ/frame-001217.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-001217.webp\" alt=\"完整顯示 t、t+1、t+2 三組人臉，來源標為 BEGAN on CelebA\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>第三個狀態讓整批外觀隨更新移動的現象更明顯。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=1217s\" target=\"_blank\" rel=\"noopener\">原片 20:17</a>）</figcaption></figure><p>Mode dropping 是資料裡某些群沒有被生成。原片再加入時間軸：不同輪次會切換到不同群，單看任何一輪，都可能只看到當時學會的部分。</p><p>因此抽樣紀錄可以同時保存「同一 checkpoint 裡的多樣性」與「跨 checkpoint 的變化」。第一項看目前覆蓋多少群，第二項看已經會的樣貌是否被更新帶走。上面的三張原幀把這兩種觀察放在同一頁，適合逐列比較。</p>"
+    },
+    {
+      "id": "ensemble-mixture",
+      "title": "多個生成器混在一起，總分布由抽誰決定",
+      "html": "<figure><a href=\"assets/frames/av1bqilLsyQ/frame-001450.webp\"><img src=\"assets/frames/av1bqilLsyQ/frame-001450.webp\" alt=\"Generator 1產生白髮角色、Generator 2產生綠髮角色，上方說明隨機挑一個生成器後取樣\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先抽模型，再從該模型生成。這兩階段共同決定最後的樣本分布。（<a href=\"https://www.youtube.com/watch?v=av1bqilLsyQ&amp;t=1450s\" target=\"_blank\" rel=\"noopener\">原片 24:10</a>）</figcaption></figure><p>2018 課堂最後用當時作業要交 25 張圖的情境，提出訓練多個生成器、再從不同生成器取樣的做法。把它寫成機率式，會更容易看懂產生多樣性的來源：</p>\\[\\begin{aligned}Q_{\\mathrm{mix}}(x)&=\\sum_{k=1}^{K}w_kQ_k(x),\\\\\\sum_kw_k&=1.\\end{aligned}\\]<p>\\(w_k\\) 是選到第 \\(k\\) 個生成器的機率。回到三格例子，讓三個生成器各只會 A、B、C：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"多個生成器混在一起，總分布由抽誰決定\"><table><caption id=\"fgan-ensemble\">三個集中生成器的混合</caption><thead><tr><th scope=\"col\">抽模型的比例</th><th scope=\"col\">最後 A、B、C 比例</th><th scope=\"col\">KL(P‖Qmix)</th></tr></thead><tbody><tr><th scope=\"row\">各 1/3</th><td>(1/3,1/3,1/3)</td><td>0.068959275</td></tr><tr><th scope=\"row\">0.2、0.5、0.3</th><td>(0.2,0.5,0.3)</td><td>0</td></tr></tbody></table></div><p>每個生成器的範圍保持原樣，整體取樣卻可以涵蓋三格；調整抽模型的比例，還會改變各種樣貌出現的頻率。實際比較這種方案時，把模型數量、總訓練量與最終取樣規則一起列出，結果才容易重現。</p>"
+    },
+    {
+      "id": "run-the-notebook",
+      "title": "跟著跑一次，再改掉一個條件",
+      "html": "<p><a href=\"experiments/gan_f_divergence_2018_follow_along.ipynb\">跟做 Notebook</a>把每段公式接到可執行的程式與已保存輸出；<a href=\"experiments/gan_f_divergence_2018.py\">完整程式</a>會重建全部數值與五張實算圖，<a href=\"experiments/output/gan-f-divergence-2018/results.json\">數值結果</a>保留逐步紀錄。</p><p>在這個專案根目錄的 PowerShell 執行：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"執行 f-GAN 教學實驗的 PowerShell 指令\"><code>.\\.qa\\torch-env\\Scripts\\python.exe experiments\\gan_f_divergence_2018.py</code></pre><p>先預測三個改動的結果，再執行：把 A、B 合併後，最佳下界會到哪裡？把生成器學習率從 0.5 改成 0，KL 會怎麼變？把受限模型的候選加入 \\(Q=P\\)，三個 divergence 會選誰？</p><p>前兩個問題的答案，能從梯度與輸入表示推回來；第三個問題會讓你看到，目標函數的偏好和模型家族提供的選項如何一起決定結果。</p>"
+    },
+    {
+      "id": "whole-video-map",
+      "title": "原片的完整路線，接到哪一段講義",
+      "html": "<p>影片從一般定義走到共軛，再回到 GAN；後半用生成結果討論訓練行為。下面保留整段來源位置，想對照講者的推導時可以直接跳到相關段落。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原片的完整路線，接到哪一段講義\"><table><caption id=\"fgan-full-video-map\">General Framework 全片對照</caption><thead><tr><th scope=\"col\">原片時間</th><th scope=\"col\">內容</th><th scope=\"col\">本篇入口</th></tr></thead><tbody><tr><th scope=\"row\">0:00–1:15</th><td>片頭與講者對當時影像實驗的觀察</td><td><a href=\"#/lesson/gan-f-divergence-2018?section=choose-the-distribution-question\">判別器的目標從哪裡來</a></td></tr><tr><th scope=\"row\">1:15–5:55</th><td>f-divergence、非負性與三種代入</td><td><a href=\"#/lesson/gan-f-divergence-2018?section=one-f-many-divergences\">定義與 Jensen</a></td></tr><tr><th scope=\"row\">5:55–9:48</th><td>共軛的候選點、直線與上包絡</td><td><a href=\"#/lesson/gan-f-divergence-2018?section=hold-t-search-u\">固定 t，挑最高值</a></td></tr><tr><th scope=\"row\">9:48–11:21</th><td>u log u 的共軛與微分</td><td><a href=\"#/lesson/gan-f-divergence-2018?section=kl-conjugate\">指數函數怎麼來</a></td></tr><tr><th scope=\"row\">11:21–15:37</th><td>共軛反推 f、判別器與下界</td><td><a href=\"#/lesson/gan-f-divergence-2018?section=critic-selects-t\">網路為每個位置選 t</a></td></tr><tr><th scope=\"row\">15:37–18:17</th><td>樣本平均、生成器目標與共軛表</td><td><a href=\"#/lesson/gan-f-divergence-2018?section=from-expectation-to-batch\">兩批樣本平均</a></td></tr><tr><th scope=\"row\">18:17–20:24</th><td>Mode collapse 與跨輪次 mode dropping</td><td><a href=\"#/lesson/gan-f-divergence-2018?section=mode-collapse\">原片圖格與三個更新狀態</a></td></tr><tr><th scope=\"row\">20:24–23:15</th><td>KL/reverse KL 的模型取捨與課堂觀察</td><td><a href=\"#/lesson/gan-f-divergence-2018?section=kl-picks-a-model\">兩個候選生成器實算</a></td></tr><tr><th scope=\"row\">23:15–24:15</th><td>當年作業情境中的 ensemble</td><td><a href=\"#/lesson/gan-f-divergence-2018?section=ensemble-mixture\">混合分布與模型取樣權重</a></td></tr><tr><th scope=\"row\">24:15–25:03.91</th><td>收尾與研究中心片尾</td><td>本片講解結束</td></tr></tbody></table></div><p>如果接著想比較樣本移動的位置和距離，讀 <a href=\"#/lesson/gan-wasserstein\">Wasserstein 講義</a>。本篇用密度比設計 \\(f\\)-divergence；那一篇會把資料空間的搬運成本直接放進比較。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "P=(0.2,0.5,0.3)、Q=(0.6,0.1,0.3)。B 這一格的 p/q 是多少，表示什麼？",
+      "options": [
+        "0.2，生成器太少產生B",
+        "5，資料中的B比例是生成器的5倍",
+        "0.4，兩邊B比例相差40%"
+      ],
+      "answer": 1,
+      "explanation": "0.5/0.1=5。比值和差值扮演不同角色：0.4是機率差，5是密度比。"
+    },
+    {
+      "question": "Jensen 推導裡，Σ qᵢ(pᵢ/qᵢ) 為什麼等於1？",
+      "options": [
+        "每一個 pᵢ/qᵢ 都等於1",
+        "每一個qᵢ都等於1",
+        "qᵢ抵銷後剩下Σpᵢ，而P的總機率是1"
+      ],
+      "answer": 2,
+      "explanation": "加權平均的權重是qᵢ。抵銷後是Σpᵢ=1，三格例子可直接算0.6×1/3+0.1×5+0.3×1=1。"
+    },
+    {
+      "question": "若選凸函數 f(u)=u−1，Df(P‖Q) 會如何？",
+      "options": [
+        "對任何P、Q都為0",
+        "只有P=Q時才為0",
+        "等於KL(P‖Q)"
+      ],
+      "answer": 0,
+      "explanation": "Σqᵢ(pᵢ/qᵢ−1)=Σpᵢ−Σqᵢ=0。它是直線；KL的嚴格凸性才讓正權重下取等號迫使比值全為1。"
+    },
+    {
+      "question": "選 f(u)=u log u，代入 Σqᵢf(pᵢ/qᵢ) 後，log(pᵢ/qᵢ) 前面的權重是？",
+      "options": [
+        "1/3",
+        "qᵢ",
+        "pᵢ"
+      ],
+      "answer": 2,
+      "explanation": "qᵢ乘上pᵢ/qᵢ後留下pᵢ，所以得到Σpᵢlog(pᵢ/qᵢ)，即KL(P‖Q)。"
+    },
+    {
+      "question": "三格例子使用 f(u)=(u−1)²，結果是哪個？",
+      "options": [
+        "分母p，值1.12",
+        "分母q，值1.866666667",
+        "分母p+q，值0.250201212"
+      ],
+      "answer": 1,
+      "explanation": "q×(p/q−1)²=(p−q)²/q。A貢獻0.16/0.6，B貢獻0.16/0.1，C為0，相加為1.866666667。"
+    },
+    {
+      "question": "要計算 f*(2)，共軛式中哪個量先固定，哪個量用來尋找最高值？",
+      "options": [
+        "固定t=2，改變候選u",
+        "固定u=2，改變t",
+        "同時把u與t都固定成2"
+      ],
+      "answer": 0,
+      "explanation": "f*(t)=sup_u{ut−f(u)}。輸入t已給定，最高值是透過選u找到。"
+    },
+    {
+      "question": "對 f(u)=u log u，t=2 時的最佳u是多少？",
+      "options": [
+        "e",
+        "2",
+        "e²"
+      ],
+      "answer": 0,
+      "explanation": "t−logu−1=0，所以u=exp(t−1)=e；再代回最高值也剛好是e。"
+    },
+    {
+      "question": "固定t=2，只允許u=0.1、1、10，最高值2與真正共軛e之間差多少？",
+      "options": [
+        "0",
+        "1.718281828",
+        "0.718281828"
+      ],
+      "answer": 2,
+      "explanation": "真正最佳候選u=e未包含在三個選項中，e−2≈0.718281828。"
+    },
+    {
+      "question": "哪個二階導數支持 ut−u log u 找到的是最大值？",
+      "options": [
+        "1/u>0",
+        "−1/u<0",
+        "u²>0"
+      ],
+      "answer": 1,
+      "explanation": "對u做兩次微分得到−1/u。u>0時為負，表示這個函數嚴格凹，駐點是最大值。"
+    },
+    {
+      "question": "KL 的最佳T在B格是多少？pB=0.5、qB=0.1。",
+      "options": [
+        "5",
+        "1+log5≈2.609438",
+        "log0.2≈−1.609438"
+      ],
+      "answer": 1,
+      "explanation": "由p−q exp(T−1)=0可得T*=1+log(p/q)，所以是1+log5。"
+    },
+    {
+      "question": "三格T全部為0，KL變分目標J是多少？",
+      "options": [
+        "−1/e≈−0.367879441",
+        "0",
+        "真正KL 0.584996498"
+      ],
+      "answer": 0,
+      "explanation": "真資料項為0，生成項為Σqᵢe⁻¹=e⁻¹；相減為−e⁻¹。"
+    },
+    {
+      "question": "T全部為1時，J為什麼等於0？",
+      "options": [
+        "因為P與Q已經相同",
+        "因為生成器的三個q都為0",
+        "兩個平均都是1，正好相減"
+      ],
+      "answer": 2,
+      "explanation": "ΣpᵢTᵢ=1，Σqᵢexp(Tᵢ−1)=1。這個常數判別器的值為零，三格中的比例仍可不同。"
+    },
+    {
+      "question": "T從0開始，B的上升梯度約0.463212。學習率0.5的一步後，TB是多少？",
+      "options": [
+        "0.231606",
+        "0.463212",
+        "−0.231606"
+      ],
+      "answer": 0,
+      "explanation": "梯度上升是T←T+ηg，0+0.5×0.463212=0.231606。"
+    },
+    {
+      "question": "A與B必須共用分數，合併後P、Q都是(0.7,0.3)。最佳KL下界是多少？",
+      "options": [
+        "0.584996498",
+        "0",
+        "1"
+      ],
+      "answer": 1,
+      "explanation": "兩個可辨識群的比例已相同，各自最佳分數為1，目標0。A多出與B少掉的0.4在合併時抵銷。"
+    },
+    {
+      "question": "兩個T分數為0、2，KL目標的生成項該如何平均？",
+      "options": [
+        "exp((0+2)/2−1)=1",
+        "先平均exp(T)再減1，約3.194528",
+        "(exp(−1)+exp(1))/2≈1.543081"
+      ],
+      "answer": 2,
+      "explanation": "生成項是E[exp(T−1)]，先逐筆套共軛，再平均。"
+    },
+    {
+      "question": "真樣本這一支把所有樣本各複製一次，仍各自取平均；生成樣本不變。J會怎麼變？",
+      "options": [
+        "真樣本項加倍",
+        "整個J減半",
+        "保持相同"
+      ],
+      "answer": 2,
+      "explanation": "複製後真樣本的加總與筆數同時加倍，平均保持不變；生成項也不變。"
+    },
+    {
+      "question": "reverse KL的共軛−1−log(−t)要求t落在哪裡？",
+      "options": [
+        "負數",
+        "0到1",
+        "正數"
+      ],
+      "answer": 0,
+      "explanation": "t<0時最大化ut+logu有有限解u=−1/t；t≥0時沿u增大可使值無限增長。"
+    },
+    {
+      "question": "reverse KL使用T=−exp(−v)。v=2時，f*(T)是多少？",
+      "options": [
+        "−0.135335",
+        "1",
+        "−3"
+      ],
+      "answer": 1,
+      "explanation": "T約為−0.135335；合成後f*(T)=v−1=1。T本身和f*(T)要依順序計算。"
+    },
+    {
+      "question": "把f(u)=u log u改成u log u−u+1，哪個敘述正確？",
+      "options": [
+        "KL多了1",
+        "同一個KL，最佳T整體減去1",
+        "最佳T整體加1，KL變成0"
+      ],
+      "answer": 1,
+      "explanation": "新增項在分布加總中為−Σp+Σq=0。新f的導數為logu，所以最佳T由1+log(p/q)改成log(p/q)。"
+    },
+    {
+      "question": "三格基本GAN的最佳目標是−1.136093149。加上log4後得到什麼？",
+      "options": [
+        "KL 0.584996498",
+        "JS 0.125100606",
+        "2JS 0.250201212"
+      ],
+      "answer": 2,
+      "explanation": "基本GAN的最佳值為−log4+2JS；平移log4後正好得到2JS。"
+    },
+    {
+      "question": "在2JS的表示中，T=log(2D)。當D=0.5時T是多少？",
+      "options": [
+        "0",
+        "0.5",
+        "1"
+      ],
+      "answer": 0,
+      "explanation": "2D=1，log1=0。這套表示的分布相同比較點在T=0。"
+    },
+    {
+      "question": "採用原始變分目標J時，T與G各往哪個方向更新？",
+      "options": [
+        "兩邊都降低J",
+        "T降低J，G提高J",
+        "T提高J，G降低J"
+      ],
+      "answer": 2,
+      "explanation": "T最大化下界，使差異更容易被量到；G最小化該目標，調整生成分布。"
+    },
+    {
+      "question": "Q=(0.6,0.1,0.3)，固定KL最佳T後，對生成logits的梯度是多少？",
+      "options": [
+        "P−Q=(−0.4,0.4,0)",
+        "Q−P=(0.4,−0.4,0)",
+        "P/Q=(1/3,5,1)"
+      ],
+      "answer": 1,
+      "explanation": "−qⱼ[aⱼ−Σqᵢaᵢ]，代入a=p/q、Σqa=1，得到qⱼ−pⱼ。"
+    },
+    {
+      "question": "一次更新中C的logit梯度為0，為何C的機率仍由0.3升到約0.328451？",
+      "options": [
+        "其他logit改變了softmax共同分母",
+        "C的logit其實被程式隨機增加",
+        "C的目標機率已改成0.328451"
+      ],
+      "answer": 0,
+      "explanation": "softmax的各項共用分母。C的未正規化權重保持相同，分母改變後，其機率跟著改變。"
+    },
+    {
+      "question": "生成logits以學習率0.5更新一次後，哪個方向符合結果？",
+      "options": [
+        "A由0.6降到約0.537826，B由0.1升到約0.133724",
+        "A升到0.8，B降到−0.1",
+        "三格立即完全等於P"
+      ],
+      "answer": 0,
+      "explanation": "更新logits後還要經softmax。新的Q為(0.537826,0.133724,0.328451)，KL降到0.434391831。"
+    },
+    {
+      "question": "新Q的KL是0.434391831，舊T給的下界是0.408652560。下一輪先更新T，主要在做什麼？",
+      "options": [
+        "把新Q立刻改回舊Q",
+        "為新的Q重新提高下界",
+        "把KL的定義改成reverse KL"
+      ],
+      "answer": 1,
+      "explanation": "Q已變動，原本的T*不再是新Q的最佳分數。固定新Q訓練T，會朝1+log(p/q新)靠近。"
+    },
+    {
+      "question": "P=N(1,1)、Q=N(−1,1)。以f(u)=u log u計算，最佳T(x)是？",
+      "options": [
+        "x",
+        "−2x+1",
+        "2x+1"
+      ],
+      "answer": 2,
+      "explanation": "log(p/q)=−(x−1)²/2+(x+1)²/2=2x，再加1得到T*=2x+1。"
+    },
+    {
+      "question": "連續生成器Gμ(z)=z+μ，μ=−1時平均梯度−2，學習率0.2做梯度下降後μ是多少？",
+      "options": [
+        "−1.4",
+        "−0.6",
+        "1"
+      ],
+      "answer": 1,
+      "explanation": "μ新=−1−0.2×(−2)=−0.6，向目標均值1移動；KL由2降為1.28。"
+    },
+    {
+      "question": "固定同一T*，手設32筆batch的估計J=0.838989，高於母體KL=0.584996。這個差異從哪裡來？",
+      "options": [
+        "批次裡各類比例與母體不同，兩個平均發生變動",
+        "Fenchel不等式的方向必須反轉",
+        "T*在每個batch中自動改變"
+      ],
+      "answer": 0,
+      "explanation": "下界比較母體期望；實際batch用各類樣本筆數形成平均。這一批真B較多、生成B較少，把估計值推高。"
+    },
+    {
+      "question": "P=(0.49,0.02,0.49)，只比較寬候選與左側候選，KL與reverse KL各選哪個？",
+      "options": [
+        "兩者都選左側",
+        "KL選左側，reverse KL選寬候選",
+        "KL選寬候選，reverse KL選左側"
+      ],
+      "answer": 2,
+      "explanation": "KL為0.330742對1.237811；reverse KL為0.702386對0.581653，因此分別選寬候選與左側候選。"
+    },
+    {
+      "question": "同一對候選的JS分別是0.101856、0.173347。JS選誰？",
+      "options": [
+        "左側候選",
+        "兩者相同",
+        "寬候選"
+      ],
+      "answer": 2,
+      "explanation": "直接比較0.101856與0.173347，寬候選較低。這組數字讓選擇建立在實際模型家族上。"
+    },
+    {
+      "question": "把精確P本身加入候選集合，KL、reverse KL與JS會如何選？",
+      "options": [
+        "都選P，值都為0",
+        "仍分別選原來的寬候選與左側候選",
+        "只有KL選P"
+      ],
+      "answer": 0,
+      "explanation": "三個divergence在P=Q時都為0，且非負，所以精確匹配的候選提供最小值。"
+    },
+    {
+      "question": "原片t、t+1、t+2的圖格，適合一起觀察哪件事？",
+      "options": [
+        "每個模型的參數個數",
+        "同一輪覆蓋多少樣貌，以及樣貌是否隨更新切換",
+        "每張圖的真實類別標籤都已取得"
+      ],
+      "answer": 1,
+      "explanation": "每列看一個checkpoint內的變化，跨列看更新是否把整群樣貌帶走；兩者能追mode dropping的時間動態。"
+    },
+    {
+      "question": "三個生成器分別只會A、B、C，想混成P=(0.2,0.5,0.3)，應怎麼抽模型？",
+      "options": [
+        "以0.2、0.5、0.3抽三個模型",
+        "每個模型一定抽相同次數",
+        "只抽會B的模型"
+      ],
+      "answer": 0,
+      "explanation": "Qmix=ΣwₖQₖ。各模型集中在不同一格時，最後每格的機率正好等於抽模型的權重。"
+    },
+    {
+      "question": "上述三模型各以1/3機率抽取，結果為何？",
+      "options": [
+        "最後仍只生成同一格",
+        "一定與P完全相同",
+        "三格都能生成，但比例是各1/3，KL約0.068959"
+      ],
+      "answer": 2,
+      "explanation": "混合後涵蓋三格，頻率由抽模型規則決定。改成0.2、0.5、0.3時才與這組P精確匹配。"
+    },
+    {
+      "question": "A、B共用分數的判別器已到J=0，要抓到兩格之間的比例交換，下一個最直接的改動是？",
+      "options": [
+        "只把同一個共用分數模型再訓練5000步",
+        "讓輸入表示與判別器分開辨認A、B",
+        "把兩格的名稱一起刪掉"
+      ],
+      "answer": 1,
+      "explanation": "合併後P、Q都是(0.7,0.3)，模型可見的差異已為零。恢復A、B的區別，三個獨立分數就能把下界推回0.584996498。"
+    }
+  ],
+  "related": [
+    "gan",
+    "gan-wasserstein",
+    "gan-evaluation-conditional",
+    "gan-cycle-consistency"
+  ],
+  "updated": "2026-11-13",
+  "order": 77.1
+}

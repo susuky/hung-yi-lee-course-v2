@@ -1,0 +1,378 @@
+{
+  "id": "domain-adaptation-workshop",
+  "title": "從照片學會認塗鴉：HW11 領域適應實作",
+  "topic": "基礎與訓練",
+  "summary": "沿官方 DANN 作業，把照片輪廓、三個網路與兩階段更新接成可執行流程；用真實小樣本拆開 detach、no_grad、參數凍結與 BatchNorm，再追蹤驗證、目標分布、checkpoint 和 CSV 的每個 ID。",
+  "level": "實作",
+  "minutes": 135,
+  "prerequisites": [
+    "domain-adaptation",
+    "cnn",
+    "pytorch-training-loop"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "keywords": [
+    "HW11",
+    "domain adaptation",
+    "DANN",
+    "GRL",
+    "domain adversarial",
+    "BatchNorm",
+    "detach",
+    "no_grad",
+    "requires_grad",
+    "Canny",
+    "source target",
+    "pseudo-labeling",
+    "checkpoint",
+    "CSV"
+  ],
+  "sources": [
+    {
+      "id": "eyDB-gSk7u8",
+      "title": "ML2021 HW11 Domain Adaptation 中文作業講解",
+      "year": 2021,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=eyDB-gSk7u8",
+      "read": "完整51:54.771；small/int8 CPU2、無提示非batch ASR 1250段全文讀完。43張1920×1080候選原幀全部逐張原尺寸檢視，正文採27張並核對圖說。"
+    },
+    {
+      "id": "ml2021-hw11",
+      "title": "ML2021 HW11 官方投影片",
+      "year": 2021,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2021-course-data/hw/HW11/HW11.pdf",
+      "pdf": "sources/pdf/ml2021-hw11.pdf",
+      "read": "21/21頁文字全文；21頁渲染保存，實看第7、14、15、21頁原圖並與原片對照。"
+    },
+    {
+      "id": "ml2021-hw11-zh-ipynb",
+      "title": "HW11_ZH.ipynb：官方中文程式與200輪保存輸出",
+      "year": 2021,
+      "kind": "code",
+      "url": "https://colab.research.google.com/github/ga642381/ML2021-Spring/blob/main/HW11/HW11_ZH.ipynb",
+      "read": "全部21 cells的markdown/code及實質輸出全文，含200/200輪記錄與3張嵌入圖；原檔unzip輸出自身已截斷，列出尾段的範圍另記於reading。"
+    },
+    {
+      "id": "ml2021-hw11-en-ipynb",
+      "title": "HW11_EN.ipynb：官方英文程式交叉核對",
+      "year": 2021,
+      "kind": "code",
+      "url": "https://colab.research.google.com/github/ga642381/ML2021-Spring/blob/main/HW11/HW11_EN.ipynb",
+      "read": "全部22 cells的markdown/code及實質輸出全文，含200/200輪記錄與3張嵌入圖；另外5張Notebook外連圖皆實際取得並檢視。"
+    },
+    {
+      "id": "ml2023-hw11-data-recovery",
+      "title": "2023 官方 HW11 Notebook 提供的 real_or_drawing 資料鏡像",
+      "year": 2023,
+      "kind": "code",
+      "url": "https://colab.research.google.com/drive/1mzs--uJmW3fE2Dy-FIU_EKe2MIPBzz8I",
+      "read": "由2023官方PDF連入；完整讀cells2與3的資料連結，沿release鏡像核全部105000張圖片名單，實取200 source＋64 target。用於資料恢復；其他章節未列完整閱讀。"
+    },
+    {
+      "id": "opencv-canny-docs",
+      "title": "OpenCV：Canny Edge Detection",
+      "kind": "documentation",
+      "url": "https://docs.opencv.org/4.13.0/da/d22/tutorial_py_canny.html",
+      "read": "梯度與hysteresis threshold相關全文核對，並以本機OpenCV5.0黑白階梯圖實算255像素／1020 Sobel梯度／32邊緣像素。"
+    },
+    {
+      "id": "pytorch-autograd-modes",
+      "title": "PyTorch：Locally disabling gradient computation",
+      "kind": "documentation",
+      "url": "https://docs.pytorch.org/docs/2.15/notes/autograd.html",
+      "read": "requires_grad、grad modes、no_grad、eval相關段落全文核對；另實跑五種BN＋Linear梯度模式。"
+    },
+    {
+      "id": "pytorch-batchnorm1d",
+      "title": "PyTorch：BatchNorm1d 的 running statistics 與 momentum",
+      "kind": "documentation",
+      "url": "https://docs.pytorch.org/docs/2.15/generated/torch.nn.BatchNorm1d.html",
+      "read": "shape、train/eval、momentum及running variance估計相關段落核對；四種forward順序與F/D計數皆實跑。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "photos-to-drawings",
+      "title": "照片有答案，塗鴉沒有：這次要學什麼？",
+      "html": "<p>你手上有 5,000 張照片，每張都知道是馬、床、時鐘，或其他七類物品。接著收到 100,000 張塗鴉：同樣是十個類別，卻沒有答案。照片裡的毛色、背景和材質，在幾筆白線構成的圖上都消失了。HW11 要做的事，是把照片學到的分類能力帶過去。</p><figure><a href=\"assets/frames/eyDB-gSk7u8/frame-000550.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-000550.webp\" alt=\"助教並排真實照片與手繪圖片，說明有標籤與無標籤兩種資料\" loading=\"lazy\"></a><figcaption>本次任務：用有標籤的照片與無標籤的塗鴉一起訓練，最後替塗鴉預測 0–9 的類別。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=550s\" target=\"_blank\" rel=\"noopener\">原片 9:10</a></figcaption></figure><p>我們會把這件事拆成三個可追蹤的部分：先把照片轉成比較接近塗鴉的輪廓，再讓分類器學十個類別，最後加入一個專門辨認「照片或塗鴉」的網路，反過來推動特徵網路隱去來源差異。你會一路看到資料怎麼進來、兩次反向傳播怎麼走、BatchNorm 在什麼時候改變，直到輸出 CSV。</p><p>本篇沿 <a href=\"sources/pdf/ml2021-hw11.pdf\">21 頁官方投影片</a>、<a href=\"sources/code/ml2021-hw11-zh.ipynb\">中文版 Notebook</a>、<a href=\"sources/code/ml2021-hw11-en.ipynb\">英文版 Notebook</a>與完整 51:54 的中文助教影片製作。概念可銜接 <a href=\"#/lesson/domain-adaptation\">Domain Adaptation</a>；CNN 與一般訓練迴圈可接 <a href=\"#/lesson/cnn\">CNN</a>、<a href=\"#/lesson/image-classification-workshop\">影像分類作業</a>。附檔 <a href=\"experiments/domain_adaptation_workshop.py\">完整實驗程式</a>已在 CPU 實跑，文中的梯度、形狀與比較表都能對回 <a href=\"experiments/output/domain-adaptation-workshop/checks.json\">結果檔</a>。</p>"
+    },
+    {
+      "id": "same-classes-new-appearance",
+      "title": "希望保留的是類別，改變的是外觀",
+      "html": "<figure><a href=\"assets/frames/eyDB-gSk7u8/frame-000320.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-000320.webp\" alt=\"相同網路接收訓練與測試資料時，特徵與輸出出現落差\" loading=\"lazy\"></a><figcaption>助教先用模擬場景與實際場景說明：輸入外觀改變後，中間特徵也會跟著變。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=320s\" target=\"_blank\" rel=\"noopener\">原片 5:20</a></figcaption></figure><figure><a href=\"assets/frames/eyDB-gSk7u8/frame-000460.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-000460.webp\" alt=\"特徵對齊示意，訓練資料與測試資料的中間表示靠近\" loading=\"lazy\"></a><figcaption>這張圖把改動放在前半段的特徵網路，讓後半段分類器能接到熟悉的表示。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=460s\" target=\"_blank\" rel=\"noopener\">原片 7:40</a></figcaption></figure><p>用本作業的名字說，照片是 <strong>source domain</strong>，塗鴉是 <strong>target domain</strong>。source 有物品標籤，target 有圖片本身。訓練時看得到全部 target 圖，所以可以從它的線條、背景和形狀學到東西；分類答案則由 source 提供。</p><p>理想的特徵要同時做到兩件事：同類照片與塗鴉能接近，馬和床仍分得開。後面那條分類 loss 正是用來保留這個區別。如果只把所有圖片壓到同一個向量，來源辨認會變難，十類分類也一起失去線索。</p><p>先把任務固定在這個設定：<strong>兩邊都是相同十類，target 的物品標籤不參與訓練。</strong>如果你想研究類別集合不同、或 target 只有部署時才出現的情境，可接概念篇後半的其他適應設定。</p>"
+    },
+    {
+      "id": "labels-and-folders",
+      "title": "test_data/0 裡的 0 是資料夾，物品答案要自己預測",
+      "html": "<figure><a href=\"assets/frames/eyDB-gSk7u8/frame-000585.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-000585.webp\" alt=\"十個物品類別與兩種資料的數量和大小\" loading=\"lazy\"></a><figcaption>source 有 5,000 張 32×32 RGB 照片；target 有 100,000 張 28×28 灰階塗鴉。下方塗鴉是獨立範例，位置沒有與上方類別一一配對。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=585s\" target=\"_blank\" rel=\"noopener\">原片 9:45</a></figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"十類物品的官方標籤\" tabindex=\"0\"><table style=\"min-width:500px\"><thead><tr><th>ID</th><th>名稱</th><th>ID</th><th>名稱</th></tr></thead><tbody><tr><td>0</td><td>馬 horse</td><td>5</td><td>飛機 plane</td></tr><tr><td>1</td><td>床 bed</td><td>6</td><td>電視 television</td></tr><tr><td>2</td><td>時鐘 clock</td><td>7</td><td>狗 dog</td></tr><tr><td>3</td><td>蘋果 apple</td><td>8</td><td>海豚 dolphin</td></tr><tr><td>4</td><td>貓 cat</td><td>9</td><td>蜘蛛 spider</td></tr></tbody></table></div><figure><a href=\"assets/frames/eyDB-gSk7u8/frame-000650.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-000650.webp\" alt=\"train_data 有0到9類別資料夾，test_data只有0資料夾\" loading=\"lazy\"></a><figcaption>source 的資料夾名稱提供類別；target 全放在 0 資料夾，檔名從 00000.bmp 到 99999.bmp。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=650s\" target=\"_blank\" rel=\"noopener\">原片 10:50</a></figcaption></figure><p><code>ImageFolder</code> 會把資料夾名稱轉成整數標籤。source 的類別資料夾是 <code>0</code> 到 <code>9</code>，這十個單字元名稱的字典順序剛好就是數字順序，因此 <code>class_to_idx</code> 與上表一致。target 只有一個 <code>0</code> 資料夾，讀出來的第二欄全部為 0。</p><p>原訓練迴圈寫成 <code>(target_data, _)</code>，直接捨去這個佔位標籤。target 的答案取自分類器的 <code>argmax</code>，再與檔名中的 ID 配對。例如 <code>01886.bmp</code> 要填在 <code>id=1886</code> 那一列。</p><p>另有一種標籤是後面要用的 <strong>domain label</strong>：此作業約定照片為 1、塗鴉為 0。它只回答圖片來自哪裡；十類物品仍使用上表的 0–9。概念篇採用另一個來源編號慣例，本篇所有公式與程式都沿 HW11 的 source＝1、target＝0。</p>"
+    },
+    {
+      "id": "data-version-and-split",
+      "title": "把資料版本與驗證名單先固定",
+      "html": "<p>2021 Notebook 的兩個舊 Google Drive 資料連結目前回傳 404。本篇沿 <a href=\"https://speech.ee.ntu.edu.tw/~hylee/ml/ml2023-course-data/HW11.pdf\" target=\"_blank\" rel=\"noopener\">2023 官方 HW11 PDF</a>連到的 <a href=\"https://colab.research.google.com/drive/1mzs--uJmW3fE2Dy-FIU_EKe2MIPBzz8I\" target=\"_blank\" rel=\"noopener\">官方 Notebook</a>，取得其列出的 <a href=\"https://github.com/redxouls/ml2020spring-hw11-dataset/releases/download/v1.0.0/real_or_drawing.zip\" target=\"_blank\" rel=\"noopener\">real_or_drawing.zip 鏡像</a>。這次用 2021 模型與訓練流程，搭配這份後續官方課程引用的資料包做小型實跑。</p><p>資料包名單已完整核對：source 共 5,000 張，每類 500；target 共 100,000 張，檔名 ID 恰好涵蓋 0–99,999。圖片實際取樣 264 張：每類隨機選 20 張 source，再選 64 張 target。所有取樣檔名與實際圖片大小列在 <a href=\"sources/data/hw11-real-or-drawing-2023-mirror/manifest.json\">資料清單</a>，恢復路徑則記在 <a href=\"sources/notes/catalog-domain-adaptation-data-recovery.json\">來源紀錄</a>。使用歷年評分資料時，讓該版本的圖片、ID 清單與提交模板一起成套保存。</p><p>原 Notebook 直接用全部 source 訓練。本篇另外留出固定的 source validation：每類 16 張訓練、4 張驗證，共 <strong>160／40</strong>。先切圖片名單，再掛上 transform；source validation 採固定前處理，target 的 64 張全部保留為無標籤適應資料。</p><pre><code>import json\nfrom experiments.domain_adaptation_workshop import DATA, mini_data\n\nmanifest = json.loads(DATA.read_text(encoding=&quot;utf-8&quot;))\ntrain_rows, valid_rows, target_rows, tensors, labels = mini_data(manifest)\ntrain_x, valid_x, target_x = tensors\ntrain_y, valid_y = labels\n\nassert train_x.shape == (160, 1, 32, 32)\nassert valid_x.shape == (40, 1, 32, 32)\nassert target_x.shape == (64, 1, 32, 32)\nassert {r[&quot;path&quot;] for r in train_rows}.isdisjoint(\n    r[&quot;path&quot;] for r in valid_rows\n)</code></pre><p><code>mini_data</code> 已把分層切分與固定前處理接好。擴大資料量時，保留同一份 validation 名單；選 λ、改模型或加偽標籤，都用這份固定 source validation 觀察分類能力。target 另記預測熵、類別分布和來源辨認結果，稍後會一起讀。</p>"
+    },
+    {
+      "id": "canny-changes-the-input",
+      "title": "先讓照片也變成線條",
+      "html": "<figure><a href=\"assets/frames/eyDB-gSk7u8/frame-002243.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-002243.webp\" alt=\"助教比較灰階照片與多組Canny門檻的邊緣圖\" loading=\"lazy\"></a><figcaption>Canny 會突出輪廓、刪去不少顏色與材質線索。畫面用同一張馬的照片比較不同門檻。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=2243s\" target=\"_blank\" rel=\"noopener\">原片 37:23</a></figcaption></figure><figure><a href=\"assets/experiments/domain-adaptation-workshop/real-data-preprocessing.png\"><img src=\"assets/experiments/domain-adaptation-workshop/real-data-preprocessing.png\" alt=\"本次實際資料的十類照片、同張照片Canny結果及獨立target樣本\" loading=\"lazy\"></a><figcaption>本篇實際讀入的資料。第一列每類一張照片，第二列是同張照片的 Canny 結果；第三列按標出的 target ID 取樣，與上方類別位置無配對關係。</figcaption></figure><p>照片先轉灰階，再跑 <code>cv2.Canny(image, 170, 300)</code>。輸出主要是黑底白線，外觀靠近 target 的塗鴉。你也能看到代價：背景的細碎邊緣可能留下，弱輪廓可能消失。要調門檻，就把<strong>同一批照片</strong>的原圖與輪廓並排看，再用固定 validation 比較。</p><p>300 大於像素最大值 255，為什麼還能找到邊緣？Canny 比較的是<strong>影像梯度的強度</strong>。附檔用一張左黑右白的 32×32 圖實算：像素最大值 255，3×3 Sobel 的水平梯度最大值 1,020，Canny(170,300) 保留 32 個邊緣像素。高門檻標出強邊緣，低門檻讓與強邊緣連接的較弱部分留下；細節可對 <a href=\"https://docs.opencv.org/4.13.0/da/d22/tutorial_py_canny.html\" target=\"_blank\" rel=\"noopener\">OpenCV 的 Canny 說明</a>。</p><p>target 原本已是灰階線條，本作業把它從 28×28 放大成 32×32。兩邊最後都成為 <code>(1,32,32)</code>、數值在 0–1 的張量，才能放進同一個 feature extractor。</p>"
+    },
+    {
+      "id": "four-datasets-two-transforms",
+      "title": "訓練可以翻轉旋轉，驗證與輸出要固定",
+      "html": "<figure><a href=\"assets/frames/eyDB-gSk7u8/frame-002368.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-002368.webp\" alt=\"原始source_transform包含灰階、Canny、翻轉、旋轉與ToTensor\" loading=\"lazy\"></a><figcaption>source transform 的順序：灰階 → Canny(170,300) → 隨機水平翻轉 → ±15° 旋轉 → ToTensor。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=2368s\" target=\"_blank\" rel=\"noopener\">原片 39:28</a></figcaption></figure><figure><a href=\"assets/frames/eyDB-gSk7u8/frame-002428.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-002428.webp\" alt=\"target transform和DataLoader程式，target_dataset同時供訓練與推論使用\" loading=\"lazy\"></a><figcaption>原 Notebook 讓 target_dataloader 與 test_dataloader 共用帶有隨機 augmentation 的 target_dataset。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=2428s\" target=\"_blank\" rel=\"noopener\">原片 40:28</a></figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"四種資料用途與前處理\" tabindex=\"0\"><table style=\"min-width:620px\"><thead><tr><th>用途</th><th>固定部分</th><th>隨機部分</th></tr></thead><tbody><tr><td>source train</td><td>灰階、Canny、ToTensor</td><td>水平翻轉、±15° 旋轉</td></tr><tr><td>source valid</td><td>灰階、Canny、ToTensor</td><td>無</td></tr><tr><td>target adaptation</td><td>灰階、Resize(32,32)、ToTensor</td><td>水平翻轉、±15° 旋轉</td></tr><tr><td>target inference</td><td>灰階、Resize(32,32)、ToTensor</td><td>無</td></tr></tbody></table></div><p>原本 <code>shuffle=False</code> 固定的是推論圖片的順序；每次取圖片時，transform 裡的翻轉和旋轉仍會重新抽樣。附檔拿同一張 target ID 1886 連續做八次隨機 transform，得到八種不同輸入；改成固定 transform，重讀差值為 0。</p><p>實作時建立四個 Dataset，各自保留「同一份檔名清單、不同 transform」的關係。下面沿附檔的 <code>image_tensor</code>，直接接前一節已取得的 rows。source 的第二欄是類別，target 用 −1 標示未提供物品答案；訓練適應分支會忽略這一欄。</p><pre><code>from torch.utils.data import Dataset, DataLoader\nfrom experiments.domain_adaptation_workshop import image_tensor\n\nclass PictureRows(Dataset):\n    def __init__(self, rows, augment):\n        self.rows, self.augment = rows, augment\n\n    def __len__(self):\n        return len(self.rows)\n\n    def __getitem__(self, i):\n        row = self.rows[i]\n        image = image_tensor(row, augment=self.augment)\n        label = row[&quot;label&quot;] if row[&quot;domain&quot;] == &quot;source&quot; else -1\n        return image, label, row[&quot;id&quot;]\n\nsource_train = PictureRows(train_rows, augment=True)\nsource_valid = PictureRows(valid_rows, augment=False)\ntarget_adapt = PictureRows(target_rows, augment=True)\ntarget_infer = PictureRows(target_rows, augment=False)\ntest_loader = DataLoader(target_infer, batch_size=128, shuffle=False)</code></pre><p>附檔的小實跑則把三組條件的 augmentation 全部關掉，先比較梯度與 BatchNorm 行為。要加回 augmentation，讓三組共用相同種子與資料次序，再另外記錄這項改動。</p>"
+    },
+    {
+      "id": "how-many-images-in-an-epoch",
+      "title": "zip 跑到較短的一邊：一輪實際看了多少 target？",
+      "html": "<figure><a href=\"assets/frames/eyDB-gSk7u8/frame-000708.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-000708.webp\" alt=\"原作業source與target訓練batch size32，測試batch size128\" loading=\"lazy\"></a><figcaption>原作業兩個訓練 loader 都設 batch_size=32、shuffle=True；推論設 128、shuffle=False。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=708s\" target=\"_blank\" rel=\"noopener\">原片 11:48</a></figcaption></figure><p>原迴圈是 <code>zip(source_dataloader, target_dataloader)</code>。source 只有 5,000 張，target 有 100,000 張；兩邊的 loader 一個長、一個短，<code>zip</code> 在 source 跑完時結束。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"原作業每輪的實際批次數\" tabindex=\"0\"><table style=\"min-width:590px\"><thead><tr><th>項目</th><th>計算</th><th>結果</th></tr></thead><tbody><tr><td>source 批次</td><td>\\(\\lceil5000/32\\rceil\\)</td><td>157</td></tr><tr><td>target 批次</td><td>\\(100000/32\\)</td><td>3,125</td></tr><tr><td>每輪配對批次</td><td>min(157,3125)</td><td>157</td></tr><tr><td>每輪 source 圖片</td><td>156×32＋8</td><td>5,000</td></tr><tr><td>每輪 target 圖片</td><td>157×32</td><td>5,024</td></tr><tr><td>最後一批</td><td>source 8 ＋ target 32</td><td>40 張混合</td></tr></tbody></table></div><p>每個 epoch 重新 shuffle，下一輪會換一批 target 進來。比較「訓練 200 輪」時，也把實際更新次數與 target 看過多少次寫進紀錄；若改成跑完整 target loader，更新量就大幅增加。</p><p>本篇小樣本是 source train 160、target 64，長短關係反過來了。附檔先替每輪安排五個 source batch，再重新打散並循環 target，湊滿五個 32 張的 target batch。因此每輪五次更新，四輪共二十次；兩個 mixed 條件使用完全相同的配對。</p>"
+    },
+    {
+      "id": "three-networks",
+      "title": "三個網路各管一件事",
+      "html": "<figure><a href=\"assets/frames/eyDB-gSk7u8/frame-001538.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-001538.webp\" alt=\"完整DANN圖：feature extractor接label predictor與domain classifier\" loading=\"lazy\"></a><figcaption>F 產生特徵，C 判斷十類物品，D 判斷來源。此圖的 source domain label 是 1，target 是 0。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=1538s\" target=\"_blank\" rel=\"noopener\">原片 25:38</a></figcaption></figure><p>把 CNN 切開後，名字就很好記：<strong>F</strong> 是 feature extractor，<strong>C</strong> 是 label predictor，<strong>D</strong> 是 domain classifier。source 與 target 共用 F；只有有物品答案的 source 特徵送進 C 計算分類 loss，兩邊特徵都送進 D。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"三個網路的輸入輸出\" tabindex=\"0\"><table style=\"min-width:700px\"><thead><tr><th>網路</th><th>輸入</th><th>輸出</th><th>可訓練參數</th></tr></thead><tbody><tr><td>F：五段 Conv＋BN＋ReLU＋Pool</td><td>(B,1,32,32)</td><td>(B,512)</td><td>2,142,336</td></tr><tr><td>C：512→512→512→10 的 MLP</td><td>(B,512)</td><td>(B,10)</td><td>530,442</td></tr><tr><td>D：四段 512→512＋BN＋ReLU，最後 →1</td><td>(B,512)</td><td>(B,1)</td><td>1,055,233</td></tr></tbody></table></div><figure><a href=\"assets/frames/eyDB-gSk7u8/frame-002479.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-002479.webp\" alt=\"Notebook的FeatureExtractor前幾段卷積區塊\" loading=\"lazy\"></a><figcaption>每段用 3×3 卷積、BatchNorm、ReLU 與 2×2 MaxPool。畫面顯示前幾段，完整五段依下面的形狀接起來。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=2479s\" target=\"_blank\" rel=\"noopener\">原片 41:19</a></figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"Feature extractor逐段形狀\" tabindex=\"0\"><table style=\"min-width:520px\"><thead><tr><th>位置</th><th>通道數</th><th>空間大小</th></tr></thead><tbody><tr><td>輸入</td><td>1</td><td>32×32</td></tr><tr><td>第 1 段</td><td>64</td><td>16×16</td></tr><tr><td>第 2 段</td><td>128</td><td>8×8</td></tr><tr><td>第 3 段</td><td>256</td><td>4×4</td></tr><tr><td>第 4 段</td><td>256</td><td>2×2</td></tr><tr><td>第 5 段</td><td>512</td><td>1×1</td></tr><tr><td>flatten(1)</td><td>512</td><td>每張一個 512 維向量</td></tr></tbody></table></div><figure><a href=\"assets/frames/eyDB-gSk7u8/frame-002899.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-002899.webp\" alt=\"原Notebook列出F、C、D三個網路的參數量\" loading=\"lazy\"></a><figcaption>原碼列出的三個參數量與本篇直接建立模型後的計數一致，合計 3,728,011。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=2899s\" target=\"_blank\" rel=\"noopener\">原片 48:19</a></figcaption></figure><p>附檔直接從官方 Notebook 的 cell 11 讀出三個 class，保留原架構。你可以先讓四張圖片通過：F 得到 <code>(4,512)</code>，C 得到 <code>(4,10)</code>，D 得到 <code>(4,1)</code>。這三個形狀會一路決定 loss 的標籤形狀與取樣方式。</p>"
+    },
+    {
+      "id": "keep-the-batch-axis",
+      "title": "只測一張圖時，batch 那一軸要留下",
+      "html": "<p>F 最後一層的輸出是 <code>(B,512,1,1)</code>。原碼用 <code>x.squeeze()</code>，會把所有長度為 1 的軸刪掉。B＝4 時得到 <code>(4,512)</code>，B＝1 時卻成了 <code>(512,)</code>。</p><p>附檔用真實單張圖片跑過：原 C 接著輸出 <code>(10,)</code>，<code>argmax(dim=1)</code> 就遇到「Dimension out of range」。把 F 的最後一行改成 <code>flatten(1)</code>，就固定保留 batch 軸：</p><pre><code>from experiments.domain_adaptation_workshop import OriginalFeatureExtractor\n\nclass FeatureExtractor(OriginalFeatureExtractor):\n    def forward(self, x):\n        return self.conv(x).flatten(1)\n        # (B,512,1,1) -&gt; (B,512)，B=1 也成立</code></pre><p>原作業 100,000 張、推論 batch size 128，最後一批是 32 張；單張問題會在你寫快速預測工具、抽一張圖除錯，或換了資料筆數時出現。附檔的推論另外用 batch size 7 處理 64 張，最後一批正好一張，已完整輸出。</p><p>D 裡的 <code>BatchNorm1d</code> 在訓練模式也需要足夠的批次樣本。單張圖片的正式分類走 <code>F.eval()</code> 與 <code>C.eval()</code>，不會用到 D；訓練時則維持多張 source、target 的混合批次。</p>"
+    },
+    {
+      "id": "two-losses",
+      "title": "物品分類用十類 CE，來源辨認用二元 BCE",
+      "html": "<figure><a href=\"assets/frames/eyDB-gSk7u8/frame-002540.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-002540.webp\" alt=\"原Notebook建立三個模型、CrossEntropyLoss、BCEWithLogitsLoss與三個Adam\" loading=\"lazy\"></a><figcaption>C 的十類分數交給 CrossEntropyLoss；D 的單一 logit 交給 BCEWithLogitsLoss。三個網路各有一個 Adam。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=2540s\" target=\"_blank\" rel=\"noopener\">原片 42:20</a></figcaption></figure><p>source 一批有 \\(n_s\\) 張，物品標籤為 \\(y_i\\)。分類 loss 是：</p>\\[\nL_y=\\frac{1}{n_s}\\sum_{i=1}^{n_s}\n\\operatorname{CE}\\!\\left(C(F(x_i^s)),y_i\\right).\n\\]\n<p>C 輸出十個原始 logits，<code>CrossEntropyLoss</code> 內部完成 log-softmax。target 沒有物品標籤，所以不進這個 \\(L_y\\)。</p><p>來源辨認的標籤 \\(d_i\\) 則完全已知：source 為 1，target 為 0。把兩邊拼成 \\(n=n_s+n_t\\) 張，D 每張輸出一個 logit \\(z_i\\)。原碼平均所有圖片的 BCE：</p>\\[\nL_d=\\frac1n\\sum_{i=1}^{n}\n\\left[\\operatorname{softplus}(z_i)-d_i z_i\\right].\n\\]\n<p><code>BCEWithLogitsLoss</code> 直接接 <code>(n,1)</code> 的 logits 與同形狀浮點 labels。若要看來源機率，再另外計算 \\(\\sigma(z_i)\\)。對單張的 logit，BCE 梯度是 \\(\\sigma(z_i)-d_i\\)：預測 source 機率太低時，source 圖會把 logit 往上推。</p><p>D 希望 \\(L_d\\) 小，F 則一面維持 \\(L_y\\) 小，一面讓 D 更難辨認來源。因此 F/C 階段使用：</p>\\[\nL_{F,C}=L_y-\\lambda L_d.\n\\]\n<p>負號就是這份作業的方向開關。λ＝0 時，F 只收到物品分類梯度；λ 增大後，來源辨認分支的反向力量也增大。F 的合併目標可以小於 0，記錄時把兩項 loss 分開看會更清楚。</p>"
+    },
+    {
+      "id": "first-update-the-domain-classifier",
+      "title": "第一階段：讓 D 練習分辨來源",
+      "html": "<figure><a href=\"assets/frames/eyDB-gSk7u8/frame-002628.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-002628.webp\" alt=\"source與target合併、建立domain labels，再計算一次feature\" loading=\"lazy\"></a><figcaption>source 放前面、target 放後面；domain label 的前段設 1，後段維持 0。F 在這個 batch 先做一次混合 forward。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=2628s\" target=\"_blank\" rel=\"noopener\">原片 43:48</a></figcaption></figure><figure><a href=\"assets/frames/eyDB-gSk7u8/frame-002677.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-002677.webp\" alt=\"D讀取feature.detach後計算BCE並更新\" loading=\"lazy\"></a><figcaption>第一階段的 detach 放在 D 的輸入，讓這次反向傳播停在特徵張量邊界。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=2677s\" target=\"_blank\" rel=\"noopener\">原片 44:37</a></figcaption></figure><p>依官方迴圈，先拼圖片，再算一次特徵：</p><pre><code>mixed = torch.cat([source_x, target_x], dim=0)\nh = feature_extractor(mixed)\nns = len(source_x)\n\ndomain_labels = torch.zeros(len(mixed), 1, device=mixed.device)\ndomain_labels[:ns] = 1\n\ndomain_logits = domain_classifier(h.detach())\nloss_d = domain_criterion(domain_logits, domain_labels)\nloss_d.backward()\noptimizer_D.step()</code></pre><p><code>h.detach()</code> 與 h 使用同一批特徵數值，這條分支的梯度會停在那裡。D 的參數照常收到梯度，F 的參數在這一階段沒有新增梯度。原本的 h 仍保留連回 F 的計算圖，第二階段要接著用。</p><p>這樣第一階段走的是 D 自己的計算圖，並未反向穿過 F，因此這裡不需要 <code>retain_graph=True</code>。附檔用 4 張 source、4 張 target 追蹤，第一階段 F 梯度範數為 0、D 為 13.0504；F 的五個 BN 計數器各增加 1，D 的四個各增加 1。</p>"
+    },
+    {
+      "id": "then-update-feature-and-label",
+      "title": "第二階段：用剛更新的 D，把梯度送回 F",
+      "html": "<figure><a href=\"assets/frames/eyDB-gSk7u8/frame-002748.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-002748.webp\" alt=\"原碼第二階段的分類loss減去lambda乘domain loss\" loading=\"lazy\"></a><figcaption>藍色反白處是負號所在：classification loss − λ × domain loss。此畫面為了顯示右側公式而橫向捲動，完整程式在下方接起來。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=2748s\" target=\"_blank\" rel=\"noopener\">原片 45:48</a></figcaption></figure><p>D 剛做過 <code>optimizer_D.step()</code>，權重已經改變。接著拿<strong>同一個 h</strong>，重新通過現在的 D；這次不 detach，來源辨認梯度才能回到 F。同時取 h 的前 \\(n_s\\) 列，送進 C 分類。</p><pre><code>class_logits = label_predictor(h[:ns])\ndomain_logits = domain_classifier(h)  # 重新 forward，使用更新後的 D\nloss_y = class_criterion(class_logits, source_y)\nloss_domain_after = domain_criterion(domain_logits, domain_labels)\n\nobjective = loss_y - lamb * loss_domain_after\nobjective.backward()\noptimizer_F.step()\noptimizer_C.step()\n\noptimizer_D.zero_grad()\noptimizer_F.zero_grad()\noptimizer_C.zero_grad()</code></pre><p>原碼最後只更新 F、C。D 在第二次 backward 也會多算一份參數梯度，隨後被 <code>zero_grad()</code> 清掉。附檔實測這份多出的 D 梯度範數為 0.163642，第二階段 D 的參數改動為 0。</p><p>可以把這段整理得更直接：D 更新完便清除它的梯度，第二階段暫時令 D 參數 <code>requires_grad=False</code>，仍讓它對輸入 h 求導。附檔比較原寫法與這個整理版，一次相同更新後 F、C、D 的<strong>參數最大差值全部為 0</strong>。接下來兩節會把「參數凍結」與「模式切換」逐項拆開。</p>"
+    },
+    {
+      "id": "what-freezing-actually-does",
+      "title": "no_grad、detach、凍結參數：梯度停在哪裡？",
+      "html": "<figure><a href=\"assets/frames/eyDB-gSk7u8/frame-002508.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-002508.webp\" alt=\"DomainClassifier由多段Linear和BatchNorm組成\" loading=\"lazy\"></a><figcaption>D 裡有四個 BatchNorm1d。調整梯度的寫法時，還要追蹤這些層的 running statistics。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=2508s\" target=\"_blank\" rel=\"noopener\">原片 41:48</a></figcaption></figure><p>假設 h 已連回 F，你希望「更新 F，保留 D 的權重」。此時讓 D 的<strong>參數</strong>暫停求導，保留對 h 的求導路徑：</p><pre><code>from experiments.domain_adaptation_workshop import frozen_parameters\n\nwith frozen_parameters(domain_classifier):\n    domain_logits = domain_classifier(h)\n    loss = loss_y - lamb * domain_criterion(domain_logits, domain_labels)\n    loss.backward()</code></pre><p>附檔另用一個 BN＋Linear 小網路，對相同輸入、相同權重做五種操作。表中的「參數有梯度數」計的是這個小網路的三個參數張量；BN 計數則是在該次 forward 後讀取。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"五種梯度模式的實跑比較\" tabindex=\"0\"><table style=\"min-width:690px\"><thead><tr><th>操作</th><th>輸入梯度範數</th><th>參數有梯度數</th><th>BN 計數增加</th></tr></thead><tbody><tr><td>train，正常 forward</td><td>0.0780003</td><td>3</td><td>1</td></tr><tr><td>train，輸入先 detach</td><td>無</td><td>3</td><td>1</td></tr><tr><td>train，包在 no_grad</td><td>無</td><td>0</td><td>1</td></tr><tr><td>train，參數 requires_grad=False</td><td>0.0780003</td><td>0</td><td>1</td></tr><tr><td>eval，正常求導</td><td>0.2079054</td><td>3</td><td>0</td></tr></tbody></table></div><p>要訓練 D，就用第一階段的 <code>h.detach()</code>；要訓練 F、固定 D 權重，就用第四列。<code>no_grad()</code> 會把整段 D forward 的梯度記錄關掉，適應分支便無法透過 h 回傳。<code>eval()</code> 則讓 BN 改用 running statistics，梯度仍會計算，這裡的輸入梯度範數也跟著改變。</p><p>前三列與凍結參數那列都維持 train mode，所以 running mean 一樣從 [0,0] 更新成 [0.366667,0.6]；eval 那列維持 [0,0]。這些數字可以對回 <a href=\"https://docs.pytorch.org/docs/2.15/notes/autograd.html\" target=\"_blank\" rel=\"noopener\">PyTorch 的 autograd 說明</a>：求導設定與模組的訓練模式各自控制不同操作。</p>"
+    },
+    {
+      "id": "batchnorm-remembers-the-forward",
+      "title": "BatchNorm 記的是 forward 經過哪些資料",
+      "html": "<p>原碼把 source 與 target 先合併，註解直接點名 BatchNorm。原因可以用四個數字算出來。讓 source 是 [0,2]，target 是 [8,10]，BN 初始 running mean 為 0，momentum＝0.1。每次更新：</p>\\[\n\\mu_{\\mathrm{run}}\\leftarrow0.9\\,\\mu_{\\mathrm{run}}+0.1\\,\\mu_{\\mathrm{batch}}.\n\\]<div class=\"table-scroll\" role=\"region\" aria-label=\"同一批資料用不同forward方式的BN狀態\" tabindex=\"0\"><table style=\"min-width:650px\"><thead><tr><th>forward 方式</th><th>running mean</th><th>running variance</th><th>計數</th></tr></thead><tbody><tr><td>四筆一起，[0,2,8,10]</td><td>0.5</td><td>3.166667</td><td>1</td></tr><tr><td>先 source，再 target</td><td>0.99</td><td>1.19</td><td>2</td></tr><tr><td>先 target，再 source</td><td>0.91</td><td>1.19</td><td>2</td></tr><tr><td>同一批 source 做兩次</td><td>0.19</td><td>1.19</td><td>2</td></tr></tbody></table></div><p>例如先 source 再 target：第一步得到 0.1，第二步是 \\(0.9\\times0.1+0.1\\times9=0.99\\)。混合一次則直接用平均 5，得到 0.5。PyTorch 存 running variance 時使用無偏變異數估計；混合那批的變異數是 \\(68/3\\)，所以 \\(0.9\\times1+0.1\\times68/3=3.166667\\)。</p><p>回到 HW11：F 每個 batch 只 forward 一次，D 會先用 detach 特徵 forward，再用原 h forward。因此一個更新後，<strong>F 的 BN 計數各增加 1，D 各增加 2</strong>。四輪小實跑共二十次更新，F 計數是 20，D 是 40。</p><p>若你把 F 包進 <code>no_grad()</code> 後又重算一次 F 來訓練，就多做了一次 BN 更新；若第二階段把 D 切成 eval，則改成使用 running statistics 的另一套計算。要比較這些設計，就把 forward 次數、train/eval 設定與混合比例一起列出。附檔的整理版維持原本 F 一次、D 兩次，D 在兩階段都保持 train。</p>"
+    },
+    {
+      "id": "one-complete-step",
+      "title": "把一次交替更新接成可呼叫函式",
+      "html": "<figure><a href=\"assets/frames/eyDB-gSk7u8/frame-002818.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-002818.webp\" alt=\"原Notebook先更新D，再更新F與C，最後清掉三個optimizer的梯度\" loading=\"lazy\"></a><figcaption>原迴圈的順序是 D → F/C。附檔整理後仍使用同一個 mixed feature，並保留相同 BN forward 次數。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=2818s\" target=\"_blank\" rel=\"noopener\">原片 46:58</a></figcaption></figure><p>前幾節的梯度與模式處理都收在 <code>adaptation_step</code>。先讀入前面的小資料，便可直接呼叫：</p><pre><code>import torch\nfrom experiments.domain_adaptation_workshop import (\n    new_models, optimizers_of, adaptation_step\n)\n\ntorch.manual_seed(2021)\nmodels = new_models()\noptimizers = optimizers_of(models)  # F、C、D 各一個 Adam，lr=0.001\n\nrecord = adaptation_step(\n    models, optimizers,\n    train_x[:32], train_y[:32], target_x[:32],\n    lamb=0.1, balanced=False\n)\nprint(record)</code></pre><p>這個函式先清梯度、讓三個模型進入 train mode，計算 mixed feature；更新 D 後清掉 D 的參數梯度，再凍結 D 參數做 F/C 階段，最後還原參數的求導設定。回傳值分別列出 <code>class_ce</code>、<code>domain_before</code>、<code>domain_after</code>、<code>feature_objective</code> 和 source 正確張數。</p><p><code>balanced=False</code> 沿原碼平均所有圖片的 domain loss；<code>balanced=True</code> 則讓 source 與 target 各占一半。附檔主函式的小實跑採後者，每批兩邊都是 32 張，因此兩種平均在這組實驗數值相同。尾批長度不同時，差異就會出現。</p>"
+    },
+    {
+      "id": "the-last-batch-has-a-different-prior",
+      "title": "最後一批 8＋32，domain loss 的比例變了",
+      "html": "<p>原作業最後一批有 8 張 source、32 張 target。對四十張一起取 mean，source 只占 20%、target 占 80%。如果你想讓兩個 domain 各有相同權重，可以先各自平均，再取一半：</p>\\[\nL_d^{\\mathrm{balanced}}\n=\\tfrac12\\overline{\\ell}_{s}+\\tfrac12\\overline{\\ell}_{t}.\n\\]\n<p>拿一組可手算的 logits：source 全部為 2，target 全部為 1。source label＝1，所以每張 BCE 是 \\(\\log(1+e^{-2})=0.126928\\)；target label＝0，每張則是 \\(\\log(1+e^1)=1.313262\\)。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"尾批domain loss的兩種平均\" tabindex=\"0\"><table style=\"min-width:680px\"><thead><tr><th>平均方法</th><th>計算</th><th>結果</th></tr></thead><tbody><tr><td>四十張一起平均</td><td>0.2×0.126928＋0.8×1.313262</td><td>1.075995</td></tr><tr><td>兩個 domain 各半</td><td>0.5×0.126928＋0.5×1.313262</td><td>0.720095</td></tr></tbody></table></div><p>這一批若 D 全部猜 target，原始 accuracy 就有 80%。只輸出固定來源機率的模型，這批最佳常數是 \\(p(\\mathrm{source})=0.2\\)，平均 BCE 為</p>\\[\n-0.2\\log0.2-0.8\\log0.8=0.500402.\n\\]\n<p>所以讀 domain accuracy 時，把 source、target 各自的正確率一起列出，另外算兩者的平均。原作業多數批次是 32＋32，這裡的 80% 來自最後一批的特殊比例。</p><p>改成 balanced loss 會改變兩邊梯度的權重；BN forward 仍看見 8＋32 的實際圖片。若要連 BN 的組成也固定，可以明確選擇丟尾批、補齊抽樣，或調整 batch 排程，並記錄每輪到底用了哪些圖片。</p>"
+    },
+    {
+      "id": "gradient-reversal",
+      "title": "GRL 把負號放在反向傳播那條路上",
+      "html": "<figure><a href=\"assets/frames/eyDB-gSk7u8/frame-001778.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-001778.webp\" alt=\"Gradient Reversal Layer前向維持數值，反向對特徵梯度加負號\" loading=\"lazy\"></a><figcaption>GRL 放在 F 與 D 中間。前向讓 D 讀到原特徵；反向經過這層時，傳給 F 的梯度改成相反方向。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=1778s\" target=\"_blank\" rel=\"noopener\">原片 29:38</a></figcaption></figure><p>影片還介紹另一種接法：<strong>Gradient Reversal Layer</strong>，簡稱 GRL。前向 \\(R_\\lambda(h)=h\\)，反向把收到的梯度乘上 \\(-\\lambda\\)。D 仍朝降低 domain BCE 的方向更新，F 則收到反向的 domain 梯度。</p><pre><code>class GradientReversal(torch.autograd.Function):\n    @staticmethod\n    def forward(ctx, x, lamb):\n        ctx.lamb = lamb\n        return x.view_as(x)\n\n    @staticmethod\n    def backward(ctx, grad):\n        return -ctx.lamb * grad, None\n\ndomain_logits = domain_classifier(\n    GradientReversal.apply(h, 0.1)\n)\n# loss_y + BCE(domain_logits, domain_labels)\n# 負號已放在 GRL，這裡把兩項 loss 相加。</code></pre><p>附檔用 \\(h=2,w=2,z=wh=4,d=0\\) 實算。BCE 是 \\(\\log(1+e^4)=4.018150\\)，普通梯度 \\(\\partial L/\\partial h=\\partial L/\\partial w=2\\sigma(4)=1.964028\\)。放入 λ＝0.1 的 GRL 後：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"GRL的單一特徵實算\" tabindex=\"0\"><table style=\"min-width:560px\"><thead><tr><th>項目</th><th>普通路徑</th><th>GRL λ＝0.1</th></tr></thead><tbody><tr><td>forward logit</td><td>4</td><td>4</td></tr><tr><td>BCE</td><td>4.018150</td><td>4.018150</td></tr><tr><td>傳給 h 的梯度</td><td>1.964028</td><td>−0.196403</td></tr><tr><td>D 權重 w 的梯度</td><td>1.964028</td><td>1.964028</td></tr></tbody></table></div><figure><a href=\"assets/frames/eyDB-gSk7u8/frame-001835.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-001835.webp\" alt=\"完整GRL架構一次反向更新三個部分\" loading=\"lazy\"></a><figcaption>這個版本把梯度反向層接進計算圖，讓同一次 backward 對 F 與 D 產生不同方向的 domain 梯度。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=1835s\" target=\"_blank\" rel=\"noopener\">原片 30:35</a></figcaption></figure><p>要沿本篇已實跑的官方迴圈，就保留「先更新 D，再用更新後的 D 訓練 F/C」。若改成一次 forward、一次 backward 的 GRL 版本，F 與 D 的梯度來自同一個更新前狀態，D 的 BN forward 次數也會跟著改變。比較兩種實作時，把更新順序與 BN 次數一起固定在紀錄中。</p>"
+    },
+    {
+      "id": "log-loss-at-the-right-moment",
+      "title": "loss 要記清楚：D 更新前，還是更新後？",
+      "html": "<figure><a href=\"assets/frames/eyDB-gSk7u8/frame-002835.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-002835.webp\" alt=\"原Notebook回傳batch loss平均，訓練200輪並逐輪存F和C\" loading=\"lazy\"></a><figcaption>畫面回傳兩個 batch loss 的平均與 source accuracy，接著跑 200 epochs。影片此刻呼叫 lamb=0；本篇讀取的 GitHub 中英文 Notebook 都是 lamb=0.1，兩者版本差異保留在來源紀錄。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=2835s\" target=\"_blank\" rel=\"noopener\">原片 47:15</a></figcaption></figure><p>原碼列印的 <code>train_D_loss</code> 是 D 更新前的 BCE；<code>train_F_loss</code> 裡的 domain BCE 則是在 D 更新後重算的。附檔的 4＋4 張追蹤如下：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"同一次更新的loss時間點\" tabindex=\"0\"><table style=\"min-width:520px\"><thead><tr><th>量</th><th>實測值</th></tr></thead><tbody><tr><td>分類 CE</td><td>2.174079</td></tr><tr><td>D 更新前的 domain BCE</td><td>0.723148</td></tr><tr><td>D 更新後的 domain BCE</td><td>0.120004</td></tr><tr><td>F/C 目標，λ＝0.1</td><td>2.162079</td></tr></tbody></table></div><p>最後一列是 \\(2.174079-0.1\\times0.120004\\)。要還原分類 loss，應該加回<strong>同一個時間點</strong>的 domain 項。因此附檔直接存四個欄位，省去從兩條混在一起的曲線猜測。</p><p>還有平均方式。原碼把各 batch 的 mean loss 加起來，除以 batch 數；最後只有 8 張的 source batch，權重卻和其他 32 張相同。假設前 156 批的平均 CE 都是 0.5、最後 8 張是 2，兩種結果為：</p>\\[\n\\frac{156\\times0.5+2}{157}=0.509554,\\qquad\n\\frac{4992\\times0.5+8\\times2}{5000}=0.5024.\n\\]\n<p>要讓「這輪每張圖平均損失多少」有一致含義，就累加 loss 的總和，再除實際圖片數。source accuracy 也用總正確張數除總張數；原碼這部分已經採樣本計數。</p><pre><code>total_loss += float(loss_mean.detach()) * len(labels)\ntotal_hits += int((logits.argmax(1) == labels).sum())\ntotal_count += len(labels)\n\nepoch_loss = total_loss / total_count\nepoch_accuracy = total_hits / total_count</code></pre>"
+    },
+    {
+      "id": "lambda-and-reference-curves",
+      "title": "先能分類，再觀察適應分支怎麼拉動特徵",
+      "html": "<figure><a href=\"assets/frames/eyDB-gSk7u8/frame-000945.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-000945.webp\" alt=\"助教列出調整lambda、增加訓練輪數與利用target類別平衡的方向\" loading=\"lazy\"></a><figcaption>Medium baseline 先調 λ 與訓練長度；Strong baseline 提示完整 target 資料的類別平衡。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=945s\" target=\"_blank\" rel=\"noopener\">原片 15:45</a></figcaption></figure><p>λ 控制 F 對 domain 分支的反應強度。最容易讀的比較，是先固定模型、初始化、source/target 配對與 augmentation，試 λ＝0，再試一個較小的正值。觀察 source validation 的 CE 與 accuracy、domain 的兩邊正確率，以及 target 的預測分布。</p><p>這裡的 λ＝0 若仍把 source 與 target 一起送進 F，BN 會使用混合批次；完全只拿 source forward 則是另一個條件。下節的小實跑把這兩者分開列出。</p><figure><a href=\"assets/frames/eyDB-gSk7u8/frame-002957.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-002957.webp\" alt=\"助教的Strong baseline參考loss曲線，lambda由0逐步上升至2\" loading=\"lazy\"></a><figcaption>這是助教另一組 Strong baseline 的參考曲線：橘色 λ 逐漸上升，紅、藍兩條是該示範的 loss。影片說明這組調整過 loss 寫法，讀它時沿該示範的尺度與設定。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=2957s\" target=\"_blank\" rel=\"noopener\">原片 49:17</a></figcaption></figure><figure><a href=\"assets/frames/eyDB-gSk7u8/frame-003008.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-003008.webp\" alt=\"來源訓練、domain訓練與target測試三種accuracy曲線\" loading=\"lazy\"></a><figcaption>紅線是 source training accuracy，橘線是 domain training accuracy，綠線是助教用標籤計出的 target testing accuracy；作業資料提供給學生的是未附物品答案的 target 圖片。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=3008s\" target=\"_blank\" rel=\"noopener\">原片 50:08</a></figcaption></figure><p>這兩張參考圖展示一段有震盪的適應過程：λ 提高時，分類和來源辨認會互相拉扯，後面再形成較穩定的狀態。原 GitHub baseline 實際固定 λ＝0.1、訓練 200 輪；參考圖畫到 2,000，屬於不同實驗設定。把你的每輪更新數、λ schedule 與 loss 定義一起記下，曲線才接得起來。</p><p>本篇的 target 沒有物品標籤，後面的實跑圖會呈現可直接計算的 entropy 與 predicted counts。若另有一份標註好的 target validation，則可把 target CE、accuracy 加進選模流程，並固定它的使用範圍。</p>"
+    },
+    {
+      "id": "three-arm-mini-run",
+      "title": "同一組起點，實跑三種訓練方式",
+      "html": "<p>這次用原始三個網路，固定 160 張 source train、40 張 source valid、64 張 target。三組從相同權重起跑、source batch 次序相同，每組四輪、每輪五次更新，共二十次。輸入已預先做固定的 Canny／resize，augmentation 關閉；Adam learning rate＝0.001，CPU 使用兩個 threads。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"小型實跑的三個條件\" tabindex=\"0\"><table style=\"min-width:700px\"><thead><tr><th>條件</th><th>F 看見的 batch</th><th>F 的目標</th><th>D</th></tr></thead><tbody><tr><td>source_only</td><td>32 source</td><td>分類 CE</td><td>不更新</td></tr><tr><td>mixed_lambda_0</td><td>32 source＋32 target</td><td>分類 CE</td><td>每批更新</td></tr><tr><td>dann_lambda_0.1</td><td>32 source＋32 target</td><td>分類 CE − 0.1×domain BCE</td><td>每批更新</td></tr></tbody></table></div><p>兩個 mixed 條件共用同一份 source/target 配對與 BN 批次組成。附檔在 epoch 0 和每輪結束後都做驗證，以 <strong>source validation CE 最小</strong>保存 checkpoint，得到：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"依source validation CE選出的checkpoint\" tabindex=\"0\"><table style=\"min-width:700px\"><thead><tr><th>條件</th><th>選中 epoch</th><th>valid CE</th><th>答對／總數</th><th>target 平均 entropy</th></tr></thead><tbody><tr><td>source_only</td><td>0</td><td>2.302770</td><td>4／40</td><td>2.302376</td></tr><tr><td>mixed_lambda_0</td><td>1</td><td>2.302124</td><td>4／40</td><td>2.294930</td></tr><tr><td>dann_lambda_0.1</td><td>1</td><td>2.301791</td><td>4／40</td><td>2.295593</td></tr></tbody></table></div><p>這三個 4／40 指的是<strong>上述選模規則選中的 checkpoint</strong>。例如 source_only 到 epoch 4 時答對 6／40，但 CE 已升到 3.424557；若採 accuracy 選模，選出的時間點就可能不同。本次把規則先固定，連初始化的 epoch 0 也列為候選，因此 source_only 最後保留了起點。</p><p>前 20 次更新已足以把資料、梯度、checkpoint 和推論流程串起來，也留下了很具體的下一步：三組的 source validation CE 在後半段升高，target 預測又集中到少數類別。接著增加資料、調 learning rate 或訓練長度時，就繼續追同一組指標。</p>"
+    },
+    {
+      "id": "read-entropy-with-class-counts",
+      "title": "模型更有把握時，先看它都回答什麼",
+      "html": "<figure><a href=\"assets/experiments/domain-adaptation-workshop/mini-training-curves.png\"><img src=\"assets/experiments/domain-adaptation-workshop/mini-training-curves.png\" alt=\"三組小型實跑的source validation CE與target平均entropy\" loading=\"lazy\"></a><figcaption>左圖：固定 40 張 source validation 的平均 CE。右圖：64 張無標籤 target 的平均預測熵。每一輪五次更新，三組皆跑四輪；完整逐步輸出保存在 checks.json。</figcaption></figure><p>target 熵用自然對數計算：</p>\\[\nH(p)=-\\sum_{c=0}^{9}p_c\\log p_c.\n\\]\n<p>十類均勻機率的熵是 \\(\\log10\\approx2.302585\\)。圖裡 entropy 往下走，表示每張圖片的分數更集中。把 DANN 那組的實際預測一起展開，就能看出分數集中在哪裡：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"DANN每輪的target entropy與預測類別\" tabindex=\"0\"><table style=\"min-width:700px\"><thead><tr><th>epoch</th><th>平均 entropy</th><th>平均最高機率</th><th>64 張的 argmax 分布</th></tr></thead><tbody><tr><td>0</td><td>2.302376</td><td>0.103020</td><td>class 6：64</td></tr><tr><td>1</td><td>2.295593</td><td>0.119101</td><td>class 9：64</td></tr><tr><td>2</td><td>2.181949</td><td>0.225068</td><td>class 9：64</td></tr><tr><td>3</td><td>1.810441</td><td>0.310893</td><td>class 8：6；class 9：58</td></tr><tr><td>4</td><td>1.558824</td><td>0.466618</td><td>class 9：64</td></tr></tbody></table></div><p>到 epoch 4，最高機率平均升到 0.466618，而 64 張都被判成蜘蛛。這是這次短訓練最醒目的訊號：模型的答案集中在同一類。查這種結果時，先並排原圖與前處理、檢查 source validation、每類預測數與 BN 狀態，再決定是否增大訓練量或調整 λ。</p><p>domain 的 50% 也值得拆開讀。DANN 選中的 epoch 1 checkpoint，在固定 eval 模式下，source domain accuracy＝0、target domain accuracy＝1，兩者平均恰好 0.5；balanced BCE 則是 1.079474。D 當下把兩邊都判向 target，兩個分開的正確率讓這個狀況立刻可見。</p><p>所以一列實驗紀錄可以長這樣：<strong>source CE／accuracy、domain source／target accuracy、target entropy／predicted counts</strong>。各欄都有清楚的分母與用途，調參時就能沿著變化回查資料或訓練步驟。</p>"
+    },
+    {
+      "id": "save-a-model-or-resume-training",
+      "title": "要繼續訓練，就把三個 Adam 一起存",
+      "html": "<p>原 Notebook 每輪覆寫 F 與 C 的權重檔。拿來推論，這兩個網路已足夠；要從中斷處接續交替訓練，就把 <strong>F、C、D、三個 optimizer 與進度</strong>一起保存。模型的 <code>state_dict</code> 也包含 BN 的 running mean、running variance 和計數。</p><p>附檔在 DANN 二十次更新後存一份 <a href=\"experiments/output/domain-adaptation-workshop/dann-last-resume.pt\">resume checkpoint</a>。接著三條分支讀入同一個預先算好的下一批：一條直接繼續，一條讀回模型與 Adam，一條只讀模型、建立新的 Adam。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"同一個下一批更新後，相對直接繼續的參數最大差值\" tabindex=\"0\"><table style=\"min-width:650px\"><thead><tr><th>恢復方式</th><th>F</th><th>C</th><th>D</th></tr></thead><tbody><tr><td>讀回模型＋三個 Adam</td><td>0</td><td>0</td><td>0</td></tr><tr><td>讀回模型，重新建立 Adam</td><td>0.001881</td><td>0.001808</td><td>0.001938</td></tr></tbody></table></div><pre><code>from copy import deepcopy\nfrom experiments.domain_adaptation_workshop import OUT, new_models, optimizers_of\n\nckpt = torch.load(OUT / &quot;dann-last-resume.pt&quot;,\n                  map_location=&quot;cpu&quot;, weights_only=True)\nmodels = new_models(ckpt[&quot;models&quot;])\noptimizers = optimizers_of(models)\nfor optimizer, state in zip(optimizers, ckpt[&quot;optimizers&quot;]):\n    optimizer.load_state_dict(deepcopy(state))</code></pre><p>這次精確重播的條件是：模型沒有 dropout、輸入已做成固定張量、下一批的索引也已決定。checkpoint 雖然保存了 torch RNG，本次三條分支的比較沒有呼叫 RNG 恢復；它們的下一步沒有隨機取樣操作，所以模型與 Adam 狀態就能重現相同結果。</p><p>延伸成原作業的隨機翻轉、旋轉與 shuffle 時，接續流程可按這個順序補齊：</p><ol><li>保存 Python、NumPy、torch 的 RNG 狀態；用到 CUDA 時也存各 CUDA device 的 RNG。</li><li>保存 epoch、更新步數、當輪 source／target 的 sampler 次序與已用到的 batch 位置；用了 DataLoader generator，就一起保存它的狀態。</li><li>重建模型與 optimizer，載入權重、BN buffers、Adam；再恢復 RNG 與 sampler 進度，才取得下一批圖片。</li><li>在固定的下一批上比較接續前後輸出和更新，確認保存的設定接得起來。多 worker 的 augmentation 也要把 worker seed 與讀取進度納入安排。</li></ol><p>最佳推論模型則另外保存選模指標、epoch、類別順序與前處理。這次的 <a href=\"experiments/output/domain-adaptation-workshop/dann_lambda_0.1-inference.pt\">DANN inference checkpoint</a>來自 source validation CE 最低的 epoch 1。</p>"
+    },
+    {
+      "id": "inference-and-csv",
+      "title": "讓每個預測跟著圖片 ID 走",
+      "html": "<figure><a href=\"assets/frames/eyDB-gSk7u8/frame-000738.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-000738.webp\" alt=\"官方提交格式id和label，後續十萬列依圖片ID填入\" loading=\"lazy\"></a><figcaption>CSV 第一列是 id,label，接著是 100,000 張 target 圖的預測；label 使用十個類別的 0–9。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=738s\" target=\"_blank\" rel=\"noopener\">原片 12:18</a></figcaption></figure><p>推論依序做四件事：固定 target transform、讓 F/C 進入 eval、用 <code>no_grad</code> 關閉梯度記錄、保留圖片 ID 與預測的配對。附檔的 <code>classify</code> 已處理 eval／no_grad，結束後還會恢復原本的模式。</p><pre><code>from experiments.domain_adaptation_workshop import (\n    OUT, new_models, classify, write_predictions\n)\n\nckpt = torch.load(OUT / &quot;dann_lambda_0.1-inference.pt&quot;,\n                  map_location=&quot;cpu&quot;, weights_only=True)\nmodels = new_models()\nmodels[0].load_state_dict(ckpt[&quot;F&quot;])\nmodels[1].load_state_dict(ckpt[&quot;C&quot;])\n\nlogits = classify(models, target_x, batch_size=7)\nlabels = logits.argmax(dim=1).tolist()\nids = [row[&quot;id&quot;] for row in target_rows]\nexpected_ids = sorted(ids)\nwrite_predictions(OUT / &quot;sample-target-predictions.csv&quot;,\n                  ids, labels, expected_ids)</code></pre><p>這份 <a href=\"experiments/output/domain-adaptation-workshop/sample-target-predictions.csv\">實跑 CSV</a>有 64 列，ID 沿所取到的資料，例如 1886、3704、6496，預測全部是 class 9。附檔把輸入的 ID／預測配對整組倒序，再交給 writer，結果仍依 expected IDs 正確還原；重複 ID 則會直接報錯。</p><p>完整原作業的 target 名稱是補零的 <code>00000.bmp</code>…<code>99999.bmp</code>，其字典順序與數字順序一致，所以原碼能按順序配 <code>np.arange</code>。自己抽樣、換 loader 或合併多個輸出時，繼續讓 ID 跟著圖片走，最後核對：</p><ul><li>完整資料有 100,000 個不同 ID，集合與該版本提交模板一致。</li><li>每個 ID 恰好一列，label 全落在 0–9。</li><li>檔頭是 <code>id,label</code>，不額外輸出 DataFrame index。</li></ul><p>若要做 test-time augmentation，先替每張圖定義固定的多個視角，再對同一 ID 的機率平均。把使用的視角數和抽樣種子列入實驗設定，輸出便能重算。</p>"
+    },
+    {
+      "id": "class-balance-and-pseudo-labels",
+      "title": "利用類別平衡前，先看答案有沒有整排偏掉",
+      "html": "<figure><a href=\"assets/frames/eyDB-gSk7u8/frame-001102.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-001102.webp\" alt=\"助教列出CNN調參、ensemble、其他適應方法與半監督學習\" loading=\"lazy\"></a><figcaption>進一步的方向包括 optimizer／learning rate、ensemble、其他適應方法，以及用偽標籤加入 target 圖片。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=1102s\" target=\"_blank\" rel=\"noopener\">原片 18:22</a></figcaption></figure><p>官方提示完整 target 資料是十類平衡，影片進一步說明每類 10,000 張。這提供了可使用的先驗：如果十萬張裡九萬張都被判成同一類，就值得回查訓練是否集中到單類。隨機抽出的 64 張則會有抽樣波動，觀察它的分布時保留這個樣本尺度。</p><p>均勻分布仍要搭配分類語意一起看。拿十張真實標籤 0、1、…、9 的圖片，故意讓預測全部往後移一類：1、2、…、9、0。每個類別剛好一張，accuracy 卻是 0。這個小例子的用處，是把「每類分到幾張」與「哪些圖片分到這類」一起放進檢查。</p><p>影片提出的 self-training 流程很適合從現有模型接續：先替 target 算機率，選最有把握的一小部分，例如前 10%，把預測當暫時標籤；重新訓練後再評估是否擴到 20%。你可以把每輪選取的 ID、類別、機率和教師 checkpoint 一起保存，後面才看得出答案如何改變。</p><p>如果某一類幾乎包辦全部高信心答案，就先處理這個集中現象。可固定每類候選名單、檢查多視角或多模型的一致性，再決定各類加入多少；原 source 的分類監督繼續保留。這一段可接 <a href=\"#/lesson/pseudo-labeling\">偽標籤</a>與 <a href=\"#/lesson/semi-supervised\">半監督學習</a>的完整例子。</p><p>投影片也列 MCD、MSDA、DIRT-T 等後續方向。先用本篇固定的資料切分、平均方式與 CSV 流程建立可比較的起點，再一次加入一種方法，差異會比較容易追蹤。</p>"
+    },
+    {
+      "id": "compare-one-change-at-a-time",
+      "title": "做比較時，連 BN 看見什麼都算設定",
+      "html": "<p>這份作業最有資訊量的一張比較表，可以從三個條件開始：source only、mixed λ＝0、mixed λ＞0。第一對比較看混合資料與 BN 的影響；第二對在相同 mixed batch 下比較對抗梯度。接著再改 Canny、augmentation、λ schedule、模型或偽標籤。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"每次實驗一起保存的設定\" tabindex=\"0\"><table style=\"min-width:700px\"><thead><tr><th>項目</th><th>本篇固定方式</th><th>改動時觀察</th></tr></thead><tbody><tr><td>資料與切分</td><td>同一版本；160 train／40 valid／64 target</td><td>每類樣本數、固定驗證名單</td></tr><tr><td>初始化與配對</td><td>同一初始 state；相同 source 次序、target 配對</td><td>更新數與看到的 target 次數</td></tr><tr><td>前處理</td><td>Canny 170／300、target 32×32；小實跑無 augmentation</td><td>同圖前處理與固定 validation</td></tr><tr><td>BN 與 loss</td><td>F 一次 mixed forward、D 兩次 train forward；明列平均方式</td><td>running statistics、domain 分開正確率</td></tr><tr><td>選模</td><td>source validation CE 最低，包含 epoch 0</td><td>CE 與 accuracy 各自變化</td></tr><tr><td>推論</td><td>固定 transform、eval、no_grad、ID 配對</td><td>每類預測數、重跑一致性</td></tr></tbody></table></div><p>把完整資料的訓練拉長時，還可以每隔固定步數保存同一組診斷圖：source validation、各類 target 的高信心與低信心樣本、domain source／target 正確率。這樣你調大 λ 後，能直接看到分類是否開始混亂、答案是否集中到單類，或來源辨認只偏向某一邊。</p><p>本篇的整理版已把三個容易影響比較的實作細節固定下來：單張推論保留 batch 軸、第二階段凍結 D 參數但保留 F 梯度、推論使用固定 transform。擴大實驗時沿這個起點繼續記錄，就能把新方法的效果跟程式流程接起來。</p>"
+    },
+    {
+      "id": "run-the-workshop",
+      "title": "把這份作業在本機跑一遍",
+      "html": "<p>本篇附檔已讀取官方鏡像的小樣本；在專案根目錄執行：</p><pre><code>.qa/torch-env/Scripts/python.exe experiments/domain_adaptation_workshop.py</code></pre><p>這次實測環境是 PyTorch 2.15.0+cpu、OpenCV 5.0.0、NumPy 2.5.4，CPU 兩個 threads，完整小實驗約 25.47 秒。程式依序核對形狀、梯度路徑、BN、GRL、尾批平均，跑三組短訓練，再測 checkpoint 與 CSV。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"附檔與閱讀位置\" tabindex=\"0\"><table style=\"min-width:660px\"><thead><tr><th>檔案</th><th>內容</th></tr></thead><tbody><tr><td><a href=\"experiments/domain_adaptation_workshop.py\">domain_adaptation_workshop.py</a></td><td>原架構載入、固定前處理、兩階段更新、評估與寫檔</td></tr><tr><td><a href=\"experiments/output/domain-adaptation-workshop/checks.json\">checks.json</a></td><td>19 組結果、三模式共 60 個 step、資料 ID、狀態與數值</td></tr><tr><td><a href=\"sources/data/hw11-real-or-drawing-2023-mirror/manifest.json\">資料清單</a></td><td>原資料包統計、264 張取樣檔案與版本來源</td></tr><tr><td><a href=\"experiments/output/domain-adaptation-workshop/dann_lambda_0.1-inference.pt\">推論 checkpoint</a></td><td>依 source valid CE 選出的 epoch 1 F/C</td></tr><tr><td><a href=\"experiments/output/domain-adaptation-workshop/dann-last-resume.pt\">接續訓練 checkpoint</a></td><td>epoch 4、20 updates 的 F/C/D 與三個 Adam</td></tr><tr><td><a href=\"experiments/output/domain-adaptation-workshop/sample-target-predictions.csv\">64 張預測 CSV</a></td><td>實際取樣 ID 與預測類別</td></tr></tbody></table></div><p>讀到這裡，可以拿任意一批資料口頭走一次：source／target 合併，F 算特徵；detach 後先更新 D；原特徵再通過更新後的 D，分類 CE 減去 domain loss，更新 F/C；驗證切 eval，輸出跟著圖片 ID。每一步都能在上面的原幀、程式與實測值找到位置。</p>"
+    },
+    {
+      "id": "historical-submission",
+      "title": "2021 年的交件與計分規則",
+      "html": "<details><summary>展開原作業的截止日、baseline 與提交規則</summary><p>以下依 2021 官方 PDF 保存作業背景。Kaggle 截止日為 2021/06/11 23:59:59；程式與報告為 2021/06/13 23:59:59。PDF 要求將程式及指定報告壓成 <code>&lt;student_ID&gt;_hw11.zip</code>，內含 .py 或 .ipynb；取得滿分者另附 PDF report，交件內容不含模型或資料集。</p><figure><a href=\"assets/frames/eyDB-gSk7u8/frame-000808.webp\"><img src=\"assets/frames/eyDB-gSk7u8/frame-000808.webp\" alt=\"官方列出程式提交及Simple、Medium、Strong、Boss四級baseline配分\" loading=\"lazy\"></a><figcaption>四個 public baseline 依序是 0.41962、0.59980、0.71874、0.77956；各級另有 private baseline 分數。 <a href=\"https://www.youtube.com/watch?v=eyDB-gSk7u8&amp;t=808s\" target=\"_blank\" rel=\"noopener\">原片 13:28</a></figcaption></figure><p>程式提交占 4 分。Simple public/private 各 1 分，Medium 各 1 分，Strong 各 0.75 分，Boss 各 0.25 分。原規則每天最多提交 5 次，資料限作業提供的內容，禁止搜尋 target 標籤，以及使用在影像資料集上預訓練的模型。其他資源需標示引用，程式與預測檔依當年獨立作業規則處理。</p><p>baseline 對應的訓練時間是助教當時 Colab 的參考：Simple 約一小時內、Medium 約 2–4 小時、Strong 約 5–6 小時。現在做重現時，另記自己的設備、更新數、資料處理時間和實測耗時。</p></details>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "ImageFolder 讀取 test_data/0 時，每張 target 圖的第二欄都是 0。訓練時應怎麼使用它？",
+      "options": [
+        "當作資料夾的佔位標籤忽略；domain 分支另外把 target 設為 0",
+        "把所有 target 當成物品 class 0，加入十類 CE",
+        "先把這個 0 改成每張圖片的 ID，當作類別",
+        "把每張 target 的物品標籤設成 source label"
+      ],
+      "explanation": "target 的真實物品標籤未提供。原碼以 (target_data, _) 讀取並忽略佔位欄；source＝1、target＝0 的 domain labels 則由資料來源建立。",
+      "answer": 0
+    },
+    {
+      "question": "原作業 source 5,000 張、target 100,000 張，兩個 batch size 都是 32 且不丟尾批。用 zip 跑一輪，實際看到多少張 target？",
+      "options": [
+        "4,992 張",
+        "5,024 張",
+        "5,000 張",
+        "100,000 張"
+      ],
+      "explanation": "source 有 ceil(5000/32)=157 批，zip 在這裡結束。target 的前 157 批每批都有 32 張，因此是 157×32=5024；最後一批 source 只有 8 張。",
+      "answer": 1
+    },
+    {
+      "question": "Canny 的高門檻設 300，大於圖片的像素最大值 255，為什麼實跑還能找到邊緣？",
+      "options": [
+        "Canny 先把每個像素乘二，再和 300 比較",
+        "300 其實是保留邊緣像素的數量",
+        "門檻比較的是影像梯度強度；黑白階梯圖的 Sobel 梯度可到 1,020",
+        "OpenCV 會自動把 300 截成 255"
+      ],
+      "explanation": "本篇黑白階梯圖的像素最大值是 255，3×3 Sobel 水平梯度最大值是 1020；Canny(170,300) 實際保留 32 個邊緣像素。",
+      "answer": 2
+    },
+    {
+      "question": "F 最後輸出 (1,512,1,1)，希望保留一張圖片的 batch 軸，應採哪個操作？",
+      "options": [
+        "squeeze()，得到 (512,)",
+        "flatten()，得到 (512,)",
+        "squeeze(0)，得到 (512,1,1)",
+        "flatten(1)，得到 (1,512)"
+      ],
+      "explanation": "flatten(1) 只把第 1 軸之後攤平，保留第 0 軸的 batch。這讓 C 輸出 (1,10)，argmax(dim=1) 在單張推論時仍可使用。",
+      "answer": 3
+    },
+    {
+      "question": "第一階段執行 h=F(mixed)，再讓 D(h.detach()) 的 BCE backward。F 當下會發生什麼？",
+      "options": [
+        "沒有這條分支新增的參數梯度，但 train-mode BN 已更新一次",
+        "有參數梯度，而且 BN 不變",
+        "參數與 BN 都完全不變",
+        "所有參數立即被 optimizer_D.step() 更新"
+      ],
+      "explanation": "detach 阻斷從 D 回到 F 的梯度；F 的 forward 已經在 train mode 執行，因此 BN running statistics 與計數仍更新。",
+      "answer": 0
+    },
+    {
+      "question": "第二階段希望固定 D 權重，卻保留 domain loss 傳回 F 的梯度，附檔採哪個方法？",
+      "options": [
+        "只呼叫 D.eval() 並繼續 optimizer_D.step()",
+        "暫時令 D 參數 requires_grad=False，保持 D 的 forward 求導",
+        "把 D 的整段 forward 包進 no_grad",
+        "再次使用 h.detach() 作為 D 輸入"
+      ],
+      "explanation": "參數凍結會省下 D 參數的梯度，對輸入 h 的求導仍保留。小網路實測輸入梯度範數與普通 train 都是 0.0780003；D 保持 train 時，BN 也照常更新。",
+      "answer": 1
+    },
+    {
+      "question": "BN 初始 running mean=0、momentum=0.1。先看 source=[0,2]，再看 target=[8,10]，最後 running mean 是多少？",
+      "options": [
+        "0.91",
+        "5",
+        "0.99",
+        "0.5"
+      ],
+      "explanation": "source 平均 1，第一步變成 0.1；target 平均 9，第二步為 0.9×0.1+0.1×9=0.99。四筆混合一次才會得到 0.5。",
+      "answer": 2
+    },
+    {
+      "question": "尾批有 8 張 source、32 張 target，每張 BCE 分別為 0.126928、1.313262。兩個 domain 各占一半時，loss 約是多少？",
+      "options": [
+        "1.075995",
+        "0.500402",
+        "1.440190",
+        "0.720095"
+      ],
+      "explanation": "先各自平均，再算 (0.126928+1.313262)/2=0.720095。若四十張一起平均，source 權重為 0.2、target 為 0.8，結果是 1.075995。",
+      "answer": 3
+    },
+    {
+      "question": "GRL 範例 h=2、w=2、target domain label=0，普通路徑對 h 與 w 的梯度都是 1.964028。λ=0.1 的 GRL 會給出哪一組梯度？",
+      "options": [
+        "h：−0.196403；w：1.964028",
+        "h：−0.196403；w：−0.196403",
+        "h：1.964028；w：−0.196403",
+        "h：0；w：1.964028"
+      ],
+      "explanation": "GRL 只在送回特徵 h 的路上乘 −λ；D 的權重 w 仍依原 BCE 方向求導。forward logit 和 loss 都保持相同。",
+      "answer": 0
+    },
+    {
+      "question": "原碼印出的 train_D_loss 是 D 更新前的值，而 train_F_loss 用更新後的 D。要直接還原分類 CE，應怎麼記錄？",
+      "options": [
+        "把 feature objective 取絕對值",
+        "另存 class_ce，並把 domain_before 與 domain_after 分欄",
+        "把兩個列印值直接相加，時間點不用考慮",
+        "以 domain_before 乘 λ 後加回 feature objective"
+      ],
+      "explanation": "feature objective=class_ce−λ×domain_after。原碼印出的 domain_before 來自另一個權重時間點；分開保存四欄最容易核對一次更新的計算。",
+      "answer": 1
+    },
+    {
+      "question": "DANN 小實跑從 epoch 0 到 4，target 平均熵從 2.302376 降到 1.558824，最後 64 張全判 class 9。下一步最有資訊量的檢查是什麼？",
+      "options": [
+        "把 64 張平均分配十類後，當作真實答案",
+        "立刻把全部 target 預測都當成高品質偽標籤",
+        "並排預處理圖片、固定 source validation、各類預測數與 BN 狀態",
+        "依 entropy 下降幅度直接計算 target accuracy"
+      ],
+      "explanation": "結果顯示分數變集中，而且 argmax 集中到單一類。本文據此檢查資料與分類能力，再決定調參或加入偽標籤；target 未提供物品答案，因此這份小實跑記錄 entropy 與分布。",
+      "answer": 2
+    },
+    {
+      "question": "要重播已固定的下一批更新，讀回模型＋三個 Adam 的參數差為 0，重建 Adam 則出現約 0.0018–0.0019 的差。這個結果指出應保存什麼？",
+      "options": [
+        "只保存 F 和 C 的可訓練權重",
+        "只保存最後一個 epoch 的 loss",
+        "只保存相同的 learning rate，Adam 自動接回之前狀態",
+        "F/C/D、BN buffers、三個 optimizer 與進度；隨機資料流程另恢復 RNG／sampler"
+      ],
+      "explanation": "Adam 的動量與平方梯度歷史會影響下一步。本文的精確比較使用固定輸入、固定下一批且模型無 dropout；若接回隨機 augmentation，還要恢復 RNG、取樣次序與 batch 進度。",
+      "answer": 3
+    }
+  ],
+  "related": [
+    "domain-adaptation",
+    "image-classification-workshop",
+    "pseudo-labeling",
+    "semi-supervised",
+    "cnn",
+    "domain-adaptation-feature-report-2023"
+  ],
+  "updated": "2026-11-10"
+}

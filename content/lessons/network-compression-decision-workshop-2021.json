@@ -1,0 +1,548 @@
+{
+  "id": "network-compression-decision-workshop-2021",
+  "title": "模型壓縮怎麼選：從裝置預算算到剪枝、蒸餾與動態計算",
+  "topic": "基礎與訓練",
+  "summary": "沿著 2021 兩支英文壓縮課，先找出參數、儲存與 MAC 的瓶頸，再用原片圖解與手算例子選擇剪枝、蒸餾、量化、可分離卷積、低秩與早退。把 83,968 個權重的範例模型改成符合 20,000 參數與 200 萬 MAC 的候選架構。",
+  "level": "進階",
+  "minutes": 110,
+  "prerequisites": [
+    "ml-problem",
+    "cnn",
+    "compression"
+  ],
+  "routes": [
+    "foundations",
+    "local-llm",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "CB0a3aBwND8",
+      "title": "[ML 2021 (English version)] Lecture 35: Network Compression (1/2)",
+      "url": "https://www.youtube.com/watch?v=CB0a3aBwND8",
+      "year": 2021,
+      "kind": "video",
+      "transcript": "sources/transcripts/CB0a3aBwND8.en-US.json",
+      "read": "原作者 en-US 字幕 792 cues，00:00.00–28:35.11 全文；12 張正式採用原片幀逐張原尺寸實看。"
+    },
+    {
+      "id": "mGRdOGdOZ-4",
+      "title": "[ML 2021 (English version)] Lecture 36: Network Compression (2/2)",
+      "url": "https://www.youtube.com/watch?v=mGRdOGdOZ-4",
+      "year": 2021,
+      "kind": "video",
+      "transcript": "sources/transcripts/mGRdOGdOZ-4.en-US.json",
+      "read": "原作者 en-US 字幕 1,540 cues，00:00.00–56:19.56 全文；23 張正式採用原片幀逐張原尺寸實看。"
+    },
+    {
+      "id": "ml2021-tiny-v7",
+      "title": "ML 2021 Network Compression：tiny_v7 官方投影片",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2021-course-data/tiny_v7.pdf",
+      "year": 2021,
+      "kind": "slides",
+      "read": "37 頁文字全文，配合兩支原片關鍵幀核對圖與公式。"
+    },
+    {
+      "id": "ml2021-compression-lottery",
+      "title": "The Lottery Ticket Hypothesis",
+      "url": "https://arxiv.org/abs/1803.03635",
+      "year": 2019,
+      "kind": "paper",
+      "read": "本地 PDF 第 1–2 頁：winning ticket 定義、剪枝與重設流程。"
+    },
+    {
+      "id": "ml2021-compression-deconstructing",
+      "title": "Deconstructing Lottery Tickets: Zeros, Signs, and the Supermask",
+      "url": "https://arxiv.org/abs/1905.01067",
+      "year": 2019,
+      "kind": "paper",
+      "read": "本地 PDF 第 3–5、7–8 頁：評分定義、signed constant、heuristic 與 learned supermask。"
+    },
+    {
+      "id": "ml2021-compression-rethinking",
+      "title": "Rethinking the Value of Network Pruning",
+      "url": "https://arxiv.org/abs/1810.05270",
+      "year": 2019,
+      "kind": "paper",
+      "read": "本地 PDF 第 1–4、9–10 頁：結構化剪枝比較、Scratch-E/B、架構搜尋與初始化實驗設定。"
+    },
+    {
+      "id": "ml2021-compression-wann",
+      "title": "Weight Agnostic Neural Networks",
+      "url": "https://arxiv.org/abs/1906.04358",
+      "year": 2019,
+      "kind": "paper",
+      "read": "本地 PDF 第 1–2 頁：共享單一權重值的架構搜尋與評估問題。"
+    },
+    {
+      "id": "ml2021-compression-distillation",
+      "title": "Distilling the Knowledge in a Neural Network",
+      "url": "https://arxiv.org/abs/1503.02531",
+      "year": 2015,
+      "kind": "paper",
+      "read": "本地 PDF 第 1–3 頁：軟目標、溫度、T² 與中心化 logits 推導。"
+    },
+    {
+      "id": "ml2021-compression-binaryconnect",
+      "title": "BinaryConnect: Training Deep Neural Networks with binary weights during propagations",
+      "url": "https://arxiv.org/abs/1511.00363",
+      "year": 2015,
+      "kind": "paper",
+      "read": "本地 PDF 第 1–4 頁：確定性／隨機二值化、Algorithm 1 與實數權重 clipping。"
+    },
+    {
+      "id": "ml2021-compression-slimmable",
+      "title": "Slimmable Neural Networks",
+      "url": "https://arxiv.org/abs/1812.08928",
+      "year": 2019,
+      "kind": "paper",
+      "read": "本地 PDF 第 1–4 頁：動態寬度、switchable BN、累積不同寬度梯度的訓練。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "choose-the-budget",
+      "title": "先把「模型太大」換成一個可計算的問題",
+      "html": "\n<p>你已經有一個辨識模型，準確率夠用，現在要把它放進一台資源有限的裝置。這時最有用的問題是：到底是哪一筆成本超標？下載檔案太大、執行時記憶體爆掉、每張圖算太久，會把你帶向不同的壓縮方法。</p>\n<figure><a href=\"assets/frames/CB0a3aBwND8/frame-000060.webp\"><img src=\"assets/frames/CB0a3aBwND8/frame-000060.webp\" alt=\"大小不同的模型與手錶、無人機並列，呈現模型必須配合裝置資源的情境。\" width=\"1280\" height=\"960\" loading=\"eager\" decoding=\"async\"></a><figcaption>壓縮的起點是裝置預算。把模型搬到裝置上，資料可以就地處理；接著要處理的是這台裝置實際負擔的儲存與計算成本。 <a href=\"https://www.youtube.com/watch?v=CB0a3aBwND8&amp;t=60s\" target=\"_blank\" rel=\"noreferrer\">原片 1:00</a></figcaption></figure>\n<div class=\"table-scroll\" role=\"region\" aria-label=\"五種常見的模型成本\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">你遇到的限制</th><th scope=\"col\">直接看的量</th><th scope=\"col\">常用的調整方向</th></tr></thead><tbody><tr><th scope=\"row\">模型檔放不下</th><td>權重與附加資料的位元組數</td><td>降低位元數、權重共享、減少參數</td></tr><tr><th scope=\"row\">執行時記憶體不足</th><td>權重、同時存活的特徵圖與工作區</td><td>減少通道、降低輸入尺寸、調整執行安排</td></tr><tr><th scope=\"row\">運算預算有限</th><td>乘加次數 MACs</td><td>可分離卷積、縮窄或縮短網路</td></tr><tr><th scope=\"row\">每次回應太慢</th><td>指定裝置與 batch size 的延遲</td><td>選裝置能有效執行的形狀與算子</td></tr><tr><th scope=\"row\">題目有難有易</th><td>每筆輸入實際走過的層與成本</td><td>早退、動態深度或動態寬度</td></tr></tbody></table></div>\n<p>這篇沿著五條路線做決策：剪枝挑選留下哪些連線，蒸餾教小模型怎麼回答，量化改變數字的儲存方式，架構設計改變計算分工，動態計算則決定每次要用多少模型。它們能串在同一個方案裡。最後會把一個小模型從 83,968 個權重、14,516,224 次 MAC，改成 17,696 個權重、1,846,784 次 MAC，並逐筆算出省在哪裡。</p>\n"
+    },
+    {
+      "id": "read-the-cost-map",
+      "title": "同一個模型，最占空間的層可能和最費算力的層不同",
+      "html": "\n<p>先拿一個完整的小架構來算：輸入有 32 個通道、大小 28 × 28；一層 3 × 3 卷積輸出 64 個通道，padding 保持空間大小；接 ReLU 與 2 × 4 的 adaptive average pooling，攤平成 512 維，再用線性層輸出 128 個分數。兩個帶權重的層都不使用 bias。</p>\n<p>卷積的一組權重會在 28 × 28 個位置重複使用。線性層的每個權重在單筆輸入上用一次。下面把一乘一加合記為一次 MAC；池化與啟用函數另外屬於非 MAC 運算。</p>\n<div class=\"table-scroll\" role=\"region\" aria-label=\"範例模型壓縮前的成本\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">模組</th><th scope=\"col\">權重數</th><th scope=\"col\">單筆 MACs</th><th scope=\"col\">FP32 權重位元組</th></tr></thead><tbody><tr><th scope=\"row\">3 × 3，32 → 64 卷積</th><td>9 × 32 × 64 = 18,432</td><td>28 × 28 × 18,432 = 14,450,688</td><td>73,728</td></tr><tr><th scope=\"row\">512 → 128 線性層</th><td>512 × 128 = 65,536</td><td>65,536</td><td>262,144</td></tr><tr><th scope=\"row\">合計</th><td>83,968</td><td>14,516,224</td><td>335,872</td></tr></tbody></table></div>\n<p>如果預算是 <strong>20,000 個參數、200 萬 MAC、100,000 bytes 權重</strong>，卷積是計算的大頭，線性層是儲存的大頭。只改其中一層，會留下另一個瓶頸。後面讀每種方法時，都可以回來問：它改動的是這張表的哪一欄？</p>\n<p>執行時還會出現特徵圖。例如卷積輸出的 64 × 28 × 28 個 FP32 數字需要 200,704 bytes。參數預算通過後，配置記憶體時就把這類暫存也加進來。</p>\n"
+    },
+    {
+      "id": "prune-cycle",
+      "title": "剪枝的節奏：評分、移除、把損失的表現練回來",
+      "html": "\n<p>剪枝先從一個訓練好的模型出發。對每條連線或每個神經元打分，刪掉低分項目，再用原訓練資料微調剩下的權重。微調讓留下的路徑重新分工，接住被刪掉的訊息。</p>\n<figure><a href=\"assets/frames/CB0a3aBwND8/frame-000443.webp\"><img src=\"assets/frames/CB0a3aBwND8/frame-000443.webp\" alt=\"預訓練網路依序經過重要性評估、移除與微調，箭頭回到重要性評估形成循環。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每次剪掉一部分後，先恢復任務表現，再進入下一輪。右側迴圈把「選結構」與「調權重」交替進行。 <a href=\"https://www.youtube.com/watch?v=CB0a3aBwND8&amp;t=443s\" target=\"_blank\" rel=\"noreferrer\">原片 7:23</a></figcaption></figure>\n<p>最容易實作的連線評分是 \\(|w|\\)：絕對值較小的權重先刪。神經元也可以依資料上的啟用情形評分，例如 ReLU 輸出長期為零的比例。這些分數要對應你的資料；一個只處理少見類別的神經元，平均啟用次數自然可能比較少。</p>\n<p>假設每輪移除<strong>目前剩餘</strong>權重的 10%，五輪後留下的是 \\(N_0(0.9)^5=0.59049N_0\\)，累計移除 40.951%。實作時把「本輪剪多少」與「最後要剩多少」分開命名，才容易安排微調次數與停止位置。</p>\n<p>每輪用同一份驗證集檢查任務指標；當某類別的召回率突然下降，就先看該類別的錯誤與被刪結構，再調整剪枝比例或評分方式。這比只盯著總準確率更容易找到是哪一條路徑被剪壞。</p>\n"
+    },
+    {
+      "id": "sparse-layout",
+      "title": "把數字改成零之後，檔案與運算要怎麼真的省下來？",
+      "html": "\n<p>假設一個矩陣有十萬個 FP32 權重，密集格式就是 400,000 bytes。把九萬個位置改成零，原來的密集陣列仍有十萬個格子。要利用稀疏性，就改用「只存非零值與位置」的表示法，並讓計算走相應的稀疏算子。</p>\n<figure><a href=\"assets/frames/CB0a3aBwND8/frame-000620.webp\"><img src=\"assets/frames/CB0a3aBwND8/frame-000620.webp\" alt=\"剪掉個別權重後，連線變成不規則的稀疏圖，其中一條移除連線標成零。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>零值能放在原矩陣裡，也能改成稀疏儲存。前者沿用原本形狀；後者需要位置資訊與能讀懂這個格式的運算。 <a href=\"https://www.youtube.com/watch?v=CB0a3aBwND8&amp;t=620s\" target=\"_blank\" rel=\"noreferrer\">原片 10:20</a></figcaption></figure>\n<p>以 1,000 列、每列 100 個位置的矩陣為例，若只剩 10,000 個非零值，CSR 格式用 FP32 值、32-bit 欄索引與列指標，成本是：</p>\n<p>\\[10{,}000\\times(4+4)+(1{,}000+1)\\times4=84{,}004\\ \\text{bytes}.\\]</p>\n<p>4 bytes 的值旁邊多了 4 bytes 的欄索引，因此這個設定要讓非零比例低於約 49.50%，儲存量才開始小於原密集矩陣。越稀疏，位置的額外成本越容易攤平。</p>\n<p>執行速度接著由資料存取、工作切分與稀疏算子決定。若部署端使用一般密集矩陣乘法，零值會跟其他元素一起進入相同的迴圈；若支援指定的稀疏格式，才有機會跳過那些乘加。選剪枝顆粒之前，就先看裝置支援哪種格式，省下後面重做的功夫。</p>\n"
+    },
+    {
+      "id": "structured-shapes",
+      "title": "整個通道一起剪：前一層的列、下一層的欄要一起縮",
+      "html": "\n<p>結構化剪枝直接減少神經元、通道或整個區塊。拿兩層線性網路來看，\\(W_1\\) 的形狀是 \\(4\\times3\\)，\\(W_2\\) 是 \\(2\\times4\\)。若保留中間第 1、3 個神經元，第一層留下對應兩列，第二層留下對應兩欄，形狀便成為 \\(2\\times3\\) 與 \\(2\\times2\\)。</p>\n<figure><a href=\"assets/frames/CB0a3aBwND8/frame-000768.webp\"><img src=\"assets/frames/CB0a3aBwND8/frame-000768.webp\" alt=\"移除中間層神經元後，其輸入與輸出連線一起移除，剩餘層保持完整規則連接。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>剪一個神經元，要同步處理它收到的權重與它送出去的權重。兩側矩陣一起縮小，密集算子就能用較小形狀執行。 <a href=\"https://www.youtube.com/watch?v=CB0a3aBwND8&amp;t=768s\" target=\"_blank\" rel=\"noreferrer\">原片 12:48</a></figcaption></figure>\n<p>具體算一次。輸入 \\(x=(1,2,3)\\)，令：</p>\n<p>\\[W_1=\\begin{bmatrix}1&0&-1\\\\0&1&1\\\\1&1&0\\\\-1&0&2\\end{bmatrix},\\quad W_2=\\begin{bmatrix}1&2&-1&3\\\\2&-1&1&1\\end{bmatrix}.\\]</p>\n<p>ReLU 後的中間值是 \\((0,5,3,5)\\)，原輸出是 \\((22,3)\\)。用 mask \\((1,0,1,0)\\) 關掉兩個神經元後，中間值變成 \\((0,0,3,0)\\)，輸出是 \\((-3,3)\\)。把對應列、欄實際移除，緊湊版本也輸出 \\((-3,3)\\)，權重與 MAC 從 20 降到 10。</p>\n<p>這個計算分出兩個可操作的檢查：改寫形狀時，緊湊模型要重現 mask 版本的輸出；接著再透過微調與任務驗證，處理剪枝造成的功能變化。CNN 的通道剪枝採用同樣配對：本層濾波器、下一層輸入通道，以及夾在中間的 normalization 參數要對上。</p>\n"
+    },
+    {
+      "id": "lottery-question",
+      "title": "為什麼繞一圈先練大模型？彩票假說問的是哪一張票",
+      "html": "\n<p>既然最後只留小網路，能不能一開始就練小的？課裡用彩票假說來理解這件事：大的隨機網路提供了許多可選的子網路，其中某些子網路連同它們的初始權重，具有較容易訓練的組合。</p>\n<figure><a href=\"assets/frames/CB0a3aBwND8/frame-001080.webp\"><img src=\"assets/frames/CB0a3aBwND8/frame-001080.webp\" alt=\"大型隨機網路包含多個子網路，示意其中某個子網路能夠訓練成功。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>一張「票」同時包含留下哪些連線與這些連線的起始值。搜尋票的過程，先利用大模型的訓練結果判斷哪些連線值得留下。 <a href=\"https://www.youtube.com/watch?v=CB0a3aBwND8&amp;t=1080s\" target=\"_blank\" rel=\"noreferrer\">原片 18:00</a></figcaption></figure>\n<p>用符號拆開，\\(\\theta_0\\) 是大模型的原始初始化，訓練後得到 \\(\\theta_j\\)，剪枝產生二元 mask \\(m\\)。這時手上有三種東西：初始值、訓練後的值、保留位置。接下來把哪一種值放進那些位置，正是實驗的重點。</p>\n<figure><a href=\"assets/frames/CB0a3aBwND8/frame-001120.webp\"><img src=\"assets/frames/CB0a3aBwND8/frame-001120.webp\" alt=\"紅色初始連線先訓練成紫色權重，再依訓練結果留下稀疏子網路。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>訓練與剪枝先找出 mask。到這一步，留下的紫色數字仍是訓練後的權重；彩票實驗還有重設初始化這一步。 <a href=\"https://www.youtube.com/watch?v=CB0a3aBwND8&amp;t=1120s\" target=\"_blank\" rel=\"noreferrer\">原片 18:40</a></figcaption></figure>\n<p><a href=\"https://arxiv.org/abs/1803.03635\" target=\"_blank\" rel=\"noreferrer\">The Lottery Ticket Hypothesis，§1–2</a> 將 winning ticket 描述為：以保留下來的原始初始化重新訓練，小子網路能在相當或更少的訓練次數達到可比的測試表現。實際比較時，連線比例、資料、optimizer 與學習率排程都要記在同一張結果表裡。</p>\n"
+    },
+    {
+      "id": "reset-the-ticket",
+      "title": "同一個 mask，三種起跑方式",
+      "html": "\n<figure><a href=\"assets/frames/CB0a3aBwND8/frame-001225.webp\"><img src=\"assets/frames/CB0a3aBwND8/frame-001225.webp\" alt=\"剪枝後分成兩條路：上方用新的綠色隨機權重，下方重用原始紅色初始化。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>圖中保留下來的連線相同，差別在起始數值。紅色是訓練大模型前存下的初始化；綠色是重新抽的一組隨機值。 <a href=\"https://www.youtube.com/watch?v=CB0a3aBwND8&amp;t=1225s\" target=\"_blank\" rel=\"noreferrer\">原片 20:25</a></figcaption></figure>\n<div class=\"table-scroll\" role=\"region\" aria-label=\"固定 mask 後的三種實驗\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">做法</th><th scope=\"col\">開始訓練時的值</th><th scope=\"col\">想問的問題</th></tr></thead><tbody><tr><th scope=\"row\">剪枝後微調</th><td>\\(m\\odot\\theta_j\\)</td><td>大模型已學到的數值，能不能快速適應被剪過的結構？</td></tr><tr><th scope=\"row\">重用原始初始化</th><td>\\(m\\odot\\theta_0\\)</td><td>這個子網路和原始起始值配在一起，是否容易訓練？</td></tr><tr><th scope=\"row\">新的隨機初始化</th><td>\\(m\\odot\\theta'_0\\)</td><td>同樣的連線結構，換一組起始值後會怎樣？</td></tr></tbody></table></div>\n<p>做彩票實驗，要在第一次訓練<strong>之前</strong>保留 \\(\\theta_0\\)。假設某條連線起初是 −0.1，訓練後是 0.4；重設時放回的是 −0.1。若留下 0.4 繼續練，測到的是第一列的微調流程。</p>\n<p>比較時可固定 mask，分別跑原初始化與新初始化，再畫出驗證指標隨訓練步數的曲線。若只看最後一個點，會漏掉「誰學得更快」；若只看一個隨機種子，則很難知道差距是否只是那次初始化剛好比較合適。這些量正好對應彩票假說想檢驗的結構、起點與訓練速度。</p>\n"
+    },
+    {
+      "id": "pruning-scores",
+      "title": "「變動很大」和「變得更大」會選出不同的權重",
+      "html": "\n<p>剪枝分數一換，留下的子網路也會換。課裡比較了三個特別容易混用的量：訓練後的絕對值、絕對值增加多少，以及數字從起點移動多遠。</p>\n<figure><a href=\"assets/frames/CB0a3aBwND8/frame-001288.webp\"><img src=\"assets/frames/CB0a3aBwND8/frame-001288.webp\" alt=\"剪枝準則並列，其中 large final 與 magnitude increase 被框出，movement 位於最右側。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每一格都是不同的保留規則。magnitude increase 比較兩次的大小；movement 量的是起點與終點之間的距離，跨過零時兩者會差很多。 <a href=\"https://www.youtube.com/watch?v=CB0a3aBwND8&amp;t=1288s\" target=\"_blank\" rel=\"noreferrer\">原片 21:28</a></figcaption></figure>\n<div class=\"table-scroll\" role=\"region\" aria-label=\"三條權重的剪枝評分\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">初始 → 最終</th><th scope=\"col\">最終大小 |w_f|</th><th scope=\"col\">大小增加 |w_f| − |w_i|</th><th scope=\"col\">移動距離 |w_f − w_i|</th></tr></thead><tbody><tr><th scope=\"row\">−0.1 → 0.4</th><td>0.4</td><td>0.3</td><td>0.5</td></tr><tr><th scope=\"row\">1.0 → −0.9</th><td>0.9</td><td>−0.1</td><td>1.9</td></tr><tr><th scope=\"row\">−1.0 → −2.0</th><td>2.0</td><td>1.0</td><td>1.0</td></tr></tbody></table></div>\n<p>若只保留一條，前兩種分數都挑第三條，movement 會挑第二條。第二條從正值跨到負值，走了很遠，最後絕對值卻稍微縮小。這個例子可以直接用來檢查程式：<code>abs(final) - abs(initial)</code> 和 <code>abs(final - initial)</code> 的括號放在哪裡，會改變演算法。</p>\n<p><a href=\"https://arxiv.org/abs/1905.01067\" target=\"_blank\" rel=\"noreferrer\">Deconstructing Lottery Tickets，§3</a> 研究了這些準則。這裡的用途是建立可比較的實驗：同一個保留率、同一份資料、同樣微調排程，只替換評分，再看哪種規則在你的模型留下更有用的連線。</p>\n"
+    },
+    {
+      "id": "signed-constant",
+      "title": "只留下正負號，初始化還能保留多少作用？",
+      "html": "\n<p>再把問題拆細：原始初始化值得保留的，是每個精確數字，還是正負方向？signed constant 的實驗保留每條權重原本的正負號，把絕對值統一成同一層的常數 \\(\\alpha\\)。</p>\n<figure><a href=\"assets/frames/CB0a3aBwND8/frame-001332.webp\"><img src=\"assets/frames/CB0a3aBwND8/frame-001332.webp\" alt=\"初始化數列 0.9、3.1、−9.1、8.5 被改寫為正 α、正 α、負 α、正 α。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>改寫後每條連線仍朝原本的正負方向作用，數值大小則統一。這讓研究者能單獨測試符號資訊在初始化裡扮演的角色。 <a href=\"https://www.youtube.com/watch?v=CB0a3aBwND8&amp;t=1332s\" target=\"_blank\" rel=\"noreferrer\">原片 22:12</a></figcaption></figure>\n<p>例如 \\((0.9,3.1,-9.1,8.5)\\) 變成 \\((\\alpha,\\alpha,-\\alpha,\\alpha)\\)。<a href=\"https://arxiv.org/abs/1905.01067\" target=\"_blank\" rel=\"noreferrer\">原論文 §3.2</a> 的 \\(\\alpha\\) 取各層原始初始化分布的標準差，讓尺度跟那一層的初始化設定相配。接著依固定 mask 重新訓練，再和保留原值、打亂符號等做法比較。</p>\n<p>這裡採取的實驗拆法很好用：想知道某一組參數究竟帶來什麼，就每次只拿走一種資訊。拿走精確大小、保留符號，測的是大小資訊；連符號也重新抽，測的是另外一種起點。要重現結果，記錄 \\(\\alpha\\) 的取法比只寫「所有值設成 ±1」更精確。</p>\n"
+    },
+    {
+      "id": "supermask",
+      "title": "權重固定時，mask 本身也可以學習",
+      "html": "\n<p>一般訓練把數值 \\(\\theta\\) 當成可調的東西。supermask 把基底權重固定，轉而尋找一個好的開關組合 \\(m\\)，實際使用的網路是 \\(f(x;\\theta\\odot m)\\)。同一批數字，接通哪些路徑，已經足以改變輸入到輸出的函數。</p>\n<figure><a href=\"assets/frames/CB0a3aBwND8/frame-001428.webp\"><img src=\"assets/frames/CB0a3aBwND8/frame-001428.webp\" alt=\"同一張研究投影片新增從隨機權重網路剪枝的實驗方向，前面仍保留符號與評分規則。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>研究開始把學習的對象從權重數值移到保留位置。選 mask 的過程接收任務訊息，最後固定下來的是一組有效路徑。 <a href=\"https://www.youtube.com/watch?v=CB0a3aBwND8&amp;t=1428s\" target=\"_blank\" rel=\"noreferrer\">原片 23:48</a></figcaption></figure>\n<p><a href=\"https://arxiv.org/abs/1905.01067\" target=\"_blank\" rel=\"noreferrer\">原論文 §4–5</a> 提供不同找法。啟發式 supermask 會參考訓練前後的權重大小與符號來選位置；學習式 supermask 則訓練 mask 的分數，依 sigmoid 機率取樣二元開關，基底權重持續固定。讀實驗結果時，把「基底權重是否更新」與「mask 如何取得」一起看，便能定位任務訊息進入模型的地方。</p>\n<p>一個簡單的數值例子：固定權重 \\((2,-3,1)\\)，輸入 \\((1,1,1)\\)。全開時和為 0，mask \\((1,0,1)\\) 時和為 3。若題目希望輸出接近 3，調整 mask 就能改變結果。真的網路要在許多資料上找到共同有效的 mask，因此需要資料提供選擇訊號。</p>\n"
+    },
+    {
+      "id": "weight-agnostic",
+      "title": "WANN 走得更遠：讓網路結構承擔任務訊息",
+      "html": "\n<figure><a href=\"assets/frames/CB0a3aBwND8/frame-001484.webp\"><img src=\"assets/frames/CB0a3aBwND8/frame-001484.webp\" alt=\"投影片在隨機權重剪枝之後加入 Weight Agnostic Neural Networks 的論文連結。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這一段把注意力帶到架構：節點怎麼連、使用什麼運算，也能承擔原本由獨立權重承擔的部分工作。 <a href=\"https://www.youtube.com/watch?v=CB0a3aBwND8&amp;t=1484s\" target=\"_blank\" rel=\"noreferrer\">原片 24:44</a></figcaption></figure>\n<p><a href=\"https://arxiv.org/abs/1906.04358\" target=\"_blank\" rel=\"noreferrer\">Weight Agnostic Neural Networks，§1–2</a> 搜尋網路拓樸，評估時讓所有連線共用同一個數值，再換幾個共享值檢查表現。搜尋偏好在一段共享權重範圍內表現都好的結構，而不是替每條邊各自訓練一個數字。</p>\n<p>因此「每條邊都是隨機數」和「全網路共用一個抽到的數字」要分開實作。前者改變各連線的相對關係；後者保持它們相同，只改變整體共用的尺度與符號。WANN 的任務回饋用來選擇架構，supermask 的回饋用來選擇基底網路裡的連線。</p>\n<p>把這幾個研究並排之後，壓縮的問題變得更具體：哪些訊息需要高精度數值？哪些可以放在符號、mask 或結構裡？工程上不必一次實作所有研究；先選一個容易維護的結構化基準，研究結果則幫你設計更清楚的對照組。</p>\n"
+    },
+    {
+      "id": "scratch-budget",
+      "title": "小模型直接重練，值得放進同一張比較表",
+      "html": "\n<p>如果目標架構已知，例如每層通道都減半，就可以直接建立那個小網路，以新的隨機初始化訓練。<em>Rethinking the Value of Network Pruning</em> 把這個基準做得很仔細，讓人重新思考剪枝流程究竟提供了好權重、好結構，還是兩者都有。</p>\n<figure><a href=\"assets/frames/CB0a3aBwND8/frame-001696.webp\"><img src=\"assets/frames/CB0a3aBwND8/frame-001696.webp\" alt=\"表格比較剪枝後微調、Scratch-E 與 Scratch-B；下方提到新的初始化與訓練設定。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>Fine-tuned 保留已學權重；Scratch-E 與 Scratch-B 使用新的初始化。兩個 Scratch 欄位的差別，是用相同 epoch 還是相近計算預算安排訓練。 <a href=\"https://www.youtube.com/watch?v=CB0a3aBwND8&amp;t=1696s\" target=\"_blank\" rel=\"noreferrer\">原片 28:16</a></figcaption></figure>\n<p><a href=\"https://arxiv.org/abs/1810.05270\" target=\"_blank\" rel=\"noreferrer\">原論文第 4 頁 Training Budget</a> 定義 Scratch-E 為與大模型相同的 epoch 數，Scratch-B 則依每輪運算量調整訓練長度，使總計算預算相近，學習率衰減時間也一起拉長。論文在 ImageNet 對節省超過兩倍 FLOPs 的模型把訓練長度上限設為兩倍，因此閱讀該組結果要連這個設定一起看。</p>\n<p>假設大模型每個 epoch 花 100 單位，共練 100 個 epoch，總成本 10,000。小模型每輪花 25 單位：Scratch-E 練 100 輪用 2,500，等計算預算則可以練 400 輪。兩張學習曲線解答的是不同預算下，直接練小模型能達到什麼程度。</p>\n<p>該研究的結構化剪枝實驗中，從頭訓練小架構常能接近或超過微調結果；第 6 節還把非結構化剪枝的初始化結果放到不同學習率下比較。實作決策很直接：把「直接小模型」、「剪枝後微調」、「固定結構重練」放進同一張表，記下總訓練成本與驗證指標，再決定是否值得付出預訓練大模型的費用。</p>\n"
+    },
+    {
+      "id": "soft-targets",
+      "title": "蒸餾：把老師的判斷分布交給小模型",
+      "html": "\n<p>若手上已有準確的大模型，另一條路是重新設計一個小學生，讓老師為它提供訓練訊號。學生和老師可以有不同的層數與通道數；只要它們回答的是相同類別，就能從輸出分布開始對齊。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-000120.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-000120.webp\" alt=\"大老師與小學生讀入同一張手寫數字，老師輸出 1、7、9 的機率作為學生學習目標。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>老師提供完整的類別分布，學生用交叉熵學習這個分布。訓練結束後，部署時執行學生即可。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=120s\" target=\"_blank\" rel=\"noreferrer\">原片 2:00</a></figcaption></figure>\n<p>對這張「1」，老師給 \\(q=(0.7,0.2,0.1)\\)，學生目前是 \\(p=(0.6,0.3,0.1)\\)。以自然對數計算：</p>\n<p>\\[L_{\\mathrm{soft}}=-\\sum_i q_i\\log p_i=-0.7\\log0.6-0.2\\log0.3-0.1\\log0.1\\approx0.82863.\\]</p>\n<p>在溫度 1 下，對學生 logits 的梯度是 \\(p-q=(-0.1,0.1,0)\\)。梯度下降會提高「1」的分數、降低「7」的分數；「9」已對齊，因此該項梯度是零。若改用硬標籤 \\((1,0,0)\\)，梯度則為 \\((-0.4,0.3,0.1)\\)，會把所有非正解類別一律往下壓。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-000294.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-000294.webp\" alt=\"老師除了把最高機率給 1，也給 7 比 9 更高的機率，指出數字外形的相似程度。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>軟目標保留了第二、第三選項的相對關係。學生學到的訊號包含「這張 1 比較容易看成 7」，比只收到正解編號更細。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=294s\" target=\"_blank\" rel=\"noreferrer\">原片 4:54</a></figcaption></figure>\n<p>學生很小、容量有限時，可以同時使用真實標籤與老師分布：真實標籤提供任務方向，老師補充類別之間的關係。驗證時比較只用標籤與加入蒸餾兩種訓練，便能看出老師在這個學生身上實際幫了多少。</p>\n"
+    },
+    {
+      "id": "temperature",
+      "title": "把過尖的分布攤開，學生才看得到第二選項",
+      "html": "\n<p>老師若幾乎每次都輸出 \\((1,0,0)\\)，類別間的細微關係會被壓到極小的機率。溫度 \\(T\\) 在 softmax 前把 logits 除以 \\(T\\)：\\(q_i^{(T)}=\\exp(z_i/T)/\\sum_j\\exp(z_j/T)\\)。\\(T\\) 提高時，排序保留，分布變得平緩。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-000645.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-000645.webp\" alt=\"logits 100、10、1 經溫度 100 的 softmax，機率由近乎單點集中變成約 0.56、0.23、0.21。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把三個分數同除以 100 後，較低分的兩類也能在交叉熵裡產生明顯訊號。學生端要使用同樣的溫度來比較。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=645s\" target=\"_blank\" rel=\"noreferrer\">原片 10:45</a></figcaption></figure>\n<p>課裡的 \\((100,10,1)\\) 在 \\(T=100\\) 時得到 \\((0.562383,0.228648,0.208969)\\)。這個 100 是方便看懂變化的例子；選訓練溫度時，用驗證結果挑學生最能利用的軟化程度。</p>\n<p>常用的混合目標是：</p>\n<p>\\[L=(1-\\lambda)\\,\\mathrm{CE}(y,p^{(1)})+\\lambda T^2\\,\\mathrm{CE}(q^{(T)},p^{(T)}).\\]</p>\n<p>老師分布固定，學生調整自己的 logits。軟目標項的原始梯度為 \\((p^{(T)}-q^{(T)})/T\\)；高溫時分布差異本身也約縮為 \\(1/T\\)，因此前面乘 \\(T^2\\) 能讓它與硬標籤項的相對影響較穩定。<a href=\"https://arxiv.org/abs/1503.02531\" target=\"_blank\" rel=\"noreferrer\">Hinton 等人的論文 §2</a> 也推導出高溫、各樣本 logits 先減去平均值時，蒸餾近似匹配中心化 logits。</p>\n<p>部署學生時使用正常的 \\(T=1\\) 輸出。若把 teacher logits 當成固定標籤快取，還要記得它對應哪個輸入：裁切、翻轉等資料增強改變圖片後，快取與學生實際看到的圖片要一致。</p>\n"
+    },
+    {
+      "id": "ensemble-target",
+      "title": "把多位老師濃縮成一位學生，平均的位置要寫清楚",
+      "html": "\n<p>一個 ensemble 可以讓多個老師一起回答，再把結果作為學生的軟標籤。例如兩個二分類老師分別輸出 \\((0.9,0.1)\\) 與 \\((0.6,0.4)\\)，平均機率就是 \\((0.75,0.25)\\)。學生只需學這個共同目標，部署時便省下逐一執行老師的成本。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-000451.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-000451.webp\" alt=\"原先的一個 Teacher Net 換成 N Networks，多個網路平均後的輸出一起教小學生。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>多個老師的執行費用放在產生訓練目標的階段。學生部署成本由自己的架構決定，因此可以用較昂貴的教師群組教一個小模型。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=451s\" target=\"_blank\" rel=\"noreferrer\">原片 7:31</a></figcaption></figure>\n<p>「平均模型」要落成一個明確算式。平均機率是算術平均；若先取各老師的 log probability，平均後再 softmax，得到的是正規化幾何平均。本例後者為 \\((0.78606,0.21394)\\)，兩種目標會給學生不同梯度。</p>\n<p>課堂問答也提到翻譯模型的 checkpoint averaging：那是把對應參數平均後，再執行一次網路。當中有非線性運算時，平均參數後的輸出通常會與平均各模型輸出不同。要照做時先決定你想省的是訓練目標產生成本、模型檔數量，還是部署時的多次前向運算，並記下具體平均規則。<a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=946s\" target=\"_blank\" rel=\"noreferrer\">原片問答 15:46</a></p>\n"
+    },
+    {
+      "id": "what-to-distill",
+      "title": "輸出以外，也能教中間表示與舊任務的回答",
+      "html": "\n<p>如果學生光靠輸出分布還學不好，可以把訓練訊號往中間層移。譬如老師有 12 層、學生有 6 層，安排學生第 1、2、…、6 層，分別學老師第 2、4、…、12 層。每對表示先調到相同形狀，再使用均方誤差等對齊目標，讓學生在產生最終答案之前就得到指引。這個配對方式是課堂示例，實作時可用驗證集比較不同配對。</p>\n<p>若老師與學生容量差很多，teacher assistant 在中間加入一個中型模型：大老師教中型學生，再由中型模型教最小模型。它增加訓練工作，換來較容易跨越的學習步幅；是否划算，就以最小學生的驗證表現與總訓練成本來判斷。<a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=767s\" target=\"_blank\" rel=\"noreferrer\">中間層蒸餾 12:47</a>；<a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=891s\" target=\"_blank\" rel=\"noreferrer\">Teacher assistant 14:51</a>。</p>\n<p>在終身學習裡，舊模型的回答也能當老師。訓練新任務時，對一批舊任務輸入要求新模型重現舊輸出，便可把舊行為放進 loss；課堂也提到以生成模型產生這批輸入的做法。要維持哪種舊能力，就需要有能喚起那種能力的輸入，並在舊任務驗證集上追蹤。<a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=819s\" target=\"_blank\" rel=\"noreferrer\">舊任務的蒸餾 13:39</a></p>\n<p>另一條保留舊能力的路線會儲存每個權重的重要性，讓新任務少改動重要位置。課堂用 EWC 與保存舊資料的方法做比較；若每個權重另存一份 FP32 重要性，光這份向量就是 \\(4N\\) bytes。訓練期間要保存哪些參考權重、資料或統計，也可以沿用本篇的成本表逐項記帳。<a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=1468s\" target=\"_blank\" rel=\"noreferrer\">終身學習問答 24:28</a></p>\n"
+    },
+    {
+      "id": "bit-budget",
+      "title": "量化先改每個數字的成本，參數個數照原架構計算",
+      "html": "\n<p>權重數為 \\(N\\)，每個值用 \\(b\\) bits，單純權重資料的大小就是 \\(Nb/8\\) bytes。83,968 個權重用 FP32 是 335,872 bytes，改成 8-bit 是 83,968 bytes。這個方案很適合先解決模型檔的容量限制。</p>\n<p>量化後仍有 83,968 個數字位置，所以我們那個 20,000 參數預算要另外透過架構或結構化剪枝處理。若作業限制是參數數量，就查看評分程式如何計數，再選會改變張量形狀的方案；若限制是下載位元組，位元數就直接進入計算。<a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=1064s\" target=\"_blank\" rel=\"noreferrer\">量化與參數數量 17:44</a></p>\n<p>均勻量化可以寫成 \\(q=\\mathrm{clip}(\\mathrm{round}(w/s)+z,q_{\\min},q_{\\max})\\)，還原值為 \\(\\hat w=s(q-z)\\)。\\(s\\) 決定相鄰格子的距離，\\(z\\) 決定零對應哪個整數。以 \\(s=0.1,z=0\\) 為例，0.34 會落到整數 3，還原為 0.3；誤差為 −0.04。超出可表示範圍的值則落在端點，所以選範圍時同時觀察捨入誤差與截斷誤差。</p>\n<p>檔案還可能保存 scale、zero point、通道設定等資料。要估算完整大小，就把這些固定成本列在權重旁邊。部署速度再看目標 runtime 是否以相應的低精度算子執行；如果先還原成浮點後才計算，得到的主要收益會在儲存與傳輸階段。</p>\n"
+    },
+    {
+      "id": "codebook",
+      "title": "把相近權重分成四群：每個位置存群號，另存四個代表值",
+      "html": "\n<p>課裡的另一種量化是 weight clustering。先把相近權重分群，同一群共用一個代表值。看下面 4 × 4 的權重表，藍色有 5 個值，綠色 3 個，黃色 6 個，橘色 2 個。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-001190.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-001190.webp\" alt=\"十六個浮點權重依數值分成四種顏色，正小值、較大正值、負小值與較大負值各成一群。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每個顏色是一組將共用代表值的權重。分群後要存的資料變成「位置對應哪一群」與「各群代表值」。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=1190s\" target=\"_blank\" rel=\"noreferrer\">原片 19:50</a></figcaption></figure>\n<p>依原圖的分組，四群平均值約為 −0.4167、0.4、2.8667、−4.2；投影片用一位小數表示成 −0.4、0.4、2.9、−4.2。以藍色為例，\\((0.5+0.1+0.3+1.0+0.1)/5=0.4\\)。原來的 1.0 因此會以 0.4 參與計算。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-001240.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-001240.webp\" alt=\"浮點數表轉為只有四種顏色的群號表，右側查表存放 −0.4、0.4、2.9、−4.2。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>四群的編號各需要 2 bits；右側的四個浮點代表值也要計入儲存。解碼時先讀群號，再查出該位置的權重。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=1240s\" target=\"_blank\" rel=\"noreferrer\">原片 20:40</a></figcaption></figure>\n<p>十六個 FP32 值原本占 \\(16\\times32=512\\) bits。索引是 \\(16\\times2=32\\) bits，四個 FP32 代表值再加 128 bits，共 160 bits，也就是 20 bytes。對這個很小的例子，查表的固定成本比索引本身還大。一般公式為：</p>\n<p>\\[B=N\\lceil\\log_2K\\rceil+32K\\quad\\text{bits}.\\]</p>\n<p>實作可從訓練後的權重做分群，再用資料微調共享代表值；若有 \\(K\\) 群，群內所有位置對 loss 的貢獻會一起影響該代表值。用權重重建誤差能檢查分群品質，最後的 \\(K\\) 則用任務驗證結果與容量預算共同選擇。</p>\n"
+    },
+    {
+      "id": "huffman",
+      "title": "常出現的群號用短碼，這筆帳要連碼表一起算",
+      "html": "\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-001314.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-001314.webp\" alt=\"分群圖下方加入頻繁群組用較少 bits、罕見群組用較多 bits，以及 Huffman encoding。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>分群決定共用什麼數值；Huffman 再依群號出現頻率安排碼長。前一步引入近似，這一步則把已得到的群號序列重新編碼。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=1314s\" target=\"_blank\" rel=\"noreferrer\">原片 21:54</a></figcaption></figure>\n<p>另做一個容易手算的例子：四個群號出現 8、4、2、2 次。可以給它們前綴碼 <code>0</code>、<code>10</code>、<code>110</code>、<code>111</code>；沒有任何完整碼字是另一個碼字的開頭，所以連續讀位元時可以辨認界線。</p>\n<p>固定長度的四群索引要 \\(16\\times2=32\\) bits；這組前綴碼要 \\(8\\times1+4\\times2+2\\times3+2\\times3=28\\) bits，平均每個索引 1.75 bits。這個 8／4／2／2 是本篇的教學數列，原投影片的四群頻率是 6／5／3／2。</p>\n<p>檔案需要能還原碼表與群中心，才能把位元串解回權重。若模型很小，額外碼表可能吃掉節省的 4 bits；若大量權重重用同一張表，固定成本比較容易攤平。部署時也要決定是先解碼成陣列，還是由專門的執行方式直接消化壓縮表示，這會影響載入時間與常駐記憶體。</p>\n"
+    },
+    {
+      "id": "binary-shadow",
+      "title": "二值權重如何累積「還不夠翻面」的小更新",
+      "html": "\n<p>把權重限制成 +1 或 −1，可以讓乘上一個權重變成加上或減去輸入。訓練的難題是：一次很小的梯度更新，如何逐漸把權重從正值推到負值？BinaryConnect 另外保留實數權重，把小更新累積在這份連續數值裡。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-001350.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-001350.webp\" alt=\"灰點代表二值網路可用的離散位置，藍點是連續權重更新軌跡，紅箭頭是二值傳播所得的更新方向。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>前向與反向傳播使用二值權重，更新累積在實數權重。多次小步移動後跨過零，下一次傳播才切換符號。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=1350s\" target=\"_blank\" rel=\"noreferrer\">原片 22:30</a></figcaption></figure>\n<p>對確定性的二值化，\\(w_b=+1\\) 當 \\(w_r\\ge0\\)，其餘為 −1。<a href=\"https://arxiv.org/abs/1511.00363\" target=\"_blank\" rel=\"noreferrer\">BinaryConnect，Algorithm 1 與 §2.4</a> 的做法，以二值傳播取得對 \\(w_b\\) 的梯度後，更新 \\(w_r\\)，再把 \\(w_r\\) 截在 \\([-1,1]\\) 範圍內：</p>\n<p>\\[w_r\\leftarrow\\mathrm{clip}\\!\\left(w_r-\\eta\\frac{\\partial L}{\\partial w_b},-1,1\\right).\\]</p>\n<p>用一個固定步幅的教學例子看：實數權重從 0.12 開始，每次減 0.05，依序是 0.07、0.02、−0.03、−0.08。前三次前向傳播仍用 +1，第四次才使用 −1。實際梯度會跟資料與模型一起變動，這裡把步幅固定，只為看清楚「累積後跨過零」的機制。</p>\n<p>儲存與實作時把三項寫清楚：傳播用的二值權重、訓練累積用的實數權重，以及 bias、normalization 等其餘參數。若部署使用一般 FP32 張量存放 ±1，檔案仍按 FP32 配置；要取得位元儲存收益，需把二值表示打包並由執行端讀取。</p>\n"
+    },
+    {
+      "id": "standard-convolution",
+      "title": "一般卷積把空間與通道一次混合",
+      "html": "\n<p>接下來直接改計算結構。一般 \\(k\\times k\\) 卷積，每個輸出通道都有一個涵蓋所有輸入通道的濾波器。如果輸入通道數是 \\(I\\)、輸出通道數是 \\(O\\)，權重數就是 \\(k^2IO\\)。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-001888.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-001888.webp\" alt=\"兩個輸入通道，每個輸出濾波器同時看兩張 3×3 區域，四組濾波器產生四個輸出通道。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>一組輸出濾波器有 3 × 3 × 2 個權重，四個輸出通道需要四組，共 72 個。每組都能各自學習跨空間與跨通道的組合。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=1888s\" target=\"_blank\" rel=\"noreferrer\">原片 31:28</a></figcaption></figure>\n<p>原片例子是 \\(I=2,O=4,k=3\\)，所以 \\(3\\times3\\times2\\times4=72\\)。看其中一個輸出位置：它從兩個輸入通道各取 9 個數字，把 18 個數字加權相加。其他三個輸出通道也讀相同位置附近的資料，但使用自己的 18 個權重。</p>\n<p>若輸出空間大小是 \\(H\\times W\\)，同一組權重在每個位置再做一次運算，MAC 數就是 \\(HWk^2IO\\)。通道多、特徵圖大時，這個重複使用很快累積成模型主要的計算成本。</p>\n"
+    },
+    {
+      "id": "depthwise-stage",
+      "title": "Depthwise：每個通道先處理自己的空間圖樣",
+      "html": "\n<p>depthwise convolution 把第一步拆成「各通道各做自己的空間濾波」。兩個輸入通道各使用一個 3 × 3 濾波器，得到兩個中間通道；這個版本的 depth multiplier 為 1。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-002009.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-002009.webp\" alt=\"兩個 3×3 濾波器各自對應一個輸入通道，彼此不跨通道讀取資料。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把跨通道混合延後，第一步只需每個輸入通道一個空間濾波器。兩通道共 18 個權重。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=2009s\" target=\"_blank\" rel=\"noreferrer\">原片 33:29</a></figcaption></figure>\n<p>公式由 \\(k^2IO\\) 變成 \\(k^2I\\)。原例是 \\(9\\times2=18\\)。假設兩個通道記錄不同特徵，它們可以各自找邊緣或局部變化，下一步再決定這些特徵如何組成新的輸出。</p>\n<p>這個拆法讓所有輸出通道先共享同一批空間處理結果。省下來的地方很明確：原本四個輸出各自為每個輸入通道學一套空間濾波器，現在每個輸入通道先只學一套。</p>\n"
+    },
+    {
+      "id": "pointwise-stage",
+      "title": "Pointwise：在同一個位置，把通道重新配成輸出",
+      "html": "\n<p>第一步得到的兩個中間通道，接著送入 1 × 1 卷積。這個濾波器的空間範圍只有一點，但它會同時看到該點的全部輸入通道。每個輸出通道使用自己的加權組合，因此能把兩個通道混成四個。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-002110.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-002110.webp\" alt=\"上半部是逐通道空間卷積，下半部四個 1×1 濾波器將兩個中間通道混成四個輸出通道。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>1 × 1 指的是空間尺寸。通道方向仍有兩個輸入數值需要組合，所以每個輸出需要兩個權重。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=2110s\" target=\"_blank\" rel=\"noreferrer\">原片 35:10</a></figcaption></figure>\n<p>例如某位置的兩個中間值是 \\((3,5)\\)，某個輸出通道使用係數 \\((2,-1)\\)，該點輸出就是 \\(2\\times3-1\\times5=1\\)。換另一組係數，就能在相同位置產生另一個輸出特徵。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-002168.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-002168.webp\" alt=\"投影片在 depthwise 標出 18 個參數，pointwise 標出 2×4＝8 個參數。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>兩段合計 18 + 8 = 26 個權重。節省來自共享空間處理，再用小型通道混合決定各輸出。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=2168s\" target=\"_blank\" rel=\"noreferrer\">原片 36:08</a></figcaption></figure>\n<p>pointwise 的成本是 \\(IO\\)，本例為 \\(2\\times4=8\\)。所以完整的 depthwise separable convolution 使用 \\(k^2I+IO=26\\) 個權重。在相同輸出位置數、相同 stride 的比較下，MAC 也按相同比例下降。</p>\n"
+    },
+    {
+      "id": "conv-ratio",
+      "title": "省多少要保留完整公式，輸出通道少時差很多",
+      "html": "\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-002294.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-002294.webp\" alt=\"一般卷積成本 k×k×I×O，拆開後為 k×k×I 加 I×O，比值化簡為 1/O 加 1/k²。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>分子包含空間濾波與通道混合兩筆成本。把它們分別除以原成本，就得到 1/O + 1/k²。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=2294s\" target=\"_blank\" rel=\"noreferrer\">原片 38:14</a></figcaption></figure>\n<p>\\[\\frac{k^2I+IO}{k^2IO}=\\frac1O+\\frac1{k^2}.\\]</p>\n<p>原片的 \\(O=4,k=3\\) 得到 \\(1/4+1/9=13/36\\approx36.11\\%\\)。若直接用 \\(1/k^2=1/9\\) 估算，會低估這個小例子的成本，因為 \\(1/O\\) 還很大。</p>\n<p>我們的預算模型使用 \\(I=32,O=64,k=3\\)。一般卷積是 18,432 個權重，depthwise 是 288，pointwise 是 2,048，共 2,336；比例約 12.67%。28 × 28 個輸出位置共用這些權重，所以 MAC 由 14,450,688 降為 1,831,424。</p>\n<p>此時 pointwise 已占拆開後權重的 \\(2048/2336\\approx87.67\\%\\)。若下一輪還想大幅降低成本，可以調整通道數，因為主要費用已移到通道混合這一段。這也說明為什麼同一個方法做完後，要重新算一次成本分布。</p>\n"
+    },
+    {
+      "id": "low-rank",
+      "title": "低秩分解：先過窄的中間空間，再展開成輸出",
+      "html": "\n<p>一個 \\(M\\times N\\) 的線性權重矩陣 \\(W\\)，可以近似成 \\(UV\\)，其中 \\(V\\) 為 \\(K\\times N\\)，\\(U\\) 為 \\(M\\times K\\)。先算 \\(h=Vx\\)，再算 \\(y=Uh\\)。中間的 \\(K\\) 個數字是這個線性映射必須經過的通道。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-002459.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-002459.webp\" alt=\"原本 N 到 M 的單一線性層，改為 N 到 K 再到 M，矩陣 W 近似 U 乘 V。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>輸入先壓到 K 維，再展開到 M 維。圖中的中間層標成 linear，讓兩步可以合併成矩陣乘積 UV。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=2459s\" target=\"_blank\" rel=\"noreferrer\">原片 40:59</a></figcaption></figure>\n<p>參數由 \\(MN\\) 變成 \\(K(M+N)\\)，真正節省參數的條件是：</p>\n<p>\\[K&lt;\\frac{MN}{M+N}.\\]</p>\n<p>例如 \\(M=64,N=256\\)，原本 16,384 個權重，門檻是 \\(K&lt;51.2\\)。選 \\(K=32\\) 得到 10,240；選 \\(K=60\\) 得到 19,200。後者雖然比 64 和 256 都小，兩個矩陣加起來仍比較大。</p>\n<p>\\(UV\\) 的 rank 最多為 \\(K\\)。若 \\(W\\) 的重要變化大多集中在少數方向，就能用低秩近似保留主要作用。例如 \\(W=\\mathrm{diag}(3,1)\\)，只保留第一個方向得到 \\(\\hat W=\\mathrm{diag}(3,0)\\)；對輸入 \\((x_1,x_2)\\)，誤差向量就是 \\((0,x_2)\\)。資料常用第二個方向時，這個誤差就會直接影響任務。</p>\n<p>實作可以用截斷 SVD 初始化兩個因子，再針對任務微調。若在中間加入 ReLU，得到的是 \\(U\\,\\mathrm{ReLU}(Vx)\\)，成為另一種非線性架構；這時依新架構訓練與評估，成本仍按兩個矩陣的實際形狀計算。</p>\n"
+    },
+    {
+      "id": "what-the-factorization-shares",
+      "title": "從局部的 18 個輸入，看懂可分離卷積省掉了什麼自由度",
+      "html": "\n<p>把原片的兩通道 3 × 3 區域攤平，就是 18 個輸入。一般卷積的每個輸出通道，都能獨立替這 18 個位置選一組權重。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-002580.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-002580.webp\" alt=\"兩個 3×3 輸入區塊共十八個數值，直接接到某一輸出位置的神經元。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>一般卷積在每個輸出位置讀取完整的 18 維局部輸入；不同輸出通道各自擁有一組 18 維權重。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=2580s\" target=\"_blank\" rel=\"noreferrer\">原片 43:00</a></figcaption></figure>\n<p>depthwise 先把每通道的 9 個數字各縮成一個值，局部資料變成 2 維；pointwise 再從這兩個數字組出各輸出。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-002645.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-002645.webp\" alt=\"下方將兩個九維通道各縮成一個中間值，再混合成一個輸出；上方仍顯示一般卷積的十八維連接。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>局部路徑變成 18 → 2 → 輸出。兩個中間數字由各通道自己的空間濾波器產生。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=2645s\" target=\"_blank\" rel=\"noreferrer\">原片 44:05</a></figcaption></figure>\n<p>為了看清這個共享，先分析兩段之間沒有非線性啟用函數的版本。對某一輸入通道 \\(i\\)，depthwise 的空間濾波器記為 \\(d_i\\in\\mathbb R^{9}\\)，pointwise 給輸出通道 \\(o\\) 的係數是 \\(p_{o,i}\\)。該輸入到該輸出的有效空間濾波器只能是 \\(p_{o,i}d_i\\)：不同輸出共用同一個空間形狀，只調整倍數。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-002680.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-002680.webp\" alt=\"同兩個中間神經元連到多個輸出神經元，顯示輸出重用相同的逐通道空間特徵。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>增加輸出通道時，重用的是同一批中間值。各輸出增加通道混合係數，原先的空間濾波器繼續共享。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=2680s\" target=\"_blank\" rel=\"noreferrer\">原片 44:40</a></figcaption></figure>\n<p>因此對固定輸入通道，把所有輸出的空間濾波器排成 \\(O\\times9\\) 矩陣，這個版本的 rank 最多為 1。一般卷積可以同時使用不同方向的空間圖樣；可分離版本把選擇收斂到一個共享圖樣。這就是成本下降的來源，也說明為什麼替換架構後需要重新訓練或微調，讓模型學會用這種分工完成任務。</p>\n"
+    },
+    {
+      "id": "runtime-budget",
+      "title": "同一個模型，隨裝置或電量選擇要執行多少",
+      "html": "\n<p>前面的方案把模型壓成一個固定大小。接下來換成另一種需求：同一個產品會跑在不同裝置，或同一台裝置有時電力充足、有時需要省電。動態計算讓一套模型包含幾種運算量，執行時選擇合適的版本。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-002808.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-002808.webp\" alt=\"智慧眼鏡、手錶與手機並列，投影片指出網路依所需計算量調整。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>預算可以由裝置條件決定。先為可用的模型設定量測準確率與延遲，執行時再依當下資源選擇。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=2808s\" target=\"_blank\" rel=\"noreferrer\">原片 46:48</a></figcaption></figure>\n<p>動態深度決定走到第幾層，動態寬度決定每層啟用多少通道，輸入導向的路由則依這筆資料選路。不同預算共用一套權重，能減少同時維護多個獨立模型的工作。</p>\n<p>成本表也要隨之分開。若整套模型權重都載入記憶體，短路徑節省的是這次執行的運算；實際常駐權重按整套模型計算。若要減少特徵圖暫存，縮窄通道會直接改變中間張量的尺寸。哪一種模式能解決裝置瓶頸，就回到最初那五種成本選擇。</p>\n"
+    },
+    {
+      "id": "early-head-training",
+      "title": "動態深度：在中途加上會回答問題的出口",
+      "html": "\n<p>網路中途通常只是特徵，還沒有完整的分類答案。要讓它提早結束，就在選定的中間層接上分類頭，將當時的特徵映射成類別分數。這些頭與最終出口一起訓練。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-002950.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-002950.webp\" alt=\"主要網路在第一、第二層後各接一個額外分類頭，另保留最深層的最終輸出。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>早退出口需要自己的輸出頭。選較早出口時，資料只走前段特徵抽取與該出口的分類頭。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=2950s\" target=\"_blank\" rel=\"noreferrer\">原片 49:10</a></figcaption></figure>\n<p>假設三個出口的分類誤差是 \\(e_1,e_2,e_3\\)，課裡使用 \\(L=e_1+e_2+e_3\\)。第一段共享參數會收到三個出口的訓練訊號；第二段收到第二、三出口的訊號；只有最後一段才由最後出口單獨訓練。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-003008.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-003008.webp\" alt=\"三個出口各對照真實標籤形成 e1、e2、eL，總 loss 是所有出口誤差相加。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>訓練時讓中間表示也能支持分類。部署時可以依固定預算選出口，或再用輸入的信心分數決定是否繼續。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=3008s\" target=\"_blank\" rel=\"noreferrer\">原片 50:08</a></figcaption></figure>\n<p>如果固定選第一出口，驗證時就直接統計第一出口的準確率與整段延遲。如果每筆資料可能走不同出口，成本則要包含已經檢查過的分類頭、路由判斷，以及實際繼續執行的主幹。後面的數值例子會用「走到該出口為止的累計成本」來算，避免重複相加。</p>\n"
+    },
+    {
+      "id": "dynamic-width",
+      "title": "動態寬度：同一條連線，要同時適應幾種鄰居數量",
+      "html": "\n<p>動態寬度預先定義幾組通道子集，例如完整、四分之三、一半。窄版沿用寬版的一部分權重，所以一條共享連線可能同時出現在三種寬度的網路中。訓練時把各寬度的 loss 加總，讓共用參數一起接受這些版本的梯度。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-003071.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-003071.webp\" alt=\"完整、較窄與更窄的三個網路並排，虛線節點表示該寬度未啟用的通道，各自產生分類 loss。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每個寬度都要在訓練時實際走過。只訓練完整網路後直接關掉通道，會改變它已習慣的輸入組合。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=3071s\" target=\"_blank\" rel=\"noreferrer\">原片 51:11</a></figcaption></figure>\n<p>對中間的一般卷積，若輸入與輸出通道都縮成 \\(\\alpha\\) 倍，權重與 MAC 大約縮成 \\(\\alpha^2\\) 倍；depthwise 只有每個通道一個濾波器，則縮成 \\(\\alpha\\) 倍。例子中 3 × 3 的 32 → 64 卷積縮為 16 → 32，權重從 18,432 變成 4,608，恰為四分之一。接到固定 RGB 輸入或固定類別輸出的邊界層，依各自實際尺寸另算。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-003128.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-003128.webp\" alt=\"三種寬度裡以相同顏色標示共享連線，顯示不同寬度共用一部分參數。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同色連線共用權重，但收到的其他通道輸入會隨寬度改變。這會改變特徵的平均與變異，也影響 normalization。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=3128s\" target=\"_blank\" rel=\"noreferrer\">原片 52:08</a></figcaption></figure>\n<p><a href=\"https://arxiv.org/abs/1812.08928\" target=\"_blank\" rel=\"noreferrer\">Slimmable Neural Networks，§3.2–3.3</a> 為不同寬度保存各自的 Batch Normalization 統計與縮放、平移參數。原因很具體：一個通道原本累加 64 個輸入，窄版只累加 32 個，特徵分布會改變；若把兩者混成同一組移動平均，推論時使用的平均與變異就可能不合當前寬度。</p>\n<p>這個版本的訓練順序是：同一個 batch 分別跑預定寬度，累積它們對共享權重的梯度，再更新一次參數；BN 選用當前寬度自己的那組。驗證報告分別列出各寬度的結果，部署表才能知道切換後會得到哪一組品質與成本。</p>\n"
+    },
+    {
+      "id": "choose-exit-threshold",
+      "title": "早退門檻要從整條決策路徑的結果挑",
+      "html": "\n<p>固定預算可以直接選某個出口；如果希望簡單圖片早點走，則需要讓模型根據輸入決定。最容易做的基準是：第一出口的最高機率大於或等於門檻 \\(\\tau\\) 就採用它，否則繼續到較深出口。</p>\n<figure><a href=\"assets/frames/mGRdOGdOZ-4/frame-003230.webp\"><img src=\"assets/frames/mGRdOGdOZ-4/frame-003230.webp\" alt=\"普通貓在早期出口已回答 cat，被包住的貓在早期被判成食物，較深出口才答對。\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\"></a><figcaption>難度不同的輸入可以走不同長度。門檻的價值，要看提早接受了哪些答案，以及留下來的樣本在深層得到什麼結果。 <a href=\"https://www.youtube.com/watch?v=mGRdOGdOZ-4&amp;t=3230s\" target=\"_blank\" rel=\"noreferrer\">原片 53:50</a></figcaption></figure>\n<p>下面是本篇自建的 12 筆驗證資料。信心欄是早期出口的最大機率；後兩欄是這筆資料在兩個出口是否答對。早期出口的累計成本設為 2，先檢查早期出口再繼續到深層的累計成本設為 10。</p>\n<div class=\"table-scroll\" role=\"region\" aria-label=\"用來選早退門檻的教學樣本\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">樣本</th><th scope=\"col\">早期信心</th><th scope=\"col\">早期答對</th><th scope=\"col\">深層答對</th></tr></thead><tbody><tr><th scope=\"row\">A</th><td>0.99</td><td>是</td><td>是</td></tr><tr><th scope=\"row\">B</th><td>0.98</td><td>是</td><td>是</td></tr><tr><th scope=\"row\">C</th><td>0.96</td><td>是</td><td>是</td></tr><tr><th scope=\"row\">D</th><td>0.94</td><td>是</td><td>是</td></tr><tr><th scope=\"row\">E</th><td>0.92</td><td>否</td><td>是</td></tr><tr><th scope=\"row\">F</th><td>0.90</td><td>是</td><td>是</td></tr><tr><th scope=\"row\">G</th><td>0.88</td><td>是</td><td>是</td></tr><tr><th scope=\"row\">H</th><td>0.85</td><td>是</td><td>是</td></tr><tr><th scope=\"row\">I</th><td>0.80</td><td>否</td><td>是</td></tr><tr><th scope=\"row\">J</th><td>0.75</td><td>否</td><td>否</td></tr><tr><th scope=\"row\">K</th><td>0.65</td><td>否</td><td>是</td></tr><tr><th scope=\"row\">L</th><td>0.55</td><td>否</td><td>否</td></tr></tbody></table></div>\n<p>門檻 0.95 讓 A、B、C 提早離開，其他 9 筆走深層。正確數是 \\(3+7=10\\)，平均成本是 \\((3\\times2+9\\times10)/12=8\\)。門檻降低到 0.90，E 也會提早被接受，正確數降為 9。</p>\n<div class=\"table-scroll\" role=\"region\" aria-label=\"同一批資料的門檻比較\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">門檻</th><th scope=\"col\">早退數／12</th><th scope=\"col\">整條路徑答對數</th><th scope=\"col\">平均累計成本</th></tr></thead><tbody><tr><th scope=\"row\">全部走深層</th><td>0</td><td>10／12</td><td>10.00</td></tr><tr><th scope=\"row\">0.95</th><td>3</td><td>10／12</td><td>8.00</td></tr><tr><th scope=\"row\">0.90</th><td>6</td><td>9／12</td><td>6.00</td></tr><tr><th scope=\"row\">0.85</th><td>8</td><td>9／12</td><td>4.67</td></tr><tr><th scope=\"row\">全部早退</th><td>12</td><td>7／12</td><td>2.00</td></tr></tbody></table></div>\n<p>若目標是至少答對 10／12 且平均成本不超過 8，這批資料選 0.95；若接受 9／12、成本最多 5，選 0.85。0.90 在這批資料上比 0.85 花更多成本，正確數又相同，因此可以從候選表移除。</p>\n<p>門檻是在驗證資料上選的，選好後用另一批測試資料報告品質與成本。若服務限制每筆請求的最長時間，就另外檢查走完整條路徑的成本 10；平均成本的下降主要來自有多少樣本能提早離開。</p>\n"
+    },
+    {
+      "id": "combine-the-plan",
+      "title": "回到預算題：卷積改分工，線性層縮中間維度",
+      "html": "\n<p>現在回到一開始的 83,968 權重模型。卷積改成 depthwise + pointwise，線性層 \\(512\\rightarrow128\\) 用 \\(K=24\\) 的兩步線性映射，權重是 \\(24(512+128)=15,360\\)。兩者相加為 17,696。</p>\n<div class=\"table-scroll\" role=\"region\" aria-label=\"各方案能解決哪一筆預算\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">方案</th><th scope=\"col\">參數數</th><th scope=\"col\">單筆 MACs</th><th scope=\"col\">權重 bytes</th></tr></thead><tbody><tr><th scope=\"row\">原模型，FP32</th><td>83,968</td><td>14,516,224</td><td>335,872</td></tr><tr><th scope=\"row\">原模型，8-bit 權重</th><td>83,968</td><td>14,516,224</td><td>83,968</td></tr><tr><th scope=\"row\">只換可分離卷積，FP32</th><td>67,872</td><td>1,896,960</td><td>271,488</td></tr><tr><th scope=\"row\">只把線性層改為 K = 24，FP32</th><td>33,792</td><td>14,466,048</td><td>135,168</td></tr><tr><th scope=\"row\">兩項一起，FP32</th><td>17,696</td><td>1,846,784</td><td>70,784</td></tr></tbody></table></div>\n<p>卷積替換讓 MAC 進入 200 萬預算，線性層的低秩形式則一起把參數降到 20,000 以下，FP32 權重也落在 100,000 bytes 之內。8-bit 方案適合單獨的儲存需求；這道題同時限制參數與 MAC，所以選最後一列開始訓練。</p>\n<p>接著的工作可以按成本與任務分工：用大模型的軟目標訓練這個小架構；若某些通道仍可移除，再做結構化剪枝與微調；若還要進一步降低下載量，最後評估量化。每加入一個改動，都保留上一個版本的任務結果，便能看出哪個改動真正改善了品質與成本的組合。</p>\n<p>品質標準也寫成數字，例如「驗證 top-1 至少 88%，每個關鍵類別召回率至少 80%」，再測裝置上的 batch 1 延遲與峰值記憶體。這兩個百分比是制定驗收條件的示例；實際任務由你需要完成的工作決定。架構計數已經給出可行候選，訓練與量測會決定最後保留哪一個版本。</p>\n"
+    },
+    {
+      "id": "reproduce-the-arithmetic",
+      "title": "把數字帶走：重算一次，再接實作課",
+      "html": "\n<p>本篇的剪枝矩陣、三種剪枝分數、CSR 空間、蒸餾機率、群中心、Huffman 碼長、二值更新、卷積與低秩成本、早退門檻都放在同一支純 Python 程式。它直接產生結果 JSON，方便替換自己的通道數、群數與預算。</p>\n<pre tabindex=\"0\" role=\"region\" aria-label=\"重跑壓縮成本例子的命令\"><code>.venv/Scripts/python.exe experiments/network_compression_decisions_2021.py</code></pre>\n<p>結果位於 <code>experiments/output/network-compression-decisions-2021/results.json</code>。先把 \\(I,O,k,H,W,M,N,K\\) 換成自己的網路形狀，再計算各模組的成本。哪一層最占空間、哪一層最花 MAC，會直接告訴你該優先試哪個改動。</p>\n<p>想接著做影像分類作業，可讀 <a href=\"#/lesson/pruning-distillation-workshop-2023\">2023 剪枝與蒸餾實作</a>，把這裡的模型選擇接到訓練與提交流程。想再練溫度、量化與低秩的推導，可接 <a href=\"#/lesson/compression\">模型壓縮</a>；想檢查矩陣近似保留了哪些方向，可讀 <a href=\"#/lesson/svd-low-rank\">SVD 與低秩近似</a>。決策的順序保持一致：先找到花費最大的那一項，選會改變那一項的操作，再用任務結果決定留不留下。</p>\n"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "模型有 83,968 個權重，限制是最多 20,000 個參數。只將 FP32 改成 8-bit，下一步應怎麼做？",
+      "options": [
+        "直接提交，位元數變成四分之一所以參數也變成四分之一",
+        "再調整張量形狀或結構，並依評分程式重算參數",
+        "提高 softmax 溫度，讓參數數量跟著下降"
+      ],
+      "answer": 1,
+      "explanation": "8-bit 改的是每個值的儲存成本，原本的 83,968 個權重位置仍在。要通過參數上限，就需要減少通道、改成低秩結構或採用其他會減少權重位置的設計。"
+    },
+    {
+      "question": "每輪剪掉目前剩餘權重的 10%，連續五輪後大約還剩多少？",
+      "options": [
+        "50%",
+        "59.049%",
+        "90%"
+      ],
+      "answer": 1,
+      "explanation": "每輪的基數都變小，剩餘比例為 0.9 的五次方，即 0.59049。累計剪掉 40.951%。"
+    },
+    {
+      "question": "把一個十萬元素的 FP32 密集矩陣中九萬個值設為零，檔案仍按原陣列儲存，權重資料占多少 bytes？",
+      "options": [
+        "40,000",
+        "84,004",
+        "400,000"
+      ],
+      "answer": 2,
+      "explanation": "密集陣列仍配置十萬個元素，每個 4 bytes。84,004 bytes 是本篇指定 1,000 列、32-bit 索引的 CSR 儲存例子，需要先改變表示格式。"
+    },
+    {
+      "question": "中間層由四個神經元保留第 1、3 個，W1 是 4×3、W2 是 2×4，應如何重建緊湊網路？",
+      "options": [
+        "W1 留第 1、3 列，W2 留第 1、3 欄",
+        "兩個矩陣都只留第 1、3 列",
+        "只刪 W1 的列，W2 維持不變"
+      ],
+      "answer": 0,
+      "explanation": "W1 的列產生中間神經元；W2 的欄讀取中間神經元。配對縮減後形狀為 2×3 與 2×2，才能重現關閉那些神經元的 mask 版本。"
+    },
+    {
+      "question": "彩票實驗中，某權重原始值 −0.1、訓練後 0.4，mask 決定留下它。測試原始初始化時應用哪個值開始？",
+      "options": [
+        "0.4",
+        "−0.1",
+        "另抽一次隨機值"
+      ],
+      "answer": 1,
+      "explanation": "重用原始初始化就是回到訓練大模型之前保存的 −0.1。0.4 對應剪枝後微調，新隨機值則是另一組對照。"
+    },
+    {
+      "question": "權重從 1.0 變到 −0.9，magnitude increase 與 movement 各是多少？",
+      "options": [
+        "1.9 與 −0.1",
+        "−0.1 與 1.9",
+        "0.9 與 0.9"
+      ],
+      "answer": 1,
+      "explanation": "大小增加是 |−0.9|−|1.0|＝−0.1；移動距離是 |−0.9−1.0|＝1.9。跨過零使移動距離很大，最後大小卻略減。"
+    },
+    {
+      "question": "signed constant 實驗保留了原始權重的什麼資訊？",
+      "options": [
+        "每條權重的精確絕對值",
+        "訓練後的全部數值",
+        "原始正負號，並以每層設定的常數統一大小"
+      ],
+      "answer": 2,
+      "explanation": "它用 α·sign(w_initial) 重新初始化。原論文 α 取該層初始化分布的標準差，藉此觀察保留符號、拿走精確大小後的訓練結果。"
+    },
+    {
+      "question": "基底權重固定、mask 透過任務資料學習，哪個部分承接了任務的訓練訊息？",
+      "options": [
+        "選擇哪些連線開啟的 mask",
+        "完全沒有任何部分接收任務訊息",
+        "只有檔案壓縮器"
+      ],
+      "answer": 0,
+      "explanation": "f(x;θ⊙m) 會隨 m 改變。即使 θ 固定，任務回饋仍可調整 mask，選出有效的連接組合。"
+    },
+    {
+      "question": "WANN 評估一個候選結構時，課中引用研究的主要做法是哪個？",
+      "options": [
+        "每條邊各自訓練獨立的浮點權重",
+        "讓所有連線共用一個數值，換幾個共享值評估結構",
+        "只保留老師機率最高的類別"
+      ],
+      "answer": 1,
+      "explanation": "WANN 用任務表現選擇拓樸，測試時所有連線共用同一個權重值，並評估不同共享值下的表現。這保留了架構作為主要搜尋對象。"
+    },
+    {
+      "question": "大模型每輪成本 100、訓練 100 輪；小模型每輪成本 25。若按同總計算預算訓練小模型，可安排幾輪？",
+      "options": [
+        "25",
+        "100",
+        "400"
+      ],
+      "answer": 2,
+      "explanation": "大模型總成本是 10,000，小模型 10,000／25＝400 輪。學習率排程也要跟隨新訓練長度安排；特定論文實驗另有上限時照其設定。"
+    },
+    {
+      "question": "老師 q=(0.7,0.2,0.1)、學生 p=(0.6,0.3,0.1)，溫度 1 的軟目標交叉熵對學生 logits 梯度是？",
+      "options": [
+        "(−0.1,0.1,0)",
+        "(0.7,0.2,0.1)",
+        "(−0.4,0.3,0.1)"
+      ],
+      "answer": 0,
+      "explanation": "梯度為 p−q。梯度下降提高第一類、降低第二類，第三類已匹配。第三個選項是使用第一類硬標籤時的梯度。"
+    },
+    {
+      "question": "老師使用 T=5 產生軟分布，學生計算軟目標交叉熵時應如何設定？",
+      "options": [
+        "學生也用 T=5，硬標籤項另外使用 T=1",
+        "學生固定用 T=1，因為老師分布已經軟化",
+        "把老師與學生的最大類別都換成 one-hot"
+      ],
+      "answer": 0,
+      "explanation": "軟目標比較要在同樣的溫度下進行。若混合硬標籤，硬標籤項使用一般 softmax；軟目標項常乘 T² 調整梯度尺度。"
+    },
+    {
+      "question": "兩個老師的二分類機率為 (0.9,0.1)、(0.6,0.4)，平均機率是多少？",
+      "options": [
+        "(0.78606,0.21394)",
+        "(0.75,0.25)",
+        "(0.9,0.1)"
+      ],
+      "answer": 1,
+      "explanation": "逐類取算術平均得到 (0.75,0.25)。約 (0.78606,0.21394) 對應先平均 log probability 再 softmax 的正規化幾何平均。"
+    },
+    {
+      "question": "十六個 FP32 權重分成四群，索引各 2 bits、四個中心仍為 FP32，忽略其他標頭，共需幾 bits？",
+      "options": [
+        "32",
+        "128",
+        "160"
+      ],
+      "answer": 2,
+      "explanation": "索引需 16×2＝32 bits，群中心需 4×32＝128 bits，合計 160。模型很小時，中心表是明顯的固定成本。"
+    },
+    {
+      "question": "群號頻率 8、4、2、2 使用 0、10、110、111 編碼，索引串需幾 bits？",
+      "options": [
+        "16",
+        "28",
+        "32"
+      ],
+      "answer": 1,
+      "explanation": "各頻率乘碼長相加為 8×1＋4×2＋2×3＋2×3＝28。檔案總量再加群中心與解碼需要的資訊。"
+    },
+    {
+      "question": "二值傳播只用 ±1，為什麼訓練仍保留實數權重？",
+      "options": [
+        "用來累積小更新，讓符號在跨過零之後改變",
+        "因為 ±1 無法參與任何矩陣運算",
+        "為了讓參數數量自動減半"
+      ],
+      "answer": 0,
+      "explanation": "例如 0.12 每次減 0.05，會經過 0.07、0.02、−0.03。連續值保存那些尚未改變符號的小步，之後才影響下一次二值傳播。"
+    },
+    {
+      "question": "3×3、2 個輸入通道、4 個輸出通道，不計 bias，一般卷積與 depthwise＋pointwise 分別有幾個權重？",
+      "options": [
+        "72 與 26",
+        "72 與 8",
+        "36 與 18"
+      ],
+      "answer": 0,
+      "explanation": "一般卷積 9×2×4＝72；depthwise 9×2＝18，pointwise 2×4＝8，合計 26。"
+    },
+    {
+      "question": "可分離卷積與一般卷積的權重比為 1/O＋1/k²。O=4、k=3 時比例最接近哪個？",
+      "options": [
+        "11.11%",
+        "25%",
+        "36.11%"
+      ],
+      "answer": 2,
+      "explanation": "1/4＋1/9＝13/36≈36.11%。輸出通道少時，1/O 這一項對成本影響很大。"
+    },
+    {
+      "question": "W 為 64×256，改成 64×K 與 K×256，K=60 的參數量如何？",
+      "options": [
+        "19,200，比原本 16,384 更多",
+        "15,360，比原本更少",
+        "恰等於原本"
+      ],
+      "answer": 0,
+      "explanation": "兩個矩陣共 K(64＋256)＝19,200。要省參數，K 必須小於 64×256／320＝51.2。"
+    },
+    {
+      "question": "沒有中間非線性、depth multiplier 為 1 時，可分離卷積對固定輸入通道的空間濾波器有何結構？",
+      "options": [
+        "每個輸出都能任意選一個完全獨立的空間濾波器",
+        "各輸出的空間濾波器是同一個 depthwise 濾波器的不同倍數",
+        "所有輸出通道一定相等"
+      ],
+      "answer": 1,
+      "explanation": "有效空間權重為 p(o,i)·d(i)。輸出可用不同倍數並混合其他輸入通道，但對同一輸入通道的空間形狀共享。"
+    },
+    {
+      "question": "某中間卷積的輸入與輸出通道都減半，空間大小與 kernel 不變，它的權重與 MAC 約剩多少？",
+      "options": [
+        "一半",
+        "四分之一",
+        "八分之一"
+      ],
+      "answer": 1,
+      "explanation": "一般卷積成本與 I×O 成正比，兩者各乘 1/2，總共乘 1/4。depthwise 只有通道的單一次方，需依自身公式另算。"
+    },
+    {
+      "question": "Slimmable 網路切換寬度後，為什麼使用各寬度自己的 BN 統計？",
+      "options": [
+        "不同寬度必須使用不同類別標籤",
+        "通道累加來源改變，會改變特徵平均與變異",
+        "為了把所有共享權重複製成獨立模型"
+      ],
+      "answer": 1,
+      "explanation": "同一輸出通道收到的輸入數量與組合會隨寬度變動。各寬度累積自己的平均、變異與 BN 參數，可讓推論統計對應目前的計算圖。"
+    },
+    {
+      "question": "12 筆資料有 3 筆在成本 2 的出口早退，其餘 9 筆走累計成本 10 的深層，平均成本是多少？",
+      "options": [
+        "8",
+        "10",
+        "12"
+      ],
+      "answer": 0,
+      "explanation": "(3×2＋9×10)／12＝8。10 已包含深層路徑走過的早期檢查，因此直接用累計值加權。"
+    },
+    {
+      "question": "本篇早退表中，門檻 0.90 答對 9／12、平均成本 6；0.85 也答對 9／12、成本 4.67。預算最多 5 且至少答對 9／12，應選哪個？",
+      "options": [
+        "0.90",
+        "0.85",
+        "全部走深層"
+      ],
+      "answer": 1,
+      "explanation": "0.85 同時達到這兩個條件；0.90 超過平均成本 5。這個選擇由這批驗證資料產生，再用獨立測試資料回報實際表現。"
+    },
+    {
+      "question": "預算模型只換可分離卷積後，MAC 已低於 200 萬，但參數仍有 67,872。下一個優先處理的模組是？",
+      "options": [
+        "512→128 的線性層",
+        "把已經很小的 depthwise 再改一次名稱",
+        "提高早退門檻到大於 1"
+      ],
+      "answer": 0,
+      "explanation": "線性層仍有 65,536 個權重，是剩餘參數的大頭。將它改成 K=24 的兩步線性映射後，與可分離卷積合計 17,696 個權重。"
+    }
+  ],
+  "related": [
+    "compression",
+    "pruning-distillation-workshop-2023",
+    "svd-low-rank",
+    "cnn",
+    "fast-inference-workshop",
+    "finetuning-forgetting",
+    "model-merging"
+  ],
+  "updated": "2026-11-13",
+  "keywords": [
+    "模型壓縮",
+    "network compression",
+    "Lottery Ticket",
+    "Supermask",
+    "WANN",
+    "Scratch-E",
+    "Scratch-B",
+    "knowledge distillation",
+    "量化",
+    "Huffman",
+    "BinaryConnect",
+    "depthwise separable convolution",
+    "low rank",
+    "動態深度",
+    "dynamic width",
+    "Slimmable",
+    "早退",
+    "MACs",
+    "2021"
+  ]
+}

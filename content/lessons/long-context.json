@@ -1,0 +1,250 @@
+{
+  "id": "long-context",
+  "title": "模型只練過短句，怎麼讀更長的內容？",
+  "topic": "推論與架構",
+  "summary": "把長度從 4 格延伸到 8 格，再推到 PI、NTK、YaRN 的頻率公式；用兩層 attention 實驗追出動態縮放與 KV cache 的差異。",
+  "level": "進階",
+  "minutes": 65,
+  "order": 26,
+  "keywords": [
+    "long context",
+    "position interpolation",
+    "PI",
+    "NTK-aware scaling",
+    "YaRN",
+    "dynamic scaling",
+    "KV cache",
+    "LongRoPE",
+    "DroPE",
+    "長上下文",
+    "位置內插",
+    "頻率縮放",
+    "cache consistency"
+  ],
+  "prerequisites": [
+    "position-encoding",
+    "kv-cache"
+  ],
+  "routes": [
+    "local-llm",
+    "coding-agent",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "Ll-wk8x3G_g",
+      "title": "2026 Positional Embedding：長度外推",
+      "url": "https://www.youtube.com/watch?v=Ll-wk8x3G_g",
+      "year": 2026,
+      "kind": "video",
+      "read": "全文逐段閱讀 2,418 段作者繁體中文字幕，0.000–5382.744 秒，涵蓋 89:43 全片。本篇重組長度外推、PI、NTK-aware、YaRN、Dynamic scaling、LongRoPE 與 DroPE 檢索段落；15 張採用原片幀已逐張檢視。"
+    },
+    {
+      "id": "ml2026-pos",
+      "title": "位置編碼與長度外推投影片",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2026-course-data/pos.pdf",
+      "year": 2026,
+      "kind": "slides",
+      "pdf": "sources/pdf/ml2026-pos.pdf",
+      "read": "完整閱讀 64 頁 PDF 的文字抽取；角度、頻率、縮放圖與結果曲線另對照原片關鍵幀。PI、YaRN、LongRoPE 等推導同時查閱第一手論文的方法段落，實際範圍存於 sources/notes/author-math-position-read-20261110.md。"
+    }
+  ],
+  "related": [
+    "position-encoding",
+    "kv-cache",
+    "context-selection",
+    "context-memory",
+    "flash-attention"
+  ],
+  "updated": "2026-11-10",
+  "sections": [
+    {
+      "id": "three-costs",
+      "title": "把輸入拉長，要同時追哪三個數字？",
+      "html": "<p>模型訓練時每次最多讀 \\(N\\) 個 token，使用時卻想放進 \\(N'\\) 個。這篇沿著課程的 Train Short, Test Long 往下算：長度變了，位置角度、attention 計算與 KV cache 都會改變。</p><figure><a href=\"assets/frames/Ll-wk8x3G_g/frame-003753.webp\"><img src=\"assets/frames/Ll-wk8x3G_g/frame-003753.webp\" alt=\"訓練長度 N 與測試長度 LN 的位置編號比較\" loading=\"lazy\"></a><figcaption>下排多出的 token 繼續使用 N+1、N+2 等編號時，RoPE 也會繼續累積旋轉角度。（<a href=\"https://www.youtube.com/watch?v=Ll-wk8x3G_g&amp;t=3753s\" target=\"_blank\" rel=\"noopener\">原片 62:33</a>）</figcaption></figure><table><thead><tr><th>要追的量</th><th>長度變成 4 倍時</th><th>實際觀察</th></tr></thead><tbody>\n<tr><td>KV cache 大小</td><td>固定架構與精度時約 4 倍</td><td>配置的快取記憶體</td></tr>\n<tr><td>Dense attention 的配對數</td><td>約 16 倍</td><td>prefill 時間與運算量</td></tr>\n<tr><td>讀取長距離內容的品質</td><td>由位置設定、模型與任務決定</td><td>檢索、跨段推理與修訂題的正確率</td></tr>\n</tbody></table>\n<p>先算一個明確的 cache 例子。假設模型有 \\(L=32\\) 層、每層 \\(H_{\\rm KV}=8\\) 個 KV heads、head 維度 \\(d_h=128\\)，每個元素 \\(b=2\\) bytes，單一序列長度 \\(S=32768\\)：</p>\n<p>\\[\n\\text{KV bytes}=2LH_{\\rm KV}d_hSb\n=2\\times32\\times8\\times128\\times32768\\times2\n=4{,}294{,}967{,}296.\n\\]</p>\n<p>最前面的 \\(2\\) 分別計入 K 與 V；除以 \\(2^{30}\\) 是 \\(4\\) GiB。長度變成 \\(131072\\) 時，同樣規格是 \\(16\\) GiB。這是單一序列的 K/V 元素容量；權重、暫存張量等記憶體另由各自的配置決定。接下來專注在位置與品質，cache 的運算細節會在後半篇一起帶回來。</p><figure><a href=\"assets/frames/Ll-wk8x3G_g/frame-003799.webp\"><img src=\"assets/frames/Ll-wk8x3G_g/frame-003799.webp\" alt=\"不同位置方法在訓練長度之外的 perplexity 曲線\" loading=\"lazy\"></a><figcaption>左圖在 512 tokens 訓練，右圖在 1024 tokens 訓練；橫軸再往右是更長的測試輸入。這組實驗裡，原始 Rotary 曲線隨長度上升，成為後續縮放方法想改善的現象。（<a href=\"https://www.youtube.com/watch?v=Ll-wk8x3G_g&amp;t=3799s\" target=\"_blank\" rel=\"noopener\">原片 63:19</a>）</figcaption></figure>"
+    },
+    {
+      "id": "unseen-angle",
+      "title": "同樣多走 128 格，快指針與慢指針遇到的情況不同",
+      "html": "<p>在 <a href=\"#/lesson/position-encoding\">位置編碼</a> 裡，每組 RoPE 的角度是 \\(m\\theta_i\\)，其中 \\(\\theta_i=B^{-2i/d}\\)。令 \\(B=10000,d=128\\)，沿課程的編號方式從位置 \\(1\\) 算到 \\(N=128\\)。三組指針累積的角度如下：</p>\n<table><thead><tr><th>組別</th><th>\\(\\theta_i\\)</th><th>到位置 128 的角度</th><th>相當於幾圈</th></tr></thead><tbody>\n<tr><td>\\(i=0\\)</td><td>1</td><td>128 rad</td><td>20.3718</td></tr>\n<tr><td>\\(i=32\\)</td><td>0.01</td><td>1.28 rad</td><td>0.2037</td></tr>\n<tr><td>\\(i=63\\)</td><td>約 0.00011548</td><td>約 0.014781 rad</td><td>約 0.002353</td></tr>\n</tbody></table><figure><a href=\"assets/frames/Ll-wk8x3G_g/frame-004265.webp\"><img src=\"assets/frames/Ll-wk8x3G_g/frame-004265.webp\" alt=\"128 個位置的高頻與低頻旋轉軌跡\" loading=\"lazy\"></a><figcaption>左圖的高頻指針已繞過很多圈；右圖的第 32 組只走一段弧。將長度延長時，兩組面對的相位變化很不一樣。（<a href=\"https://www.youtube.com/watch?v=Ll-wk8x3G_g&amp;t=4265s\" target=\"_blank\" rel=\"noopener\">原片 71:05</a>）</figcaption></figure><p>把長度拉到 \\(256\\)，中間這組的最大角度從 \\(1.28\\) 變成 \\(2.56\\) rad。對在短序列訓練出的這個頻率配對而言，新增的位置進入了原先角度範圍之外。高頻組則主要繼續繞圈，因此不同頻率可以採取不同縮放量。</p><figure><a href=\"assets/frames/Ll-wk8x3G_g/frame-003864.webp\"><img src=\"assets/frames/Ll-wk8x3G_g/frame-003864.webp\" alt=\"訓練最多轉到 Nθ，測試轉到 2Nθ 的角度示意\" loading=\"lazy\"></a><figcaption>圖中的新方向說明角度範圍如何改變；對低頻組來說，新增那段弧可能佔去很大比例。（<a href=\"https://www.youtube.com/watch?v=Ll-wk8x3G_g&amp;t=3864s\" target=\"_blank\" rel=\"noopener\">原片 64:24</a>）</figcaption></figure><p>RoPE 的總分數由各組 \\(\\cos\\) 與 \\(\\sin\\) 混合而成，係數又來自學得的 \\(q,k\\)。把位置延長，就是把這些函數帶到新的相對距離。接下來的內插會調整這些函數的輸入，讓角度範圍保持接近原本的尺度。</p>"
+    },
+    {
+      "id": "interpolation",
+      "title": "Position Interpolation：八個位置，放進原來四格的角度範圍",
+      "html": "<p>定義延伸倍數 \\(s=N'/N\\)。Position Interpolation（PI）把原位置 \\(m\\) 換成 \\(m/s\\)，再照原來的 RoPE 旋轉：</p>\n<p>\\[\nR(m\\theta_i)\\quad\\longrightarrow\\quad\nR\\!\\left(\\frac{m}{s}\\theta_i\\right).\n\\]</p>\n<p>角度只看乘積，所以這也等同把所有頻率改成 \\(\\theta_i/s\\)。</p><figure><a href=\"assets/frames/Ll-wk8x3G_g/frame-003960.webp\"><img src=\"assets/frames/Ll-wk8x3G_g/frame-003960.webp\" alt=\"把長度延伸 L 倍，同時將 position index 乘上 1/L\" loading=\"lazy\"></a><figcaption>原片把延伸倍數記為 L，本文用 s。最後一個 token 的編號從 LN 縮回 N，每個 token 仍各自保有自己的向量。（<a href=\"https://www.youtube.com/watch?v=Ll-wk8x3G_g&amp;t=3960s\" target=\"_blank\" rel=\"noopener\">原片 66:00</a>）</figcaption></figure><p>例如原本四個位置是 \\(1,2,3,4\\)，現在要讀八個，\\(s=2\\)：</p>\n<table><thead><tr><th>原 token 編號</th><th>1</th><th>2</th><th>4</th><th>8</th></tr></thead><tbody><tr><td>送進 RoPE 的位置</td><td>0.5</td><td>1</td><td>2</td><td>4</td></tr></tbody></table>\n<p>完整的新座標是 \\(0.5,1,1.5,2,2.5,3,3.5,4\\)。位置 \\(0.5\\) 就旋轉 \\(0.5\\theta_i\\)，三角函數可以直接計算小數角度。序列中仍有八個 token，縮的是<strong>用來計算旋轉的座標</strong>。</p><figure><a href=\"assets/frames/Ll-wk8x3G_g/frame-004017.webp\"><img src=\"assets/frames/Ll-wk8x3G_g/frame-004017.webp\" alt=\"兩倍延伸後，位置變成 0.5、1、1.5、2，並保留微調提示\" loading=\"lazy\"></a><figcaption>圖下排把相鄰位置間隔從 1 壓成 0.5；模型會面對新的局部角度間隔，課程因此把微調列入這個流程。（<a href=\"https://www.youtube.com/watch?v=Ll-wk8x3G_g&amp;t=4017s\" target=\"_blank\" rel=\"noopener\">原片 66:57</a>）</figcaption></figure><p>兩個 token 的相對角度也一起縮小：</p>\n<p>\\[\n(R(m\\theta_i/s)q)^\\mathsf T(R(n\\theta_i/s)k)\n=q^\\mathsf TR\\!\\left(\\frac{n-m}{s}\\theta_i\\right)k.\n\\]</p>\n<p>例如原本相隔 \\(12000\\) tokens，\\(s=4\\) 後會使用 \\(3000\\theta_i\\) 的相對角度。<a href=\"https://arxiv.org/html/2306.15595v2#S2.SS3\" target=\"_blank\" rel=\"noopener\">PI 原論文第 2.3 節</a>以這個位置映射搭配後續微調，讓模型適應新的間距。程式常從位置 \\(0\\) 開始，此時照樣使用 \\(m/s\\)：長度 \\(N'\\) 的半開區間 \\([0,N')\\) 映到 \\([0,N)\\)。</p>"
+    },
+    {
+      "id": "local-distance",
+      "title": "壓縮座標後，隔壁那個字也變近了",
+      "html": "<p>PI 對每一個距離都除以 \\(s\\)。因此它同時影響遠距離與原本就很近的 token。用單一配對 \\(q=k=(1,0),\\theta=1\\) 看，相鄰位置原本的分數是 \\(\\cos1\\approx0.540302\\)；四倍內插後，變成 \\(\\cos(1/4)\\approx0.968912\\)。</p>\n<p>這兩個值的差異來自角度變小：向量更接近同一方向，內積提高。如果原本的某個 head 用一格之差辨認「前一個字」，這個 head 會讀到新的相位關係。</p>\n<p>把長度四倍內插的規則寫成 \\(\\theta'_i=\\gamma_i\\theta_i\\)，PI 對每組都使用 \\(\\gamma_i=1/4\\)。下一步自然是保留某些配對的局部間距，讓其他配對承擔比較多的壓縮。</p>"
+    },
+    {
+      "id": "frequency",
+      "title": "把縮放量交給頻率，而不是每一組都除以四",
+      "html": "<p>Frequency-based 方法為每一組配對設定自己的縮放係數：</p>\n<p>\\[\n\\theta'_i=\\gamma_i(s)\\theta_i,\\qquad\n\\text{位置 }m\\text{ 的角度}=m\\theta'_i.\n\\]</p>\n<p>\\(\\gamma_i=1\\) 表示保留原頻率，\\(\\gamma_i=1/s\\) 表示做與 PI 一樣的壓縮。高頻組已在訓練區間繞過許多圈，可以保留較多原頻率；低頻組只走一小段弧，通常分配較多壓縮。</p><figure><a href=\"assets/frames/Ll-wk8x3G_g/frame-004150.webp\"><img src=\"assets/frames/Ll-wk8x3G_g/frame-004150.webp\" alt=\"不同頻率配對分別乘上 f(L,i)，每一組可以使用不同縮放量\" loading=\"lazy\"></a><figcaption>每種顏色是向量中的一對維度。同一個 token 在不同配對中，可帶入不同的有效角度。（<a href=\"https://www.youtube.com/watch?v=Ll-wk8x3G_g&amp;t=4150s\" target=\"_blank\" rel=\"noopener\">原片 69:10</a>）</figcaption></figure><p>之後會看到三種設計：</p>\n<table><thead><tr><th>方法</th><th>係數如何決定</th><th>可手算的關鍵</th></tr></thead><tbody>\n<tr><td>PI</td><td>所有組別都 \\(1/s\\)</td><td>位置直接除以延伸倍數</td></tr>\n<tr><td>NTK-aware</td><td>隨組別逐步從 1 變到 \\(1/s\\)</td><td>用最高頻與最低頻兩個端點推導底數</td></tr>\n<tr><td>YaRN 的頻率部分</td><td>高頻保留、低頻內插，中間混合</td><td>先算原訓練長度內轉了幾圈</td></tr>\n</tbody></table>\n<p>這張表說明的是角度怎麼算；特定模型使用的底數、旋轉維度與縮放參數，要放進同一套公式後才能得到對應數字。</p>"
+    },
+    {
+      "id": "ntk-scaling",
+      "title": "NTK-aware 的指數，從兩個端點就能推回來",
+      "html": "<p>先要求兩件事：最高頻 \\(\\theta_0=1\\) 保留原值；最低頻 \\(\\theta_{d/2-1}=B^{-(d-2)/d}\\) 縮成原來的 \\(1/s\\)。如果用改底數的方式實現，令新底數為 \\(B'\\)，最低頻必須滿足</p>\n<p>\\[\n(B')^{-(d-2)/d}=\\frac1sB^{-(d-2)/d}.\n\\]</p>\n<p>兩邊先取倒數，再取 \\(d/(d-2)\\) 次方，就得到</p>\n<p>\\[\n(B')^{(d-2)/d}=sB^{(d-2)/d}\n\\quad\\Longrightarrow\\quad\nB'=B\\,s^{d/(d-2)}.\n\\]</p>\n<p>把新底數代回第 \\(i\\) 組：</p>\n<p>\\[\n\\theta'_i=(B')^{-2i/d}\n=B^{-2i/d}s^{-2i/(d-2)}\n=\\theta_i\\underbrace{s^{-2i/(d-2)}}_{\\gamma_i}.\n\\]</p>\n<p>這也解釋了分母為什麼是 \\(d-2\\)：最後一組的 \\(2i=d-2\\)，正好讓係數變成 \\(s^{-1}\\)。此公式使用偶數 \\(d&gt;2\\)。</p><figure><a href=\"assets/frames/Ll-wk8x3G_g/frame-004366.webp\"><img src=\"assets/frames/Ll-wk8x3G_g/frame-004366.webp\" alt=\"NTK-aware 對最高頻保留 1，對最低頻使用 1/L，中間由指數連接\" loading=\"lazy\"></a><figcaption>把 i=0 代入，指數為 0；把 i=d/2−1 代入，指數為 1。兩個端點就是這個縮放設計的要求。（<a href=\"https://www.youtube.com/watch?v=Ll-wk8x3G_g&amp;t=4366s\" target=\"_blank\" rel=\"noopener\">原片 72:46</a>）</figcaption></figure><p>手算 \\(d=8,B=10000,s=4\\)：</p>\n<table><thead><tr><th>\\(i\\)</th><th>原頻率</th><th>NTK 係數 \\(\\gamma_i\\)</th><th>新頻率</th></tr></thead><tbody>\n<tr><td>0</td><td>1</td><td>1</td><td>1</td></tr>\n<tr><td>1</td><td>0.1</td><td>\\(4^{-1/3}\\approx0.629961\\)</td><td>0.0629961</td></tr>\n<tr><td>2</td><td>0.01</td><td>\\(4^{-2/3}\\approx0.396850\\)</td><td>0.00396850</td></tr>\n<tr><td>3</td><td>0.001</td><td>\\(1/4\\)</td><td>0.00025</td></tr>\n</tbody></table>\n<p>新底數是 \\(10000\\times4^{8/6}\\approx63496.0421\\)。不論用新底數重新算頻率，或用原頻率乘上這一欄係數，都得到相同結果。</p><figure><a href=\"assets/frames/Ll-wk8x3G_g/frame-004499.webp\"><img src=\"assets/frames/Ll-wk8x3G_g/frame-004499.webp\" alt=\"NTK-aware 原始比較圖顯示延伸效果與短序列表現的變化\" loading=\"lazy\"></a><figcaption>圖例列出原模型、scale=4 的前一種方法，以及 α=8 的本方法；三條曲線的設定各自標示在圖例裡。看短序列區域，也能讀到縮放後與原模型的差距。（<a href=\"https://www.youtube.com/watch?v=Ll-wk8x3G_g&amp;t=4499s\" target=\"_blank\" rel=\"noopener\">原片 74:59</a>）</figcaption></figure><p>課程把這個方法追溯到 <a href=\"https://www.reddit.com/r/LocalLLaMA/comments/14lz7j5/ntkaware_scaled_rope_allows_llama_models_to_have/\" target=\"_blank\" rel=\"noopener\">原作者的 NTK-aware 貼文</a>；上述底數推導也可對照 <a href=\"https://arxiv.org/html/2309.00071v3#A1.SS2\" target=\"_blank\" rel=\"noopener\">YaRN 論文附錄 A.2</a>。本節的四倍數字例是固定公式的計算，圖中的 α=8 則是該圖自己的實驗設定。</p>"
+    },
+    {
+      "id": "yarn-frequency",
+      "title": "YaRN 的頻率部分：先問這根指針轉過幾圈",
+      "html": "<p>YaRN 把高頻與低頻分得更明確。先算第 \\(i\\) 組在原訓練長度 \\(N\\) 內轉過幾圈：</p>\n<p>\\[\nr_i=\\frac{N\\theta_i}{2\\pi}\n=\\frac{N}{T_i}.\n\\]</p>\n<p>這裡 \\(T_i\\) 是一圈跨越的位置長度，\\(r_i\\) 越大表示頻率越高。依 <a href=\"https://arxiv.org/html/2309.00071v3#S3.SS2\" target=\"_blank\" rel=\"noopener\">YaRN 論文第 3.2 節、式 (10)–(13)</a>，可以用一個 ramp 決定原頻率與內插頻率的混合比例。以下採論文針對 Llama 系列列出的示例門檻 \\(\\alpha=1,\\beta=32\\)：</p>\n<p>\\[\n\\kappa_i=\n\\begin{cases}\n0,&r_i\\le1,\\\\\n(r_i-1)/31,&1&lt;r_i&lt;32,\\\\\n1,&r_i\\ge32,\n\\end{cases}\n\\qquad\n\\theta'_i=\\left(\\frac{1-\\kappa_i}{s}+\\kappa_i\\right)\\theta_i.\n\\]</p>\n<p>\\(\\kappa_i=0\\) 只用內插後的 \\(\\theta_i/s\\)，\\(\\kappa_i=1\\) 保留原本的 \\(\\theta_i\\)，中間則取加權平均。</p><figure><a href=\"assets/frames/Ll-wk8x3G_g/frame-004575.webp\"><img src=\"assets/frames/Ll-wk8x3G_g/frame-004575.webp\" alt=\"兩倍延伸時，PI、NTK 與 YaRN 的頻率縮放曲線\" loading=\"lazy\"></a><figcaption>原圖橫軸是原頻率，往右越高頻；黃色 YaRN 在高頻保留 1，低頻維持 0.5，中間銜接。此圖是兩倍延伸，下表另用四倍延伸算數字。（<a href=\"https://www.youtube.com/watch?v=Ll-wk8x3G_g&amp;t=4575s\" target=\"_blank\" rel=\"noopener\">原片 76:15</a>）</figcaption></figure><p>若 \\(s=4\\)，五個轉圈數會得到：</p>\n<table><thead><tr><th>\\(r_i\\)</th><th>0.5</th><th>1</th><th>16.5</th><th>32</th><th>64</th></tr></thead><tbody>\n<tr><td>\\(\\kappa_i\\)</td><td>0</td><td>0</td><td>0.5</td><td>1</td><td>1</td></tr>\n<tr><td>\\(\\theta'_i/\\theta_i\\)</td><td>0.25</td><td>0.25</td><td>0.625</td><td>1</td><td>1</td></tr>\n</tbody></table>\n<p>例如 \\(r_i=16.5\\) 時，\\(\\kappa_i=(16.5-1)/31=0.5\\)，新頻率是 \\(0.5(\\theta_i/4)+0.5\\theta_i=0.625\\theta_i\\)。</p>\n<figure><a href=\"assets/diagrams/long-context-frequency-scaling.svg\"><img src=\"assets/diagrams/long-context-frequency-scaling.svg\" alt=\"四倍延伸時 PI、NTK 與論文 YaRN ramp 的頻率縮放比較\" loading=\"lazy\"></a><figcaption>補充計算圖：固定 d=128、B=10000、N=2048、s=4，依本文公式生成。橫軸改為組別 i，往右越低頻，所以方向與上面的原片頻率橫軸相反。</figcaption></figure>\n<p>本篇程式實作的是上述<strong>論文以轉圈數 \\(r_i\\) 定義的 ramp</strong>。在具體模型程式裡，若 ramp 使用組別索引、取整後的邊界或另一組門檻，就依該程式的映射重算中間係數；端點與中段的數字都能用同一張表核對。</p>"
+    },
+    {
+      "id": "yarn-temperature",
+      "title": "YaRN 還會調分數的尺度：Q、K 各乘一次，內積乘兩次",
+      "html": "<p><a href=\"https://arxiv.org/html/2309.00071v3#S3.SS3\" target=\"_blank\" rel=\"noopener\">YaRN 第 3.3 節</a>把頻率分段和 attention temperature 一起使用。若原分數為 \\(a=q^\\mathsf Tk/\\sqrt{d_h}\\)，溫度 \\(t\\) 讓 softmax 讀取 \\(a/t\\)。實作可把旋轉後的 query、key 都乘上 \\(c=\\sqrt{1/t}\\)：</p>\n<p>\\[\n\\frac{(cq)^\\mathsf T(ck)}{\\sqrt{d_h}}\n=c^2\\,\\frac{q^\\mathsf Tk}{\\sqrt{d_h}}\n=\\frac{a}{t}.\n\\]</p>\n<p>論文針對其 LLaMA／Llama 2 實驗使用經驗公式 \\(c=1+0.1\\ln s\\)。四倍延伸時：</p>\n<p>\\[\nc=1+0.1\\ln4\\approx1.138629,\\qquad\nc^2\\approx1.296477,\\qquad\nt\\approx0.771321.\n\\]</p>\n<p>例如兩個 logits 是 \\((0,1)\\)，softmax 權重為約 \\((0.268941,0.731059)\\)。乘上 \\(c^2\\) 後，logits 變成 \\((0,1.296477)\\)，權重約為 \\((0.214759,0.785241)\\)，較大的分數拿到更多權重。</p>\n<p>因此可把兩項操作分別追蹤：頻率縮放改變 q、k 的<strong>相對角度</strong>；這個幅度係數改變 softmax 看到的<strong>分數尺度</strong>。重現此例時，Q 和 K 各乘 \\(c\\)，整個內積才會乘到 \\(c^2\\)。</p>"
+    },
+    {
+      "id": "dynamic",
+      "title": "Dynamic scaling：長度變了，之前的座標也會跟著變",
+      "html": "<p>如果一開始就選四倍內插，短輸入也會使用四分之一的角度間隔。Dynamic scaling 改成看眼前長度 \\(\\ell\\)，選擇 \\(s(\\ell)=\\max(1,\\ell/N)\\)。以 PI 為例，當前的座標函數是</p>\n<p>\\[\nf_\\ell(m)=\\frac{m}{s(\\ell)}.\n\\]</p><figure><a href=\"assets/frames/Ll-wk8x3G_g/frame-004698.webp\"><img src=\"assets/frames/Ll-wk8x3G_g/frame-004698.webp\" alt=\"長度不超過 4 時保留原位置，長度為 5 與 6 時分別乘 4/5 與 4/6\" loading=\"lazy\"></a><figcaption>這個規則的重點是每次長度改變，整排 token 使用的倍率也一起更新。（<a href=\"https://www.youtube.com/watch?v=Ll-wk8x3G_g&amp;t=4698s\" target=\"_blank\" rel=\"noopener\">原片 78:18</a>）</figcaption></figure><p>沿圖上的一開始編號，取 \\(N=4\\)。目前只有四個 token，位置是 \\(1,2,3,4\\)；第五個 token 出現後，現在的座標變成 \\(0.8,1.6,2.4,3.2,4\\)。舊的第四個 token，從角度 \\(4\\theta\\) 改成 \\(3.2\\theta\\)。</p>\n<p>這時如果 cache 裡仍保存舊角度，分數會如何？用單一配對 \\(q=k=(1,0)\\)、\\(\\theta=1\\) 算：</p>\n<table><thead><tr><th>計算設定</th><th>query 第 5 個 token 的角度</th><th>key 第 4 個 token 的角度</th><th>內積</th></tr></thead><tbody>\n<tr><td>讀取舊旋轉 key</td><td>4</td><td>4</td><td>\\(\\cos0=1\\)</td></tr>\n<tr><td>兩者都用當前規則</td><td>4</td><td>3.2</td><td>\\(\\cos0.8\\approx0.696707\\)</td></tr>\n</tbody></table>\n<p>舊 key 可以再轉 \\(-0.8\\) rad，從 \\(R(4)k\\) 改成 \\(R(3.2)k\\)。這修正了這組<strong>固定原始 key</strong> 的角度。多層模型還有一條依賴路徑，下一節會繼續追。</p><figure><a href=\"assets/frames/Ll-wk8x3G_g/frame-004835.webp\"><img src=\"assets/frames/Ll-wk8x3G_g/frame-004835.webp\" alt=\"固定縮放與動態縮放的 perplexity 隨序列長度變化\" loading=\"lazy\"></a><figcaption>圖中 dynamic linear 與 dynamic NTK 在短序列區域沿用原規則，進入較長區域後才改縮放。圖的每條線也搭配自己的方法與參數設定。（<a href=\"https://www.youtube.com/watch?v=Ll-wk8x3G_g&amp;t=4835s\" target=\"_blank\" rel=\"noopener\">原片 80:35</a>）</figcaption></figure>"
+    },
+    {
+      "id": "cache-layers",
+      "title": "兩層實驗：重新轉 key 後，舊 value 還記得舊設定",
+      "html": "<p>我們要比較的目標很明確：<strong>把目前整段輸入以同一套新頻率重算</strong>，與使用 cache 增量計算，是否得到相同最後輸出？</p>\n<p>使用兩層小 attention stack，每個 token 只有兩維。每層 \\(Q=K=V=H\\)，輸出加回殘差：</p>\n<p>\\[\nH^{(\\ell+1)}\n=H^{(\\ell)}\n+\\operatorname{softmax}_{\\rm causal}\\!\\left(\n\\frac{\\operatorname{RoPE}(H^{(\\ell)})\n\\operatorname{RoPE}(H^{(\\ell)})^\\mathsf T}{\\sqrt2}\n\\right)H^{(\\ell)}.\n\\]</p>\n<p>所有投影都是單位矩陣；此例沒有 LayerNorm 或 MLP。輸入為 \\((1,0),(0,1),(1,1),(2,-1)\\)，position IDs 為 \\(0,1,2,3\\)。先用頻率 \\(1\\) 處理前三個 token；第四個到來時，動態 PI 把頻率改成 \\(3/4=0.75\\)。</p>\n<p>完整重算的最後輸出是 \\((7.300214913,-2.980797283)\\)。程式比較三種 cache 做法：</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"兩層 attention cache 策略的數值比較\"><table style=\"min-width:700px;overflow-wrap:normal\"><thead><tr><th>cache 做法</th><th>第二層最後輸出</th><th>相對完整重算的最大絕對差</th></tr></thead><tbody>\n<tr><td>舊旋轉 key 原樣沿用</td><td>\\((7.506016838,-3.343824109)\\)</td><td>約 0.363027</td></tr>\n<tr><td>舊 key 按新頻率重轉，保留各層 raw K/V</td><td>\\((7.299842100,-2.980196162)\\)</td><td>約 0.000601121</td></tr>\n<tr><td>整次請求從 prefill 起就固定頻率 0.75</td><td>\\((7.300214913,-2.980797283)\\)</td><td>約 \\(1.78\\times10^{-15}\\)</td></tr>\n</tbody></table></div>\n<p>第二列裡，第一層新 token 的輸出已與完整重算對齊到 \\(8.88\\times10^{-16}\\)。第一層的原始 K/V 直接來自輸入，把角度重轉就修好了這一層當前 token 的計算。</p>\n<p>再往第二層看：它的舊 K/V 來自<strong>第一層當時算好的 hidden state</strong>。例如第二個 token 的第一層輸出，舊頻率下是 \\((0.213809009,1.786190991)\\)，用新頻率重算則是 \\((0.233420266,1.766579734)\\)。因此第二層的 raw K 和 V 已經帶著不同數字；只修 key 的旋轉角度，value 仍是舊結果。</p>\n<p>若要與「整段套用當前頻率」的 full forward 精確對齊，可以重算受到影響的前綴表示與 cache。若整次請求先選好同一套縮放，則 prefill 和 decode 都沿用它，第三列就是這個對照。比較 cache 正確性時，把<strong>原始 K/V 的來源、旋轉角度、生成過程的縮放政策</strong>一起列出，數值差異就有跡可循。</p>"
+    },
+    {
+      "id": "position-policy",
+      "title": "固定分段座標：前面保留原距離，後面慢慢走",
+      "html": "<p>還有一種安排：讓縮放取決於 token 自己的位置，整次請求都沿用同一個映射。原片右圖先保留前三格，後面每一步只走半格：</p>\n<p>\\[\nf(m)=\n\\begin{cases}\nm,&m\\le3,\\\\\n3+(m-3)/2,&m&gt;3.\n\\end{cases}\n\\]</p>\n<p>所以位置 \\(1,2,3,4,5,6\\) 會變成 \\(1,2,3,3.5,4,4.5\\)。第四個 token 之後又來了第五個，第四個的位置仍是 \\(3.5\\)，因為這個函數只看 \\(m\\)。</p><figure><a href=\"assets/frames/Ll-wk8x3G_g/frame-004768.webp\"><img src=\"assets/frames/Ll-wk8x3G_g/frame-004768.webp\" alt=\"左圖隨目前長度改變整排位置，右圖固定前段、壓縮後段\" loading=\"lazy\"></a><figcaption>左圖的舊位置會隨輸入長度一起移動；右圖使用固定分段函數，位置 4 永遠映成 3.5，新增 token 時沿著右側的半格往前走。（<a href=\"https://www.youtube.com/watch?v=Ll-wk8x3G_g&amp;t=4768s\" target=\"_blank\" rel=\"noopener\">原片 79:28</a>）</figcaption></figure><table><thead><tr><th>位置政策</th><th>新增 token 時，既有位置會怎樣？</th><th>計算 cache 時記住什麼？</th></tr></thead><tbody>\n<tr><td>隨目前長度 \\(l\\) 更新 \\(m/s(l)\\)</td><td>跨過縮放門檻後，舊座標也改變</td><td>目前頻率，以及各層舊表示所用的頻率</td></tr>\n<tr><td>事先固定整次請求的 \\(m/s\\)</td><td>全部沿用同一個 \\(s\\)</td><td>prefill 與 decode 共用的縮放量</td></tr>\n<tr><td>固定上面的分段 \\(f(m)\\)</td><td>既有座標維持原值</td><td>同一個門檻、斜率與 position IDs</td></tr>\n</tbody></table>\n<p>分段映射會改變相對距離的形式。原始位置 \\(1\\) 與 \\(2\\) 相差一格，映射後也相差 \\(1\\)；位置 \\(4\\) 與 \\(5\\) 同樣相差一格，映射後卻只差 \\(0.5\\)。此時旋轉內積依賴 \\(f(n)-f(m)\\)，原始距離相同的兩組 token，可能得到不同角度差。</p>\n<p>這個例子的右半段會一直增加：位置 \\(7\\) 映成 \\(5\\)，位置 \\(9\\) 映成 \\(6\\)。要讀多長、在哪裡開始壓縮、後段走多快，都要帶回實際長度測試。它提供的是一個明確、可重現的座標規則。</p>"
+    },
+    {
+      "id": "longrope",
+      "title": "LongRoPE：把每根指針的縮放量交給搜尋",
+      "html": "<p>PI、NTK-aware、YaRN 都先給定一條縮放曲線。LongRoPE 進一步搜尋每組頻率的除數 \\(\\lambda_i\\)，以及保留原始位置的前綴長度 \\(\\hat n\\)。依<a href=\"https://arxiv.org/html/2402.13753v1#S3.SS1\" target=\"_blank\" rel=\"noopener\">原論文第 3.1 節的式 (3)</a>，第 \\(i\\) 組使用的座標是：</p>\n<p>\\[\nf_i(n)=\n\\begin{cases}\nn,&n&lt;\\hat n,\\\\\nn/\\lambda_i,&n\\ge\\hat n.\n\\end{cases}\n\\qquad\\text{旋轉角度}=f_i(n)\\theta_i.\n\\]</p>\n<p>這裡 \\(n\\) 從 \\(0\\) 開始，\\(\\hat n\\) 是保留的 token 數。取 \\(\\hat n=2,\\lambda_i=4\\)，位置 \\(0,1,2,3\\) 會映成 \\(0,1,0.5,0.75\\)；前兩個維持原樣，後面各自除以四。這一式在交界處可跳回較小座標；上一節的連續分段函數則在門檻後接著往前走。</p><figure><a href=\"assets/frames/Ll-wk8x3G_g/frame-004910.webp\"><img src=\"assets/frames/Ll-wk8x3G_g/frame-004910.webp\" alt=\"LongRoPE 使用不同縮放參數，右側呈現長度與 perplexity 的比較\" loading=\"lazy\"></a><figcaption>這裡比較的是 Books3 的 next-token perplexity。每條線對應模型與延伸設定；看較長位置時，沿同一條線追蹤其變化。（<a href=\"https://www.youtube.com/watch?v=Ll-wk8x3G_g&amp;t=4910s\" target=\"_blank\" rel=\"noopener\">原片 81:50</a>）</figcaption></figure><p>搜尋以長文件的 next-token loss 評分：先用 PI、NTK-aware、YaRN 等曲線起跑，再變動參數、保留低 loss 的候選。論文要求 \\(\\lambda_i\\le\\lambda_{i+1}\\)，讓索引越大、頻率越低的組別，可以承擔更多壓縮。</p>\n<p>論文的 LLaMA2 範例先搜尋 \\(128\\mathrm{k}\\) 與 \\(256\\mathrm{k}\\) 設定，分別訓練 \\(400\\) 與 \\(600\\) 步，再在已延伸模型上搜尋到 \\(2048\\mathrm{k}\\)。短輸入也另行搜尋合適參數；這些長度中 \\(1\\mathrm{k}=1024\\) tokens。整套做法把「哪個頻率壓多少」變成模型與資料上的選擇。</p>"
+    },
+    {
+      "id": "drope-long",
+      "title": "另一條路：訓練後段拿掉 RoPE，再看遠距離檢索",
+      "html": "<p>課程最後回到一個反直覺的方向：若 RoPE 的角度外推造成困難，能否讓模型在訓練後段改用沒有顯式位置旋轉的 attention？DroPE 的做法是先以 RoPE 預訓練，再移除旋轉，用原本訓練長度的資料做一段校準訓練。課中模型的流程是先訓練 \\(14\\mathrm{B}\\) tokens，再用 \\(2\\mathrm{B}\\) tokens 做這段調整。</p><figure><a href=\"assets/frames/Ll-wk8x3G_g/frame-005348.webp\"><img src=\"assets/frames/Ll-wk8x3G_g/frame-005348.webp\" alt=\"DroPE 與 RoPE 加 YaRN 在不同 needle 距離下的檢索正確率\" loading=\"lazy\"></a><figcaption>橫軸是 distance to needle，代表答案線索離查詢多遠；虛線附近標示訓練長度。圖中分開畫不同檢索設定，藉由把線索放得更遠，觀察正確率曲線如何改變。（<a href=\"https://www.youtube.com/watch?v=Ll-wk8x3G_g&amp;t=5348s\" target=\"_blank\" rel=\"noopener\">原片 89:08</a>）</figcaption></figure><p>讀這張圖時，先找任務名稱，再比較同一個距離上的方法；接著沿曲線往右，看通過訓練距離後的變化。這能直接對應「把關鍵句放到更遠的地方，模型還找不找得到」。課程在這裡展示的是<a href=\"https://arxiv.org/html/2512.12167v1\" target=\"_blank\" rel=\"noopener\">該研究的模型與檢索設定</a>。</p>\n<p>沒有顯式位置編碼時，因果遮罩與多層 hidden state 如何形成順序線索，可以接著看<a href=\"#/lesson/position-encoding\">位置編碼篇</a>的兩層平均算例：最後一個 token 第一層都得到 \\(1.5\\)，第二層卻分別得到 \\(1.5\\) 與 \\(2.25\\)。DroPE 的訓練讓模型重新適應這套計算。</p>"
+    },
+    {
+      "id": "evaluate",
+      "title": "延伸後怎麼驗收？先算一個多出九十個干擾項的例子",
+      "html": "<p>設某個 query 對正確線索的 logit 是 \\(a\\)，對每個干擾 token 的 logit 都是 \\(b\\)，共有 \\(M\\) 個干擾 token。正確線索分到的 attention weight 為：</p>\n<p>\\[\nw_{\\rm needle}\n=\\frac{e^a}{e^a+M e^b}\n=\\frac{1}{1+M e^{\\,b-a}}.\n\\]</p>\n<p>固定分數差 \\(a-b=\\log9\\)，所以 \\(e^{a-b}=9\\)。當 \\(M=9\\)，權重是 \\(9/(9+9)=1/2\\)；當 \\(M=99\\)，權重變成 \\(9/(9+99)=1/12\\approx0.08333\\)。內容內積與位置角度都保持原樣，新增的干擾項也會把分母變大。</p>\n<p>若 \\(99\\) 個干擾項時還要維持 \\(1/2\\)，就需要 \\(e^{a-b}=99\\)，也就是把分數差增加 \\(\\log(99/9)=\\log11\\approx2.398\\)。這個算例能幫你讀長輸入測試：除了角度跨度，候選數量也在變。</p>\n<p>實作延伸方法後，可以用同一批短、中、長輸入，分別記錄以下結果：</p>\n<table><thead><tr><th>要觀察的能力</th><th>測試安排</th><th>記錄的數字</th></tr></thead><tbody>\n<tr><td>一般文字預測</td><td>固定資料與切分方式，逐步增加可見前文</td><td>next-token loss、perplexity</td></tr>\n<tr><td>精確找回一個事實</td><td>同一個答案分別放在輸入的 10%、50%、90% 位置</td><td>答案完全正確率，並保留線索到查詢的距離</td></tr>\n<tr><td>結合兩個遠處事實</td><td>一處給人物與代號，另一處給代號與事件</td><td>兩步推理的答案與引用位置</td></tr>\n<tr><td>依先後順序採用更新值</td><td>前段寫舊值，後段寫明「更新為」新值</td><td>採用新值的比例，改變兩句間距後再比</td></tr>\n<tr><td>生成與 cache 一致性</td><td>固定輸入與縮放政策，比較 full forward 和逐 token decode</td><td>相同位置的 logit 最大絕對差</td></tr>\n<tr><td>實際執行成本</td><td>同硬體、batch 與精度，記錄不同輸入長度</td><td>prefill 時間、每 token decode 時間、KV cache 大小</td></tr>\n</tbody></table>\n<p>每列都附上 position IDs、RoPE base、縮放參數與開始套用的時點。若長度跨過門檻時 logit 差異突然出現，先沿前面兩層例子的方式追查 cache；若一般文字預測平順、遠處事實常答錯，就把線索位置與干擾內容固定下來，逐個改變距離和候選數量。</p>"
+    },
+    {
+      "id": "run-the-numbers",
+      "title": "跑完頻率、溫度與 cache 的數值",
+      "html": "<p>先重算 NTK-aware 的四組頻率。設定 \\(d=8,B=10000,s=4\\)，這段程式會印出每組頻率乘上的倍率：</p>\n<pre><code>import numpy as np\n\nd, base, scale = 8, 10000., 4.\ni = np.arange(d // 2)\nold_theta = base ** (-2 * i / d)\nnew_base = base * scale ** (d / (d - 2))\nnew_theta = new_base ** (-2 * i / d)\n\nprint(new_base)              # 63496.0420787...\nprint(new_theta / old_theta)\n# [1.         0.62996052 0.39685026 0.25      ]\n</code></pre>\n<p>完整的 <a href=\"experiments/math_position_encoding.py\" download>math_position_encoding.py</a> 和位置編碼篇共用，已包含頻率、YaRN 溫度、單層旋轉修正、兩層 cache 對照、KV 用量與干擾項分母，共 \\(13\\) 組計算。在專案根目錄執行：</p>\n<pre><code>.venv\\Scripts\\python.exe experiments\\math_position_encoding.py</code></pre>\n<p>結果保存於 <a href=\"experiments/output/math-position-encoding/results.json\">results.json</a>。你會看到四倍延伸時 Q/K 的振幅倍率約 \\(1.138629\\)，內積倍率約 \\(1.296477\\)；兩層例子重轉舊 key 後仍有約 \\(0.000601121\\) 的差異，固定政策則對齊到約 \\(1.78\\times10^{-15}\\)。這些是本文小模型的實跑結果。</p>\n<p>想再改一個設定，可以把兩層例子的原始頻率與新頻率設成相同值，重跑三種 cache 做法；接著保持不同頻率，改用一層，觀察差異在哪一個層次消失。每一步都能對應到本篇表格裡的原始 K/V、角度與 hidden state。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "本文 32 層、8 個 KV heads、每 head 128 維、每元素 2 bytes 的設定中，單序列長度由 32,768 增為 131,072，KV cache 與完整 attention 的配對工作量各變成多少？",
+      "options": [
+        "KV 8 GiB，配對工作量 4 倍",
+        "KV 16 GiB，配對工作量 4 倍",
+        "KV 16 GiB，配對工作量 16 倍",
+        "KV 64 GiB，配對工作量 16 倍"
+      ],
+      "answer": 2,
+      "explanation": "長度增加 4 倍。KV cache 的 2×層數×KV heads×head 維度×長度×bytes 只有長度這項改變，因此 4 GiB 變 16 GiB。完整 attention 的 query/key 配對數隨長度平方增加，因此是 4²=16 倍。"
+    },
+    {
+      "question": "原長度 N=4、目標長度 N′=8，採固定 PI。使用一基底位置標號時，第 6 個位置送進 RoPE 的座標是多少？",
+      "options": [
+        "3",
+        "6",
+        "12",
+        "1.5"
+      ],
+      "answer": 0,
+      "explanation": "縮放倍率 \\(s=N'/N=2\\)，座標為 \\(m/s=6/2=3\\)。因此這個 token 旋轉的角度是 \\(3\\theta_i\\)，原本第 3 格附近的角度範圍現在用來容納更多位置。"
+    },
+    {
+      "question": "d=8、四倍 NTK-aware 延伸，最高頻組 i=0 與最低頻組 i=3 的頻率倍率各是多少？",
+      "options": [
+        "都是 1/4",
+        "最高頻 1/4，最低頻 1",
+        "最高頻 4，最低頻 1",
+        "最高頻 1，最低頻 1/4"
+      ],
+      "answer": 3,
+      "explanation": "倍率是 \\(s^{-2i/(d-2)}\\)。代入 \\(i=0\\) 得 \\(4^0=1\\)；代入 \\(i=3,d=8\\) 得 \\(4^{-6/6}=1/4\\)。中間兩組約為 \\(0.629961\\) 與 \\(0.396850\\)。"
+    },
+    {
+      "question": "採本文 YaRN 論文 ramp，α=1、β=32、s=4；某組在原長度內轉 r=16.5 圈。新頻率是舊頻率的幾倍？",
+      "options": [
+        "0.25",
+        "0.625",
+        "0.5",
+        "1"
+      ],
+      "answer": 1,
+      "explanation": "\\(\\kappa=(16.5-1)/(32-1)=0.5\\)。混合倍率為 \\((1-\\kappa)/s+\\kappa=0.5/4+0.5=0.625\\)，等於各取一半的內插頻率與原頻率。"
+    },
+    {
+      "question": "YaRN 的 s=4 範例把 Q、K 各乘 c=1+0.1 log 4≈1.138629。在除以相同 √d 的情況下，logits 會乘多少？",
+      "options": [
+        "約 0.771321",
+        "約 1.138629",
+        "約 1.296477",
+        "約 2.277259"
+      ],
+      "answer": 2,
+      "explanation": "內積的兩邊各乘一次，所以 \\((cq)^\\mathsf T(ck)=c^2q^\\mathsf Tk\\)，倍率約 \\(1.296477\\)。等價的 softmax 溫度為 \\(t=1/c^2\\approx0.771321\\)；對原 logits \\((0,1)\\)，第二項權重由約 \\(0.731059\\) 變成 \\(0.785241\\)。"
+    },
+    {
+      "question": "單一旋轉平面，N=4，動態 PI 由長度 4 走到 5。query 的原始位置 5，舊 key 的原始位置 4，兩個未旋轉向量都是 (1,0)，原 θ=1。按目前政策重算，內積是多少？",
+      "options": [
+        "1",
+        "cos 1",
+        "cos 4",
+        "cos 0.8"
+      ],
+      "answer": 3,
+      "explanation": "目前 \\(s=5/4\\)。query 座標 \\(5/s=4\\)，key 座標 \\(4/s=3.2\\)，角度差 \\(0.8\\)，內積是 \\(\\cos0.8\\approx0.696707\\)。若直接保留 key 的舊角度 4，會算成 \\(\\cos(4-4)=1\\)。"
+    },
+    {
+      "question": "兩層範例中，舊 key 全部依新頻率重轉後，第二層輸出為何仍和整段重算有約 0.000601 的差異？",
+      "options": [
+        "第二層的 raw K/V 來自舊頻率下的第一層 hidden state",
+        "旋轉矩陣必定改變向量長度",
+        "第二層的因果遮罩多看到了一個未來 token",
+        "NumPy 不支援二層 attention"
+      ],
+      "answer": 0,
+      "explanation": "第一層的 raw K/V 就是輸入；重轉角度後，當前 token 的第一層計算已對齊。第二層的舊 K/V 由先前第一層的輸出生成，而那些輸出會隨頻率改變。完整重算會更新它們，保留 raw K/V 的 cache 做法則沿用舊數值。"
+    },
+    {
+      "question": "固定分段 f(m)=m（m≤3），f(m)=3+(m−3)/2（m>3）。原位置 4 與 5 的映射後距離是多少？",
+      "options": [
+        "2",
+        "1",
+        "0.5",
+        "0"
+      ],
+      "answer": 2,
+      "explanation": "\\(f(4)=3.5,f(5)=4\\)，所以距離是 \\(0.5\\)。對照 \\(f(2)-f(1)=1\\)，相同原始距離會因所在區段而得到不同映射距離。新增 token 時，既有的 \\(f(4)\\) 仍維持 \\(3.5\\)。"
+    },
+    {
+      "question": "正確線索比每個干擾項的 logit 高 log 9；共有 99 個同分干擾項。正確線索的 attention weight 是多少？",
+      "options": [
+        "1/2",
+        "1/12",
+        "9/99",
+        "1/100"
+      ],
+      "answer": 1,
+      "explanation": "把每個干擾項的 \\(e^b\\) 約掉，正確項有 9 份，干擾項合計 99 份，所以權重是 \\(9/(9+99)=1/12\\)。增加候選數量會改變 softmax 分母。"
+    },
+    {
+      "question": "LongRoPE 原論文搜尋的每組除數 λᵢ 滿足 λᵢ≤λᵢ₊₁，而 RoPE 的頻率隨 i 增加而降低。這個條件安排了什麼？",
+      "options": [
+        "低頻組一定完全保留原頻率",
+        "每個 token 的旋轉角度都相同",
+        "高頻組使用更大的除數、壓縮更多",
+        "低頻組可使用更大的除數、壓縮更多"
+      ],
+      "answer": 3,
+      "explanation": "頻率 \\( \\theta_i \\) 在套用縮放的區域變為 \\(\\theta_i/\\lambda_i\\)。索引越大時 \\(\\lambda_i\\) 可越大，座標角度的壓縮程度便可越強。實際除數由長文件 next-token loss 的搜尋結果決定。"
+    }
+  ]
+}

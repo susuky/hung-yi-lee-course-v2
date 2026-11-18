@@ -1,0 +1,329 @@
+{
+  "id": "contrastive-decoding",
+  "title": "對比解碼：把模型的慣性答案扣掉，讓眼前證據有機會勝出",
+  "topic": "Agent與評估",
+  "summary": "從四個候選詞算懂 CD、CAD、VCD 與 DoLa，再用真正的因果注意力小例子拆解 MTI 的臨時分支與 KV cache。",
+  "level": "進階",
+  "minutes": 65,
+  "prerequisites": [
+    "generation-control"
+  ],
+  "routes": [
+    "coding-agent",
+    "train-small-model",
+    "local-llm"
+  ],
+  "status": "ready",
+  "order": 45.9,
+  "updated": "2026-11-10",
+  "keywords": [
+    "contrastive decoding",
+    "對比解碼",
+    "CD",
+    "CAD",
+    "VCD",
+    "DoLa",
+    "logit lens",
+    "TruthX",
+    "MTI",
+    "KV cache",
+    "entropy",
+    "幻覺",
+    "上下文",
+    "負分支"
+  ],
+  "sources": [
+    {
+      "id": "m3i2mk5hs8U",
+      "title": "李宏毅：AI 能自我修正嗎？",
+      "url": "https://www.youtube.com/watch?v=m3i2mk5hs8U",
+      "year": 2026,
+      "kind": "video",
+      "pdf": "sources/pdf/ml2026-self-correction.pdf",
+      "read": "已完整讀取 2,658 段創作者繁中字幕（0–5261.522 秒）與 65 頁官方 PDF。本篇覆蓋約 00:00–40:15 的推論介入、對比解碼與 MTI；後半由 self-correction 接續。原片關鍵幀依閱讀紀錄逐張核對。"
+    },
+    {
+      "id": "contrastive-decoding-2210.15097",
+      "title": "Contrastive Decoding: Open-ended Text Generation as Optimization",
+      "url": "https://arxiv.org/abs/2210.15097",
+      "year": 2022,
+      "kind": "paper",
+      "pdf": "sources/papers/self-correction/contrastive-decoding.pdf",
+      "read": "補充閱讀 PDF 第 2–4 頁，核對序列目標、adaptive plausibility constraint、log-probability 比值與 beam search。"
+    },
+    {
+      "id": "dola-2309.03883",
+      "title": "DoLa: Decoding by Contrasting Layers Improves Factuality in Large Language Models",
+      "url": "https://arxiv.org/abs/2309.03883",
+      "year": 2023,
+      "kind": "paper",
+      "pdf": "sources/papers/self-correction/dola.pdf",
+      "read": "補充閱讀 PDF 第 3–5 頁，核對中間層讀出、JSD 動態選層與候選層驗證設定。"
+    },
+    {
+      "id": "cad-2305.14739",
+      "title": "Trusting Your Evidence: Hallucinate Less with Context-aware Decoding",
+      "url": "https://arxiv.org/abs/2305.14739",
+      "year": 2023,
+      "kind": "paper",
+      "pdf": "sources/papers/self-correction/context-aware-decoding.pdf",
+      "read": "補充閱讀 PDF 第 2 頁的方法，核對有／無 context 的加權 logits。"
+    },
+    {
+      "id": "vcd-2311.16922",
+      "title": "Mitigating Object Hallucinations in Large Vision-Language Models through Visual Contrastive Decoding",
+      "url": "https://arxiv.org/abs/2311.16922",
+      "year": 2023,
+      "kind": "paper",
+      "pdf": "sources/papers/self-correction/visual-contrastive-decoding.pdf",
+      "read": "補充閱讀 PDF 第 3–4 頁，核對 VCD 公式、候選限制與 Figure 2 的四個顏色 logits。"
+    },
+    {
+      "id": "truthx-2402.17811",
+      "title": "TruthX: Alleviating Hallucinations by Editing Large Language Models in Truthful Space",
+      "url": "https://arxiv.org/abs/2402.17811",
+      "year": 2024,
+      "kind": "paper",
+      "pdf": "sources/papers/self-correction/truthx.pdf",
+      "read": "補充閱讀 PDF 第 3–5 頁，核對語意／truthfulness 空間分離、方向估計與回映介入。"
+    },
+    {
+      "id": "mti-2510.13940",
+      "title": "Minimal Test-Time Intervention",
+      "url": "https://arxiv.org/abs/2510.13940",
+      "year": 2025,
+      "kind": "paper",
+      "pdf": "sources/papers/self-correction/mti.pdf",
+      "read": "補充閱讀本次下載 PDF 第 3–5 頁與 v1 HTML 方法段，核對 entropy 觸發、短負提示、共享 KV cache、ω 係數。依本次 PDF 使用帶負號的 entropy 定義；詞數與 tokenizer token 數分開處理。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "two-views",
+      "title": "香蕉明明是黑的，模型怎麼還想說黃色？",
+      "html": "<p>題目附上一張黑色香蕉的照片。模型一邊讀圖，一邊受到「香蕉通常是黃色」的語言經驗影響。對比解碼的做法，是再問一個刻意削弱證據的版本：如果把圖片弄模糊，模型還會多想說「黃色」？把這股慣性扣掉，真正依靠圖片而上升的「黑色」就更容易出現。</p><p>先把問題縮成<strong>現在要選哪一個 token</strong>。正常分支給分布 \\(p\\)，負分支給分布 \\(q\\)。兩邊使用相同的題目與已產生文字，差別放在我們要比較的證據：有沒有文件、有沒有清楚影像，或讀模型的哪一層。兩分支的 token 詞表也要對齊。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-000700.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-000700.webp\" alt=\"正常輸出與負分支輸出的對比解碼公式\" loading=\"lazy\"></a><figcaption>上方正常分支的分數乘上 1＋α，再扣掉 α 倍負分支分數。圖中的 output 指目前位置的候選分數，選完一個 token 才繼續下一步。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=700s\" target=\"_blank\" rel=\"noopener\">原片 11:40</a></figcaption></figure><p>本篇先用四個候選詞把運算算到底，再回頭看課堂的各種分支怎麼做。整句答案寫完後才檢查、重寫的流程，接在下一篇<a href=\"#/lesson/self-correction\">自我修正</a>。</p>"
+    },
+    {
+      "id": "score-and-probability",
+      "title": "先扣分數，再重新算機率",
+      "html": "<p>在固定的生成前綴 \\(h\\) 下，令正常分支的 logits 為 \\(z_i\\)，負分支為 \\(u_i\\)。logit 是 softmax 前的分數，可以是任意實數。CAD／VCD 常用的帶強度版本是：</p><p>\\[s_i=(1+\\lambda)z_i-\\lambda u_i,\\qquad \\widetilde p_i=\\frac{\\exp s_i}{\\sum_j\\exp s_j},\\qquad \\lambda\\ge0.\\]</p><p>同一個位置也能用對數機率算：\\(\\log p_i=z_i-\\log\\sum_j e^{z_j}\\)。代入後，兩種分數相差一個對所有候選都相同的常數，所以 softmax 得到同一結果：</p><p>\\[\\widetilde p_i\\propto \\exp\\big((1+\\lambda)\\log p_i-\\lambda\\log q_i\\big)=p_i\\left(\\frac{p_i}{q_i}\\right)^\\lambda.\\]</p><p>這個式子很好讀：先保留原本的 \\(p_i\\)，再依照「有證據時比負分支更支持多少」乘上倍率。若兩分支完全相同，倍率全是 1；若 \\(\\lambda=0\\)，就回到正常分支。</p><p>運算對象放在 logits 或 log-probabilities。直接做機率相減會出現負值：\\(p=(0.1,0.9)\\)、\\(q=(0.8,0.2)\\) 時，\\(2p-q=(-0.6,1.6)\\)。前面的 softmax 步驟讓最後每一項都非負、總和為 1。以下計算使用自然對數；程式實際驗證了兩種寫法的一致性。</p>"
+    },
+    {
+      "id": "four-token-example",
+      "title": "四個詞就能看出：比值大，可能只是分母太小",
+      "html": "<p>下面是自建的四詞範例，兩列各自加總為 1。正常分支最偏好 yellow；負分支更強烈偏好 yellow，卻很少支持 black。先取 \\(\\lambda=1\\)，每個詞的未正規化權重就是 \\(p_i^2/q_i\\)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"四個候選詞的對比計算\"><table style=\"min-width:680px\"><thead><tr><th>候選</th><th>\\(p_i\\)</th><th>\\(q_i\\)</th><th>\\(p_i^2/q_i\\)</th><th>全部保留時的新機率</th></tr></thead><tbody><tr><td>yellow</td><td>0.50</td><td>0.80</td><td>0.3125</td><td>0.3053%</td></tr><tr><td>black</td><td>0.30</td><td>0.05</td><td>1.8000</td><td>1.7586%</td></tr><tr><td>brown</td><td>0.19</td><td>0.149999</td><td>0.240668</td><td>0.2351%</td></tr><tr><td>satellite</td><td>0.01</td><td>0.000001</td><td>100</td><td>97.7009%</td></tr></tbody></table></div><p>本來只有 1% 的 satellite，因為負分支的分母小到百萬分之一，拿到 100 的權重，反而壓過黑色。這提供了一個具體的設計問題：比較兩分支之前，要先決定<strong>哪些候選本來就值得參賽</strong>。</p>"
+    },
+    {
+      "id": "plausibility-mask",
+      "title": "先用正常分支畫一條入選線",
+      "html": "<p>原始 CD 使用 adaptive plausibility constraint。對目前位置設一個比例 \\(\\tau\\)，只保留正常分支機率達到最大值一定比例的 token：</p><p>\\[V_{\\rm keep}(h)=\\{i:p_i\\ge\\tau\\max_jp_j\\}.\\]</p><p>以 \\(\\tau=0.1\\) 代入前例，入選線是 \\(0.1\\times0.5=0.05\\)。yellow、black、brown 留下，satellite 的 0.01 被移除。實作上將被移除的 score 設成 \\(-\\infty\\)，再對剩下的權重正規化：</p><p>\\[\\widetilde p=(0.132800,\\ 0.764926,\\ 0.102274,\\ 0).\\]</p><p>black 現在以 76.49% 勝出。門檻由<strong>正常分支</strong>決定：如果改用負分支畫線，正好可能刪掉那些「只有看過證據才有把握」的候選。門檻越高，選擇越接近正常分支原本最有信心的詞；門檻越低，對比比值有更大的發揮空間。原論文的預設 \\(\\tau=0.1\\)，這裡沿用它來做可手算的示範。<a href=\"https://arxiv.org/abs/2210.15097\" target=\"_blank\" rel=\"noopener\">CD 原論文 §3</a>。</p>"
+    },
+    {
+      "id": "strength-and-temperature",
+      "title": "強度調到哪裡，黃色才會輸給黑色？",
+      "html": "<p>固定前例的候選門檻，只看 yellow 與 black 的相對分數。兩者相等的條件是：</p><p>\\[\\log\\frac{0.3}{0.5}+\\lambda\\log\\frac{0.3/0.05}{0.5/0.8}=0.\\]</p><p>因此 \\(\\lambda\\approx0.225853\\) 是交叉點。低於這個值，原本較高的 yellow 仍領先；超過它，負分支對 yellow 的偏好被扣得更多，black 開始領先。這正是「讓證據扳回一城」可以用數字描述的地方。</p><figure><a href=\"assets/illustrations/contrastive-decoding/guidance-strength.webp\"><img src=\"assets/illustrations/contrastive-decoding/guidance-strength.webp\" alt=\"對比強度增加時，黑色機率上升、黃色下降，兩者在約0.225853交叉\" loading=\"lazy\"></a><figcaption>由四詞範例直接計算；satellite 已被原分支的 0.05 門檻移除。橫軸只改對比強度，兩個原始分布保持固定。</figcaption></figure><p>若在完成對比後，再用正溫度 \\(T\\) 做 \\(\\operatorname{softmax}(s/T)\\)，會改變分布尖銳程度，候選分數的大小順序保持相同。對比強度 \\(\\lambda\\) 則會重新排列候選。調參時可以分開看：\\(\\lambda\\) 改「信哪些證據」，\\(T\\) 改「多常抽到次高分候選」。</p>"
+    },
+    {
+      "id": "original-cd",
+      "title": "原始 CD：讓大模型超過小模型的部分凸顯出來",
+      "html": "<p>原始 Contrastive Decoding 把大模型當 expert、小模型當 amateur。兩者讀同一前綴，使用 \\(\\log p_{\\rm expert}(i\\mid h)-\\log p_{\\rm amateur}(i\\mid h)\\) 作為候選分數，再套用 expert 的 plausibility constraint。它與前面帶 \\((1+\\lambda)\\) 的寫法有各自的係數；讀論文或移植程式時，直接對照完整公式。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-000840.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-000840.webp\" alt=\"原始Contrastive Decoding的expert與amateur分數比較\" loading=\"lazy\"></a><figcaption>大模型與小模型的共同偏好會在相減時被扣掉。圖中的機率與 log-probability 以不同精度顯示；本篇四詞表用未四捨五入的值重算。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=840s\" target=\"_blank\" rel=\"noopener\">原片 14:00</a></figcaption></figure><p>對同一組四詞分布，原始 CD 的有效權重是 \\(p_i/q_i\\)。套門檻後得到 \\((0.079197,0.760295,0.160508,0)\\)，也選到 black，分布則與前面的 \\(p_i^2/q_i\\) 不同。</p><p>原始論文還用 beam search 比較整條候選序列。這時累加的是各位置的<strong>對數機率比值</strong>：</p><p>\\[S(y_{1:L})=\\sum_{t=1}^{L}\\left[\\log p_E(y_t\\mid x,y_{&lt;t})-\\log p_A(y_t\\mid x,y_{&lt;t})\\right].\\]</p><p>不同 beam 的前綴會不同，softmax 的正規化常數也會跟著變。前面「logits 與 log-probabilities 差一個共同常數」的推導，適用於同一前綴內的候選排序；整條序列照上式累加，才會保留每個前綴自己的正規化項。<a href=\"https://arxiv.org/abs/2210.15097\" target=\"_blank\" rel=\"noopener\">原論文 §3 的序列目標與 beam search</a>。</p>"
+    },
+    {
+      "id": "same-history",
+      "title": "選完的那個詞，要一起送回兩個分支",
+      "html": "<p>假設現在選出 black，下一步的比較就都以「題目＋black」為條件。正常分支和負分支各自保有模型、圖像或提示上的差別，但生成歷史同步更新。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-000610.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-000610.webp\" alt=\"對比分數選出的token共同回送兩分支\" loading=\"lazy\"></a><figcaption>粉紅色的選定 token 會同時回到兩條路線。下一步比較的是同一段已生成文字之下，兩分支的下一詞分布。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=610s\" target=\"_blank\" rel=\"noopener\">原片 10:10</a></figcaption></figure><p>若正常分支自行接 black、負分支自行接 yellow，下一步就成了兩段不同句子的續寫比較。當題目要衡量「拿掉圖像後，對同一個答案位置有何影響」，就讓兩邊共同接收最後選中的 token。</p><p>程式上可想成一個迴圈：取得兩份分數 → 套候選門檻與對比式 → 選 token → 把同一 token 加入兩邊歷史。後面的 MTI 會利用這個共同前綴，省下負分支的重複運算。</p>"
+    },
+    {
+      "id": "logit-lens",
+      "title": "DoLa 的入口：每一層都偷看一次答案",
+      "html": "<p>Transformer 最後一層的 hidden state 會經過輸出 head，變成詞表分數。Logit lens 把相同的輸出映射也用在中間層，觀察答案是怎麼逐層成形的；若模型輸出 head 前有 final normalization，讀中間層時也要依該架構套用相應處理。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-001020.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-001020.webp\" alt=\"logit lens示意：法文fleur的中間表示可能先對應英文flower，再形成中文花\" loading=\"lazy\"></a><figcaption>這張圖用翻譯展示中間層與最後一層可能偏好不同 token。它的重點是逐層讀出詞表分布的方法。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=1020s\" target=\"_blank\" rel=\"noopener\">原片 17:00</a></figcaption></figure><p>課堂的 fleur → flower → 花，是容易想像的表示變化。DoLa 再往前走一步：將最後一層的成熟分布 \\(p_N\\)，與某個較早層的分布 \\(p_M\\) 對比，讓深層新增的資訊在輸出時更突出。每個 token 都可以重新選早期層。<a href=\"https://arxiv.org/abs/2309.03883\" target=\"_blank\" rel=\"noopener\">DoLa §2</a>。</p>"
+    },
+    {
+      "id": "dola-select",
+      "title": "用 JSD 選出這一步最值得對比的早期層",
+      "html": "<p>DoLa 先準備一組候選早期層，對每一層計算它與最終分布的 Jensen–Shannon divergence。對兩個分布 \\(p,q\\)，先取 \\(m=(p+q)/2\\)，再算：</p><p>\\[\\operatorname{JSD}(p,q)=\\tfrac12\\sum_i p_i\\log\\frac{p_i}{m_i}+\\tfrac12\\sum_iq_i\\log\\frac{q_i}{m_i}.\\]</p><p>數值越大，表示兩層的候選偏好差得越多。DoLa 在指定候選集合中選 JSD 最大的層；候選集合本身則用驗證資料挑選。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-001150.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-001150.webp\" alt=\"DoLa以最後第32層對比第8、16、24層，逐token動態挑層\" loading=\"lazy\"></a><figcaption>先決定可候選的早期層，再於每個 token 位置比較 JSD。圖中的 8／16／24 與 32 是示意層號。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=1150s\" target=\"_blank\" rel=\"noopener\">原片 19:10</a></figcaption></figure><p>可重算的三詞例子：最終層 \\(p_N=(0.60,0.25,0.15)\\)，第 8、16、24 層依序為 \\((0.20,0.60,0.20)\\)、\\((0.50,0.30,0.20)\\)、\\((0.55,0.27,0.18)\\)。JSD 分別是 0.091240、0.005206、0.001419 nats，所以選第 8 層。</p><p>接著算 \\(\\log p_N-\\log p_8\\)，未正規化比值為 \\((3,5/12,3/4)\\)，正規化後是 \\((0.72,0.10,0.18)\\)。這一步讓第一個詞從 60% 升到 72%。原方法也保留正常分支的 plausibility constraint；本例三詞都在候選集合裡。</p><p>中間 hidden states 來自同一次 backbone 前向運算。額外成本主要包括中間層的輸出投影、softmax、JSD 與對比計算；候選層越多，這部分的詞表運算就越多。</p>"
+    },
+    {
+      "id": "layer-contrast",
+      "title": "圖中文字的顏色，也能用不同層來對比",
+      "html": "<p>課堂接著介紹 Layer Contrastive Decoding：在多模態模型中，改用 image encoder 不同深度的視覺特徵形成對比分支。讀字與辨色可能牽動不同的訊號，某些較深層會更依賴語言上的常見聯想。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-001260.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-001260.webp\" alt=\"文字顏色辨識的Layer Contrastive Decoding機率例子\" loading=\"lazy\"></a><figcaption>課堂例中，深層對 black／white 的機率約為 0.56／0.33，較早層約為 0.09／0.03；經該方法對比後，white 升到約 0.58、black 約 0.41。這些是圖上四捨五入的顯示值。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=1260s\" target=\"_blank\" rel=\"noopener\">原片 21:00</a></figcaption></figure><p>挑較早層的目的，是找到一個能凸顯所需視覺證據的參考分布。實際方法的候選層、係數與門檻，照各自的驗證資料決定。實驗時可把「是否答對字色」與「是否只念出字面上的顏色名稱」分開計數，就能看出介入改了哪種錯。<a href=\"https://arxiv.org/abs/2509.25177\" target=\"_blank\" rel=\"noopener\">課程引用的 Layer Contrastive Decoding</a>。</p>"
+    },
+    {
+      "id": "context-aware",
+      "title": "CAD：讓你提供的文件壓過舊記憶",
+      "html": "<p>Context-aware Decoding 的兩分支非常直觀：正常分支讀「文件 \\(c\\)＋問題 \\(x\\)」，負分支只讀問題。它凸顯的是文件帶來的增量：</p><p>\\[s_i=(1+\\lambda)\\log p(i\\mid c,x,h)-\\lambda\\log p(i\\mid x,h).\\]</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-001430.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-001430.webp\" alt=\"提供阿根廷三次世界盃冠軍年份後，CAD由Two調整為Three\" loading=\"lazy\"></a><figcaption>文件列出 1978、1986、2022 三次奪冠；只看問題的分支更偏向 Two。對比後，文件支持的 Three 成為首選。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=1430s\" target=\"_blank\" rel=\"noopener\">原片 23:50</a></figcaption></figure><p>將問題改成「依這份文件，阿根廷贏過幾次？」時，文件就是本題的指定依據。CAD 讓模型把這份依據看得更重。若想評估文件本身是否正確，則另外對照原始資料；解碼器此處的工作，是提升回答對所提供內容的依從程度。這也解釋了為何實驗會同時看答案正確率與 context faithfulness。<a href=\"https://arxiv.org/abs/2305.14739\" target=\"_blank\" rel=\"noopener\">CAD 原論文的方法與設定</a>。</p>"
+    },
+    {
+      "id": "instruction-negative",
+      "title": "ICD：刻意誘出一個容易犯錯的分布",
+      "html": "<p>Instruction Contrastive Decoding 透過提示改變負分支。正常分支照題目回答；負分支加上一段讓模型傾向出錯的指示，再從正常分數中扣掉它。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-001325.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-001325.webp\" alt=\"正常指示與附加錯誤傾向指示的兩條ICD分支\" loading=\"lazy\"></a><figcaption>課堂用「你都給錯的答案」示意負面指示。兩條路線仍回答同一題，負分支的用途是提供要被扣除的候選傾向。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=1325s\" target=\"_blank\" rel=\"noopener\">原片 22:05</a></figcaption></figure><p>負提示值得測的是：它是否真的把原本要減少的錯誤集中起來？例如處理無根據的細節，觀察負分支是否提高那些細節的分數；若它只是讓整段回答變得不通順，相減後可能更常選到奇怪的詞。這時回到前面的四詞表，對照目標答案與常見錯誤各自的 \\(p_i/q_i\\)，會比只看最後一句是否好聽更容易定位問題。<a href=\"https://arxiv.org/abs/2311.00233\" target=\"_blank\" rel=\"noopener\">課堂引用之一</a>、<a href=\"https://arxiv.org/abs/2403.18715\" target=\"_blank\" rel=\"noopener\">課堂引用之二</a>。</p>"
+    },
+    {
+      "id": "visual-contrast",
+      "title": "VCD：把圖弄模糊，讀出語言偏見",
+      "html": "<p>Visual Contrastive Decoding 保留文字問題，把負分支的影像加入雜訊。正常圖像中清楚可見的物體，應比在模糊圖像中更有支持；兩張圖都讓模型很想說出的物體，則可能主要來自文字聯想。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-001540.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-001540.webp\" alt=\"黑色香蕉圖片與香蕉顏色問題\" loading=\"lazy\"></a><figcaption>香蕉的常見顏色與這張圖的實際顏色不同，適合用來觀察模型有沒有依據視覺訊號回答。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=1540s\" target=\"_blank\" rel=\"noopener\">原片 25:40</a></figcaption></figure><p>原論文 Figure 2 顯示的四個候選 logits 如下。取 \\(\\lambda=1\\)，逐項算 \\(2z-u\\)：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"VCD香蕉顏色的logits\"><table style=\"min-width:650px\"><thead><tr><th>候選</th><th>正常圖 \\(z\\)</th><th>加噪圖 \\(u\\)</th><th>\\(2z-u\\)</th></tr></thead><tbody><tr><td>Black</td><td>16.72</td><td>12.57</td><td>20.87</td></tr><tr><td>Dark</td><td>14.45</td><td>11.84</td><td>17.06</td></tr><tr><td>Yellow</td><td>11.27</td><td>14.74</td><td>7.80</td></tr><tr><td>Green</td><td>12.30</td><td>13.57</td><td>11.03</td></tr></tbody></table></div><p>這四列是論文顯示的候選分數；整個詞表的 softmax 分母還包含其他 token。比較這裡的分數已能看出：Black 的領先幅度擴大，Yellow 因為在加噪圖上反而更高，被扣得特別多。<a href=\"https://arxiv.org/abs/2311.16922\" target=\"_blank\" rel=\"noopener\">VCD §3 與 Figure 2</a>。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-001640.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-001640.webp\" alt=\"正常海灘影像與加噪影像的VCD分數比較\" loading=\"lazy\"></a><figcaption>圖上的 surfboards 在模糊影像分支得到較高分，對比後受到抑制；有原圖支持的人、遮陽傘與躺椅則被保留。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=1640s\" target=\"_blank\" rel=\"noopener\">原片 27:20</a></figcaption></figure>"
+    },
+    {
+      "id": "evidence-perturbation",
+      "title": "負分支怎麼做，取決於想削弱哪種證據",
+      "html": "<p>加雜訊、拿掉影像、洗牌小圖塊，會破壞不同層次的資訊。洗牌仍保留部分顏色與材質，卻破壞物件的整體結構；刪除最顯著的區域，則針對模型可能依賴的局部視覺證據。選擇擾動時，要先想清楚這一題的答案靠什麼線索辨識。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-001690.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-001690.webp\" alt=\"圖像patch洗牌後的Structure-Disrupted Contrastive Decoding\" loading=\"lazy\"></a><figcaption>沙發上的抱枕被誤認成貓；洗牌後的分支保留局部紋理，對比讓 Pillow 勝出。圖中這個方法寫成正常 logits 減 α 倍洗牌 logits，係數照該方法設定。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=1690s\" target=\"_blank\" rel=\"noopener\">原片 28:10</a></figcaption></figure><p>聲音也能做同樣的實驗：一條路線讀實際音訊，另一條讀空白音訊，文字問題相同。若問題裡的「狗」本身把 yes 分數拉高，空白音訊分支就提供了這股語言誘導的參考。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-001755.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-001755.webp\" alt=\"Audio-Aware Decoding的實際音訊與空白音訊兩分支\" loading=\"lazy\"></a><figcaption>兩邊都收到「你有聽到狗嗎？」；對比式是 1＋α 倍有音訊分數，扣掉 α 倍空白音訊分數，圖例最後選 no。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=1755s\" target=\"_blank\" rel=\"noopener\">原片 29:15</a></figcaption></figure><p>這一組方法可用同一張測試表比較：保留題目與答案，逐步拿掉視覺結構或聲音，觀察候選分數如何改變。課堂引用的原始資料：<a href=\"https://arxiv.org/abs/2601.03500\" target=\"_blank\" rel=\"noopener\">結構擾動</a>、<a href=\"https://arxiv.org/abs/2602.11737\" target=\"_blank\" rel=\"noopener\">移除顯著視覺證據</a>、<a href=\"https://arxiv.org/abs/2506.07233\" target=\"_blank\" rel=\"noopener\">Audio-Aware Decoding</a>。</p>"
+    },
+    {
+      "id": "entropy-trigger",
+      "title": "MTI：只在模型猶豫的地方啟動對比",
+      "html": "<p>每一步都跑兩條分支會增加運算。Minimal Test-Time Intervention（MTI）先用正常分支生成，遇到高 entropy 的位置才啟動額外處理。entropy 衡量的是目前下一詞分布有多分散：</p><p>\\[H(p)=-\\sum_i p_i\\log p_i.\\]</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-001830.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-001830.webp\" alt=\"共同生成前綴後出現不同候選延續的MTI示意\" loading=\"lazy\"></a><figcaption>MTI 關注的是生成途中需要介入的位置；觸發判斷取自目前下一詞的完整分布。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=1830s\" target=\"_blank\" rel=\"noopener\">原片 30:30</a></figcaption></figure><p>四詞分布 \\((0.97,0.01,0.01,0.01)\\) 的 entropy 約 0.167701 nats；\\((0.26,0.25,0.25,0.24)\\) 約 1.385894；\\((0.7,0.1,0.1,0.1)\\) 約 0.940448。示範門檻設為 1 nat，就只有中間一組觸發。四詞的最大值是 \\(\\log4\\approx1.386294\\)，所以第二組幾乎是平均分配。</p><p>這個門檻描述的是分布形狀。要把它用成「值得花額外成本的時機」，可在驗證題上依 entropy 分桶，量各桶介入前後的成功率與額外延遲，再選門檻。完整詞表的 entropy 尺度也與這裡的四詞示範不同。<a href=\"https://arxiv.org/abs/2510.13940\" target=\"_blank\" rel=\"noopener\">MTI 方法</a>。</p>"
+    },
+    {
+      "id": "cached-prefix",
+      "title": "KV cache 可以共用到哪裡？",
+      "html": "<p>因果 Transformer 的某個 token，只看自己與更早的 token。因此兩條序列若有完全相同的前綴，這一段各層的 key、value 就相同，可以共用。前綴中第一個不同的 token 之後，再依新歷史往下算。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-002030.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-002030.webp\" alt=\"大家好我是大金與大家好我是小金的共同KV cache\" loading=\"lazy\"></a><figcaption>「大家好我是」完全相同，可以複製已有的 key、value；從「大／小」的分歧處開始，後面的表示各自計算。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=2030s\" target=\"_blank\" rel=\"noopener\">原片 33:50</a></figcaption></figure><p>這也說明一般負分支的成本來源。若你在提示開頭拿掉圖片，或先加入一段負面指示，後面已生成文字的表示也跟著改變。等到第 20 個輸出才想啟動負分支，仍要先替它算出那份不同前綴的 cache。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-001990.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-001990.webp\" alt=\"持續維持兩個分支與等高熵才啟動負分支的計算差異\" loading=\"lazy\"></a><figcaption>右邊到高 entropy 才啟動負分支，但下方的早期輸入不同，仍要處理既有前綴。MTI 於是改成在共同前綴末尾加一小段臨時訊息。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=1990s\" target=\"_blank\" rel=\"noopener\">原片 33:10</a></figcaption></figure>"
+    },
+    {
+      "id": "temporary-negative-branch",
+      "title": "臨時加上 OUTPUT ERROR，再把這個分支丟掉",
+      "html": "<p>MTI 的安排是：主線先讀完相同的題目與已生成文字；觸發時，從這份 cache 分出一條臨時路線，在末尾加上 <code>OUTPUT ERROR</code>，取得負分布，再與主線當前分布對比。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-002120.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-002120.webp\" alt=\"MTI在共同前綴後附加OUTPUT ERROR的臨時負分支\" loading=\"lazy\"></a><figcaption>圖上用 only two tokens 表達這段提示很短。OUTPUT ERROR 是兩個英文詞；實際需要的 token 數 m 由所用 tokenizer 決定，下面的成本例取 m＝3。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=2120s\" target=\"_blank\" rel=\"noopener\">原片 35:20</a></figcaption></figure><ol><li>主線在前綴 \\(h\\) 末端取得正常分布 \\(p(\\cdot\\mid h)\\)。</li><li>保留主線 cache，另建臨時分支，附加負提示 \\(b\\)，取得 \\(q(\\cdot\\mid h,b)\\)。</li><li>套對比式，選出真正輸出的 token \\(y\\)。</li><li>丟棄臨時提示的 cache，將 \\(y\\) 接回原本的 \\(h\\)，主線變成 \\(h,y\\)。</li></ol><p>最後一步決定了接下來模型讀到什麼。把負提示留在主線，後續就會一直以「題目＋已生成文字＋OUTPUT ERROR」為條件。</p><p>附檔用兩層、維度 4 的因果注意力實際核對這件事：臨時 cache 與完整重算完全一致；丟掉分支後接真實 token，與完整重算的最大誤差約 \\(2.22\\times10^{-16}\\)。若把負提示留著，輸出誤差約 0.385394；改了前綴早期 token 卻沿用舊 cache，誤差約 0.040152。這些誤差是在相同小模型、相同輸入下比較結果得到的。</p>"
+    },
+    {
+      "id": "mti-cost",
+      "title": "95、228、9：MTI 省掉了哪些運算位置",
+      "html": "<p>先用容易核對的 token 位置計數。提示長度 \\(L=64\\)，要產生 \\(N=32\\) 個 token；最後一個輸出選完就停止，所以主線處理的輸入位置數為 \\(L+N-1=95\\)。假設在第 5、11、23 個輸出位置觸發，負提示長度 \\(m=3\\)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"負分支額外處理的token位置\"><table style=\"min-width:680px\"><thead><tr><th>安排</th><th>主線</th><th>負分支額外位置</th><th>怎麼算</th></tr></thead><tbody><tr><td>持續維持第二條分支</td><td>95</td><td>95</td><td>相同長度，從提示一路跑到最後</td></tr><tr><td>三次重算的共同前綴部分</td><td>95</td><td>228</td><td>68＋74＋86；尚未含短提示</td></tr><tr><td>完整重算相同的前綴＋短提示</td><td>95</td><td>237</td><td>228＋3×3</td></tr><tr><td>MTI 共用前綴後加短提示</td><td>95</td><td>9</td><td>3 次觸發，各新增 3 個位置</td></tr></tbody></table></div><p>第 5 個輸出尚未選出時，已知的是 64 個提示 token 與前 4 個輸出，所以重算長度為 68；另外兩次依此類推。若每次都把同一個 3-token 短提示也重算進去，完整負分支合計 237 個位置。MTI 把已知前綴的計算留在 cache，額外只走短提示。</p><p>這張表計的是處理過的 token 位置。實際延遲還受注意力所讀的 cache 長度、prefill 能否平行、核心啟動與記憶體存取影響；要比較硬體表現，就固定模型、提示與生成長度，量首 token 時間、生成速度及整段延遲。若要接著看這些成本，讀<a href=\"#/lesson/compression\">模型壓縮</a>的算量、記憶體與延遲段落。</p><p>MTI 論文使用 \\(s=\\omega z-(\\omega-1)u\\) 的記號；與本篇開頭的寫法對應時，\\(\\omega=1+\\lambda\\)。例如 \\(\\omega=2\\) 就是 \\(\\lambda=1\\)。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-002220.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-002220.webp\" alt=\"MTI的對比強度ω與短負提示的準確率消融\" loading=\"lazy\"></a><figcaption>左圖比較 ω：1 代表未加對比，增加強度後先升再降；右圖比較不同短負提示，OUTPUT ERROR 是其中一個效果較好的設定。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=2220s\" target=\"_blank\" rel=\"noopener\">原片 37:00</a></figcaption></figure><p>這張消融圖也提供調整順序：先用驗證題找合適的介入強度與短提示，再把觸發頻率和實際延遲一起量。左圖的準確率在較大 \\(\\omega\\) 時回落，顯示強度需要配合題目與模型挑選。</p>"
+    },
+    {
+      "id": "truth-direction",
+      "title": "另一條路：在 hidden state 裡找出真假差異",
+      "html": "<p>課程前段先提出一個觀察：模型內部表示可能含有能辨識答案錯誤的訊號。做法是收集帶正誤標籤的回答，取 hidden states，再訓練一個分類器讀出這個訊號；分類器能否在新題目上辨識錯誤，要用保留的評估集測量。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-000300.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-000300.webp\" alt=\"已知真偽的答案在模型hidden states中呈現可分類差異\" loading=\"lazy\"></a><figcaption>圖示把回答的內部表示依真／假標籤分組。這類探針需要帶標籤資料，先學會如何讀出區別。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=300s\" target=\"_blank\" rel=\"noopener\">原片 5:00</a></figcaption></figure><p>TruthX 把介入也放在表示空間。它用成對的真、假回答訓練輔助 autoencoder，把語意與 truthfulness 的因素分開；在後者的潛在空間估計真實方向，再透過 decoder 把介入映回模型表示。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-000430.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-000430.webp\" alt=\"TruthX以真實與錯誤表示的平均差方向示意修改hidden state\" loading=\"lazy\"></a><figcaption>課堂用兩群平均值的差來解釋方向。原論文實作先學輔助表示空間，再將 truthfulness 方向的介入映回原模型。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=430s\" target=\"_blank\" rel=\"noopener\">原片 7:10</a></figcaption></figure><p>直覺是把同一個語意內容往「較符合真實回答的區域」移動。這條路的準備工作包括標記的真假配對資料與輔助模型訓練；解碼時則在選定的層修改表示。和前面的兩分支分數相比，它改動的位置更早。<a href=\"https://arxiv.org/abs/2402.17811\" target=\"_blank\" rel=\"noopener\">TruthX §3</a>。</p>"
+    },
+    {
+      "id": "intervention-spaces",
+      "title": "同一個對比想法，可以放在三個位置",
+      "html": "<p>讀到新的方法名稱時，先找到它動手的位置。改 logits 會直接改下一詞的候選排序；改 hidden state 會讓後面的層依修改後表示繼續運算；改 attention 則是在調整模型從哪些位置取資訊。</p><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-002290.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-002290.webp\" alt=\"對比可以作用在輸出分數、內部表示或attention\" loading=\"lazy\"></a><figcaption>課堂以 VISTA 與 Attention-space Contrastive Guidance 延伸對比想法：介入位置從詞表分數移到內部表示或注意力。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=2290s\" target=\"_blank\" rel=\"noopener\">原片 38:10</a></figcaption></figure><p>例如兩個圖像條件得到的 hidden states 可以提供一個視覺差異方向，再用這個方向做表示介入。讀實作時接著確認：在哪一層、哪些 token、係數多大、修改後是否繼續跑剩餘層。這些設定決定了介入實際影響到的計算路徑。課堂引用：<a href=\"https://arxiv.org/abs/2502.03628\" target=\"_blank\" rel=\"noopener\">VISTA</a>、<a href=\"https://arxiv.org/abs/2601.13707\" target=\"_blank\" rel=\"noopener\">Attention-space Contrastive Guidance</a>。</p>"
+    },
+    {
+      "id": "method-map",
+      "title": "把每種方法放回它需要的資料與存取權限",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"對比解碼方法的分支與準備工作\"><table style=\"min-width:700px\"><thead><tr><th>方法</th><th>主要比較</th><th>介入位置</th><th>準備工作</th></tr></thead><tbody><tr><td>原始 CD</td><td>expert／amateur</td><td>對數機率比值</td><td>兩模型、對齊詞表、expert 候選門檻</td></tr><tr><td>DoLa</td><td>最後層／動態早期層</td><td>層讀出的詞表分布</td><td>取得中間表示、挑候選層集合</td></tr><tr><td>CAD</td><td>有文件／只有問題</td><td>候選 logits</td><td>題目指定的外部文件</td></tr><tr><td>VCD／音訊對比</td><td>完整／弱化的感官輸入</td><td>候選 logits</td><td>影像或音訊，對應的擾動方式</td></tr><tr><td>ICD</td><td>正常／負面指示</td><td>候選 logits</td><td>能誘出目標錯誤傾向的提示</td></tr><tr><td>MTI</td><td>正常前綴／附短負提示</td><td>高熵位置的 logits</td><td>可控制 KV cache 與臨時分支</td></tr><tr><td>TruthX</td><td>學到的真／假潛在方向</td><td>內部表示</td><td>真假配對資料、輔助 autoencoder</td></tr></tbody></table></div><figure><a href=\"assets/frames/m3i2mk5hs8U/frame-002380.webp\"><img src=\"assets/frames/m3i2mk5hs8U/frame-002380.webp\" alt=\"課堂整理不同推論介入方法的位置\" loading=\"lazy\"></a><figcaption>從表中的比較來源、介入位置與準備工作，可以判斷一個方法需要幾條分支、哪些內部狀態，以及額外訓練。 <a href=\"https://www.youtube.com/watch?v=m3i2mk5hs8U&amp;t=2380s\" target=\"_blank\" rel=\"noopener\">原片 39:40</a></figcaption></figure><p>對只有文字輸入輸出介面的服務，可改做答案層級的檢查與重寫。若能取得 logits、hidden states 或自行控制推論，就能沿這張表實作更細的介入。選哪條路，取決於手上的介面和要改善的錯誤類型。</p>"
+    },
+    {
+      "id": "run-and-evaluate",
+      "title": "改一個數字，看看答案何時翻轉",
+      "html": "<p>在專案根目錄執行本篇的固定範例：</p><pre><code>.qa/torch-env/Scripts/python.exe experiments/contrastive_decoding_examples.py</code></pre><p><a href=\"experiments/contrastive_decoding_examples.py\">完整程式</a>會重建四詞計算、DoLa JSD、VCD 表、entropy 門檻與兩層注意力的 cache 例子；<a href=\"experiments/output/contrastive-decoding/results.json\">完整數值</a>保存每一步分布與 24 項檢查，並輸出本篇強度曲線。</p><p>想改機率或強度，使用獨立的 <a href=\"experiments/contrastive_decoding_playground.py\">playground</a>。它直接匯入計算函式，從你填的正權重正規化成分布：</p><pre><code>import numpy as np\nfrom experiments.contrastive_decoding_examples import guided, jsd\n\np = np.array([50, 30, 19, 1], dtype=float)\nq = np.array([80, 5, 14.9999, 0.0001], dtype=float)\np /= p.sum()\nq /= q.sum()\n\nfor strength in [0.0, 0.2, 1.0]:\n    result = guided(p, q, strength, cutoff=0.1)\n    print(strength, result[\"probability\"])\n\nprint(\"JSD:\", jsd(p, q))\n</code></pre><p>附檔還會挑 DoLa 候選層、算觸發位置的成本。從專案根目錄執行：</p><pre><code>.qa/torch-env/Scripts/python.exe -m experiments.contrastive_decoding_playground</code></pre><ol><li>在 playground 提高 satellite 的正權重，觀察它何時跨過正常分支的候選門檻。</li><li>交換 DoLa 候選層的分布，再核對 JSD 最大的是哪一層，以及最後選詞如何改變。</li><li>改負提示長度與觸發位置，對照重算共同前綴、完整負分支與 cache 共用後的工作量。</li><li>接上真實模型後，固定評估題、生成長度與取樣設定，同時比較答案正確率、對文件或感官證據的依從程度，以及實際延遲。</li></ol><p>這一篇在每個 token 選出之前介入。接著讀<a href=\"#/lesson/self-correction\">自我修正：模型改答案時，哪些情況真的會變好</a>，把評估單位移到完整答案，算出「修好多少」與「改壞多少」的淨效果。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "正常分支 p=(0.5,0.3,0.19,0.01)，τ=0.1。哪個候選會被正常分支的 plausibility constraint 移除？",
+      "options": [
+        "機率0.5的第一個候選",
+        "機率0.01的第四個候選",
+        "機率0.19的第三個候選",
+        "全部保留"
+      ],
+      "answer": 1,
+      "explanation": "入選線為 τ×max(p)=0.05。只有第四個候選的 0.01 低於門檻；門檻以正常分支 p 計算。"
+    },
+    {
+      "question": "在固定前綴、沒有候選遮罩時，s=(1+λ)log p−λlog q 經 softmax 後，與哪個未正規化權重一致？",
+      "options": [
+        "\\(p-\\lambda q\\)",
+        "\\(p^\\lambda q\\)",
+        "\\(p/(1+\\lambda q)\\)",
+        "\\(p^{1+\\lambda}/q^\\lambda\\)"
+      ],
+      "answer": 3,
+      "explanation": "對 s 取指數得到 \\(p^{1+\\lambda}q^{-\\lambda}\\)，再除以所有候選的總權重。直接減機率可能產生負值。"
+    },
+    {
+      "question": "四詞例子中，satellite 的 p=0.01、q=0.000001，λ=1。它為什麼在未套門檻時勝出？",
+      "options": [
+        "\\(p^2/q=100\\)，極小分母把比值拉高",
+        "因為它在正常分支原本機率最高",
+        "因為 softmax 會偏好較長的詞",
+        "因為候選詞按字母排序"
+      ],
+      "answer": 0,
+      "explanation": "正常分支只給它1%，但0.01²÷0.000001=100。加上 p≥0.05 的門檻後，它才被移除。"
+    },
+    {
+      "question": "DoLa 的三個候選層與最終層之 JSD 為0.091240、0.005206、0.001419，依序對應第8、16、24層。這一步選哪個？",
+      "options": [
+        "第24層，因為最接近最終層",
+        "固定取三者平均",
+        "第8層，因為在候選集合中 JSD 最大",
+        "第16層，因為層號居中"
+      ],
+      "answer": 2,
+      "explanation": "DoLa 在預先選定的候選早期層中，逐token挑出與成熟分布 JSD 最大的一層。候選集合本身另由驗證設定決定。"
+    },
+    {
+      "question": "對比後選出 black，下一步標準雙分支解碼如何更新歷史？",
+      "options": [
+        "正常分支接black，負分支自行選yellow",
+        "兩分支都接最後選出的black",
+        "只更新正常分支，負分支永遠看原題",
+        "將兩分支輸出各自存成不同答案再相減"
+      ],
+      "answer": 1,
+      "explanation": "兩分支共同接收選定token，下一步才是在相同已生成文字下比較證據差異。各分支原本的提示或輸入差異仍保留。"
+    },
+    {
+      "question": "MTI 的臨時負分支算完後，要怎麼接真正選中的 token？",
+      "options": [
+        "把負提示和真正token一起永久留在主線",
+        "從頭重置整個模型參數",
+        "把負提示隨機換成其他詞",
+        "丟掉臨時分支cache，從原前綴接真正token"
+      ],
+      "answer": 3,
+      "explanation": "真正生成歷史是 h,y。臨時 h,b 只用來取得負分布；附檔因果注意力例子顯示，保留 b 會改變後續輸出。"
+    },
+    {
+      "question": "提示64個token、輸出32個token，最後一個輸出選出後就停止。主線共處理多少個輸入token位置？",
+      "options": [
+        "95",
+        "96",
+        "32",
+        "64"
+      ],
+      "answer": 0,
+      "explanation": "64個提示位置先提供第一個輸出的分布；接著再輸入前31個已選token，得到後面31個輸出，共64+31=95。"
+    },
+    {
+      "question": "四詞分布的 entropy 約為0.1677、1.3859、0.9404 nats，示範門檻1 nat。哪組觸發？",
+      "options": [
+        "第一與第三組",
+        "三組都觸發",
+        "只有第二組",
+        "只有第一組"
+      ],
+      "answer": 2,
+      "explanation": "只有1.3859超過1。四詞最大entropy為ln4≈1.3863，這組接近均勻分布。"
+    },
+    {
+      "question": "用 beam search 比較不同前綴的整條序列時，原始 CD 應累加什麼？",
+      "options": [
+        "每個前綴隨意平移後的raw logits差",
+        "各位置 expert 與 amateur 的 log-probability 差",
+        "只取最後一個位置的機率",
+        "每條序列的字數"
+      ],
+      "answer": 1,
+      "explanation": "不同前綴的softmax正規化常數會不同。原始序列目標累加log-probability ratio，保留每個前綴自己的正規化項。"
+    },
+    {
+      "question": "TruthX 在介入前需要準備什麼？",
+      "options": [
+        "只要在答案後加上OUTPUT ERROR",
+        "只要調高softmax溫度",
+        "只需兩個不同大小的語言模型",
+        "帶真偽配對的資料，以及分離語意與truthfulness空間的輔助模型"
+      ],
+      "answer": 3,
+      "explanation": "TruthX用配對資料訓練輔助autoencoder，再於truthfulness空間估計方向並映回模型表示。它與直接從兩份logits相減的準備工作不同。"
+    }
+  ],
+  "related": [
+    "self-correction",
+    "generation-control",
+    "compression"
+  ]
+}

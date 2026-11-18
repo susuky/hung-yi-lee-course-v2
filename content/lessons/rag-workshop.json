@@ -1,0 +1,533 @@
+{
+  "id": "rag-workshop",
+  "title": "RAG 作業實作：把答案需要的那幾段找回來",
+  "topic": "Agent與評估",
+  "summary": "讀懂官方《紅樓夢》RAG作業，實跑原文檢索，追出斷詞、E5前綴、切片、排名融合與答案證據的關係；附可重跑程式、真實失敗案例與完整提交流程。",
+  "level": "實作",
+  "minutes": 85,
+  "order": 245,
+  "prerequisites": [
+    "context-selection"
+  ],
+  "routes": [
+    "local-llm",
+    "coding-agent"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "genai-ml2025-hw2-video",
+      "title": "2025 秋季作業二：Build a Basic RAG System",
+      "url": "https://www.youtube.com/watch?v=AyQuAm8p7Wc",
+      "kind": "video",
+      "year": 2025,
+      "read": "本次獨立通讀完整124段ASR（00:00–1:02:26.11）；14:15–15:05與21:25–22:17兩段重讀逐條核對；必要原片幀逐張看過。"
+    },
+    {
+      "id": "genai-ml2025-hw2",
+      "title": "HW2 官方投影片（23頁）",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/GenAI-ML/2025-fall-course-data/hw2.pdf",
+      "kind": "slides",
+      "year": 2025,
+      "pdf": "sources/pdf/genai-ml2025-hw2.pdf",
+      "read": "1–23頁全文；BM25公式、向量示例、RRF、切片與context圖對照實際原幀。"
+    },
+    {
+      "id": "genai-ml2025-hw2-notebook",
+      "title": "HW2 官方 Colab notebook",
+      "url": "https://colab.research.google.com/drive/1da73HmhCKvK20XzB-P4r95xgTK79_aTf",
+      "kind": "code",
+      "year": 2025,
+      "read": "36個cells全部程式、文字說明與文字輸出；base64圖片以相應原片幀對照。含完整棺材題十段context與前後答案。"
+    },
+    {
+      "id": "hw2-official-data",
+      "title": "官方資料下載來源：公開題、隱藏題與紅樓夢全文",
+      "url": "https://www.csie.ntu.edu.tw/~b10902031/test_public.jsonl",
+      "kind": "code",
+      "year": 2025,
+      "read": "2026-11-11取得三份資料；50道公開問題與參考答案全部讀過，隱藏題讀前10筆。正文原文閱讀範圍為實驗命中段落與指定支持句，檢索程式使用連續前16回全文。"
+    },
+    {
+      "id": "multilingual-e5-model-card",
+      "title": "Multilingual E5-large：檢索輸入格式",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-large",
+      "kind": "code",
+      "read": "README在YAML測試資料之後的全部說明：使用方式、平均pooling、query/passage前綴、normalize與FAQ；模型庫檔案清單。"
+    },
+    {
+      "id": "multilingual-e5-small-model-card",
+      "title": "Multilingual E5-small：本篇CPU實驗模型",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-small",
+      "kind": "code",
+      "read": "README在YAML測試資料之後的全部說明；config、modules、pooling與sentence_bert_config全文；實際權重執行前16回檢索。"
+    },
+    {
+      "id": "rank-bm25-022",
+      "title": "rank_bm25 0.2.2 原始碼",
+      "url": "https://github.com/dorianbrown/rank_bm25/blob/0.2.2/rank_bm25.py",
+      "kind": "code",
+      "read": "257行全文；BM25Okapi預設值、IDF負值處理、詞頻與長度校正逐項對照。"
+    },
+    {
+      "id": "sentence-transformers-511-prompts",
+      "title": "SentenceTransformers 5.1.1：prompt_name的實作",
+      "url": "https://github.com/UKPLab/sentence-transformers/blob/v5.1.1/sentence_transformers/SentenceTransformer.py",
+      "kind": "code",
+      "read": "初始化188–192、載入260–367、encode1014–1048、prompt設定載入2180–2216；確認該檔沒有E5專屬前綴分支。此版本為原碼核對，CPU數值實驗使用Transformers4.57.3。"
+    },
+    {
+      "id": "gemma3-config-template",
+      "title": "指定Gemma的模型設定與chat template",
+      "url": "https://huggingface.co/unsloth/gemma-3-4b-it",
+      "kind": "code",
+      "read": "2026-11-11取得config.json文字模型設定與chat_template.jinja全文；用該tokenizer實際計算8組完整prompt長度，未執行Gemma生成。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "find-evidence",
+      "title": "模型答錯了，先找它少看了哪一句",
+      "html": "<p>「薛蟠在秦氏喪事期間提供給賈珍的檣木棺材，原本是為誰準備的？」官方 Notebook 直接問 Gemma 時，得到「元壽官」；《紅樓夢》第十三回寫的卻是「義忠親王老千歲」。問題很具體，答案也只要幾個字，難處在於把對的那句原文找出來。</p><figure><a href=\"assets/frames/morning-rag2025/frame-003605.webp\"><img src=\"assets/frames/morning-rag2025/frame-003605.webp\" alt=\"官方直接問答範例答成元壽官\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>這次輸入只有問題與作答指令，模型把棺材原本要供給的人答錯。稍後會沿著同一道題，找回支持「義忠親王老千歲」的原文。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=3605s\">原片 60:05</a>。</figcaption></figure><p>RAG（Retrieval-Augmented Generation，檢索增強生成）把回答拆成兩段工作：檢索器從資料庫挑出相關文字，生成模型再讀這些文字回答。你會實際動到三個地方：<strong>原文怎麼切、片段怎麼排、哪些內容送進模型</strong>。</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-000420.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-000420.webp\" alt=\"RAG 的資料處理、檢索、指令組合與生成流程\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>建立資料庫時先切片並建立索引；每次提問時才檢索、組合 prompt、生成答案。修改切片後，BM25 與文件向量都要重建，兩條路才會搜尋同一批內容。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=420s\">原片 7:00</a>。</figcaption></figure><p>這篇會用官方《紅樓夢》資料走完流程，也實跑前 16 回的六道公開題。你可以直接讀命中的原文，看到一段文字為什麼排名第一、為什麼另一段關鍵證據掉到第十四名，再決定該改哪一行程式。</p><p>資料更新時，替換原文並重建相關索引，新內容就會進入之後的 prompt；生成模型的權重沿用原來的版本。</p>"
+    },
+    {
+      "id": "data-and-score",
+      "title": "100 題問答，分數鼓勵你答準所問的事",
+      "html": "<p>2025 秋季 HW2 的知識庫是《紅樓夢》120 回全文。助教提供 50 道公開題與 50 道隱藏題；公開題附參考答案與出題章回索引，隱藏題只有問題。原影片最後的問答也說明：這 100 題在書裡都有明確答案。</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-000780.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-000780.webp\" alt=\"紅樓夢全文與公開、隱藏各50題的組成\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>搜尋範圍是整本書。公開答案可以幫你定位失敗原因；檢索時的輸入則是問題與知識庫。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=780s\">原片 13:00</a>。</figcaption></figure><p>評分會先把每個回答截成最多 512 個字元，再用 GPT 評審判斷。公開與隱藏兩組各算平均分：</p><table><thead><tr><th>回答內容</th><th>單題分數</th><th>讀結果時追哪裡</th></tr></thead><tbody><tr><td>完整答對</td><td>+1</td><td>人物、關係、必要細節是否齊全</td></tr><tr><td>部分正確</td><td>+0.5</td><td>多問句是否漏答一半，或細節有誤</td></tr><tr><td>回答找不到資料</td><td>0</td><td>檢索在哪一步漏掉原文</td></tr><tr><td>答錯</td><td>−1</td><td>是否把同場景中的另一個人當成答案</td></tr></tbody></table><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-001140.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-001140.webp\" alt=\"答案截斷與四種單題分數\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>「誰引見、給了哪些資助」需要回答兩部分。只找到引見人時，後續應繼續搜尋金額與用途；評分表中的部分正確正是在處理這類不完整回答。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=1140s\">原片 19:00</a>。</figcaption></figure><p>例如 50 題有 30 題全對、5 題部分正確、5 題未知、10 題錯誤，平均就是 <code>(30 + 5×0.5 − 10) / 50 = 0.45</code>。把其中 5 個錯答改為未知，平均增加 0.1；找到證據並全部改答正確，平均增加 0.2。後面會把檢索品質和這個最終分數接起來。</p>"
+    },
+    {
+      "id": "corpus-and-queries",
+      "title": "把三個資料檔讀成可追溯的問題與原文",
+      "html": "<p><a href=\"https://www.csie.ntu.edu.tw/~b10902031/hongloumeng_fulltext.txt\">全文</a>、<a href=\"https://www.csie.ntu.edu.tw/~b10902031/test_public.jsonl\">公開題</a>、<a href=\"https://www.csie.ntu.edu.tw/~b10902031/test_private.jsonl\">隱藏題</a>都來自官方 Notebook 的下載網址。本篇於 2026-11-11 取得的全文，以 UTF-8 讀成 Python 字串並統一換行後，有 <strong>875,151 個字元</strong>。它包含章回標題、正文與原資料附帶的註解。</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-003180.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-003180.webp\" alt=\"Notebook 下載全文與兩份問題檔\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>三個檔案用途不同：全文建立索引，公開與隱藏題依序提供查詢。重跑時沿用本篇保存的資料，片段位置就能直接對上文中的數字。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=3180s\">原片 53:00</a>。</figcaption></figure><pre><code>import json\nfrom pathlib import Path\n\ndata_dir = Path(\"sources/code/morning-rag2025/data\")\ndef load_jsonl(name):\n    return [\n        json.loads(line)\n        for line in (data_dir / name).read_text(encoding=\"utf-8\").splitlines()\n        if line.strip()\n    ]\n\npublic = load_jsonl(\"test_public.jsonl\")    # 50 題\nprivate = load_jsonl(\"test_private.jsonl\")  # 50 題\nqueries = [row[\"query\"] for row in public + private]\nbook = (data_dir / \"hongloumeng_fulltext.txt\").read_text(encoding=\"utf-8\")</code></pre><p>公開題其中一筆是：</p><pre><code>{\n  \"query\": \"賈政是賈寶玉的什麼親屬？\",\n  \"golden_passage_index\": 2,\n  \"answer\": \"父親\"\n}</code></pre><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-000960.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-000960.webp\" alt=\"公開題含query、golden_passage_index與answer\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>章回索引讓你快速找回出題範圍。核對答案時，讀該章回裡支持人物關係的句子；同一關係也可能在其他章回再次出現。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=960s\">原片 16:00</a>。</figcaption></figure><p>輸出的第 0–49 筆對應公開題，第 50–99 筆對應隱藏題。若自行排序問題來做實驗，產生最後答案檔時要回到這個順序。本篇使用的公開題索引從 0 起算，後文的「索引 20」就是公開檔的第 21 筆。</p><p>資料副本放在 <a href=\"sources/code/morning-rag2025/data/test_public.jsonl\" download>公開題 JSONL</a>、<a href=\"sources/code/morning-rag2025/data/test_private.jsonl\" download>隱藏題 JSONL</a>與<a href=\"sources/code/morning-rag2025/data/hongloumeng_fulltext.txt\" download>全文文字檔</a>。</p>"
+    },
+    {
+      "id": "notebook-map",
+      "title": "Notebook 的每一段，會把什麼交給下一段",
+      "html": "<p>打開<a href=\"https://colab.research.google.com/drive/1da73HmhCKvK20XzB-P4r95xgTK79_aTf\">官方 Colab</a>後，從資料往回答讀。下面的 cell 編號從 0 起算，對應<a href=\"sources/notebooks/genai-ml2025-hw2.ipynb\" download>已保存的 36-cell Notebook</a>。</p><table><thead><tr><th>Cells／區段</th><th>產物</th><th>往後如何使用</th></tr></thead><tbody><tr><td>6、11：下載與 Load Queries</td><td>三個資料檔、100 個 query</td><td>每個 query 都要有一個同位置的回答</td></tr><tr><td>13：Load Knowledge Base</td><td>原文切片 chunks</td><td>交給兩種檢索方法</td></tr><tr><td>16：Load Retrieval Models</td><td>BM25 索引、文件向量</td><td>重複用於每一道問題</td></tr><tr><td>18：Retrieval Functions</td><td>BM25、dense、RRF 排名</td><td>取前幾段組成 context</td></tr><tr><td>20：Load LLM</td><td>Gemma、tokenizer、生成 pipeline</td><td>讀取問題與選入原文</td></tr><tr><td>22：Define Prompts</td><td>角色指令與問題模板</td><td>組成 chat messages</td></tr><tr><td>25／27／29／31：四個 baseline</td><td>responses 陣列</td><td>選一種設定跑完再保存</td></tr><tr><td>33–35：輸出與示例</td><td>答案 JSON、棺材題前後對照</td><td>檢查格式與原文支持的關係</td></tr></tbody></table><figure><a href=\"assets/frames/morning-rag2025/frame-003150.webp\"><img src=\"assets/frames/morning-rag2025/frame-003150.webp\" alt=\"官方 Colab 的 GPU 啟用步驟\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>要接著跑原作業的 4-bit Gemma，先在「執行階段 → 變更執行階段類型」選 GPU。本文的小型 E5 檢索實驗使用 CPU，兩份程式的執行入口會各自列出。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=3150s\">原片 52:30</a>。</figcaption></figure><p>改 <code>chunk_size</code> 或 <code>stride</code> 會改變每段文字，接著重跑 cell 16 與後續檢索。只改 prompt 時，原有 chunks 與文件向量可以繼續用。四個 baseline cell 都會重新建立 <code>responses=[]</code>；每次選定一個方法，跑完就用清楚的檔名保存，才不會被下一個 cell 蓋掉。</p>"
+    },
+    {
+      "id": "chunking",
+      "title": "512 字元一段，起點每次往前多少",
+      "html": "<p>一整本書太長，檢索器需要比較小的單位。官方 cell 13 使用 Python 字串切片：每段最多 512 個字元，起點每次增加 512。第 0 段是 <code>book[0:512]</code>，第 1 段是 <code>book[512:1024]</code>。區間右端不包含在內。</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-003240.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-003240.webp\" alt=\"Notebook 的 chunk_size、stride 與字串切片\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>這段程式以字元數前進。把 stride 改小會讓相鄰片段共享一部分原文，也會增加後續需要編碼和搜尋的片段數。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=3240s\">原片 54:00</a>。</figcaption></figure><p>改成 <code>size=512, stride=384</code>，前兩段變成 <code>[0,512)</code> 與 <code>[384,896)</code>，共享 128 個字元。問題需要的關係若跨在某個切點上，下一個重疊片段有機會把前後句放在一起。</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-002400.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-002400.webp\" alt=\"每段4字、stride為3的重疊切片\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>範例每段 4 字，起點每次前進 3 字，因此相鄰完整片段重疊 1 字。換成 512 與 384，算法相同。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=2400s\">原片 40:00</a>。</figcaption></figure><pre><code>def make_chunks(text, size=512, stride=512):\n    chunks = []\n    for start in range(0, len(text), stride):\n        end = min(start + size, len(text))\n        chunks.append({\n            \"id\": f\"char-{start}\",\n            \"start\": start,\n            \"end\": end,\n            \"text\": text[start:end],\n        })\n    return chunks</code></pre><p>用位置建立 <code>id</code>，之後看到 <code>char-81408</code> 就能直接回到 <code>book[81408:81920]</code>。原文即使有相同句子，兩個出處仍有各自的位置。</p><p>原 Notebook 跨整本書連續切片，因此一段可能同時碰到兩回。本篇保留這個行為，並為每段補上與它相交的章回。想改成章回內切片時，從各回起點重新切，再把局部位置加回整本書的位移，就能保留同樣的追查方式。</p>"
+    },
+    {
+      "id": "embedding-length",
+      "title": "字元切好了，還要看看 E5 實際讀到多長",
+      "html": "<p>切片的 512 是字元；E5 的輸入上限是 <strong>512 tokens</strong>。Tokenizer 會把文字轉成模型的詞元，同時加入特殊 tokens。文件前面還有 <code>passage: </code>，這些都會占用輸入長度。</p><pre><code>from transformers import AutoTokenizer\n\ntokenizer = AutoTokenizer.from_pretrained(\"intfloat/multilingual-e5-small\")\ninputs = [\"passage: \" + c[\"text\"] for c in chunks]\nlengths = [\n    len(ids)\n    for ids in tokenizer(inputs, truncation=False)[\"input_ids\"]\n]\nprint(min(lengths), max(lengths))\nprint(\"超過 512 tokens 的段數：\", sum(n &gt; 512 for n in lengths))</code></pre><p>本篇前 16 回實跑結果如下。長度已包含前綴與特殊 tokens：</p><table><thead><tr><th>切片</th><th>段數</th><th>最短／中位／最長 tokens</th><th>超過 512</th></tr></thead><tbody><tr><td>512／512</td><td>202</td><td>159／445／490</td><td>0 段</td></tr><tr><td>512／384</td><td>269</td><td>159／446／490</td><td>0 段</td></tr></tbody></table><p>這兩組設定的原文都有完整進入 E5。把片段拉長到 1,024 字元時，第十四回的 <code>char-89088</code> 會成為 941 tokens；套用 <code>max_length=512, truncation=True</code> 後，模型讀到原片段第 563 個字元，後面 461 個字元留在截斷界線外。</p><figure><a href=\"assets/diagrams/morning-rag2025/tokenizer-boundary.webp\"><img src=\"assets/diagrams/morning-rag2025/tokenizer-boundary.webp\" alt=\"941個tokens與1024個字元的實際截斷位置\" loading=\"lazy\" width=\"1550\" height=\"817\"></a><figcaption>同一段原文用兩種單位看：512 tokens 對應這段前 563 個字元。後段送殯人物與北靜王的敘述會在這次編碼時被截去；縮小片段後，可以讓後面的文字各自取得向量。</figcaption></figure><p>這段被省略的內容包含後續送殯人物與北靜王的敘述。如果查詢問到那些內容，向量代表的文字範圍就會影響排名。可以縮小切片，或依 tokenizer 的長度在句子邊界重新分段。</p><p><a href=\"sources/code/morning-rag2025/output/tokenizer-boundary-example.json\" download>完整輸入、截斷位置與兩側原文</a>都已保存；512 字元兩組設定的逐段 token 長度在各自的 <code>chunks.json</code> 裡。E5 的長度與前綴設定見<a href=\"https://huggingface.co/intfloat/multilingual-e5-small\">模型卡</a>。</p>"
+    },
+    {
+      "id": "bm25",
+      "title": "BM25 用共同詞，把相關段落往前排",
+      "html": "<p>BM25 把問題與每段原文都切成詞，依共同詞計分。像「檣木」「薛蟠」這種帶有特定情節的詞，往往比「的」「是」有用；一個詞出現在越多文件裡，區分文件的能力通常越低。這是 sparse retrieval（稀疏檢索）的典型做法：用離散詞彙查找，而每段只占整個詞彙表的一小部分。</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-001500.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-001500.webp\" alt=\"BM25 斷詞與共同關鍵詞的匹配\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>問題與段落要先使用同一種斷詞方式。遇到專名時，直接印出 tokens，會比盲目調高取回段數更快找到錯誤。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=1500s\">原片 25:00</a>。</figcaption></figure><pre><code>import jieba\nfrom rank_bm25 import BM25Okapi\n\ntokenized_chunks = [list(jieba.cut(c[\"text\"])) for c in chunks]\nbm25 = BM25Okapi(tokenized_chunks)\n\ndef bm25_rank(query):\n    tokens = list(jieba.cut(query))\n    scores = bm25.get_scores(tokens)\n    return sorted(range(len(chunks)),\n                  key=lambda i: (-float(scores[i]), i))</code></pre><p><code>get_scores</code> 對每一段產生一個分數；排序後回傳整數索引。第 <code>i</code> 個分數仍對應 <code>chunks[i]</code>，所以原文、位置與章回都能沿用。若兩段同分，這裡以原本的索引決定先後，重跑時便能逐項比對。</p><p>本篇跟官方 cell 16 一樣，使用 <code>jieba.cut</code> 的預設詞典，保留它輸出的標點與空白。後面會遇到一個很具體的斷詞問題，再用同一批資料看修正結果。</p>"
+    },
+    {
+      "id": "bm25-numbers",
+      "title": "BM25 的加分，為什麼會漸漸變小",
+      "html": "<p>同一個詞在段落裡出現兩次，通常比一次更有線索；出現二十次時，增加的資訊已經有限。BM25 用一個會飽和的分式處理這件事，並修正段落長度：</p><p>\\[\n\\operatorname{score}(Q,D)=\n\\sum_{t\\in Q}\\operatorname{IDF}(t)\n\\frac{f(t,D)(k_1+1)}\n{f(t,D)+k_1\\left(1-b+b\\frac{|D|}{\\overline{|D|}}\\right)}.\n\\]</p><p><code>f(t,D)</code> 是詞 t 在這段出現幾次，<code>|D|</code> 是斷詞後的段落長度，<code>平均 |D|</code> 是整個索引的平均。<code>k₁</code> 控制重複詞的加分如何飽和，<code>b</code> 控制長度校正。本篇與 <a href=\"https://github.com/dorianbrown/rank_bm25/blob/0.2.2/rank_bm25.py\">rank_bm25 0.2.2 原碼</a>預設相同：<code>k₁=1.5、b=0.75</code>。</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-001740.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-001740.webp\" alt=\"BM25 的詞頻飽和與長度校正公式\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>把稀有度 IDF 與後面的分式分開看：前者決定這個詞多有辨識力，後者決定它在這段出現幾次、這段多長時該加多少分。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=1740s\">原片 29:00</a>。</figcaption></figure><p>先把 IDF 固定，只算後面那個分式：</p><table><thead><tr><th>詞在段落中的次數</th><th>段長等於平均</th><th>段長是平均的兩倍</th></tr></thead><tbody><tr><td>1</td><td>1.0000</td><td>0.6897</td></tr><tr><td>2</td><td>1.4286</td><td>1.0811</td></tr><tr><td>4</td><td>1.8182</td><td>1.5094</td></tr></tbody></table><p>例如平均長度的段落，詞頻從 1 增到 2，貢獻由 1 增為約 1.43；詞頻增到 4，也只到約 1.82。相同詞頻放進更長的段落，分數會往下調。</p><details><summary>這份套件的 IDF 怎麼算？</summary><p>若索引有 N 段，詞 t 出現在 n 段，原碼先算 <code>log((N−n+0.5)/(n+0.5))</code>。負值再換成 <code>epsilon × 全詞彙平均 IDF</code>，預設 <code>epsilon=0.25</code>。它也會逐一走過 query 的 tokens，同一詞在問題裡重複出現時，貢獻會重複累加。對照套件分數時，使用這套實作的斷詞、IDF 與參數，數字才對得上。</p></details>"
+    },
+    {
+      "id": "tokenization-failure",
+      "title": "「賈政是」黏成一個詞，答案段落掉到第 115 名",
+      "html": "<p>公開題索引 1 問「賈政是賈寶玉的什麼親屬？」直接把這句交給預設 jieba，得到：</p><pre><code>[\"賈政是\", \"賈寶玉\", \"的\", \"什麼\", \"親屬\", \"？\"]</code></pre><p>在本篇的 202 個片段裡，<code>賈政是</code> 與 <code>親屬</code> 都沒有出現；完整的 <code>賈寶玉</code> 只出現在 1 段。問題裡最有用的人名被黏住後，排序主要受到其他詞牽動。</p><p>第二回的 <code>char-11264</code> 有「次子賈政」，接著介紹「這政老爹的夫人王氏」與後來出生、取名寶玉的公子。這段直接支持父子關係，卻在原 BM25 排名第 <strong>115</strong>。</p><p>這次修正只把「賈政」加進詞典，並讓問題與原文都重新斷詞：</p><pre><code>cutter = jieba.Tokenizer()\ncutter.add_word(\"賈政\", freq=10000)\n\ntokenized_chunks = [list(cutter.cut(c[\"text\"])) for c in chunks]\nbm25 = BM25Okapi(tokenized_chunks)\nquery_tokens = list(cutter.cut(\"賈政是賈寶玉的什麼親屬？\"))\nscores = bm25.get_scores(query_tokens)\nranked = sorted(range(len(chunks)),\n                key=lambda i: (-float(scores[i]), i))</code></pre><p><code>freq=10000</code> 是本次給詞典的優先程度，讓斷詞器保留這個名字。修正後開頭變成 <code>[\"賈政\", \"是\", \"賈寶玉\", …]</code>；<code>賈政</code> 在 21 段裡可被匹配，<strong>同一個答案段落升到第 7 名</strong>。若取前 10 段，它就能進入 prompt。</p><p>這是一個從失敗回查輸入的例子：看到答錯，先讀檢索前幾名，再印 query tokens，便能把修改落在詞典。<a href=\"sources/code/morning-rag2025/output/tokenization-repair.json\" download>前後完整排名與 tokens</a>及<a href=\"sources/code/morning-rag2025/analyze_retrieval.py\" download>重跑程式</a>都附在本篇。</p>"
+    },
+    {
+      "id": "dense",
+      "title": "把意思編成向量，搜尋換過說法的段落",
+      "html": "<p>問題與原文用詞不同時，還可以比較它們的向量。Embedding 模型把一段文字轉成固定長度的數列；語意相近的問題與段落，在訓練後會傾向得到較接近的表示。Dense retrieval（稠密檢索）用這整個向量計算相似度。</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-001860.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-001860.webp\" alt=\"稀疏與向量檢索合成混合檢索\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>BM25 看共同詞，embedding 提供另一份依語意表示得到的排名。後面會保留兩份排名，觀察它們對同一道題找到哪些不同內容。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=1860s\">原片 31:00</a>。</figcaption></figure><p>這份作業使用餘弦相似度，比較兩個向量的方向：</p><p>\\[\n\\cos(q,d)=\\frac{q^\\mathsf{T}d}{\\|q\\|_2\\|d\\|_2}.\n\\]</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-002130.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-002130.webp\" alt=\"蘋果、香蕉與汽車的二維向量例子\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>蘋果與香蕉從原點出發的方向很接近。作業採用 cosine，計算時以原點到各點的向量為準。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=2130s\">原片 35:30</a>。</figcaption></figure><p>用投影片的蘋果 <code>(2.8,5.2)</code>、香蕉 <code>(1.8,3.8)</code>、汽車 <code>(5.7,1.3)</code> 計算，蘋果與香蕉約為 <strong>0.9987</strong>，蘋果與汽車約為 <strong>0.6580</strong>。把每個向量先除以自己的長度，之後直接做內積，就會得到同樣的 cosine。</p><p>官方 cell 16 載入 <code>intfloat/multilingual-e5-large</code>。本篇 CPU 實驗使用同系列 <code>multilingual-e5-small</code>，輸出 384 維向量；兩者的共同輸入格式是問題加 <code>query: </code>、文件加 <code>passage: </code>。每份排名的模型與設定會標在結果檔裡。</p><p>E5 的模型卡也說明，這類向量的 cosine 常集中在 0.7–1.0。用分數比較同一問題的候選先後，並讀取排名前面的實際原文；判斷完整答案時，再對照問題要求的關係與細節。</p>"
+    },
+    {
+      "id": "e5-prefixes",
+      "title": "query: 與 passage: 要真的放進文字",
+      "html": "<p>依<a href=\"https://huggingface.co/intfloat/multilingual-e5-large\">E5 模型卡</a>，問題與文件在訓練時使用不同前綴，中文也沿用英文的 <code>query: </code> 和 <code>passage: </code>。明確寫出輸入，可以直接確認模型收到什麼：</p><pre><code>from sentence_transformers import SentenceTransformer\n\nembedding_model = SentenceTransformer(\"intfloat/multilingual-e5-large\")\ndoc_vecs = embedding_model.encode(\n    [\"passage: \" + c[\"text\"] for c in chunks],\n    normalize_embeddings=True,\n)\nq_vec = embedding_model.encode(\n    [\"query: \" + query],\n    normalize_embeddings=True,\n)[0]\ndense_scores = doc_vecs @ q_vec\ndense_rank = sorted(range(len(chunks)),\n                    key=lambda i: (-float(dense_scores[i]), i))</code></pre><figure><a href=\"assets/frames/morning-rag2025/frame-003270.webp\"><img src=\"assets/frames/morning-rag2025/frame-003270.webp\" alt=\"原 Notebook 建立 BM25 與 E5 文件向量\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>原 cell 16 把 chunks 直接交給 encode。依模型卡調整時，在文件端加上 passage:，問題端也使用對應的 query:，然後重建文件向量。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=3270s\">原片 54:30</a>。</figcaption></figure><details><summary>原 Notebook 的 prompt_name=\"query\" 會做什麼？</summary><p><code>prompt_name</code> 會到 <code>embedding_model.prompts</code> 裡查出一段前綴。原 Notebook 沒有鎖定 SentenceTransformers 5.1.1；本篇另外核對的 <a href=\"https://github.com/UKPLab/sentence-transformers/blob/v5.1.1/sentence_transformers/SentenceTransformer.py\">5.1.1 原碼</a>，預設字典是 <code>{\"query\": \"\", \"document\": \"\"}</code>。2026-11-11 查到的 E5-large 模型庫也沒有提供 <code>config_sentence_transformers.json</code> 來改寫它；在這組設定裡，<code>prompt_name=\"query\"</code> 會取到空字串。</p><p>執行原 cell 時可印出 <code>embedding_model.prompts</code> 看實際設定；上面的改寫直接把前綴加入文字。本篇數值實驗使用 Transformers 4.57.3 的 AutoModel 與手動 pooling，SentenceTransformers 5.1.1 是這裡的原碼對照版本。</p></details><p>固定 E5-small 權重、202 個片段與六道問題，只換前綴，兩個關鍵片段的 dense 名次如下：</p><table><thead><tr><th>問題前綴</th><th>文件前綴</th><th>鳳姐約定地點段</th><th>劉姥姥完整資助段</th></tr></thead><tbody><tr><td>空字串</td><td>空字串</td><td>2</td><td>10</td></tr><tr><td>空字串</td><td>passage:</td><td>3</td><td>12</td></tr><tr><td>query:</td><td>空字串</td><td>1</td><td>13</td></tr><tr><td>query:</td><td>passage:</td><td>1</td><td>14</td></tr></tbody></table><p>鳳姐題在加上問題前綴後，把含「西邊穿堂」的段落排到第一；劉姥姥的資助段則往後移。本篇採模型卡格式作為後續實驗起點，保留這兩種變化，接著調整切片與融合方式。<a href=\"sources/code/morning-rag2025/output/prefix-comparison.json\" download>四組完整排名</a>可逐題比較。</p>"
+    },
+    {
+      "id": "embedding-mechanics",
+      "title": "每個 token 的表示，如何變成一個段落向量",
+      "html": "<p>本篇 CPU 程式依 <a href=\"https://huggingface.co/intfloat/multilingual-e5-small\">E5-small 模型卡</a>做 masked mean pooling：將有效 tokens 的隱藏向量平均，padding 的位置不參與。這樣不同長度的段落都會得到同樣的 384 維輸出。</p><table><thead><tr><th>一步</th><th>一批 8 段的形狀</th><th>內容</th></tr></thead><tbody><tr><td>Tokenizer</td><td>input_ids、attention_mask：8 × L</td><td>L 是這一批補齊後的長度，最多 512</td></tr><tr><td>Encoder</td><td>8 × L × 384</td><td>每個 token 的向量</td></tr><tr><td>Masked mean</td><td>8 × 384</td><td>沿 token 軸平均有效位置</td></tr><tr><td>L2 normalization</td><td>8 × 384</td><td>每一列的長度調成 1</td></tr></tbody></table><pre><code>import torch\nimport torch.nn.functional as F\nfrom transformers import AutoModel\n\nencoder = AutoModel.from_pretrained(\"intfloat/multilingual-e5-small\").eval()\nbatch = tokenizer(\n    [\"passage: \" + c[\"text\"] for c in chunks[:8]],\n    padding=True, truncation=True, max_length=512,\n    return_tensors=\"pt\",\n)\nwith torch.inference_mode():\n    hidden = encoder(**batch).last_hidden_state\n    mask = batch[\"attention_mask\"][..., None]\n    pooled = (hidden * mask).sum(dim=1) / mask.sum(dim=1)\n    vectors = F.normalize(pooled, p=2, dim=1)</code></pre><p><code>attention_mask=1</code> 的位置都會參與平均，包含這個 tokenizer 保留的特殊 tokens。問題同樣處理，只把前綴換成 <code>query: </code>。整批 202 段編好後，文件矩陣是 <code>202 × 384</code>；六個問題是 <code>6 × 384</code>；做 <code>query_vectors @ document_vectors.T</code> 得到 <code>6 × 202</code> 分數。</p><p>實跑的 202 段原始向量長度約為 4.413–4.815。正規化後，長度與 1 的最大差距約 <code>1.19×10⁻⁷</code>；正規化內積與直接計算 cosine 的最大差距約 <code>8.94×10⁻⁷</code>。浮點誤差之外，兩種計算法給出同一個相似度。</p><p>文件向量建立一次後，可以反覆用於不同問題；改切片或前綴時，再重新編碼文件。完整批次程式在 <a href=\"sources/code/morning-rag2025/run_retrieval.py\" download>run_retrieval.py</a>。</p>"
+    },
+    {
+      "id": "rrf",
+      "title": "RRF 把兩份名次合成一份排名",
+      "html": "<p>BM25 與 cosine 使用不同的分數尺度。RRF（Reciprocal Rank Fusion）把各路結果換成名次來加分：排第 r 名的片段，得到 <code>1/(k+r)</code>。每條檢索路徑的貢獻相加後，再排一次。</p><p>\\[\n\\operatorname{RRF}(d)=\\sum_{m:\\,d\\in L_m}\\frac{1}{k+\\operatorname{rank}_m(d)}.\n\\]</p><p>分母是<strong>整個 k 加名次</strong>，排名從 1 起算。常數 <code>k=60</code> 讓相鄰名次的分數差距較平緩；某片段沒出現在一路的候選裡，那一路就沒有貢獻。</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-002220.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-002220.webp\" alt=\"兩份五片段排名的 RRF 手算例子\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>c1 在兩路排第 1、2，所以是 1/61＋1/62；c4 與 c3 很接近，保留完整精度排序後，c4 仍在 c3 前面。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=2220s\">原片 37:00</a>。</figcaption></figure><table><thead><tr><th>片段</th><th>BM25 名次</th><th>Dense 名次</th><th>RRF，k=60</th></tr></thead><tbody><tr><td>c1</td><td>1</td><td>2</td><td>0.03252247</td></tr><tr><td>c5</td><td>4</td><td>1</td><td>0.03201844</td></tr><tr><td>c4</td><td>2</td><td>4</td><td>0.03175403</td></tr><tr><td>c3</td><td>3</td><td>3</td><td>0.03174603</td></tr><tr><td>c2</td><td>5</td><td>5</td><td>0.03076923</td></tr></tbody></table><p>把 c5 移到 BM25 第一名時，它會不會超過 c1？可以在下面先改排名，再看總分。把一個片段從其中一路移除，也能觀察少了一票後的變化。</p><div data-lab=\"rrf\"></div><pre><code>def rrf(*ranked_lists, k=60):\n    scores = {}\n    for ranked in ranked_lists:\n        for rank, doc_id in enumerate(ranked, start=1):\n            scores[doc_id] = scores.get(doc_id, 0.0) + 1 / (k + rank)\n    return sorted(scores, key=lambda i: (-scores[i], i))</code></pre><p>這裡的 <code>doc_id</code> 沿用前面函式回傳的整數索引。原 Notebook 回傳的是片段字串，因此 RRF 內的同名變數實際上拿文字當 key；改用索引後，排名能直接連回 <code>chunks[i]</code> 的位置與章回。</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-003330.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-003330.webp\" alt=\"BM25、embedding與RRF三個檢索函式\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>兩路排序後再融合；程式中的 start=1 對應公式的一起算名次。改寫時維持兩路使用同一批 chunk 索引。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=3330s\">原片 55:30</a>。</figcaption></figure>"
+    },
+    {
+      "id": "rrf-candidates",
+      "title": "候選 N、RRF 常數 k、最後 top_k，各管一件事",
+      "html": "<p>這三個數字很容易都被叫成 k。實際調整時，用它們出現的位置來想：</p><table><thead><tr><th>參數</th><th>在哪裡用</th><th>影響什麼</th></tr></thead><tbody><tr><td>候選 N</td><td>每路融合前取前 N 名</td><td>哪些片段有機會得到這一路的分數</td></tr><tr><td>RRF 的 k</td><td>分母 k＋rank，本文為 60</td><td>名次差距如何轉成分數差距</td></tr><tr><td>最後 top_k</td><td>融合完送入模型的段數</td><td>prompt 會包含哪些原文</td></tr></tbody></table><pre><code>candidates_bm25 = bm25_rank(query)[:30]\ncandidates_dense = dense_rank[:30]\nfused_ids = rrf(candidates_bm25, candidates_dense, k=60)\nselected_ids = fused_ids[:5]  # 最後送入 5 段</code></pre><p>官方 cell 18 先排所有 chunks，後面的 baseline 才取前 10 或 15 段。本篇主要實驗也讓全部 202 段參與融合。針對劉姥姥題，另外直接用已保存的排名改候選 N，完整資助段 <code>char-44032</code> 的位置如下：</p><table><thead><tr><th>每路候選 N</th><th>該段 RRF 分數</th><th>融合後名次</th></tr></thead><tbody><tr><td>5</td><td>1/62＝0.01612903</td><td>3</td></tr><tr><td>10</td><td>1/62＝0.01612903</td><td>7</td></tr><tr><td>30</td><td>1/62＋1/74＝0.02964255</td><td>7</td></tr><tr><td>202</td><td>1/62＋1/74＝0.02964255</td><td>7</td></tr></tbody></table><p>它在 BM25 是第 2、dense 是第 14。N=10 時還拿不到 dense 那一票，卻有更多其他片段獲得兩路加分，所以從 N=5 的第 3 名降到第 7 名。若最後只取 3 段，這個候選範圍的改動就會把資助金額擠出 prompt。</p><p>因此調 N 時直接看最終選入的原文；調 <code>top_k</code> 時則看答案需要的幾組證據是否齊備。<a href=\"sources/code/morning-rag2025/output/rrf-candidate-cutoff.json\" download>這四組融合結果</a>保留了全部候選與分數。</p>"
+    },
+    {
+      "id": "run-an-experiment",
+      "title": "用前 16 回跑一次完整檢索",
+      "html": "<p>這次取連續的第一到第十六回，從全文位置 0 到第十七回起點 103,093；範圍由章回邊界決定。再選公開題中出題章回落在這個範圍的六題，索引是 <code>1、4、6、10、15、20</code>。原文、題目、參考答案與所有候選排名都在<a href=\"sources/code/morning-rag2025/output/inputs.json\" download>實驗輸入</a>裡。</p><p>預設斷詞、E5-small 權重與 query／passage 前綴固定，對照 <code>512/512</code> 和 <code>512/384</code> 兩種切片。每組都跑 BM25、dense 與兩路全部候選的 RRF，RRF 常數為 60。</p><p>在這個專案根目錄的 PowerShell，沿用本次已安裝的 Python 環境：</p><pre><code>.\\.qa\\torch-env\\Scripts\\python.exe sources/code/morning-rag2025/run_retrieval.py\n.\\.qa\\torch-env\\Scripts\\python.exe sources/code/morning-rag2025/compare_prefixes.py\n.\\.qa\\torch-env\\Scripts\\python.exe sources/code/morning-rag2025/analyze_retrieval.py</code></pre><p>第一支重建兩組索引與排名；第二支比較四種前綴；第三支依已保存的結果計算證據覆蓋、候選截斷與斷詞修正。主要檢索這次以 4 個 CPU 執行緒、batch 8、float32 執行，資料與權重備妥後，兩組設定合計約 76.06 秒。</p><table><thead><tr><th>檔案</th><th>打開後看什麼</th></tr></thead><tbody><tr><td><a href=\"sources/code/morning-rag2025/output/size512-stride512-chunks.json\" download>512/512 的 chunks</a></td><td>原文、位移、相交章回與實際 token 長度</td></tr><tr><td><a href=\"sources/code/morning-rag2025/output/size512-stride512-results.json\" download>512/512 的結果</a></td><td>六題、三方法的完整排名與前十段原文</td></tr><tr><td><a href=\"sources/code/morning-rag2025/output/size512-stride384-results.json\" download>512/384 的結果</a></td><td>改成重疊後，哪些片段進出前幾名</td></tr><tr><td><a href=\"sources/code/morning-rag2025/output/summary.json\" download>版本、時間與計算結果</a></td><td>程式實際使用的環境與各組數字</td></tr><tr><td><a href=\"sources/code/morning-rag2025/output/evidence-coverage.json\" download>人工選定的證據區間</a></td><td>棺材、鳳姐、劉姥姥三題需要的原文與覆蓋位置</td></tr></tbody></table><details><summary>換一台機器重跑</summary><p>主要套件為 PyTorch、Transformers 4.57.3、jieba 0.42.1、rank-bm25 0.2.2 與 SentencePiece。這次實跑使用 Python 3.12.14、PyTorch 2.15.0+cpu、NumPy 2.5.4。安裝好環境後，執行 <a href=\"sources/code/morning-rag2025/prepare_inputs.py\" download>prepare_inputs.py</a> 取得公開資料與 E5-small，再跑上面三支程式。已保存的 E5-small 權重約 471 MB；核心檢索程式從專用資料夾載入。</p><pre><code>python -m pip install torch transformers==4.57.3 jieba==0.42.1 rank-bm25==0.2.2 sentencepiece\npython sources/code/morning-rag2025/prepare_inputs.py\npython sources/code/morning-rag2025/run_retrieval.py</code></pre></details>"
+    },
+    {
+      "id": "six-query-results",
+      "title": "先看六題的排名，再讀答案需要的句子",
+      "html": "<p>以下是 512 字元、不重疊、預設 jieba 的結果，E5 使用明確前綴。每格數字表示：依排名往下看，<strong>第幾段首次碰到資料標示的出題章回</strong>。</p><table><thead><tr><th>公開題索引與問題</th><th>BM25</th><th>E5-small</th><th>RRF</th></tr></thead><tbody><tr><td>1：賈政與寶玉的親屬關係</td><td>24</td><td>20</td><td>40</td></tr><tr><td>4：與黛玉並稱的女主角</td><td>8</td><td>8</td><td>2</td></tr><tr><td>6：寶釵母親的稱呼</td><td>3</td><td>12</td><td>1</td></tr><tr><td>10：檣木棺材原供誰使用</td><td>1</td><td>1</td><td>1</td></tr><tr><td>15：鳳姐約賈瑞在哪裡等</td><td>1</td><td>1</td><td>1</td></tr><tr><td>20：劉姥姥的引見人與資助</td><td>1</td><td>1</td><td>1</td></tr></tbody></table><p>在這六題裡，前十名至少碰到出題章回的題數，BM25 是 5 題、E5-small 是 4 題、RRF 是 5 題。這個數字適合快速抓出搜尋範圍偏掉的問題。</p><p>接著讀內容：鳳姐題的 RRF 第一段停在她與賈瑞說話的前半部，真正約定「西邊穿堂」在第二段；劉姥姥題第一段已經是第六回的會面場景，完整資助金額卻排到第七。要挑送入模型的內容，就沿著問題要求的關係繼續找。</p><p>第一題也能對照前面的斷詞修正：資料標示的第二回首次出現於 BM25 第 24 名，而真正支持父子關係的 <code>char-11264</code> 當時排第 115。加進「賈政」後，那個具體證據段升到第 7 名，才改變了前十段的內容。</p>"
+    },
+    {
+      "id": "coffin-evidence",
+      "title": "棺材題：三路都找到同一句話",
+      "html": "<p>公開題索引 10 所需的關係是「這副檣木原本供誰使用」。本次三路都把 <code>char-81408</code> 排第一；其中原文位置 <code>[81589,81680)</code> 寫道：</p><blockquote><p>可巧薛蟠來吊問，因見賈珍尋好板，便說道：「我們木店里有一副板，叫作什麼檣木，出在潢海鐵网山上，作了棺材，萬年不坏。這還是當年先父帶來，原系義忠親王老千歲要的，因他坏了事，就不曾拿去。」</p></blockquote><p>提供木板的人是薛蟠，現在要用的人是賈珍這邊，原本訂下的人則是義忠親王老千歲。把這三個角色看清楚，答案就可以直接寫「原本是為義忠親王老千歲準備的」。</p><table><thead><tr><th>方法</th><th>char-81408 的名次</th><th>該方法分數</th></tr></thead><tbody><tr><td>BM25</td><td>1</td><td>29.4317047</td></tr><tr><td>E5-small cosine</td><td>1</td><td>0.9011691</td></tr><tr><td>RRF</td><td>1</td><td>1/61＋1/61＝0.0327869</td></tr></tbody></table><p>這三欄各自用於本方法的排序。RRF 使用的是第一、第一這兩個名次，所以剛好得到兩份 <code>1/61</code>。</p><figure><a href=\"assets/frames/morning-rag2025/frame-003690.webp\"><img src=\"assets/frames/morning-rag2025/frame-003690.webp\" alt=\"官方 RAG 範例引用原文後回答義忠親王老千歲\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>原 Notebook 加入原文後，答案沿著「原系義忠親王老千歲要的」這個關係回答。對照開頭的直接問答，可以看到 context 加進了哪條資訊。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=3690s\">原片 61:30</a>。</figcaption></figure><p>本篇的 CPU 實驗產出檢索排名與原文；上圖的生成回答是官方 Notebook 已提供的前後示例。要自己接上同一個 Gemma，後面會把 chat messages 與生成迴圈接好。</p>"
+    },
+    {
+      "id": "two-part-evidence",
+      "title": "劉姥姥題：引見人和資助內容分在兩處",
+      "html": "<p>公開題索引 20 問：「劉姥姥首次入榮府求濟時，透過誰的牽線得以見到鳳姐？鳳姐最終給了她哪些實際資助？」完整回答要同時找出引見人，以及金額和用途。</p><h3>引見人：周瑞家的</h3><p><code>char-40960</code> 裡有「周瑞家的先將劉姥姥起初來歷說明」，接著說「所以我帶了他進來了」。另一段 <code>char-41984</code> 也寫到周瑞家的把人帶到鳳姐面前；兩處都能支撐這部分答案。</p><h3>資助：二十兩銀子與一吊錢</h3><p><code>char-44032</code> 保留了這段完整敘述：</p><blockquote><p>鳳姐看見，笑而不睬，只命平兒把昨兒那包銀子拿來，再拿一吊錢來，都送到劉姥姥的跟前。鳳姐乃道：「這是二十兩銀子，暫且給這孩子做件冬衣罷。若不拿著，就真是怪我了。這錢雇車坐罷。」</p></blockquote><p>實際交出去的是<strong>二十兩銀子，用來做冬衣；另有一吊錢作車費</strong>。答案把兩個用途寫清楚，就能對上原文。</p><table><thead><tr><th>512／512 設定</th><th>引見證據最早齊備</th><th>完整資助段名次</th><th>兩部分都齊備的最小 top_k</th></tr></thead><tbody><tr><td>BM25</td><td>3</td><td>2</td><td>3</td></tr><tr><td>E5-small</td><td>2</td><td>14</td><td>14</td></tr><tr><td>RRF</td><td>2</td><td>7</td><td>7</td></tr></tbody></table><p>三路的第一名都是 <code>char-42496</code>，內容是鳳姐接待劉姥姥、周瑞家的從旁傳話。只把這段交給模型，所問的資助金額還沒出現。以 RRF 取前五段時，引見人的線索已進入 prompt，金額與用途仍在第七段。</p><p>上表把本篇人工讀出的支持句標成原文區間，再看前 K 段合起來是否涵蓋它們；引見人允許採用任一段可直接支持的敘述。你也可以在<a href=\"sources/code/morning-rag2025/output/evidence-coverage.json\" download>證據區間檔</a>看到每個範圍與原句。</p>"
+    },
+    {
+      "id": "overlap-results",
+      "title": "加上重疊後，完整證據往前移了多少",
+      "html": "<p>把 stride 從 512 改成 384，片段數從 202 增為 269，增加約 33%。同樣用 E5-small、batch 8、4 個 CPU 執行緒，這次文件編碼由 31.32 秒增為 40.99 秒。每個片段起點改變後，周邊文字與向量也跟著改變。</p><p>劉姥姥題的完整資助段改為 <code>char-44160</code>。它在 RRF 由第 7 移到第 3；引見人的可用敘述則最早在第 5 段齊備，因此<strong>整題仍要取前 5 段，才能湊齊兩部分證據</strong>。</p><figure><a href=\"assets/diagrams/morning-rag2025/evidence-depth.webp\"><img src=\"assets/diagrams/morning-rag2025/evidence-depth.webp\" alt=\"劉姥姥題在兩種stride下完整證據所需top-k\" loading=\"lazy\" width=\"1573\" height=\"828\"></a><figcaption>用同一題、同一組支持句比較：E5-small 的完整證據深度由 14 降到 8，RRF 由 7 降到 5；BM25 則由 3 增到 4。選設定時，看問題所需內容在哪裡齊備。</figcaption></figure><p>這題的完整資助句在兩組設定裡都能落在單一片段內。這次排名變化來自切片起點、同段上下文與整體候選組合的變化。重疊也會產生相近片段，占用更多的前 K 名位置。</p><p>另外兩題的結果相當直觀：棺材題三路都取第一段就有指定證據；鳳姐題在兩種 stride 下，BM25 與 RRF 都要取前兩段，dense 取第一段。把好案例與失敗案例一起看，才能選出適合這批問題的切片方式。</p><p>若要繼續改，下一輪可固定檢索方法與問題，試章回內按句子切片；讀前幾名時，直接比較人物指代與事件關係有沒有留在同段。當前這兩組原始排名已保留，方便逐題對照。</p>"
+    },
+    {
+      "id": "context-and-prompt",
+      "title": "把選到的原文組成模型看得懂的問題",
+      "html": "<p>官方 Medium 用 BM25 前 10 段，Strong 用 RRF 前 10 段，Boss 範例取 RRF 前 15 段並留下調整點。檢索完成後，把選中的片段與問題放進 chat messages，生成模型就能讀到具體證據。</p><figure><a href=\"assets/frames/morning-rag2025/frame-003370.webp\"><img src=\"assets/frames/morning-rag2025/frame-003370.webp\" alt=\"直接問答與 RAG 的 prompt 模板\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>RAG 的 user prompt 多了原文片段；system prompt 要求從這些內容回答。改 prompt 時，先確認送入的片段已包含你期待模型回答的關係。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=3370s\">原片 56:10</a>。</figcaption></figure><p>例如劉姥姥題可以組成：</p><pre><code>請根據提供的《紅樓夢》原文回答問題。\n多個子問題逐一回答；原文不足時，指出缺少的資料。\n回答精簡，保留人物、關係、金額與用途。\n\n問題：劉姥姥首次入榮府求濟時，透過誰的牽線得以見到鳳姐？\n鳳姐最終給了她哪些實際資助？\n\n原文：\n[char-40960｜第6回]\n周瑞家的先將劉姥姥起初來歷說明……所以我帶了他進來了。\n\n[char-44032｜第6回]\n……再拿一吊錢來……這是二十兩銀子，暫且給這孩子做件冬衣罷……\n這錢雇車坐罷。</code></pre><p>這裡縮短原文是為了閱讀方便；程式使用選入片段的完整文字。像 <code>char-44032</code> 這種標記可以幫你回查出處，章回也讓不同場景更容易分清。</p><p>模型的目標回答可以很短：「由周瑞家的引見。鳳姐給了二十兩銀子做冬衣，另給一吊錢作車費。」接著對照生成結果是否保留這三項資訊：引見人、兩種金額、各自用途。</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-003480.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-003480.webp\" alt=\"Boss baseline 融合排名後取前15段並生成回答\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>切換前 10 或 15 段時，生成模型與問題保持相同；讀最後送進去的 context，就能看出增加的片段帶來哪條新線索。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=3480s\">原片 58:00</a>。</figcaption></figure>"
+    },
+    {
+      "id": "context-budget",
+      "title": "用生成模型的 tokenizer，算完整 prompt 多長",
+      "html": "<p>送入 Gemma 前，要用 <strong>Gemma 自己的 tokenizer</strong>算長度。前面 E5 的 512-token 上限控制每段文件如何編成向量；Gemma 這一步則要容納指令、問題、所有選入片段、角色格式與接下來的輸出。</p><p>本篇取得的<a href=\"https://huggingface.co/unsloth/gemma-3-4b-it/blob/main/config.json\">指定模型設定</a>，文字部分的 <code>max_position_embeddings</code> 為 131,072。投影片以「128k」介紹這個 context window，單位是 tokens。</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-002760.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-002760.webp\" alt=\"Gemma context window與逐步增加輸入的調整建議\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>從少量片段開始增加，逐次看答案需要的資訊是否補齊。投影片用長 context 評估曲線提醒你觀察實際回答表現；這份作業可以直接用公開題追查新增片段帶來的影響。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=2760s\">原片 46:00</a>。</figcaption></figure><p>下面用本篇的劉姥姥題、RRF 結果與上一節的指令，實際套入 Gemma chat template 計數：</p><table><thead><tr><th>最後取幾段</th><th>stride 512</th><th>stride 384</th></tr></thead><tbody><tr><td>3</td><td>1,449 tokens</td><td>1,474 tokens</td></tr><tr><td>5</td><td>2,339 tokens</td><td>2,408 tokens</td></tr><tr><td>10</td><td>4,663 tokens</td><td>4,697 tokens</td></tr><tr><td>15</td><td>6,962 tokens</td><td>6,982 tokens</td></tr></tbody></table><p>這些數字已包含角色與生成開頭。以 stride 512、前十段為例，再預留官方的 256 個輸出 tokens，總預算是 <code>4663+256=4919</code>。實際回答在遇到結束符號時可以提早停止。</p><pre><code>chats = make_messages(query, selected_ids)\ninput_ids = llm_tokenizer.apply_chat_template(\n    chats, tokenize=True, add_generation_prompt=True,\n)\nprint(\"輸入 tokens：\", len(input_ids))\nprint(\"含輸出預留：\", len(input_ids) + 256)</code></pre><p>這份 Gemma template 會把起始 system 指令放到第一個 user turn 前面，再加上 <code>&lt;start_of_turn&gt;model</code> 等待模型回答。用 <code>apply_chat_template</code> 計數，格式本身就會一起算進去。<a href=\"sources/code/morning-rag2025/measure_context.py\" download>計數程式</a>與<a href=\"sources/code/morning-rag2025/output/gemma-context-lengths.json\" download>八組完整 messages、rendered prompt 與長度</a>已附上。</p>"
+    },
+    {
+      "id": "load-local-generator",
+      "title": "接上作業指定的 4-bit Gemma",
+      "html": "<p>2025 HW2 固定用 <code>unsloth/gemma-3-4b-it</code> 生成回答；前處理、檢索與開源模型的選擇可調整。當年度規則要求使用開源模型，生成階段沿用指定 Gemma，不接需要 API key 的服務。</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-001380.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-001380.webp\" alt=\"2025 HW2 固定生成模型與開源模型規則\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>比對作業設定時，把改動集中在資料切片、檢索、context 與 prompt；生成端沿用指定模型。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=1380s\">原片 23:00</a>。</figcaption></figure><p><a href=\"sources/code/morning-rag2025/rag-workshop-followalong.ipynb\" download>講義跟做 Notebook</a>已把附位置的 chunks、BM25、明確 E5 前綴、RRF 與生成接好。上傳到 Colab 並選 GPU後，依序執行；它預設使用官方 E5-large 和完整 120 回。前面的六題 CPU 實驗則使用 E5-small，結果檔中的模型名稱可直接對照。</p><p>原 cell 20 採 4-bit NF4 權重量化、double quantization，計算 dtype 設為 bfloat16：</p><pre><code>bnb_config = BitsAndBytesConfig(\n    load_in_4bit=True,\n    bnb_4bit_use_double_quant=True,\n    bnb_4bit_quant_type=\"nf4\",\n    bnb_4bit_compute_dtype=torch.bfloat16,\n)\nllm = AutoModelForCausalLM.from_pretrained(\n    \"unsloth/gemma-3-4b-it\",\n    quantization_config=bnb_config,\n    torch_dtype=torch.bfloat16,\n    low_cpu_mem_usage=True,\n)\nllm_tokenizer = AutoTokenizer.from_pretrained(\"unsloth/gemma-3-4b-it\")</code></pre><figure><a href=\"assets/frames/morning-rag2025/frame-003350.webp\"><img src=\"assets/frames/morning-rag2025/frame-003350.webp\" alt=\"官方 Notebook 的4-bit Gemma載入設定\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>4-bit 控制權重的儲存方式；compute dtype 指定計算時的數值格式。程式後面再把模型與對應 tokenizer 交給生成 pipeline。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=3350s\">原片 55:50</a>。</figcaption></figure><p><code>from_pretrained</code> 取得權重後，<code>llm_pipe(chats)</code> 會在目前執行環境裡呼叫模型。跟做 Notebook 的安裝格已列出 Transformers 4.57.3、SentenceTransformers 5.1.1、jieba、rank-bm25、bitsandbytes、Accelerate 與 SentencePiece，程式使用同一組 chunks 串接各步。</p>"
+    },
+    {
+      "id": "generation-loop",
+      "title": "一個問題，產生一個同位置的回答",
+      "html": "<p>生成 pipeline 沿用官方的貪婪解碼：每一步選目前分數最高的 token。這裡的 <code>max_new_tokens=256</code> 控制新輸出長度；<code>do_sample=False</code> 時，範例也把 sampling 的 temperature、top_p、top_k 設為 None。</p><pre><code>llm_pipe = pipeline(\n    \"text-generation\",\n    model=llm,\n    tokenizer=llm_tokenizer,\n    max_new_tokens=256,\n    do_sample=False,\n    temperature=None, top_p=None, top_k=None,\n)\n\nresponses = []\nfor i, query in enumerate(queries):\n    selected_ids = selected_per_query[i]\n    chats = make_messages(query, selected_ids)\n    reply = llm_pipe(chats)[0][\"generated_text\"][-1][\"content\"].strip()\n    responses.append(reply[:512])</code></pre><p><code>generated_text</code> 在這個 chat 介面裡是一串訊息；<code>[-1][\"content\"]</code> 取最後那則模型回答。<code>responses.append</code> 沿用 queries 順序，於是最後第幾個答案仍然對應第幾個問題。</p><table><thead><tr><th>程式設定</th><th>單位與用途</th></tr></thead><tbody><tr><td>檢索的 top_k=10</td><td>選入 10 個原文片段</td></tr><tr><td>pipeline 的 top_k=None</td><td>這個參數屬於 token sampling；本例採貪婪解碼</td></tr><tr><td>max_new_tokens=256</td><td>最多新生成 256 個 tokens</td></tr><tr><td>reply[:512]</td><td>將回答保存為最多 512 個字元，對齊評分截斷</td></tr></tbody></table><p>跟做 Notebook 先以 <code>N_TO_RUN=3</code> 展示三題，讓你讀問題、選入原文與回答。看過結果後，把它改成 100，重跑生成與輸出格，就會得到完整答案陣列。</p><p>比較 BM25、dense、RRF 時，固定模型與 prompt，改 <code>METHOD</code>。要看 context 用量，固定方法後改 <code>TOP_K</code>。每次生成完成就另存一個檔名，下一輪可直接逐題比較哪裡變好、哪裡漏掉資料。</p>"
+    },
+    {
+      "id": "grading-examples",
+      "title": "把公開題的錯誤讀成下一個修改方向",
+      "html": "<p>假設劉姥姥題只回答「周瑞家的引見，鳳姐給了二十兩銀子」。引見人與一筆金額已對上，缺的是一吊錢及用途。回看前五段若沒有資助原文，接著改檢索或 context；原文已經有完整金額時，就看生成指令與輸出是否把後半段省掉。</p><p>公開題的參考答案用來定位問題。調好設定後，讓同一套程式重新產生整批回答，結果就能反映這次修改對其他題的影響。</p><details><summary>2025 HW2 的四級門檻</summary><table><thead><tr><th>基準</th><th>公開組</th><th>隱藏組</th></tr></thead><tbody><tr><td>Simple</td><td>−0.65</td><td>−0.60</td></tr><tr><td>Medium</td><td>0.20</td><td>0.00</td></tr><tr><td>Strong</td><td>0.30</td><td>0.25</td></tr><tr><td>Boss</td><td>0.40</td><td>0.35</td></tr></tbody></table><p>成功提交得 2 分，公開與隱藏組各有四個門檻，每通過一級加 1 分。投影片例子是公開 0.43、隱藏 0.27：公開過四級、隱藏過三級，所以 <code>2+4+3=9</code> 分。</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-001260.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-001260.webp\" alt=\"四級門檻與總分9分的例子\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>公開與隱藏各算一次通過級數，再加上成功提交的 2 分。門檻分數與單題的 −1、0、0.5、1 評分可以沿著這個加總方式接起來。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=1260s\">原片 21:00</a>。</figcaption></figure></details><details><summary>證據不足時，評分為什麼會鼓勵少猜一點？</summary><p>只考慮全對 +1、全錯 −1 時，某類問題答對機率為 p，硬答的期望是 <code>p−(1−p)=2p−1</code>；未知回答為 0。p 大於 0.5 時，硬答的期望才為正。納入部分正確後，期望改成 <code>P(全對)+0.5P(部分正確)−P(錯誤)</code>。</p><p>實作時回到原文：題目要的關係若已找到，就照證據回答；缺少其中一個子問題的內容，就指出那部分缺資料，再追查它在檢索哪一步被漏掉。</p></details>"
+    },
+    {
+      "id": "submission-format",
+      "title": "輸出 JSON 時，把 100 題的順序保留下來",
+      "html": "<p>官方格式是含 <strong>100 個字串</strong>的 JSON 陣列，檔案小於 2 MB。第 0–49 筆是公開題，第 50–99 筆是隱藏題。原 Notebook 以學號當檔名，輸出時使用 <code>ensure_ascii=False</code> 保留可讀的中文。</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-003540.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-003540.webp\" alt=\"產生答案JSON與下載格式說明\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>生成完成後，下載與這次設定對應的答案檔。若剛剛又跑了另一個 baseline，它會重建 responses，檔案內容也會換成新的結果。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=3540s\">原片 59:00</a>。</figcaption></figure><pre><code>import json\nfrom pathlib import Path\n\nassert len(responses) == len(queries) == 100\nassert all(isinstance(answer, str) for answer in responses)\nanswers = [answer[:512] for answer in responses]\nPath(\"rag-answers.json\").write_text(\n    json.dumps(answers, ensure_ascii=False, indent=2),\n    encoding=\"utf-8\",\n)</code></pre><p>2025 的繳交入口是 <a href=\"https://ml.ee.ntu.edu.tw/home\">JudgeBoi</a>。當年度每日有三次提交額度，午夜重設；投影片估計人少時評分約四分鐘。截止時間是 <strong>2025-10-17 23:59:59（UTC+8）</strong>。現在跟做時，答案檔與公開題可以直接逐筆對照，重現同樣的資料流程。</p><figure><a href=\"assets/frames/AyQuAm8p7Wc/frame-002940.webp\"><img src=\"assets/frames/AyQuAm8p7Wc/frame-002940.webp\" alt=\"2025作業的提交額度與截止日期\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>歷年提交資訊保留在這裡；練習時先用公開題檢查檢索與回答，選好設定後再產生對應的完整 JSON。 <a href=\"https://www.youtube.com/watch?v=AyQuAm8p7Wc&t=2940s\">原片 49:00</a>。</figcaption></figure>"
+    },
+    {
+      "id": "debug-by-stage",
+      "title": "答錯時，從選入原文往回找",
+      "html": "<p>讀一題的問題、候選、最終 context 與答案，通常就能看出下一輪該改哪裡。</p><table><thead><tr><th>實際看到的情況</th><th>下一步</th><th>本篇對應案例</th></tr></thead><tbody><tr><td>專名沒有形成可匹配的 token</td><td>印 query tokens，修詞典後重建 BM25</td><td>「賈政是」拆開，父子關係段由 115 升到 7</td></tr><tr><td>片段有後半段原文，embedding 輸入已截斷</td><td>用 tokenizer 找界線，縮小或重切段落</td><td>1,024 字元的真實片段只讀到前 563 字元</td></tr><tr><td>相關章回很前面，某一部分答案很後面</td><td>按子問題找證據，再調融合與 top_k</td><td>劉姥姥資助段 dense 第 14、RRF 第 7</td></tr><tr><td>候選裡有證據，最後 top_k 卻沒選到</td><td>查看候選 N、融合名次與最後選入集合</td><td>N 從 5 改 10，資助段的 RRF 名次由 3 降到 7</td></tr><tr><td>完整關係已在 context，回答仍混淆角色</td><td>用同題與支持句縮小 prompt，查看模型如何回答</td><td>棺材題要分清提供者、現用者與原定使用者</td></tr></tbody></table><p>縮小 prompt 的做法很直接：取出你已讀懂的支持句，只保留這題需要的內容，交給同一個生成模型。若回答變正確，就比較原本 context 裡哪些段落或格式干擾了它；若還答成別人，就改指令，要求直接回所問的關係。</p><p>挑設定時看三個位置：章回命中幫你找搜尋範圍，完整證據覆蓋幫你挑 context，回答平均分反映模型讀完之後的結果。本篇的原文位移與候選排名，讓這三段可以逐題接在一起。</p>"
+    },
+    {
+      "id": "next-experiment",
+      "title": "下一輪改一個有來由的設定",
+      "html": "<p>從你手上最常見的錯誤出發。若是人名切壞，調詞典；若是證據分散，調切片與 context；若是不同說法找不到，再比較 sparse、dense 與混合結果。一次固定一批問題，只改一個主因，讀改善的題目也讀退步的題目。</p><table><thead><tr><th>要比較的東西</th><th>這輪固定</th><th>這輪改動</th></tr></thead><tbody><tr><td>檢索方式</td><td>切片、問題、最後段數</td><td>BM25／dense／RRF</td></tr><tr><td>切片</td><td>模型、前綴、檢索方式</td><td>size、stride或句子邊界</td></tr><tr><td>context 用量</td><td>同一份排名、同一生成設定</td><td>前 3／5／10／15 段</td></tr><tr><td>作答方式</td><td>相同問題與原文</td><td>prompt、回答格式</td></tr></tbody></table><p>有 50 道公開題時，可先固定分成調整用與驗收用兩組。用前一組找問題、選設定；選好後再讀另一組的結果，看新的問題會不會出現不同錯誤。</p><p>可以從本篇劉姥姥題開始：比較 RRF 前 3、5、7 段，指出引見人與完整資助分別在哪一段出現；再用跟做 Notebook 生成回答，看少了哪組證據時，答案會少掉哪個部分。這會把檢索排名、prompt 和評分接成一次完整練習。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "chunk_size=512、stride=384，相鄰完整片段重疊多少字元？",
+      "options": [
+        "128",
+        "384",
+        "896"
+      ],
+      "answer": 0,
+      "explanation": "前一塊結束於512，下一塊起於384，兩者共享512−384=128個字元。"
+    },
+    {
+      "question": "BM25與向量檢索的分數尺度不同，用本篇RRF如何合併？",
+      "options": [
+        "把兩路原始分數直接相加",
+        "各自轉成名次，再加1/(k+rank)",
+        "只保留分數數字較大的那一路"
+      ],
+      "answer": 1,
+      "explanation": "RRF使用排名，因此每一路的貢獻由片段排第幾決定。未出現於候選清單的一路貢獻0。"
+    },
+    {
+      "question": "一題的正確章回排第一，但最終prompt沒有答案句，先檢查什麼？",
+      "options": [
+        "直接換更大的生成模型",
+        "只降低temperature",
+        "切塊邊界、token截斷與選入片段"
+      ],
+      "answer": 2,
+      "explanation": "先追回答案句在哪個原文區間，以及它是否完整進入候選與prompt。這能定位資料與context環節。"
+    },
+    {
+      "question": "改完stride後，文件向量還沿用舊值，應如何處理？",
+      "options": [
+        "重建chunks、BM25與文件向量，再重新檢索",
+        "只增加top_k",
+        "只重新輸出答案JSON"
+      ],
+      "answer": 0,
+      "explanation": "stride改變片段內容與位置，兩路索引必須對齊同一批新片段。"
+    },
+    {
+      "question": "50題有30全對、5部分正確、5未知、10錯誤，平均分為何？",
+      "options": [
+        "0.60",
+        "0.45",
+        "0.70"
+      ],
+      "answer": 1,
+      "explanation": "(30×1+5×0.5+5×0−10×1)/50=0.45。"
+    },
+    {
+      "question": "E5做這份中文檢索時，query與文件前綴怎麼處理？",
+      "options": [
+        "都加query:",
+        "問題加query:，文件加passage:",
+        "中文全部省略前綴"
+      ],
+      "answer": 1,
+      "explanation": "這是該模型用來區分查詢與被檢索文件的輸入格式；問題與文件向量在重建時要沿用同一設定。"
+    },
+    {
+      "question": "公開分數0.43、隱藏分數0.27，且成功提交，依2025 HW2規則拿幾分？",
+      "options": [
+        "7分",
+        "9分",
+        "10分"
+      ],
+      "answer": 1,
+      "explanation": "成功提交2分；公開通過四級拿4分；隱藏通過前三級拿3分。相加為9分。"
+    },
+    {
+      "question": "一段1,024字元原文經E5 tokenizer得到941 tokens；本篇以max_length=512後讀到第563個原文字元。要讓後面461個字元也取得自己的文件表示，適合怎麼改？",
+      "options": [
+        "把原文再切成較短片段，讓後段也被編碼",
+        "只把輸出回答上限改成512字元",
+        "將已截斷的向量乘以2"
+      ],
+      "answer": 0,
+      "explanation": "文件編碼時，後段原文已經在截斷界線外。重切後讓它進入另一個片段，才能參與向量檢索。"
+    },
+    {
+      "question": "Encoder輸出8×L×384，沿有效token位置做masked mean pooling後，形狀是什麼？",
+      "options": [
+        "8×L",
+        "8×384",
+        "L×384"
+      ],
+      "answer": 1,
+      "explanation": "每段沿token軸平均，保留batch的8段與每段384個向量座標。"
+    },
+    {
+      "question": "本篇核對的SentenceTransformers 5.1.1中，prompts['query']是空字串。encode(query, prompt_name='query')會加入哪段文字？",
+      "options": [
+        "自動加入query:",
+        "自動加入passage:",
+        "取到空字串，因此沒有新增前綴"
+      ],
+      "answer": 2,
+      "explanation": "prompt_name會查prompts字典。要依E5格式輸入，可明確把query:寫進問題文字，或正確設定字典。"
+    },
+    {
+      "question": "q=(1,0)，兩個文件向量分別是(1,0)與(10,0)。都正規化後，對q的cosine各是多少？",
+      "options": [
+        "都等於1",
+        "分別是1與10",
+        "分別是1與0.1"
+      ],
+      "answer": 0,
+      "explanation": "兩個文件向量方向相同。除以各自長度後都成為(1,0)，與q的內積都是1。"
+    },
+    {
+      "question": "預設jieba將「賈政是賈寶玉的什麼親屬？」切成「賈政是、賈寶玉、的……」，而「賈政是」在資料中出現0次。下一步最直接檢查什麼？",
+      "options": [
+        "把Gemma生成長度加倍",
+        "讓詞典保留「賈政」，並對問題與原文重新斷詞",
+        "把RRF常數設成0後就不必看原文"
+      ],
+      "answer": 1,
+      "explanation": "問題中的關鍵名字被黏上動詞，失去精確匹配。這次加進「賈政」後，答案段落由BM25第115名升到第7名。"
+    },
+    {
+      "question": "你已在query端加進「賈政」詞典，但BM25還使用原本斷詞後的文件。要完整重現本篇修正，接著做什麼？",
+      "options": [
+        "只重存答案檔",
+        "只改query的字串ID",
+        "用同一個cutter重切原文，再重建BM25"
+      ],
+      "answer": 2,
+      "explanation": "本篇修正同時重切問題與文件，讓名字在兩端以相同token被匹配。"
+    },
+    {
+      "question": "BM25取k₁=1.5、段長等於平均，詞頻f=4時，乘上IDF前的分式是多少？",
+      "options": [
+        "10/5.5，約1.8182",
+        "4",
+        "2.5/5.5，約0.4545"
+      ],
+      "answer": 0,
+      "explanation": "分子是4×(1.5+1)=10，分母是4+1.5=5.5。詞頻的貢獻逐漸飽和。"
+    },
+    {
+      "question": "BM25中相同詞只出現一次；段落由平均長度變成平均的兩倍，k₁=1.5、b=0.75。詞頻長度分式如何改變？",
+      "options": [
+        "由1增成2",
+        "由1降到約0.6897",
+        "固定是1"
+      ],
+      "answer": 1,
+      "explanation": "分母變成1+1.5×(0.25+0.75×2)=3.625，分子2.5，因此約0.6897。"
+    },
+    {
+      "question": "RRF常數k=60，一個片段在某一路排第一，這一路貢獻多少？",
+      "options": [
+        "1/60+1",
+        "60/1",
+        "1/(60+1)"
+      ],
+      "answer": 2,
+      "explanation": "常數與名次一起在分母裡；排名從1起算，所以是1/61。"
+    },
+    {
+      "question": "資助段在BM25第2、dense第14；融合前每路只取10段，RRF k=60。它獲得的總分是多少？",
+      "options": [
+        "1/62",
+        "1/62+1/74",
+        "1/2+1/14"
+      ],
+      "answer": 0,
+      "explanation": "dense第14名沒有進入前10名候選，所以這一路貢獻0，只有BM25的1/(60+2)。"
+    },
+    {
+      "question": "本篇把每路候選N由5增到10，資助段的RRF名次由3降到7，而分數仍是1/62。發生了什麼？",
+      "options": [
+        "原文被刪掉了",
+        "更多其他片段獲得兩路分數，排到它前面",
+        "E5權重在這一步被重新訓練"
+      ],
+      "answer": 1,
+      "explanation": "候選集合擴大會改變競爭者。資助段仍未進入dense候選，但其他片段已經取得兩路加分。"
+    },
+    {
+      "question": "stride=384時，資助完整段排RRF第3，引見證據在第5段齊備。劉姥姥整題最少要取幾段，才涵蓋本篇選定的兩組證據？",
+      "options": [
+        "3段",
+        "4段",
+        "5段"
+      ],
+      "answer": 2,
+      "explanation": "題目同時問引見人與資助。取前3段已有資助，取到第5段才補齊引見人的支持句。"
+    },
+    {
+      "question": "512/512設定中，劉姥姥題dense第一名就在第六回，但完整資助段排第14。取前10段時，應優先查哪件事？",
+      "options": [
+        "資助金額與用途是否進入最後context",
+        "只看章回標籤是否正確",
+        "把第六回標題重複十次"
+      ],
+      "answer": 0,
+      "explanation": "相關章回已找到，下一步要追問題後半部需要的具體句子，尤其是二十兩、一吊錢與各自用途。"
+    },
+    {
+      "question": "鳳姐題有兩段的BM25/dense名次分別是(1,2)與(2,1)。同樣k下，RRF總分如何？",
+      "options": [
+        "第一段一定較高",
+        "兩段相等",
+        "第二段一定較高"
+      ],
+      "answer": 1,
+      "explanation": "兩者都是1/(k+1)+1/(k+2)。相同分數時，程式的排序規則決定先後；讀原文可確認哪段含約定地點。"
+    },
+    {
+      "question": "加入重疊後，劉姥姥題完整證據所需top_k在BM25由3變4、RRF由7變5。依這份結果，下一輪怎麼比較較有用？",
+      "options": [
+        "把重疊視為所有方法都改善",
+        "只報告RRF進步，刪去BM25結果",
+        "固定問題與方法，逐題比較完整證據和回答"
+      ],
+      "answer": 2,
+      "explanation": "不同檢索方法對新的片段組合反應不同。本篇保留兩種變化，讓設定選擇對上實際問題。"
+    },
+    {
+      "question": "Gemma實際chat輸入為4,663 tokens，預留max_new_tokens=256。這題的輸入加輸出預算是多少？",
+      "options": [
+        "4,919 tokens",
+        "4,663字元",
+        "256 tokens"
+      ],
+      "answer": 0,
+      "explanation": "4663+256=4919。這裡輸入計數已包含chat template；實際輸出可在結束符號提早停止。"
+    },
+    {
+      "question": "E5文件編碼上限512 tokens；指定Gemma文字設定的context上限131,072 tokens。要讓一個2,000-token原文段落完整參與E5檢索，應改哪裡？",
+      "options": [
+        "只改Gemma的輸出長度",
+        "在E5編碼前將原文重新分段",
+        "把Gemma上限寫入E5設定就完成"
+      ],
+      "answer": 1,
+      "explanation": "檢索向量由E5產生，文件必須先符合這個encoder的輸入長度；生成階段再處理選入片段的總長度。"
+    },
+    {
+      "question": "queries按照public+private載入，各50題。responses[50]對應哪一題？",
+      "options": [
+        "公開第50題",
+        "公開第1題",
+        "隱藏第1題"
+      ],
+      "answer": 2,
+      "explanation": "Python索引從0起算，0–49是50道公開題，索引50開始是隱藏組。"
+    },
+    {
+      "question": "官方Notebook的四個baseline cell各自從responses=[]開始。跑完BM25後又執行RRF，想保留兩者比較應怎麼做？",
+      "options": [
+        "每個設定生成完就另存一個檔名",
+        "只在所有cell跑完後存一次",
+        "把兩份答案直接接成200個字串上傳"
+      ],
+      "answer": 0,
+      "explanation": "下一個baseline會重新建立responses。分別保存兩次結果，才能讓同位置的問題逐題對照。"
+    },
+    {
+      "question": "2025 HW2要比較不同檢索方式，生成端沿用什麼設定？",
+      "options": [
+        "每個方法都換一個更大的模型",
+        "固定使用指定的unsloth/gemma-3-4b-it",
+        "把每個問題送到需要API key的其他模型"
+      ],
+      "answer": 1,
+      "explanation": "當年度作業固定生成模型；可調的重點包括切片、開源檢索模型、context與prompt。"
+    },
+    {
+      "question": "最終context已清楚寫出二十兩做冬衣、一吊錢雇車，模型回答卻只提二十兩。這次最直接要查看哪一步？",
+      "options": [
+        "重新下載全文",
+        "把章回索引改成別的數字",
+        "生成prompt與回答是否省略了子問題"
+      ],
+      "answer": 2,
+      "explanation": "所需原文已進入context，這次缺漏發生在模型讀取與作答階段。可以用同一題與支持句縮小prompt檢查。"
+    },
+    {
+      "question": "本篇主要排名實驗的範圍是什麼？",
+      "options": [
+        "連續前16回的原文，六道出題章回落在此範圍的官方公開題",
+        "整本120回的全部100題已生成並評分",
+        "六段人工挑好的正解文字"
+      ],
+      "answer": 0,
+      "explanation": "索引使用連續103,093個字元，六題索引為1、4、6、10、15、20；候選包含這個連續範圍的全部切片。"
+    },
+    {
+      "question": "只考慮全對+1、全錯−1，若某類題答對機率p=0.4，硬答的期望分數是多少？",
+      "options": [
+        "0.4",
+        "−0.2",
+        "0.2"
+      ],
+      "answer": 1,
+      "explanation": "2p−1=0.8−1=−0.2；未知回答為0。這個算式用來理解作業評分對有證據作答的誘因。"
+    }
+  ],
+  "related": [
+    "context-selection",
+    "evaluation-agent",
+    "multi-gpu-training",
+    "spring-rag-agents-workshop"
+  ],
+  "updated": "2026-11-11"
+}

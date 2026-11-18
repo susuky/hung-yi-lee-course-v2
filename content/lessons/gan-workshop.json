@@ -1,0 +1,716 @@
+{
+  "id": "gan-workshop",
+  "title": "HW6 GAN 實作：從兩個訓練步驟，到一千張動漫臉",
+  "topic": "影像生成",
+  "summary": "完整走過 2021／2022 HW6：DCGAN 資料與形狀、兩次更新、WGAN／GP／SN、TrainerGAN 設定、逐層 activation 梯度報告，以及一千張 JPG 封裝。附原片圖解、受控小訓練和可重跑程式。",
+  "level": "實作",
+  "minutes": 155,
+  "prerequisites": [
+    "gan",
+    "cnn",
+    "pytorch-training-loop"
+  ],
+  "routes": [
+    "generation",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "keywords": [
+    "GAN",
+    "DCGAN",
+    "WGAN",
+    "gradient penalty",
+    "spectral normalization",
+    "Crypko",
+    "detach",
+    "BatchNorm",
+    "BCEWithLogitsLoss",
+    "FID",
+    "AFD",
+    "mode collapse",
+    "n_critic",
+    "checkpoint",
+    "RMSprop",
+    "生成對抗網路",
+    "TrainerGAN",
+    "activation gradient",
+    "weight clipping",
+    "ML2022 HW6"
+  ],
+  "sources": [
+    {
+      "id": "RbFjXqL3Hio",
+      "title": "ML2021 HW6 助教完整說明與 Colab 操作",
+      "year": 2021,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=RbFjXqL3Hio",
+      "read": "完整 29:03.726；無公開字幕，small/int8 CPU2 無提示非 batch ASR 671 段全文閱讀，最後 1743.08 秒。33 張原生 352×288 關鍵幀逐張原尺寸檢視。"
+    },
+    {
+      "id": "ml2021-hw06",
+      "title": "ML2021 HW6 官方作業投影片",
+      "year": 2021,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2021-course-data/hw/HW06/HW06.pdf",
+      "pdf": "sources/pdf/ml2021-hw06.pdf",
+      "read": "30/30 頁文字全文閱讀；採用圖片另逐頁看原始渲染。"
+    },
+    {
+      "id": "ml2021-hw06-ipynb",
+      "title": "ML2021 HW6 官方 DCGAN Notebook",
+      "year": 2021,
+      "kind": "code",
+      "url": "https://colab.research.google.com/github/ga642381/ML2021-Spring/blob/main/HW06/HW06.ipynb",
+      "read": "32/32 cells、529 行來源全文與全部保存文字輸出；4 張內嵌圖片原尺寸檢視。"
+    },
+    {
+      "id": "ml2022-machine-learning-hw6",
+      "title": "ML2022 HW6 官方作業投影片",
+      "year": 2022,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2022-course-data/Machine%20Learning%20HW6.pdf",
+      "pdf": "sources/pdf/ml2022-machine-learning-hw6.pdf",
+      "read": "26/26 頁文字與連結全文閱讀；任務、資料、提交、2022 評分、兩題報告、DCGAN/WGAN/GP/StyleGAN 與 Colab 入口已逐項整合。"
+    },
+    {
+      "id": "hw6-2022-data-code",
+      "title": "ML2022 HW6 官方 TrainerGAN Notebook",
+      "year": 2022,
+      "kind": "code",
+      "url": "https://colab.research.google.com/drive/10lHBPFoNhTiiPe-yZ7SwAV1wwrkGc4En?usp=sharing",
+      "read": "28/28 cells 來源全文；全部保存文字輸出與兩張內嵌圖片逐項閱讀。G/D、Trainer、config、inference 與 tar 命令均已對照原片；寬度 8/64 與官方類別的數值輸出已實算。"
+    },
+    {
+      "id": "hw6-crypko-retained-data",
+      "title": "LeoFeng/MLHW_6 官方 Colab 所連的保留圖庫",
+      "year": 2022,
+      "kind": "code",
+      "url": "https://huggingface.co/datasets/LeoFeng/MLHW_6/tree/81e35ae03e23e02427bb4ce8f2089af2049dd00a",
+      "read": "完整 ZIP 目錄 71,314 JPG；實際取 384 張並逐檔 CRC、解碼和形狀核對。"
+    },
+    {
+      "id": "hw6-dcgan-paper",
+      "title": "Unsupervised Representation Learning with Deep Convolutional GANs",
+      "year": 2016,
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1511.06434v2",
+      "pdf": "sources/papers/dcgan-1511.06434v2.pdf",
+      "read": "第 3–4 頁：架構、BatchNorm 位置、初始化、Adam 設定。"
+    },
+    {
+      "id": "hw6-gp-paper",
+      "title": "Improved Training of Wasserstein GANs",
+      "year": 2017,
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1704.00028v3",
+      "pdf": "sources/papers/wgan-gp-1704.00028v3.pdf",
+      "read": "20/20 頁文字全文；第 3 頁原圖已看，重點核對第 3.2 節逐層 activation 梯度定義、Algorithm 1、無 critic BatchNorm、同 optimizer 比較與附錄。"
+    },
+    {
+      "id": "hw6-sn-paper",
+      "title": "Spectral Normalization for Generative Adversarial Networks",
+      "year": 2018,
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1802.05957v1",
+      "pdf": "sources/papers/spectral-normalization-1802.05957v1.pdf",
+      "read": "第 2–4 頁：spectral norm、矩陣連乘界與 power iteration。"
+    },
+    {
+      "id": "hw6-fid-paper",
+      "title": "GANs Trained by a Two Time-Scale Update Rule Converge to a Local Nash Equilibrium",
+      "year": 2018,
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1706.08500v6",
+      "pdf": "sources/papers/fid-1706.08500v6.pdf",
+      "read": "第 6–7 頁：FID 的 Gaussian moment 公式、Inception coding layer 與評估流程。"
+    },
+    {
+      "id": "hw6-pytorch-bce",
+      "title": "PyTorch 2.15：BCEWithLogitsLoss",
+      "year": 2026,
+      "kind": "code",
+      "url": "https://docs.pytorch.org/docs/2.15/generated/torch.nn.BCEWithLogitsLoss.html",
+      "read": "核對輸入 logits、mean reduction 與 log-sum-exp 數值穩定實作。"
+    },
+    {
+      "id": "hw6-pytorch-sn",
+      "title": "PyTorch 2.15：parametrizations.spectral_norm",
+      "year": 2026,
+      "kind": "code",
+      "url": "https://docs.pytorch.org/docs/2.15/generated/torch.nn.utils.parametrizations.spectral_norm.html",
+      "read": "核對卷積權重攤成二維矩陣、power iteration 與 train/eval 行為。"
+    },
+    {
+      "id": "MN7l_OBvIx0",
+      "title": "ML2022 HW6：GAN 作業說明、TrainerGAN 操作與問答",
+      "year": 2022,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=MN7l_OBvIx0",
+      "read": "完整 38:50.053；無作者字幕，以 faster-whisper small/int8 CPU2 轉錄，950/950 cues 全文閱讀至 2330.0 秒，專有名詞與數字對照 PDF、原碼和原幀。正文採用影格均逐張以 1280×720 原尺寸檢視。"
+    },
+    {
+      "id": "ml2022-hw06-official-row",
+      "title": "ML2022 Spring 官方課表：HW6 GAN",
+      "year": 2022,
+      "kind": "code",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/2022-spring.php",
+      "read": "HW6 列及四個官方入口：影片 MN7l_OBvIx0、26 頁 PDF、官方 Colab、提交頁；對應課表項 ml2022-spring-t02-r007。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "one-thousand-new-faces",
+      "title": "最後要交的是一千張圖，訓練時卻要養兩個模型",
+      "html": "\n<p>HW6 的成品很直接：給生成器一批隨機向量，讓它輸出 1,000 張動漫人物頭像。每張圖都從一個噪聲向量 \\(z\\) 開始。訓練期間，另一個網路負責看圖、給出訊號，讓生成器知道這次畫出的分布離圖庫還差在哪裡。</p>\n<figure><a href=\"assets/frames/RbFjXqL3Hio/00035.webp\"><img src=\"assets/frames/RbFjXqL3Hio/00035.webp\" alt=\"助教以生成器箭頭連到動漫頭像格圖介紹任務\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>左邊是 Generator，右邊是想產生的圖。助教在片尾說明，這張投影片採用的是當年 Boss baseline 的結果。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=35s\" target=\"_blank\" rel=\"noopener\">原片 0:35</a></figcaption></figure>\n<p>把兩個角色放進程式，就會看到 <strong>Generator \\(G\\)</strong> 和 <strong>Discriminator \\(D\\)</strong>。\\(G\\) 吃噪聲、吐圖片；\\(D\\) 同時看圖庫圖片與生成圖片。同一輪先更新 \\(D\\)，再沿著 \\(D\\) 的計算路徑更新 \\(G\\)。最後交件只需要 \\(G\\)。</p>\n<p>本篇會從資料夾走到輸出壓縮檔，中間把兩次反向傳播、BatchNorm 狀態、WGAN 的改法和圖片檢查接起來。想先看整體分布與對抗目標，可接 <a href=\"#/lesson/gan\">GAN 主課</a>；課程入口可從 <a href=\"https://speech.ee.ntu.edu.tw/~hylee/ml/2021-spring.php\" target=\"_blank\" rel=\"noopener\">2021 官方課表的 HW6</a> 找到。這裡直接開 <a href=\"sources/code/ml2021-hw06.ipynb\">2021 原始 Notebook</a>。本次也實跑三組小模型，生成的色塊、曲線與檔案都保留在講義裡。</p>\n<p>後段接著走過 <strong>2022 HW6</strong>：把相同訓練觀念放進 <code>TrainerGAN</code>，完成 WGAN／WGAN-GP 的改法，再畫出作業報告要求的「各層 activation 梯度」。兩個年度的原碼與實驗各自標明，方便拿正在使用的 Notebook 對照。</p>"
+    },
+    {
+      "id": "which-crypko-data",
+      "title": "圖庫從哪裡來？先看自己拿到的圖片大小",
+      "html": "\n<p>助教收集的是 Crypko 產生、使用者分享的動漫頭像。對本作業來說，這些圖片就是 \\(D\\) 要學的資料分布；檔案裡沒有「這張對應哪個 \\(z\\)」的答案，也沒有角色類別標籤。</p>\n<figure><a href=\"assets/frames/RbFjXqL3Hio/00062.webp\"><img src=\"assets/frames/RbFjXqL3Hio/00062.webp\" alt=\"Crypko 網站和已收集的頭像檔案\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>助教說明圖庫來自當時 Crypko 網站上的模型輸出，由先前助教收集。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=62s\" target=\"_blank\" rel=\"noopener\">原片 1:02</a></figcaption></figure>\n<p>2021 PDF 列出 <strong>71,314 張 JPG</strong>，放在 <code>faces/</code>。本次核對時，2021 Notebook 的主下載連結與 10 個備援都回傳 404，因此沿 <a href=\"sources/pdf/ml2022-machine-learning-hw6.pdf#page=26\">2022 官方 PDF 第 26 頁</a>的 Colab，找到其索引為 3 的 cell 保留的 <a href=\"https://huggingface.co/datasets/LeoFeng/MLHW_6/tree/81e35ae03e23e02427bb4ce8f2089af2049dd00a\" target=\"_blank\" rel=\"noopener\">LeoFeng/MLHW_6 圖庫</a>。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"資料版本與影像尺寸\"><table style=\"min-width:630px\"><thead><tr><th>來源</th><th>本次核對到的內容</th></tr></thead><tbody><tr><td>2021 作業投影片／Notebook</td><td>71,314 張 JPG；模型讀入後統一為 64×64。</td></tr><tr><td>2021 影片 17:22 左右</td><td>助教口述當時資料版本為 128×128。</td></tr><tr><td>2022 官方 Colab 保留的 ZIP</td><td>完整目錄有 71,314 張 JPG；本次實際解碼的 384 張都是 96×96 RGB。</td></tr></tbody></table></div>\n<p>所以讀取時直接檢查 <code>Image.size</code>，再依模型輸入做 resize。接下來的小實跑使用這份 2022 保留版；圖片路徑、切分與原始尺寸都在 <a href=\"datasets/gan-workshop/manifest.json\">資料清單</a>。這次取 ZIP 實體順序前 384 張，用固定亂數打散後分成 320 張訓練、64 張觀察。</p>\n<figure><a href=\"assets/experiments/gan-workshop/real-training-and-monitor.webp\"><img src=\"assets/experiments/gan-workshop/real-training-and-monitor.webp\" alt=\"本次實際讀取的訓練和觀察圖片\" loading=\"lazy\" width=\"530\" height=\"292\"></a><figcaption>左半是 320 張訓練圖中的前 16 張，右半是 64 張觀察圖中的前 16 張；此圖已縮為模型使用的 64×64，並還原顯示色彩。觀察圖不參與反向傳播。</figcaption></figure>"
+    },
+    {
+      "id": "run-small-version",
+      "title": "先把小版本跑起來",
+      "html": "\n<p><a href=\"experiments/gan_workshop.py\">可執行附檔 gan_workshop.py</a> 可以直接重現本文的形狀、梯度、三組訓練、續訓與輸出範例。從專案根目錄執行：</p>\n<pre><code class=\"language-powershell\">.qa\\torch-env\\Scripts\\python.exe experiments\\gan_workshop.py</code></pre>\n<p>本次環境是 CPU、PyTorch 2.15.0、2 個 CPU threads；完整程式約 45.59 秒完成。主要訓練固定為三組各 240 次 \\(D\\) 更新與 240 次 \\(G\\) 更新。後面會另列每組的實際訓練時間與圖片。</p>\n<p>以下 Python 片段依章節順序共用同一個工作階段。先載入已取得的小資料，建立本篇用的窄版模型：</p>\n<pre><code class=\"language-python\">import json\nfrom pathlib import Path\nimport torch\nfrom torch.nn import functional as F\nfrom experiments.gan_workshop import (\n    Generator, Discriminator, read_images, generate,\n    make_optimizers, gradient_penalty, requires_grad,\n)\n\ntorch.set_num_threads(2)\ntorch.manual_seed(2021)\nmanifest = json.loads(\n    Path(&quot;datasets/gan-workshop/manifest.json&quot;).read_text(encoding=&quot;utf-8&quot;)\n)\ntrain = read_images(manifest[&quot;train&quot;])\nmonitor = read_images(manifest[&quot;monitor&quot;])\nG = Generator(in_dim=100, dim=8)\nD = Discriminator(in_dim=3, dim=8, batch_norm=False)\nopt_G, opt_D = make_optimizers(G, D, &quot;bce&quot;)\nprint(train.shape, monitor.shape)\n# torch.Size([320, 3, 64, 64]) torch.Size([64, 3, 64, 64])</code></pre>\n<p><code>dim=8</code> 控制通道寬度；2021 原程式是 <code>dim=64</code>。本篇三組共同採用沒有 BatchNorm 的 \\(D\\)，方便把逐張圖片的 gradient penalty 接進同一個架構；原程式帶 BatchNorm 的行為，稍後有獨立實算。</p>"
+    },
+    {
+      "id": "normalize-and-display",
+      "title": "圖片為什麼突然變暗？把輸入與顯示的範圍接回來",
+      "html": "\n<p>資料讀取先把 JPG 轉成 RGB、縮為 64×64，再把 0–255 轉成 0–1。原程式的 <code>Normalize(0.5, 0.5)</code> 接著做：</p>\n\\[\nx_{\\text{model}}=\\frac{x_{[0,1]}-0.5}{0.5}=2x_{[0,1]}-1.\n\\]\n<p>這樣圖庫圖片和 \\(G\\) 最後的 <code>Tanh</code> 輸出都落在 \\([-1,1]\\)。顯示或存成 JPG 時，再走回去：</p>\n\\[\nx_{\\text{display}}=\\frac{x_{\\text{model}}+1}{2}.\n\\]\n<figure><a href=\"assets/frames/RbFjXqL3Hio/01105.webp\"><img src=\"assets/frames/RbFjXqL3Hio/01105.webp\" alt=\"助教顯示未反正規化的頭像格圖\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>這一步直接把 −1 到 1 的張量交給顯示工具，負值被截掉，深色區域變得很重。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1105s\" target=\"_blank\" rel=\"noopener\">原片 18:25</a></figcaption></figure>\n<figure><a href=\"assets/slides/ml2021-hw06/notebook-cell-017-output-0.png\"><img src=\"assets/slides/ml2021-hw06/notebook-cell-017-output-0.png\" alt=\"官方 Notebook 加一除二後的正確色彩\" loading=\"lazy\" width=\"583\" height=\"577\"></a><figcaption>官方 Notebook cell 17 把圖片加一、除二後再顯示，同一組圖的髮色和陰影恢復原來的明暗。</figcaption></figure>\n<pre><code class=\"language-python\">raw = train[:4]                  # [-1, 1], BCHW\ndisplay = ((raw + 1) / 2).clamp(0, 1)\nrgb_uint8 = (display * 255).round().to(torch.uint8)\nprint(rgb_uint8.shape, rgb_uint8.min().item(), rgb_uint8.max().item())</code></pre>\n<p>先看這四張，通常很快就能發現 RGB／BGR、通道順序或數值範圍接錯的位置。本次 <code>read_images</code> 使用 Pillow 的 bilinear resize；它把每張讀成 <code>(3,64,64)</code>，整批再疊成 <code>(B,3,64,64)</code>。</p>"
+    },
+    {
+      "id": "generator-shapes",
+      "title": "一百個數字，怎麼變成 64×64 的圖片？",
+      "html": "\n<p>2021 Generator 先把每個 100 維 \\(z\\) 投影成 8,192 個數字，再 reshape 成 512 張 4×4 feature maps。接著每經過一層轉置卷積，寬高各加倍，通道數往下收，最後留下 RGB 三個通道。</p>\n<figure><a href=\"assets/slides/ml2021-hw06/page-023.webp\"><img src=\"assets/slides/ml2021-hw06/page-023.webp\" alt=\"DCGAN 架構與生成器逐層放大的示意\" loading=\"lazy\" width=\"1152\" height=\"648\"></a><figcaption>投影片以 DCGAN 論文的架構圖說明從小空間特徵一路放大的做法。下表的具體通道數採 2021 作業實碼。 <a href=\"sources/pdf/ml2021-hw06.pdf#page=23\">官方 PDF 第 23 頁</a></figcaption></figure>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原始 Generator 逐層形狀\"><table style=\"min-width:670px\"><thead><tr><th>位置</th><th>原作業輸出 shape</th><th>操作</th></tr></thead><tbody><tr><td>輸入</td><td>(B,100)</td><td>標準常態噪聲</td></tr><tr><td>l1</td><td>(B,8192)</td><td>Linear → BatchNorm1d → ReLU</td></tr><tr><td>reshape</td><td>(B,512,4,4)</td><td>同一批數值換成影像形狀</td></tr><tr><td>第 1 個 block</td><td>(B,256,8,8)</td><td>ConvTranspose2d → BN → ReLU</td></tr><tr><td>第 2 個 block</td><td>(B,128,16,16)</td><td>ConvTranspose2d → BN → ReLU</td></tr><tr><td>第 3 個 block</td><td>(B,64,32,32)</td><td>ConvTranspose2d → BN → ReLU</td></tr><tr><td>最後一層</td><td>(B,3,64,64)</td><td>ConvTranspose2d → Tanh</td></tr></tbody></table></div>\n<pre><code class=\"language-python\">full_G = Generator(in_dim=100, dim=64).eval()\nwith torch.no_grad():\n    generated = full_G(torch.randn(2, 100))\nprint(generated.shape)             # (2, 3, 64, 64)\nprint(sum(p.numel() for p in full_G.parameters()))  # 5142083</code></pre>\n<p>附檔直接讀取原 Notebook cell 19 的類別，在相同 seed 下建立模型。原始類別和附檔的完整寬度版本，每個 <code>state_dict</code> 張量的最大差都是 0。窄版 <code>dim=8</code> 保留相同的空間放大順序，生成器參數降到 <strong>172,363</strong>。</p>"
+    },
+    {
+      "id": "transpose-size",
+      "title": "這個 output_padding=1 是怎麼算出來的？",
+      "html": "\n<p>把一層轉置卷積的輸入邊長記為 \\(H\\)。PyTorch 的輸出邊長是：</p>\n\\[\nH_{\\text{out}}=(H-1)s-2p+d(k-1)+o+1.\n\\]\n<p>本作業用 kernel \\(k=5\\)、stride \\(s=2\\)、padding \\(p=2\\)、dilation \\(d=1\\)、output padding \\(o=1\\)，因此：</p>\n\\[\nH_{\\text{out}}=2(H-1)-4+4+1+1=2H.\n\\]\n<p>所以 4→8→16→32→64 都恰好成立。這裡的 <code>output_padding</code> 用來決定 stride 帶來的輸出尺寸選擇；運算仍由轉置卷積本身計算。</p>\n<pre><code class=\"language-python\">from torch import nn\n\nupsample = nn.ConvTranspose2d(\n    8, 3, kernel_size=5, stride=2,\n    padding=2, output_padding=1,\n)\nprint(upsample(torch.randn(2, 8, 32, 32)).shape)\n# torch.Size([2, 3, 64, 64])</code></pre>\n<p>如果改用 128×128 輸出，就連同生成器最後的空間大小、判別器讀入的大小一起調整。沿著每層 shape 往後算，比等最後一層報尺寸錯誤更快；卷積的空間計算可回看 <a href=\"#/lesson/cnn\">CNN 講義</a>。</p>"
+    },
+    {
+      "id": "discriminator-and-initialization",
+      "title": "判別器把整張圖收成一個分數",
+      "html": "\n<p>原始 \\(D\\) 的空間方向和 \\(G\\) 相反：64→32→16→8→4，最後用 4×4 卷積把整張特徵圖收成一個數字。通道則是 3→64→128→256→512→1。每張輸入對應一個輸出，最後 reshape 成 <code>(B,)</code>。</p>\n<figure><a href=\"assets/frames/RbFjXqL3Hio/01179.webp\"><img src=\"assets/frames/RbFjXqL3Hio/01179.webp\" alt=\"助教停在 Discriminator 類別和最後的 Sigmoid\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>這段示範指出，切換到 WGAN 時要改掉最後的 Sigmoid，讓模型直接輸出實數 critic 分數。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1179s\" target=\"_blank\" rel=\"noopener\">原片 19:39</a></figcaption></figure>\n<p>2021 原版在中間三個卷積 block 放 BatchNorm，第一個卷積後面直接接 LeakyReLU，最後接 Sigmoid。原版 \\(D\\) 共有 <strong>4,316,545</strong> 個參數。本篇窄版、無 BatchNorm 的 \\(D\\) 是 <strong>68,945</strong> 個參數。</p>\n<p>原程式的初始化函式也值得逐行看：名稱包含 <code>Conv</code> 的模組，其 weight 從 \\(\\mathcal N(0,0.02^2)\\) 抽樣；BatchNorm 的 scale 從 \\(\\mathcal N(1,0.02^2)\\) 抽樣、bias 設為 0。<strong>Linear weight 和 Conv bias 沿用 PyTorch 建立層時的預設值</strong>。</p>\n<p>以下直接得到 logits，供下一節的 <code>BCEWithLogitsLoss</code> 使用：</p>\n<pre><code class=\"language-python\">D_logits = Discriminator(3, dim=64, batch_norm=True, sigmoid=False)\nD_logits.eval()\nwith torch.no_grad():\n    logits = D_logits(generated)\nprint(logits.shape)                # (2,)</code></pre>\n<p>實作時，把「最後一層輸出什麼」和「loss 接受什麼」一起看，整個訓練步驟就容易對上。</p>"
+    },
+    {
+      "id": "bce-logit-targets",
+      "title": "真圖標 1、假圖標 0；更新生成器時又怎麼標？",
+      "html": "\n<p>先把 \\(D\\) 的原始分數寫成 logit \\(a\\)，機率就是 \\(\\sigma(a)\\)。更新判別器時，圖庫圖片的 target 是 1、生成圖片的 target 是 0。原 Notebook 對兩批各取平均，再除以 2：</p>\n\\[\nL_D=\\frac12\\left[\n\\frac1B\\sum_i\\operatorname{BCE}(\\sigma(a_i^{\\rm real}),1)\n+\\frac1B\\sum_i\\operatorname{BCE}(\\sigma(a_i^{\\rm fake}),0)\n\\right].\n\\]\n<p>更新生成器時，希望假圖獲得高分，所以這一步把生成圖片的 target 設為 1：</p>\n\\[\nL_G=-\\frac1B\\sum_i\\log\\sigma(a_i^{\\rm fake}).\n\\]\n<p>原版使用 <code>Sigmoid + BCELoss</code>。本篇附檔使用原始 logits 配 <code>binary_cross_entropy_with_logits</code>，把兩個計算合在數值較穩定的形式；<a href=\"https://docs.pytorch.org/docs/2.15/generated/torch.nn.BCEWithLogitsLoss.html\" target=\"_blank\" rel=\"noopener\">PyTorch 文件</a>列出了這個介面與 reduction 定義。</p>\n<pre><code class=\"language-python\">real_logits = torch.tensor([2., -1.], dtype=torch.float64)\nfake_logits = torch.tensor([-2., 1.], dtype=torch.float64)\nloss_D = 0.5 * (\n    F.binary_cross_entropy_with_logits(real_logits, torch.ones_like(real_logits))\n    + F.binary_cross_entropy_with_logits(fake_logits, torch.zeros_like(fake_logits))\n)\nloss_G = F.binary_cross_entropy_with_logits(\n    fake_logits, torch.ones_like(fake_logits)\n)\nprint(loss_D.item(), loss_G.item())\n# 0.7200948492805976, 1.2200948492805979</code></pre>\n<p>這裡 \\(B=2\\)，所以 \\(D\\) 對單個 logit 的導數有 \\(2B=4\\) 這個分母：真圖為 \\((\\sigma(a)-1)/4\\)，假圖為 \\(\\sigma(a)/4\\)。把兩個平均的順序寫明，換 batch size 時就能保持相同定義。</p>"
+    },
+    {
+      "id": "why-generator-target-one",
+      "title": "假圖幾乎都被識破時，G 還拿得到多大的推力？",
+      "html": "\n<p>假設某張生成圖的 logit 是 \\(a=-10\\)，判別器給它的真圖機率只有約 0.0000454。原始 minimax 形式對生成器最小化 \\(\\log(1-\\sigma(a))\\)；作業使用的 non-saturating 形式最小化 \\(-\\log\\sigma(a)\\)。沿著 logit 求導，兩者分別是：</p>\n\\[\n\\frac{\\partial L_{\\rm minimax}}{\\partial a}=-\\sigma(a),\\qquad\n\\frac{\\partial L_{\\rm non\\text{-}sat}}{\\partial a}=\\sigma(a)-1.\n\\]\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"生成器兩種目標的 logit 梯度\"><table style=\"min-width:680px\"><thead><tr><th>假圖 logit</th><th>真圖機率</th><th>minimax 對 logit 的導數</th><th>作業用法的導數</th></tr></thead><tbody><tr><td>−10</td><td>0.0000454</td><td>−0.0000454</td><td>−0.9999546</td></tr><tr><td>−2</td><td>0.1192029</td><td>−0.1192029</td><td>−0.8807971</td></tr><tr><td>0</td><td>0.5</td><td>−0.5</td><td>−0.5</td></tr><tr><td>2</td><td>0.8807971</td><td>−0.8807971</td><td>−0.1192029</td></tr><tr><td>10</td><td>0.9999546</td><td>−0.9999546</td><td>−0.0000454</td></tr></tbody></table></div>\n<p>訓練剛開始，假圖很容易被識破。作業這個目標在 \\(a=-10\\) 時仍給出接近 −1 的 logit 導數；梯度下降會把 logit 往上推。往生成器參數傳時，還會乘上 \\(D\\) 對圖片、\\(G\\) 對參數的導數。上表把第一個容易縮小的因子單獨算給你看。</p>\n<pre><code class=\"language-python\">a = torch.tensor(-10., dtype=torch.float64, requires_grad=True)\nnon_sat = F.softplus(-a)       # -log(sigmoid(a))\nminimax = -F.softplus(a)       # log(1-sigmoid(a))\nprint(torch.autograd.grad(non_sat, a, retain_graph=True)[0].item())\nprint(torch.autograd.grad(minimax, a)[0].item())\n# -0.9999546021, -0.0000453979</code></pre>\n<p>這也解釋了上一節的 target：更新 \\(G\\) 時，loss 直接把生成圖片往「真」的方向拉。完整分布推導可接 <a href=\"#/lesson/gan\">GAN 主課</a>。</p>"
+    },
+    {
+      "id": "two-updates",
+      "title": "一次迴圈裡，先更新 D，再把梯度送回 G",
+      "html": "\n<p>先讓 \\(G\\) 產生一批假圖。這一步的目的是訓練 \\(D\\)，所以把假圖當作固定輸入：原程式使用 <code>D(f_imgs.detach())</code>。梯度從 loss 回到 \\(D\\) 的參數就停下，不再沿生成器的計算圖往回走。</p>\n<figure><a href=\"assets/frames/RbFjXqL3Hio/01397.webp\"><img src=\"assets/frames/RbFjXqL3Hio/01397.webp\" alt=\"助教示範判別器與生成器交替更新的訓練迴圈\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>原 Notebook 在判別器這一段用假圖的 detach 結果；之後另外抽噪聲，再做生成器更新。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1397s\" target=\"_blank\" rel=\"noopener\">原片 23:17</a></figcaption></figure>\n<p>本篇改成在 <code>no_grad()</code> 裡產生這一批假圖，省下生成器反向傳播所需的中間記錄。接著用真、假兩批計算 loss：</p>\n<pre><code class=\"language-python\">G.train()\nD.train()\nrequires_grad(D, True)\nopt_D.zero_grad(set_to_none=True)\nopt_G.zero_grad(set_to_none=True)\n\nreal = train[:16]\nwith torch.no_grad():\n    fake_for_D = G(torch.randn(len(real), 100))\n\nreal_scores = D(real)\nfake_scores = D(fake_for_D)\nloss_D = 0.5 * (\n    F.binary_cross_entropy_with_logits(real_scores, torch.ones_like(real_scores))\n    + F.binary_cross_entropy_with_logits(fake_scores, torch.zeros_like(fake_scores))\n)\nloss_D.backward()\nopt_D.step()\nprint(any(p.grad is not None for p in G.parameters()))  # False</code></pre>\n<p><code>zero_grad</code> 清掉的是參數上累積的梯度。這裡先清 \\(G\\) 的梯度，才能直接檢查這一段是否產生了新的 \\(G\\) 梯度。真圖、假圖各經過一次 \\(D\\)，而 \\(G\\) 仍做過一次 forward；下一節會看到這些 forward 對 BatchNorm 的影響。</p><h3>再更新生成器</h3>\n<p>現在更新 \\(G\\)。重新抽一批 \\(z\\)，讓 \\(G(z)\\) 通過 \\(D\\)，把假圖的 target 設為 1。這次保留從 \\(D\\) 輸入一路回到 \\(G\\) 的計算路徑。</p>\n<figure><a href=\"assets/frames/RbFjXqL3Hio/01476.webp\"><img src=\"assets/frames/RbFjXqL3Hio/01476.webp\" alt=\"助教反白生成器的 loss 和 optimizer 更新\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>生成器 loss 使用假圖與真圖標記，接著只呼叫生成器的 optimizer.step。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1476s\" target=\"_blank\" rel=\"noopener\">原片 24:36</a></figcaption></figure>\n<pre><code class=\"language-python\">requires_grad(D, False)\nopt_D.zero_grad(set_to_none=True)\nopt_G.zero_grad(set_to_none=True)\ntry:\n    fake_for_G = G(torch.randn(16, 100))\n    scores_for_G = D(fake_for_G)\n    loss_G = F.binary_cross_entropy_with_logits(\n        scores_for_G, torch.ones_like(scores_for_G)\n    )\n    loss_G.backward()\n    print(any(p.grad is not None for p in G.parameters()))  # True\n    print(any(p.grad is not None for p in D.parameters()))  # False\n    opt_G.step()\nfinally:\n    requires_grad(D, True)</code></pre>\n<p>這裡只把 \\(D\\) 的<strong>參數</strong>設成不求梯度；\\(D\\) 的輸入仍來自需要梯度的 \\(G\\)，所以反向傳播會穿過 \\(D\\) 的運算。若把 <code>D(fake_for_G)</code> 包進 <code>no_grad()</code>，或把 <code>fake_for_G</code> detach，這條路徑就會被截斷。</p>\n<p>原 Notebook 在這一步沒有凍結 \\(D\\) 的參數，因此也算出 \\(D\\) 的梯度；當下只呼叫 <code>opt_G.step()</code>，下一次判別器更新前再清掉 \\(D\\) 的舊梯度。本篇在相同輸入、權重與 train 模式下實算：凍結 \\(D\\) 參數後，<strong>\\(G\\) 的梯度逐項最大差為 0</strong>。</p>"
+    },
+    {
+      "id": "detach-eval-batchnorm",
+      "title": "detach、no_grad、eval，各自改了哪裡？",
+      "html": "\n<p><code>detach</code>、<code>no_grad</code>、<code>requires_grad</code> 管的是反向傳播；<code>train()</code>／<code>eval()</code> 決定 BatchNorm 使用哪一套統計。把它們放在同一張表，就容易看出自己改了哪個開關。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"梯度與模型模式的四個開關\"><table style=\"min-width:690px\"><thead><tr><th>操作</th><th>梯度的變化</th><th>train 模式的 BatchNorm</th></tr></thead><tbody><tr><td>fake.detach()</td><td>從這個張量往前的路徑切斷</td><td>前面的 forward 已更新統計</td></tr><tr><td>with torch.no_grad()</td><td>區塊內不建立反向計算圖</td><td>仍更新統計</td></tr><tr><td>D 參數 requires_grad=False</td><td>不累積 D 參數梯度；可對 D 輸入求導</td><td>仍更新統計</td></tr><tr><td>D.eval()</td><td>梯度可照常計算</td><td>改用 running mean/variance；不更新計數</td></tr></tbody></table></div>\n<p>本次另外建立<strong>原版帶 BatchNorm 的窄版 \\(G,D\\)</strong>，使用 seed 303、相同四張真圖和噪聲。探針先以 SGD、learning rate=0.001 更新一次 \\(D\\)，再複製同一組權重，比較三種 \\(G\\) 更新做法。從全新的 BN 計數開始，結果如下；計數指每個 BN 模組的 <code>num_batches_tracked</code>：</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一組輸入的 BatchNorm 與梯度實算\"><table style=\"min-width:680px\"><thead><tr><th>時間點／做法</th><th>G 的每個 BN 計數</th><th>D 的每個 BN 計數</th><th>G 梯度 L2 norm</th></tr></thead><tbody><tr><td>完成 D 更新</td><td>1</td><td>2</td><td>這一步沒有 G 梯度</td></tr><tr><td>再做原版 G 更新</td><td>2</td><td>3</td><td>15.2250309</td></tr><tr><td>G 更新只凍結 D 參數</td><td>2</td><td>3</td><td>15.2250309</td></tr><tr><td>G 更新凍結 D 並切 eval</td><td>2</td><td>2</td><td>0.00738786</td></tr></tbody></table></div>\n<p>最後兩列都凍結 \\(D\\) 參數，但 eval 那列讓 \\(D\\) 改讀 running statistics，\\(G\\) 收到的函數和梯度跟著改變。本例與原版的 \\(G\\) 梯度向量距離是 15.2230253。若要沿用原作業的 forward 行為，就保持相同模式、只凍結參數；若要固定 running statistics，就把 eval 當成明確的訓練設計，連同生成圖與曲線一起比較。</p>\n<p>相同初始 \\(G\\) 與噪聲下，<code>G(z).detach()</code> 和 train 模式的 <code>no_grad(): G(z)</code>，輸出和 BN 狀態逐項差皆為 0。這些實算都在 <a href=\"experiments/output/gan-workshop/checks.json\">完整實跑結果</a> 的 <code>gradient_and_state</code>。</p>"
+    },
+    {
+      "id": "n-critic-and-optimizers",
+      "title": "n_critic=5：數的是 D 更新幾次",
+      "html": "\n<p>助教建議嘗試讓 critic 多走幾步，再更新一次生成器。原程式的 <code>steps</code> 從 0 開始，完成一次 \\(D\\) 更新後檢查 <code>steps % n_critic == 0</code>，最後才加一。</p>\n<figure><a href=\"assets/frames/RbFjXqL3Hio/01300.webp\"><img src=\"assets/frames/RbFjXqL3Hio/01300.webp\" alt=\"原 Notebook 說明 n_critic 控制生成器更新頻率\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>n_critic=1 時每次都更新 G；改成 5 時，要連同 steps 的初值與加一位置一起讀。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1300s\" target=\"_blank\" rel=\"noopener\">原片 21:40</a></figcaption></figure>\n<pre><code class=\"language-python\">n_critic = 5\noriginal = [step + 1 for step in range(20) if step % n_critic == 0]\ncompleted_cycles = [done for done in range(1, 21) if done % n_critic == 0]\nprint(original)          # [1, 6, 11, 16]\nprint(completed_cycles)  # [5, 10, 15, 20]</code></pre>\n<p>如果想採「先完成五次 \\(D\\)，再走一次 \\(G\\)」，就用已完成的 \\(D\\) 更新次數判斷。比較實驗時同時寫出 \\(D\\) 和 \\(G\\) 各更新幾次；本篇三組小實跑都固定為 <strong>240 次 \\(D\\)＋240 次 \\(G\\)</strong>，先把目標和狀態處理跑通。</p><figure><a href=\"assets/frames/RbFjXqL3Hio/01360.webp\"><img src=\"assets/frames/RbFjXqL3Hio/01360.webp\" alt=\"Generator 與 Discriminator 各自的 optimizer\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>兩個模型各有自己的 optimizer；這段畫面並列原本的 Adam 與 WGAN 的 RMSprop 接法。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1360s\" target=\"_blank\" rel=\"noopener\">原片 22:40</a></figcaption></figure><p>原始 Notebook、論文建議和本篇小實跑的 learning rate 也分開列出，重現時直接沿你選用的那一欄：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原始程式與本次實跑設定\"><table style=\"min-width:680px\"><thead><tr><th>設定</th><th>2021 原始／註解</th><th>本文小資料實跑</th></tr></thead><tbody><tr><td>BCE</td><td>Adam，lr=1e−4，betas=(0.5,0.999)，1 epoch</td><td>Adam，lr=2e−4，betas=(0.5,0.999)</td></tr><tr><td>WGAN clip</td><td>RMSprop，lr=1e−4；註解建議 50 epochs、n_critic=5</td><td>RMSprop，lr=5e−5，clip=0.01</td></tr><tr><td>WGAN-GP</td><td>影片介紹論文方向；未提供完整 GP 實作</td><td>Adam，lr=1e−4，betas=(0,0.9)，λ=10</td></tr><tr><td>共同訓練量</td><td>完整資料、batch=64</td><td>每組 240 次 D＋240 次 G，batch=16、n_critic=1</td></tr></tbody></table></div>"
+    },
+    {
+      "id": "wasserstein-loss",
+      "title": "換成 WGAN：D 開始打分數",
+      "html": "\n<p>WGAN 的 \\(D\\) 改稱 critic，輸出實數分數。它想讓真圖比假圖高；PyTorch optimizer 執行最小化，因此寫成：</p>\n\\[\nL_D=\\operatorname{mean}D(x_{\\rm fake})\n-\\operatorname{mean}D(x_{\\rm real}),\\qquad\nL_G=-\\operatorname{mean}D(G(z)).\n\\]\n<figure><a href=\"assets/frames/RbFjXqL3Hio/01448.webp\"><img src=\"assets/frames/RbFjXqL3Hio/01448.webp\" alt=\"助教反白 WGAN 的判別器 loss 提示\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>這裡把原本的 log/BCE 換成真、假 critic 分數的平均差；最後一層也要輸出原始分數。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1448s\" target=\"_blank\" rel=\"noopener\">原片 24:08</a></figcaption></figure>\n<p>假設真圖分數是 \\([3,5]\\)，假圖是 \\([-1,2]\\)。真圖平均 4、假圖平均 0.5，所以 \\(L_D=-3.5\\)，\\(L_G=-0.5\\)。全部分數都加 10，\\(L_D\\) 仍是 −3.5，\\(L_G\\) 變成 −10.5：</p>\n<pre><code class=\"language-python\">real_c = torch.tensor([3., 5.])\nfake_c = torch.tensor([-1., 2.])\nfor shift in (0., 10.):\n    print((fake_c + shift).mean() - (real_c + shift).mean(),\n          -(fake_c + shift).mean())\n# tensor(-3.5000) tensor(-0.5000)\n# tensor(-3.5000) tensor(-10.5000)</code></pre>\n<p>因此讀 WGAN 曲線時，把兩批分數、差值、生成圖放在一起。生成器 loss 的絕對零點會隨 critic 的共同位移改變。距離、Lipschitz 條件與最優 critic 的推導，可接 <a href=\"#/lesson/gan-wasserstein\">Wasserstein GAN 講義</a>。</p>"
+    },
+    {
+      "id": "weight-clipping",
+      "title": "clipping 放在 D 更新之後",
+      "html": "\n<p>官方投影片給的 WGAN 修改方向是：移除 Sigmoid、改成平均分數的差、限制 critic 權重，並嘗試 RMSprop 或 SGD。下面把 clipping 放在 <code>opt_D.step()</code> 之後，讓下一次使用 critic 時，參數已落回指定區間。</p>\n<figure><a href=\"assets/slides/ml2021-hw06/page-024.webp\"><img src=\"assets/slides/ml2021-hw06/page-024.webp\" alt=\"官方投影片列出 WGAN 與 WGAN-GP 的修改方向\" loading=\"lazy\" width=\"1152\" height=\"648\"></a><figcaption>上半列出原版 WGAN 的 weight clipping 與 optimizer 建議；下半接 WGAN-GP。 <a href=\"sources/pdf/ml2021-hw06.pdf#page=24\">官方 PDF 第 24 頁</a></figcaption></figure>\n<pre><code class=\"language-python\">clip_G = Generator()\nclip_D = Discriminator(batch_norm=False, sigmoid=False)\nclip_opt_G, clip_opt_D = make_optimizers(clip_G, clip_D, &quot;clip&quot;)\nclip_opt_D.zero_grad(set_to_none=True)\nwith torch.no_grad():\n    clipped_fake = clip_G(torch.randn(16, 100))\nclip_loss = clip_D(clipped_fake).mean() - clip_D(train[:16]).mean()\nclip_loss.backward()\nclip_opt_D.step()\nwith torch.no_grad():\n    for parameter in clip_D.parameters():\n        parameter.clamp_(-0.01, 0.01)\nprint(max(p.detach().abs().max().item() for p in clip_D.parameters()))\n# 約 0.01</code></pre>\n<p>這裡每個 critic 參數都被截到 \\([-0.01,0.01]\\)。本次三組實跑中的 clipping 組，每一步的最大參數絕對值都是 float32 表示的 0.0099999998。生成器參數保持原來的更新方式。</p>\n<p>原 Notebook 的 WGAN 註解行直接寫 <code>D(f_imgs)</code>。把它改成實際程式時，判別器那一步沿用前面的 detach，或在 no_grad 裡產生假圖，讓 \\(G\\) 的反向路徑只在自己的更新階段建立。</p><p>區間也會影響 critic 能表示的函數範圍。<a href=\"sources/papers/wgan-gp-1704.00028v3.pdf#page=4\">WGAN-GP 論文第 4 頁</a>討論 clipping 與梯度縮小／放大的關係；換深度或通道數時，把實際輸入梯度和生成圖一起留下來。</p>"
+    },
+    {
+      "id": "gradient-penalty",
+      "title": "GP 對圖片求導，再把這個導數拿來訓練 critic",
+      "html": "\n<p>Gradient penalty 在真圖與假圖之間抽一個插值點，檢查 critic 對這張圖的梯度長度。對每張圖片各抽一個 \\(\\alpha_i\\)，整張圖片共用這個插值比例：</p>\n\\[\n\\hat x_i=\\alpha_i x_i+(1-\\alpha_i)\\tilde x_i,\\qquad\n\\alpha_i\\sim U[0,1],\n\\]\n\\[\nL_D=\\operatorname{mean}D(\\tilde x)-\\operatorname{mean}D(x)\n+\\lambda\\frac1B\\sum_i\\left(\\|\\nabla_{\\hat x_i}D(\\hat x_i)\\|_2-1\\right)^2.\n\\]\n<figure><a href=\"assets/frames/RbFjXqL3Hio/00743.webp\"><img src=\"assets/frames/RbFjXqL3Hio/00743.webp\" alt=\"助教用真圖與假圖之間的線段說明 gradient penalty\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>沿兩張圖之間的線段抽點，在該點把 critic 對輸入的梯度長度拉向 1。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=743s\" target=\"_blank\" rel=\"noopener\">原片 12:23</a></figcaption></figure>\n<p><a href=\"sources/papers/wgan-gp-1704.00028v3.pdf#page=4\">WGAN-GP 原論文 Algorithm 1</a>把插值、懲罰和更新順序放在同一個迴圈。本篇的 \\(\\lambda=10\\)、Adam learning rate \\(10^{-4}\\)、\\(\\beta=(0,0.9)\\) 沿其設定；三組小實跑的更新比例統一採 \\(n_{\\rm critic}=1\\)。</p>\n<pre><code class=\"language-python\">def gp_for_lesson(critic, real, fake):\n    alpha = torch.rand(len(real), 1, 1, 1,\n                       device=real.device, dtype=real.dtype)\n    mixed = (alpha * real.detach() + (1 - alpha) * fake.detach())\n    mixed.requires_grad_(True)\n    scores = critic(mixed)\n    image_gradient = torch.autograd.grad(\n        outputs=scores,\n        inputs=mixed,\n        grad_outputs=torch.ones_like(scores),\n        create_graph=True,\n    )[0]\n    norms = image_gradient.flatten(1).norm(2, dim=1)\n    return ((norms - 1) ** 2).mean(), norms\n\ngp_D = Discriminator(batch_norm=False)\ngp_opt_D = torch.optim.Adam(gp_D.parameters(), lr=1e-4, betas=(0., 0.9))\ngp_opt_D.zero_grad(set_to_none=True)\npenalty, input_norms = gp_for_lesson(gp_D, real, fake_for_D)\ncritic_loss = gp_D(fake_for_D).mean() - gp_D(real).mean() + 10 * penalty\ncritic_loss.backward()\ngp_opt_D.step()</code></pre>\n<p><code>flatten(1)</code> 保留 batch 軸，將每張圖的 C、H、W 合在一起，得到每張圖自己的梯度長度。<strong><code>create_graph=True</code> 則保留「梯度如何隨 critic 參數改變」這條路徑</strong>，讓稍後的 backward 可以用懲罰更新 critic。</p>\n<p>用 \\(D(x)=3x_1+4x_2\\) 手算：輸入梯度是 \\((3,4)\\)、長度 5，單張懲罰為 \\((5-1)^2=16\\)。乘上 \\(\\lambda=10\\) 後，對兩個權重的導數是：</p>\n\\[\n10\\cdot2(5-1)\\frac{(3,4)}5=(48,64).\n\\]\n<p>附檔實算得到相同的 16、160、\\((48,64)\\)。把 <code>create_graph</code> 關掉時，這個線性例子的 penalty 不再帶有參數梯度；數字仍可顯示，更新訊號已不再沿它傳回。</p>"
+    },
+    {
+      "id": "gp-batchnorm-coupling",
+      "title": "為什麼這裡把 critic 的 BatchNorm 拿掉？",
+      "html": "\n<p>上面的 <code>grad_outputs=ones</code> 實際計算的是各輸出分數總和對整個輸入的導數。若第 \\(i\\) 個分數只依賴第 \\(i\\) 張圖，跨樣本導數為 0，取出的第 \\(i\\) 列就正好是該張圖的梯度。</p>\n<p>train 模式的 BatchNorm 會一起讀整個 batch 的平均與變異數。拿一個單通道 batch \\([0,1,3]\\) 就能看到差別：</p>\n<pre><code class=\"language-python\">bn_example = nn.BatchNorm1d(\n    1, affine=False, track_running_stats=False, dtype=torch.float64\n)\nbn_input = torch.tensor([[0.], [1.], [3.]],\n                        dtype=torch.float64, requires_grad=True)\njacobian = torch.autograd.functional.jacobian(\n    lambda x: bn_example(x).reshape(-1), bn_input\n).squeeze(-1)\ngradient_of_sum = torch.autograd.grad(\n    bn_example(bn_input), bn_input, torch.ones_like(bn_input)\n)[0]\nprint(jacobian)\nprint(gradient_of_sum.flatten())</code></pre>\n\\[\nJ\\approx\n\\begin{pmatrix}\n0.229082&-0.343620&0.114538\\\\\n-0.343620&0.515431&-0.171811\\\\\n0.114538&-0.171811&0.057273\n\\end{pmatrix}.\n\\]\n<p>對角線是各輸出對自身輸入的導數，這裡約為 \\(0.229082,0.515431,0.057273\\)；<code>ones</code> 那次反傳會加總每一欄，結果約為 0。這個無 affine 的 BatchNorm 輸出總和固定為 0，對任一輸入的導數也約為 0；矩陣裡的跨樣本項會和對角項相加抵消。</p>\n<p><a href=\"sources/papers/wgan-gp-1704.00028v3.pdf#page=5\">原論文第 5 頁</a>因此移除 critic 的 BatchNorm，並討論不引入跨樣本相依的 normalization。本篇三組共同使用無 BN 的 critic；生成器的 BN 保留。調整 normalization 時，可以用這個小 Jacobian 先檢查模型是否仍逐張處理輸入。</p>"
+    },
+    {
+      "id": "spectral-normalization",
+      "title": "SN 把權重的放大倍率納入每次 forward",
+      "html": "\n<p>Spectral normalization 將權重矩陣除以最大奇異值。若 \\(W\\) 是某個線性映射，\\(\\|W\\|_2\\) 就是它對向量長度最大的放大倍率：</p>\n\\[\n\\bar W=\\frac{W}{\\sigma_{\\max}(W)}.\n\\]\n<figure><a href=\"assets/frames/RbFjXqL3Hio/00771.webp\"><img src=\"assets/frames/RbFjXqL3Hio/00771.webp\" alt=\"助教以一行投影片介紹 spectral normalization\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>投影片將 SN 列為對判別器各層權重做 normalization 的方法，實作時從 Conv 層開始接。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=771s\" target=\"_blank\" rel=\"noopener\">原片 12:51</a></figcaption></figure>\n<p>PyTorch 的 parametrization 介面會在讀取 weight 時得到正規化後的權重；訓練模式下用 power iteration 更新奇異向量的估計。先接 SN，再建立 optimizer，參數清單就跟著這個模型走：</p>\n<pre><code class=\"language-python\">sn_D = Discriminator(batch_norm=False, sigmoid=False)\nfor layer in list(sn_D.modules()):\n    if isinstance(layer, nn.Conv2d):\n        nn.utils.parametrizations.spectral_norm(layer)\nsn_optimizer = torch.optim.Adam(\n    sn_D.parameters(), lr=2e-4, betas=(0.5, 0.999)\n)\nprint(sn_D(train[:2]).shape)  # torch.Size([2])</code></pre>\n<p>這段示範 SN 的接法。它保留 raw logits，可以接前面的 BCE 或其他明確選定的目標；這次三組完整小訓練使用 BCE、clipping、GP，SN 的數值檢查則放在下一節。</p>\n<p><a href=\"https://docs.pytorch.org/docs/2.15/generated/torch.nn.utils.parametrizations.spectral_norm.html\" target=\"_blank\" rel=\"noopener\">PyTorch 文件</a>說明，多維卷積 weight 會先攤成二維矩陣來估計 spectral norm。讀到這裡，可以順手追問：這個矩陣和「整張圖通過卷積」是同一個線性映射嗎？</p>"
+    },
+    {
+      "id": "convolution-spectral-example",
+      "title": "一個兩格卷積核，把 SN 的計算範圍看清楚",
+      "html": "\n<p>建立一個一維卷積：單一輸入、單一輸出通道，kernel 是 \\([1,1]\\)，stride=1、沒有 padding。接 SN 後，kernel 變成 \\([1/\\sqrt2,1/\\sqrt2]\\)，攤平矩陣的 spectral norm 是 1。</p>\n<p>把長度 3 的輸入映成長度 2 的輸出時，完整空間運算卻是：</p>\n\\[\nK=\\frac1{\\sqrt2}\n\\begin{pmatrix}1&1&0\\\\0&1&1\\end{pmatrix},\\qquad\n\\sigma_{\\max}(K)=\\sqrt{\\frac32}\\approx1.2247449.\n\\]\n<p>中間那格輸入會同時進入兩個輸出位置，這就是重疊造成的差別。用單位向量 \\((1,2,1)/\\sqrt6\\) 實際丟進 PyTorch 卷積，就會量到這個倍率：</p>\n<pre><code class=\"language-python\">conv_example = nn.Conv1d(1, 1, 2, bias=False, dtype=torch.float64)\nwith torch.no_grad():\n    conv_example.weight.fill_(1.)\nconv_example = nn.utils.parametrizations.spectral_norm(\n    conv_example, n_power_iterations=5\n).eval()\nunit_input = torch.tensor([1., 2., 1.], dtype=torch.float64) / (6 ** 0.5)\noutput = conv_example(unit_input.reshape(1, 1, 3))\nprint(conv_example.weight.flatten().norm().item())  # 1.0\nprint((output.norm() / unit_input.norm()).item())   # 1.2247448714</code></pre>\n<p>因此要報告卷積的放大界，就把 kernel 攤平矩陣、空間重疊與整個網路的連接方式寫明。<a href=\"sources/papers/spectral-normalization-1802.05957v1.pdf#page=3\">SN 論文的矩陣連乘界</a>從每個線性映射與 activation 的 Lipschitz 常數相乘；套回具體卷積架構時，先確認每一個常數對應的運算。</p>"
+    },
+    {
+      "id": "fixed-noise-and-original-output",
+      "title": "固定一組 z，才能看同一張圖怎麼長出來",
+      "html": "\n<p>原 Notebook 先建立 100 個固定噪聲向量，每個 epoch 後都用它們畫格圖。這樣同一格的輸入 \\(z\\) 保持一致，頭像的改變就來自模型與其狀態。</p>\n<figure><a href=\"assets/frames/RbFjXqL3Hio/01238.webp\"><img src=\"assets/frames/RbFjXqL3Hio/01238.webp\" alt=\"原 Notebook 的 z_dim、固定噪聲與訓練設定\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>z_dim 是 100，z_sample 預先抽好；每輪顯示都沿用這批噪聲。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1238s\" target=\"_blank\" rel=\"noopener\">原片 20:38</a></figcaption></figure>\n<p>顯示時用 <code>eval()</code> 和 <code>no_grad()</code>，產完圖再恢復原本模式。附檔的 <code>generate</code> 已包好這個流程：</p>\n<pre><code class=\"language-python\">fixed_z = torch.randn(16, 100, generator=torch.Generator().manual_seed(6001))\nwas_training = G.training\npreview = generate(G, fixed_z, batch_size=8)\nprint(preview.shape, G.training == was_training)\n# torch.Size([16, 3, 64, 64]), True\n\none_image = generate(G, fixed_z[:1], batch_size=1)\nprint(one_image.shape)  # torch.Size([1, 3, 64, 64])</code></pre>\n<p>這個 \\(G\\) 的第一層有 BatchNorm1d；train 模式下只餵一個 \\(z\\)，會在 <code>(1,1024)</code> 的窄版特徵報「每個通道需要超過一個值」。eval 模式使用已保存的統計，因此可以一張一張產生。生成器訓練批次遇到只剩一筆時，可以在訓練 loader 設 <code>drop_last=True</code>，並把略過的樣本數記清楚。</p>\n<p>固定噪聲格圖適合看訓練過程；另外抽的新噪聲則用來觀察更多輸出。本篇每組都另外產生 64 張新噪聲圖片做數值比較。</p><h3>對照原始 Notebook 保存的那一輪</h3>\n<p>2021 Notebook 保存的設定是完整寬度 <code>dim=64</code>、batch size=64、71,314 張圖、1 個 epoch。這會走 1,115 個 batch，最後一批 18 張。保存的最後一行 loss 是 \\(D=0.6534\\)、\\(G=1.6622\\)。</p>\n<figure><a href=\"assets/slides/ml2021-hw06/notebook-cell-024-output-3.png\"><img src=\"assets/slides/ml2021-hw06/notebook-cell-024-output-3.png\" alt=\"原始 2021 Notebook 保存的一個 epoch 生成格圖\" loading=\"lazy\" width=\"583\" height=\"578\"></a><figcaption>這是下載到的官方 Notebook cell 24 內嵌圖片，和上述 1,115 批次的保存輸出放在同一個 cell。圖片偏藍、黃，部分格子開始有頭像輪廓。</figcaption></figure>\n<p>影片示範中的結果格圖則是另一個保存畫面：</p>\n<figure><a href=\"assets/frames/RbFjXqL3Hio/01495.webp\"><img src=\"assets/frames/RbFjXqL3Hio/01495.webp\" alt=\"助教影片顯示一輪訓練後的生成圖片\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>影片這個畫面偏粉色，和目前下載到的 Notebook 內嵌圖不同；閱讀時依各自的來源畫面看。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1495s\" target=\"_blank\" rel=\"noopener\">原片 24:55</a></figcaption></figure>\n<p>照原碼重跑時，先保存自己的固定噪聲格圖、epoch、D/G 更新數、兩個 loss、資料版本與設定。後面換 WGAN、增加 epoch 或調整通道寬度，就能回到同一組記錄比較。</p>"
+    },
+    {
+      "id": "three-small-runs",
+      "title": "先把三組訓練設定排在一起",
+      "html": "\n<p>接著看本次真的跑出的圖片。三組都從相同的 \\(G,D\\) 初始權重出發，使用相同的 320 張訓練圖、相同每一步的資料索引與噪聲。模型通道寬度都是 8，batch size=16，沒有 augmentation；\\(D\\) 無 BN，\\(G\\) 保留 BN。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"三組 GAN 小訓練設定\"><table style=\"min-width:690px\"><thead><tr><th>設定</th><th>BCE</th><th>WGAN clipping</th><th>WGAN-GP</th></tr></thead><tbody><tr><td>D / G 更新</td><td>各 240 次</td><td>各 240 次</td><td>各 240 次</td></tr><tr><td>Optimizer</td><td>Adam</td><td>RMSprop</td><td>Adam</td></tr><tr><td>Learning rate</td><td>0.0002</td><td>0.00005</td><td>0.0001</td></tr><tr><td>Adam β</td><td>(0.5,0.999)</td><td>—</td><td>(0,0.9)</td></tr><tr><td>額外條件</td><td>raw logits＋BCE</td><td>每次 D 更新後 clip ±0.01</td><td>λ=10 的輸入梯度懲罰</td></tr><tr><td>這次 CPU 訓練時間</td><td>9.35 秒</td><td>8.16 秒</td><td>12.81 秒</td></tr></tbody></table></div>\n<p>這張表比較的是三套訓練配方：目標、限制與 optimizer 一起依配方設定。每組 \\(D\\) 看過 3,840 個真圖抽樣位置；每一步從 320 張中<strong>有放回抽樣</strong>，所以這裡直接報更新次數與抽樣數。64 張觀察圖保留到訓練後做診斷；三組都取固定的第 240 次更新，沒有用觀察圖挑選 checkpoint。</p>\n<p>固定格圖使用 seed 6001 的 16 個 \\(z\\)，數值診斷另用 seed 6002 的 64 個新 \\(z\\)。完整 protocol、720 筆逐步紀錄與三份模型都列在 <a href=\"experiments/output/gan-workshop/checks.json\">完整實跑結果</a> 的 <code>training</code>。</p>"
+    },
+    {
+      "id": "look-at-generated-images",
+      "title": "240 次更新後，圖片真的長成什麼樣子？",
+      "html": "\n<figure><a href=\"assets/experiments/gan-workshop/training-contact-sheet.webp\"><img src=\"assets/experiments/gan-workshop/training-contact-sheet.webp\" alt=\"BCE、weight clipping、gradient penalty 三組在第 0、80、160、240 步的固定噪聲格圖\" loading=\"lazy\" width=\"1425\" height=\"1203\"></a><figcaption>每列是一種配方，每欄是相同 16 個噪聲在不同更新次數的輸出。模型和資料都採上一節的小規模設定；點圖可看原尺寸。</figcaption></figure>\n<p>三組起點都接近灰色。更新後，BCE 出現白色長條、折角與格紋；clipping 組多是中央亮塊；GP 組偏向黃白色團塊，同列各張非常相似。以這次圖片來看，<strong>還看不到清楚的五官與完整頭像</strong>。</p>\n<p>這個結果讓下一步很具體：先把訓練預算拉長，持續用同一批固定噪聲檢查形狀是否開始分化，再調整容量或更新比例。若每張始終共享近似的亮塊，就把「輸出彼此有多像」一起記下來，下一節會直接量它。</p>\n<p>本次生成器只有 172,363 個參數，訓練圖只有 320 張。原始作業則使用 5,142,083 參數的 \\(G\\) 和完整圖庫；兩個設定各自的生成圖與計數，會分開放在後面的原 Notebook 結果段。</p>"
+    },
+    {
+      "id": "read-gan-curves",
+      "title": "Generator loss 變小時，旁邊那張圖長什麼樣子？",
+      "html": "\n<figure><a href=\"assets/experiments/gan-workshop/training-curves.webp\"><img src=\"assets/experiments/gan-workshop/training-curves.webp\" alt=\"三種訓練配方的 loss、真假分數與 GP 梯度長度曲線\" loading=\"lazy\" width=\"1632\" height=\"1184\"></a><figcaption>左欄是各組自己的 D/G 目標；右欄前兩列是 raw 分數，最後一列是 GP 的平均輸入梯度長度。</figcaption></figure>\n<p>BCE 在第 160 次更新的 \\(L_G\\) 只有 <strong>0.1207008</strong>，但同一時點格圖主要是亮色折角和條塊。這一步的數字描述當時生成圖通過當時判別器的結果；挑模型時，直接把它和固定噪聲格圖對在一起。</p>\n<p>GP 組的平均輸入梯度長度，從最初約 0.00142 往 1 靠近，第 240 次為 <strong>1.1922047</strong>。當步 penalty 是 0.0382932；它先對每張圖算 \\((\\|\\nabla D\\|-1)^2\\)，再平均，所以計算順序是「逐張平方後平均」。</p>\n<p>同一步 GP 的 \\(L_D=-6.7466044\\)、\\(L_G=-9.3085804\\)。critic 差值、懲罰與 generator 分數用的是不同項目；沿 <a href=\"experiments/gan_workshop.py\">可執行附檔</a> 的 <code>train_step</code> 看：D 紀錄的真／假分數在 D 更新前計算，G loss 則在這次 D 更新後、用另一批噪聲計算。這個時間順序能解釋為什麼同一列中的假圖平均和 G loss 未必剛好互為負數。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"三組最後一步各自的 loss\"><table style=\"min-width:620px\"><thead><tr><th>第 240 次更新</th><th>D／critic loss</th><th>G loss</th></tr></thead><tbody><tr><td>BCE</td><td>0.2958314</td><td>1.6177422</td></tr><tr><td>WGAN clipping</td><td>−2.1364827</td><td>0.0864145</td></tr><tr><td>WGAN-GP</td><td>−6.7466044</td><td>−9.3085804</td></tr></tbody></table></div><p>各列使用自己定義的目標；GP 的 critic loss 包含 \\(\\lambda\\mathrm{GP}\\)。這張表方便對照附檔最後一筆紀錄，圖片品質則沿同時點的格圖讀。</p>"
+    },
+    {
+      "id": "pixel-diagnostics",
+      "title": "每張都像同一團顏色，用哪些數字把它記下來？",
+      "html": "\n<p>這次先用容易重算的像素診斷：把每張正規化後的 RGB 圖攤平成 12,288 維，計算生成圖兩兩之間的平均平方差，以及每張生成圖到 320 張訓練圖中最近一張的平方差。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"生成圖與真圖的像素診斷\"><table style=\"min-width:680px\"><thead><tr><th>64 張圖片</th><th>兩兩平均像素 MSE</th><th>到最近訓練圖的平均 MSE</th></tr></thead><tbody><tr><td>BCE 新噪聲輸出</td><td>0.0155294</td><td>0.1396148</td></tr><tr><td>Clipping 新噪聲輸出</td><td>0.0155502</td><td>0.1272892</td></tr><tr><td>GP 新噪聲輸出</td><td>0.00238321</td><td>0.1134007</td></tr><tr><td>保留的 64 張真圖</td><td>0.4376687</td><td>0.1838183</td></tr></tbody></table></div>\n<p>GP 組的兩兩差異最小，和格圖中「許多近似黃白色團塊」的觀察相符。前八張 GP 輸出的最近訓練圖也全落在 index 179；這裡的 index 對應固定的訓練清單順序。</p>\n<p>最近訓練圖的 MSE 則由 GP 最小：均勻色塊容易靠近某些圖片的平均顏色，原圖中的頭髮、輪廓與高頻細節反而會增加像素差。要檢查生成品質，就把最近鄰圖、生成圖和後面的特徵空間評估並排；這張表專門記錄本批輸出的像素變化。</p>\n<p>所有 MSE 都使用 \\([-1,1]\\) RGB，先對 12,288 個元素平均。若換成 0–1 表示，平方差會縮成四分之一；跨實驗比較時先把這個範圍固定。</p>"
+    },
+    {
+      "id": "fid-distribution",
+      "title": "FID 比較的是一批圖片的特徵分布",
+      "html": "\n<p>2021 作業用兩個指標一起評分。FID 先把圖片送進特徵提取模型，分別估計真圖與生成圖特徵的平均 \\(\\mu\\) 和 covariance \\(C\\)，再比較這兩個 Gaussian approximation：</p>\n\\[\n{\\rm FID}\n=\\|\\mu_r-\\mu_g\\|_2^2+\n\\operatorname{Tr}\\!\\left(C_r+C_g-2(C_r^{1/2}C_gC_r^{1/2})^{1/2}\\right).\n\\]\n<figure><a href=\"assets/slides/ml2021-hw06/page-017.webp\"><img src=\"assets/slides/ml2021-hw06/page-017.webp\" alt=\"FID 投影片將圖片經 CNN 取特徵，再比較兩批特徵的分布\" loading=\"lazy\" width=\"1152\" height=\"648\"></a><figcaption>圖中以兩團特徵點與 Gaussian 橢圓說明比較方向：在相同評估流程下，距離越小越好。 <a href=\"sources/pdf/ml2021-hw06.pdf#page=17\">官方 PDF 第 17 頁</a></figcaption></figure>\n<p>這個距離的乘積寫法見<a href=\"sources/papers/fid-1706.08500v6.pdf#page=6\">原論文第 6 頁 Eq. 6</a>；本文的像素 MSE 表則直接使用 RGB。實際建立 FID 評估時，固定特徵模型版本、取出的層、resize／正規化、真圖參考集合和樣本數，讓兩次分數可直接比較。原論文實驗使用 Inception-v3 特徵與其指定的抽樣設定。</p>\n<p>上式把平方根放在對稱正半定矩陣 \\(C_r^{1/2}C_gC_r^{1/2}\\) 上，trace 的值與原論文 Eq. 6 的乘積形式相同。第一項量平均位置差，第二項整理特徵散開的形狀與尺度。</p><h3>把 2022 的流程圖接回公式</h3><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000330.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000330.webp\" alt=\"真圖與生成圖共用 Inception 特徵抽取，再比較兩批分布\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>先沿上下兩條箭頭看：真圖與生成圖通過相同特徵網路，才進入分布比較。投影片把統計量簡寫成 mean、std；前文 FID 公式使用均值向量與共變異矩陣。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=330s\" target=\"_blank\" rel=\"noopener\">2022 原片 5:30</a></figcaption></figure><p>實作評估時，兩批圖片使用相同的縮放與特徵抽取設定，並保留生成樣本數。這樣再次計算分數時，差異才會對應到這批生成圖及模型的改變。</p>"
+    },
+    {
+      "id": "same-moments-example",
+      "title": "平均和變異數相同，點可以長得很不一樣",
+      "html": "\n<p>用一維特徵先把 FID 公式的計算看清楚。取兩組四個點：</p>\n\\[\nA=(-1,-1,1,1),\\qquad\nB=(-\\sqrt2,0,0,\\sqrt2).\n\\]\n<p>兩組平均都是 0；使用 \\(n-1\\) 分母的樣本變異數，兩組都是 \\(4/3\\)。一維的 Gaussian moment distance 因此是：</p>\n\\[\n(\\mu_A-\\mu_B)^2+(\\sqrt{v_A}-\\sqrt{v_B})^2=0.\n\\]\n<figure><a href=\"assets/experiments/gan-workshop/gaussian-moment-example.webp\"><img src=\"assets/experiments/gan-workshop/gaussian-moment-example.webp\" alt=\"兩個不同的一維點集合，具有相同平均和變異數\" loading=\"lazy\" width=\"1334\" height=\"463\"></a><figcaption>A 的質量集中在 −1、1；B 有一半點在 0，另外兩點在 ±√2。右邊的平均與變異數完全對齊。</figcaption></figure>\n<pre><code class=\"language-python\">A = torch.tensor([-1., -1., 1., 1.], dtype=torch.float64)\nB = torch.tensor([-(2 ** 0.5), 0., 0., 2 ** 0.5], dtype=torch.float64)\ndistance = (A.mean() - B.mean()).square() + (\n    A.var(unbiased=True).sqrt() - B.var(unbiased=True).sqrt()\n).square()\nprint(A.var(unbiased=True).item(), B.var(unbiased=True).item())\nprint(distance.item())  # 浮點運算下約 0</code></pre>\n<p>這個例子直接顯示前兩個 moments 保留了哪些資訊。評估生成圖片時，特徵模型先決定圖片的哪些變化會進入向量，moments 再把整批向量整理成平均和 covariance。若要觀察重複輸出、細節或特定角色，就搭配格圖、最近鄰與適合該問題的統計。</p>"
+    },
+    {
+      "id": "afd-and-sample-review",
+      "title": "AFD 看臉有沒有被找到，再看這批臉夠不夠多樣",
+      "html": "<p>AFD 是 anime face detection rate：偵測器在幾張生成圖上找到動漫人臉，再除以總張數。</p>\n\\[\n{\\rm AFD}=\\frac{\\text{被偵測到人臉的生成圖片數}}{\\text{生成圖片總數}}.\n\\]\n<figure><a href=\"assets/frames/RbFjXqL3Hio/00566.webp\"><img src=\"assets/frames/RbFjXqL3Hio/00566.webp\" alt=\"AFD 投影片說明動漫人臉偵測比例\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>作業希望產生可被動漫人臉偵測器辨認的頭像，因此 AFD 越高越好。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=566s\" target=\"_blank\" rel=\"noopener\">原片 9:26</a></figcaption></figure>\n<p>助教在後面的平台示範以 1,000 張中有 143 張被偵測到為例，AFD 就是 \\(143/1000=0.143\\)。同一份生成集合，同時看 FID 的整體特徵差異、AFD 的人臉偵測比例，再回到格圖檢查角色和細節。</p>\n<figure><a href=\"assets/frames/RbFjXqL3Hio/01669.webp\"><img src=\"assets/frames/RbFjXqL3Hio/01669.webp\" alt=\"助教打開提交平台的評估結果\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>這段示範對照平台分數與 1,000 張生成圖；143 張、0.143 的換算也在語音中說明。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1669s\" target=\"_blank\" rel=\"noopener\">原片 27:49</a></figcaption></figure>\n<p>再想一個直接的例子：把同一張能被偵測到人臉的圖片重複 1,000 次，對這個固定偵測器計算的 AFD 就是 1，格圖中每一格也都相同。要觀察角色、構圖與細節的變化，就把整批隨機樣本、兩兩差異與訓練圖近鄰一起看。</p><p>本次本機實跑保存的是三組生成圖、像素診斷與封裝結果。若接著跑官方評估流程，把它使用的特徵／偵測器版本和回傳分數加進同一份實驗記錄。</p><h3>2022 也同時看偵測比例</h3><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000370.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000370.webp\" alt=\"AFD 以提交圖片中的動漫臉偵測比例評分\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>AFD 的分母是提交的 1,000 張圖；偵測出動漫臉的張數越多，比例越高。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=370s\" target=\"_blank\" rel=\"noopener\">2022 原片 6:10</a></figcaption></figure><p>例如 1,000 張裡有 550 張被偵測到動漫臉，AFD 就是 0.55。把這個比例和 FID 放在一起，才能對照當年的兩個評分條件；下面的年度表會直接算一次。</p>"
+    },
+    {
+      "id": "checkpoint-and-resume",
+      "title": "存模型給推論，與接著訓練，檔案要裝的東西不同",
+      "html": "\n<p>原 Notebook 保存 \\(G\\) 與 \\(D\\) 的 state_dict，足以載入生成器做推論。若要從第 240 步接到第 241 步，就再保存兩個 optimizer、兩個更新計數、模型設定與亂數狀態。</p>\n<p>原 Notebook 每五個 epoch 或第一個 epoch 保存一次 G、D，使用固定檔名。若要回看不同時點，把更新次數放進檔名，再保存當時固定噪聲的格圖。下面列出與本篇窄版 CPU／BCE 設定對應的續訓欄位：</p><pre><code class=\"language-python\">def save_for_resume(path, G, D, opt_G, opt_D, d_steps, g_steps):\n    path = Path(path)\n    path.parent.mkdir(parents=True, exist_ok=True)\n    torch.save({\n        &quot;G&quot;: G.state_dict(),\n        &quot;D&quot;: D.state_dict(),\n        &quot;optimizer_G&quot;: opt_G.state_dict(),\n        &quot;optimizer_D&quot;: opt_D.state_dict(),\n        &quot;rng_state&quot;: torch.get_rng_state(),\n        &quot;D_updates&quot;: d_steps,\n        &quot;G_updates&quot;: g_steps,\n        &quot;config&quot;: {\n            &quot;z_dim&quot;: 100, &quot;base_channels&quot;: 8,\n            &quot;D_batch_norm&quot;: False, &quot;mode&quot;: &quot;bce&quot;, &quot;batch_size&quot;: 16,\n        },\n    }, path)</code></pre><p>本次用 BCE 第 240 步做了實際比較：同一組權重、同一批圖片和噪聲，恢復兩套 Adam 後，下一步 \\(G,D\\) 的 state_dict 逐項差都是 0。重建全新的 Adam，下一步就改變：</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"兩套 optimizer 的續訓比較\"><table style=\"min-width:660px\"><thead><tr><th>第 241 步</th><th>G state 最大差</th><th>D state 最大差</th><th>G loss</th></tr></thead><tbody><tr><td>恢復兩套 Adam＋亂數</td><td>0</td><td>0</td><td>1.2218182</td></tr><tr><td>相同權重、全新 Adam</td><td>0.00111478</td><td>0.000439977</td><td>0.2196631</td></tr></tbody></table></div>\n<p>兩組開始時的 D loss 都是 0.4400486。Adam state 影響這次 D 的更新量，接著 \\(G\\) 看到的判別器也跟著不同，因此 G loss 在同一步就拉開。</p>\n<pre><code class=\"language-python\">from experiments.gan_workshop import train_step\n\nsaved_resume = torch.load(\n    &quot;experiments/output/gan-workshop/resume-probe.pt&quot;,\n    map_location=&quot;cpu&quot;, weights_only=True\n)\nresume_G = Generator()\nresume_D = Discriminator()\nresume_G.load_state_dict(saved_resume[&quot;G&quot;])\nresume_D.load_state_dict(saved_resume[&quot;D&quot;])\nresume_opt_G, resume_opt_D = make_optimizers(resume_G, resume_D, &quot;bce&quot;)\nresume_opt_G.load_state_dict(saved_resume[&quot;optimizer_G&quot;])\nresume_opt_D.load_state_dict(saved_resume[&quot;optimizer_D&quot;])\ntorch.set_rng_state(saved_resume[&quot;rng_state&quot;])\n\nindices = torch.randint(len(train), (16,))\nz_for_D = torch.randn(16, 100)\nz_for_G = torch.randn(16, 100)\nalpha = torch.rand(16, 1, 1, 1)\nnext_record = train_step(\n    resume_G, resume_D, resume_opt_G, resume_opt_D,\n    train[indices], z_for_D, z_for_G, &quot;bce&quot;, alpha\n)\nprint(next_record[&quot;loss_D&quot;], next_record[&quot;loss_G&quot;])\n# 約 0.4400486, 1.2218182</code></pre>\n<p>這次下一批資料由 <code>torch.randint</code> 決定，沒有 augmentation，所以恢復 Torch RNG 就能接回相同索引與噪聲。若改成隨機裁切或多 worker loader，checkpoint 再記錄所用的 Python／NumPy／CUDA RNG、sampler 順序與目前位置，並先用「下一批索引＋下一步參數」核對續接結果。</p>"
+    },
+    {
+      "id": "generate-a-thousand",
+      "title": "訓練完，讓 G 分批畫一千張",
+      "html": "\n<p>原 Notebook 一次建立 1,000 個噪聲，全部交給 \\(G\\)。在自己的設備上，可以把噪聲保持相同、改成每批 64 張；這樣每次 forward 的中間特徵圖也跟著縮小。</p>\n<figure><a href=\"assets/frames/RbFjXqL3Hio/01542.webp\"><img src=\"assets/frames/RbFjXqL3Hio/01542.webp\" alt=\"官方 Notebook 的模型載入與 1000 張推論設定\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>助教示範載入 Generator checkpoint、切 eval，設定 1,000 個輸出。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1542s\" target=\"_blank\" rel=\"noopener\">原片 25:42</a></figcaption></figure>\n<pre><code class=\"language-python\">saved_final = torch.load(\n    &quot;experiments/output/gan-workshop/bce-final.pt&quot;,\n    map_location=&quot;cpu&quot;, weights_only=True\n)\ntrained_G = Generator(\n    in_dim=saved_final[&quot;config&quot;][&quot;z_dim&quot;],\n    dim=saved_final[&quot;config&quot;][&quot;base_channels&quot;],\n)\ntrained_G.load_state_dict(saved_final[&quot;G&quot;])\nnew_z = torch.randn(8, 100, generator=torch.Generator().manual_seed(6010))\none_by_one = generate(trained_G, new_z, batch_size=1)\none_batch = generate(trained_G, new_z, batch_size=8)\nprint((one_by_one - one_batch).abs().max().item())\n# float32 下約 3.58e-7；不同 CPU 核心可能有些微捨入差</code></pre>\n<p>主實跑用同一組八個 \\(z\\) 比較 batch=1 和 batch=8，最大差為 \\(3.5763\\times10^{-7}\\)。<code>generate</code> 產生圖片時使用 eval 的 BN 統計，結束後恢復模型原本模式；整個生成流程前後，BN 狀態逐項保持相同。</p>\n<p>如果模型放在 GPU，噪聲也放到同一個 device，產生的圖片分批搬回 CPU 再存檔。這份附檔的實跑與上面片段都在 CPU。</p><figure><a href=\"assets/frames/RbFjXqL3Hio/01564.webp\"><img src=\"assets/frames/RbFjXqL3Hio/01564.webp\" alt=\"生成圖片加一除二後的推論格圖\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>原片在推論階段同樣把 Tanh 輸出還原到顯示範圍；後面的 JPG 就從這個範圍轉為整數像素。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1564s\" target=\"_blank\" rel=\"noopener\">原片 26:04</a></figcaption></figure>"
+    },
+    {
+      "id": "archive-layout",
+      "title": "打包時，打開壓縮檔就要看到 JPG",
+      "html": "\n<figure><a href=\"assets/frames/RbFjXqL3Hio/00190.webp\"><img src=\"assets/frames/RbFjXqL3Hio/00190.webp\" alt=\"官方示範壓縮檔根目錄中的 JPG\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>打開 tgz 後直接看到圖片檔名；下面以 arcname 明確指定壓縮檔內的位置。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=190s\" target=\"_blank\" rel=\"noopener\">原片 3:10</a></figcaption></figure><p>2021 交件格式是 <code>1.jpg</code> 到 <code>1000.jpg</code>，直接放在 tgz 根目錄。原 Notebook 先把輸出加一除二，再存圖、壓縮：</p>\n<figure><a href=\"assets/frames/RbFjXqL3Hio/01590.webp\"><img src=\"assets/frames/RbFjXqL3Hio/01590.webp\" alt=\"助教示範逐張存成 JPG 並建立 tgz\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>存檔用 1 起算的檔名；打包時讓圖片直接位於壓縮檔根目錄。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1590s\" target=\"_blank\" rel=\"noopener\">原片 26:30</a></figcaption></figure>\n<p>下面函式接前一節的 <code>trained_G</code>。它只把圖片轉成 JPG，並在打包後讀回每張圖的模式、尺寸和檔名；資料夾選一個新的空目錄：</p>\n<pre><code class=\"language-python\">import tarfile\nfrom PIL import Image\n\ndef save_jpg_archive(model, output_dir, count=1000, batch_size=64):\n    folder = Path(output_dir).resolve()\n    folder.mkdir(parents=True, exist_ok=True)\n    if any(folder.iterdir()):\n        raise ValueError(&quot;輸出資料夾請使用空目錄&quot;)\n    noise = torch.randn(count, 100, generator=torch.Generator().manual_seed(6010))\n    image_id = 1\n    for part in noise.split(batch_size):\n        images = generate(model, part, batch_size=batch_size)\n        arrays = ((images.clamp(-1, 1) + 1) * 127.5).round()\n        arrays = arrays.to(torch.uint8).permute(0, 2, 3, 1).numpy()\n        for array in arrays:\n            Image.fromarray(array).save(folder / f&quot;{image_id}.jpg&quot;, quality=90)\n            image_id += 1\n\n    archive = folder.parent / f&quot;{folder.name}.tgz&quot;\n    with tarfile.open(archive, &quot;w:gz&quot;) as package:\n        for image_id in range(1, count + 1):\n            package.add(folder / f&quot;{image_id}.jpg&quot;, arcname=f&quot;{image_id}.jpg&quot;)\n    expected = {f&quot;{i}.jpg&quot; for i in range(1, count + 1)}\n    with tarfile.open(archive, &quot;r:gz&quot;) as package:\n        members = package.getmembers()\n        assert len(members) == count\n        assert {m.name for m in members} == expected\n        assert all(m.isfile() for m in members)\n        for member in members:\n            with Image.open(package.extractfile(member)) as image:\n                assert image.mode == &quot;RGB&quot; and image.size == (64, 64)\n                image.load()\n    return archive</code></pre>\n<p>呼叫 <code>save_jpg_archive(trained_G, Path(\"experiments/output/gan-workshop/my-images\"), count=1000)</code> 就會建立新的圖片資料夾與 <code>my-images.tgz</code>。這裡用絕對路徑整理輸出位置，<code>arcname</code> 則只留圖片檔名。</p>\n<p>主實跑已產生 <a href=\"experiments/output/gan-workshop/images.tgz\">1,000 張 JPG 的壓縮檔</a>，大小 <strong>1,387,799 bytes</strong>，全數是 RGB、64×64。第一張 JPG 解碼回來後，與存檔前張量的正規化 MSE 為 0.0051880；它包含量化與 JPEG 壓縮的變化。</p>\n<figure><a href=\"assets/experiments/gan-workshop/submission-first-32.webp\"><img src=\"assets/experiments/gan-workshop/submission-first-32.webp\" alt=\"實際封裝批次前 32 張生成圖\" loading=\"lazy\" width=\"526\" height=\"262\"></a><figcaption>這批使用 BCE 第 240 次更新和新的噪聲 seed 6010。白色長條與格紋依然明顯，檔案格式和生成內容都能直接查看。</figcaption></figure>\n<p>接評估器時，使用壓縮檔內的最終 JPG 作為待評估圖片，整個結果就對應真正輸出的檔案。</p>"
+    },
+    {
+      "id": "choose-next-experiment",
+      "title": "下一輪要改什麼，先寫成能比較的一行設定",
+      "html": "\n<p>這次最直接的下一步是增加更新預算，看固定噪聲中的亮塊是否開始長出輪廓。沿相同的資料切分與 seed，先把 240 改成較長的固定步數；每隔固定更新次數保留格圖，並記錄實際時間。等主流程穩定，再依觀察選下一個改動。</p>\n<figure><a href=\"assets/frames/RbFjXqL3Hio/00832.webp\"><img src=\"assets/frames/RbFjXqL3Hio/00832.webp\" alt=\"官方投影片列出從 DCGAN 到更進階架構的嘗試方向\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>助教把增加訓練、WGAN／GP／SN，以及後續架構列成逐步嘗試的方向。本文先把各項改法接到可執行的迴圈。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=832s\" target=\"_blank\" rel=\"noopener\">原片 13:52</a></figcaption></figure>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"GAN 下一輪實驗的觀察與記錄\"><table style=\"min-width:690px\"><thead><tr><th>目前看到的現象</th><th>下一個可比較的改動</th><th>一起保存</th></tr></thead><tbody><tr><td>長時間仍是近似色塊</td><td>增加 G/D 容量或資料量，先固定其餘設定</td><td>固定噪聲格圖、新噪聲樣本、參數量</td></tr><tr><td>輸出短時間劇烈變化</td><td>調整 learning rate 或 D/G 更新比例</td><td>兩方更新次數、raw 分數、每步 loss</td></tr><tr><td>GP 梯度長度偏離目標</td><td>檢查逐例梯度、create_graph，再比較 λ</td><td>梯度 norm 分布、penalty、生成圖</td></tr><tr><td>一批圖彼此很像</td><td>比較新的噪聲與更多資料，檢視重複模式</td><td>兩兩距離、最近鄰、格圖</td></tr><tr><td>評估分數出現改善</td><td>用預先固定的參考集合與抽樣設定再評估</td><td>模型／特徵版本、樣本數、JPG、分數</td></tr></tbody></table></div>\n<p>比較「哪個目標比較好」時，額外做一輪相同 optimizer、相同 learning rate 的受控比較；比較「哪套配方比較省時間」時，保留各自合理設定並直接報運算時間和品質。這樣結果會對應到你真正想回答的問題。</p>\n<p>架構主線可接 <a href=\"#/lesson/cnn\">CNN</a>，狀態與 normalization 接 <a href=\"#/lesson/normalization\">Normalization</a>；GAN 的分布目標和 WGAN 的距離推導，分別接 <a href=\"#/lesson/gan\">GAN 主課</a>與 <a href=\"#/lesson/gan-wasserstein\">Wasserstein GAN</a>。</p><h3>2022 另提出的架構方向：StyleGAN</h3><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001250.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001250.webp\" alt=\"StyleGAN 先把 z 映射到 w，再把樣式送入各解析度區塊\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>順著右圖的箭頭讀：mapping network 把 z 變成 w，w 再經各層的 A 送入 synthesis network；同一份中間表示會參與不同解析度的生成。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1250s\" target=\"_blank\" rel=\"noopener\">2022 原片 20:50</a></figcaption></figure><p>前面的 DCGAN 把 \\(z\\) 一次投影成 4×4 特徵，後面一路放大。這張 StyleGAN 圖則多出 \\(z\\rightarrow w\\) 的映射，並把 \\(w\\) 接到多個生成階段。想研究「潛在變數如何控制不同尺度的影像」，可以沿 <a href=\"sources/pdf/ml2022-machine-learning-hw6.pdf#page=25\">2022 投影片第 25 頁</a>的程式入口繼續。先保留本篇固定噪聲、輸出 JPG 與 FID／AFD 的比較方式，再換生成器架構，前後結果比較容易讀。</p>"
+    },
+    {
+      "id": "original-grading",
+      "title": "回到 2021 作業：這幾個 baseline 要看哪些數字？",
+      "html": "\n<p>本篇已把資料、兩段更新、三種配方、圖片檢查、續訓與輸出封裝接成完整流程。若要對照當年的原題，下方保留原始格式與門檻。</p>\n<details><summary>2021 年的交件與計分規則</summary>\n<p>生成 1,000 張圖，命名 <code>1.jpg</code> 到 <code>1000.jpg</code>，以 tgz 打包；圖片直接在壓縮檔根目錄。當年平台要求小於 2 MB，每天最多 5 次提交。程式另外交到 NTU COOL，檔名形式是 <code>studentID_hw6.zip</code>，內容放程式。</p>\n\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"2021 官方評分門檻\"><table style=\"min-width:620px\"><thead><tr><th>項目</th><th>FID 上限</th><th>AFD 下限</th><th>分數</th></tr></thead><tbody><tr><td>程式</td><td>—</td><td>—</td><td>4</td></tr><tr><td>Simple</td><td>30,000</td><td>0.00</td><td>2</td></tr><tr><td>Medium</td><td>11,800</td><td>0.43</td><td>2</td></tr><tr><td>Strong</td><td>9,300</td><td>0.53</td><td>1</td></tr><tr><td>Boss</td><td>8,200</td><td>0.68</td><td>1</td></tr></tbody></table></div>\n<figure><a href=\"assets/frames/RbFjXqL3Hio/00617.webp\"><img src=\"assets/frames/RbFjXqL3Hio/00617.webp\" alt=\"FID 與 AFD 的四級 baseline 門檻\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>每一列同時檢查 FID 和 AFD；這張原片表與下面的算例使用 2021 規則。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=617s\" target=\"_blank\" rel=\"noopener\">原片 10:17</a></figcaption></figure><p>例如 FID=9,000、AFD=0.50，兩個數字都達到 Medium；Strong 還要求 AFD 至少 0.53。這個例子可直接看出為什麼要同時檢查兩欄。</p><p>每個 baseline 同時看 FID 與 AFD 兩個條件。通過 Boss 後，當年另有少於 100 個英文單字的 PDF 方法報告，可加 0.5 分。PDF 的資料規則使用提供的圖庫、可做 augmentation；提交內容是模型新生成的圖片。原截止日期列在 <a href=\"sources/pdf/ml2021-hw06.pdf#page=29\">第 29 頁</a>。</p>\n<p>完整格式與計分來源可直接查 <a href=\"sources/pdf/ml2021-hw06.pdf#page=11\">PDF 第 11–15 頁</a>及<a href=\"sources/pdf/ml2021-hw06.pdf#page=19\">第 19–21 頁</a>。</p>\n</details><h3>2022 的門檻與分數分配</h3><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000900.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000900.webp\" alt=\"2022 HW6 四級 baseline 的 FID 與 AFD 門檻\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>每列都要同時達到 FID 上限和 AFD 下限。2022 的 Strong 是 FID≤10,000、AFD≥0.50；和上一張 2021 表分開讀。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=900s\" target=\"_blank\" rel=\"noopener\">2022 原片 15:00</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"2022 HW6 評分條件\"><table><thead><tr><th>2022 baseline</th><th>FID</th><th>AFD</th><th>該級分數</th></tr></thead><tbody><tr><td>Simple</td><td>≤30,000</td><td>≥0</td><td>1%</td></tr><tr><td>Medium</td><td>≤12,000</td><td>≥0.40</td><td>1%</td></tr><tr><td>Strong</td><td>≤10,000</td><td>≥0.50</td><td>1%</td></tr><tr><td>Boss</td><td>≤9,000</td><td>≥0.60</td><td>1%</td></tr></tbody></table></div><p>因此 FID=9,500、AFD=0.55 的結果可達到 Strong；要到 Boss，FID 還要降到 9,000 以下或相等，AFD 還要升到 0.60。2022 的 leaderboard 共占 4%，程式占 2%，報告占 4%；當年的截止時間是 2022/4/22 23:59（UTC+8）。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000885.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000885.webp\" alt=\"2022 將成績分成 leaderboard、程式與報告三項\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>做完生成圖片後，還有程式與報告兩份內容；報告中的梯度比較就是後段實驗要重做的工作。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=885s\" target=\"_blank\" rel=\"noopener\">2022 原片 14:45</a></figcaption></figure>"
+    },
+    {
+      "id": "trace-one-batch",
+      "title": "真的動手時，沿這一批資料追到底",
+      "html": "\n<p>想把程式接成自己的版本，可以選同一批十六張真圖，一路追它的 shape、數值範圍、兩次 backward 與輸出。看到哪一段開始偏離預期，就在那一段停下來印值。</p>\n<figure><a href=\"assets/frames/RbFjXqL3Hio/00126.webp\"><img src=\"assets/frames/RbFjXqL3Hio/00126.webp\" alt=\"原始 faces 資料夾與大量 JPG\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>資料入口是一個 JPG 資料夾。讀圖時先開幾個實際檔案看尺寸與色彩，再接成 batch。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=126s\" target=\"_blank\" rel=\"noopener\">原片 2:06</a></figcaption></figure>\n<figure><a href=\"assets/frames/RbFjXqL3Hio/01020.webp\"><img src=\"assets/frames/RbFjXqL3Hio/01020.webp\" alt=\"Dataset 的讀檔與 transforms 程式\" loading=\"lazy\" width=\"352\" height=\"288\"></a><figcaption>Dataset 把檔案路徑轉成張量；後面的 GAN 訓練接手的是 (B,3,64,64) 的 batch。 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1020s\" target=\"_blank\" rel=\"noopener\">原片 17:00</a></figcaption></figure>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"依實際症狀找到下一個觀察點\"><table style=\"min-width:680px\"><thead><tr><th>看到的情況</th><th>直接檢查</th><th>期望看到</th></tr></thead><tbody><tr><td>所有真圖偏黑或顏色怪</td><td>讀圖後 tensor 範圍、RGB 與 BCHW；顯示前 (x+1)/2</td><td>模型端 −1 到 1，顯示端 0 到 1</td></tr><tr><td>BCE loss 很怪、輸出卡在狹窄區間</td><td>D 最後是否有 Sigmoid，以及使用哪個 BCE API</td><td>Sigmoid＋BCELoss，或 raw logits＋BCEWithLogitsLoss</td></tr><tr><td>D 更新後 G 的 .grad 也增加</td><td>D 段送入的 fake 是否 detach／no_grad</td><td>這次只替 D 累積參數梯度</td></tr><tr><td>G loss.backward 無路徑</td><td>G 段是否把 fake 或 D forward 放進 no_grad</td><td>梯度從 D score 經圖片回到 G</td></tr><tr><td>GP 幾乎沒有影響 critic</td><td>create_graph、逐張 norm 的維度、critic 是否跨樣本混合</td><td>每張一個 norm，penalty 可微分到 critic 參數</td></tr><tr><td>只生一張圖時 BatchNorm 報錯</td><td>是否仍在 train 模式</td><td>生成階段 eval＋no_grad</td></tr><tr><td>圖片慢慢變成同一個樣子</td><td>固定 z 格圖與新抽 z 的整批格圖</td><td>不同輸入持續保留不同結構與外觀</td></tr><tr><td>重開後下一步接不上</td><td>optimizer state、更新次數與抽樣狀態</td><td>相同 batch／noise 下重現下一步更新</td></tr><tr><td>壓縮檔讀不到圖片</td><td>tgz 成員的實際名稱</td><td>根目錄 1.jpg 到 1000.jpg</td></tr></tbody></table></div>\n<p>附檔把模型形狀、loss、D/G 梯度、BatchNorm、GP、訓練、續訓與圖片輸出放在同一條執行流程。讀講義時先用手算的小例子對上概念，再打開 <a href=\"experiments/gan_workshop.py\">完整程式</a>，就能沿同一條資料路徑追到最後。</p>\n<p>需要回原片時，最值得點的是 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1105s\" target=\"_blank\" rel=\"noopener\">18:25 的顯示前後</a>、<a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1397s\" target=\"_blank\" rel=\"noopener\">23:17 的兩個訓練區塊</a>與 <a href=\"https://www.youtube.com/watch?v=RbFjXqL3Hio&amp;t=1542s\" target=\"_blank\" rel=\"noopener\">25:42 的生成及輸出</a>。公式、可執行接法和實際結果都已放在對應章節旁邊。</p>"
+    },
+    {
+      "id": "hw2022-roadmap",
+      "title": "接 2022：把訓練流程與兩題報告一起完成",
+      "html": "\n<p>2022 HW6 仍然要產生 1,000 張動漫臉，指定實作 DCGAN、WGAN 和 WGAN-GP。接著有兩個報告問題：解釋 GAN 與 WGAN 的差異，以及畫出 weight clipping、gradient penalty 下的逐層梯度。接下來直接用原始 Notebook 找到每個修改位置，最後跑出自己的梯度圖與圖片壓縮檔。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000270.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000270.webp\" alt=\"2022 HW6 要求 DCGAN、WGAN、WGAN-GP 與一千張動漫臉\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>輸入在程式裡是一批 100 維噪聲向量。圖上的「2022」是在說隨機輸入這個角色，原碼會用 torch.randn 建立整個向量。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=270s\" target=\"_blank\" rel=\"noopener\">2022 原片 4:30</a></figcaption></figure><p>開啟 <a href=\"sources/code/ml2022-hw06-data-recovery.ipynb\">2022 官方 Notebook</a>，會看到環境、資料、模型、訓練、推論五個區塊。原碼先給能執行的 DCGAN，其餘演算法的修改提示寫在 <code>NOTE</code> 註解裡。程式入口也能從 <a href=\"https://speech.ee.ntu.edu.tw/~hylee/ml/2022-spring.php\" target=\"_blank\" rel=\"noopener\">2022 官方課表</a>的 HW6 找到。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001440.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001440.webp\" alt=\"2022 Colab 的五個主要區塊及左側目錄\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>左側目錄把資料流排好：取得資料、建立 Dataset、建立 G/D 和 Trainer、訓練、推論。遇到 shape 問題回 Model setting，遇到輸出路徑問題回 Inference。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1440s\" target=\"_blank\" rel=\"noopener\">2022 原片 24:00</a></figcaption></figure><p>實作順序可以跟著這條資料路徑走：先讓一批圖片進出模型，確認兩次更新；再切換 critic 的目標與約束；最後把同一組模型拿來量 activation 梯度。前文已經推過的 BCE、WGAN、GP 公式，會在這幾個實際位置用上。</p>"
+    },
+    {
+      "id": "hw2022-data-flow",
+      "title": "資料進 Trainer 前，先看一張圖怎麼變成張量",
+      "html": "\n<p>2022 使用 Crypko 圖庫，<code>faces</code> 下有 71,314 張 JPG。每張圖在 Dataset 中讀取後，縮放成 64×64，轉成三通道張量，再用 mean=0.5、std=0.5 變成 \\([-1,1]\\)。一批資料因此是 <code>(B,3,64,64)</code>，與 G 的 Tanh 輸出使用相同範圍。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000420.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000420.webp\" alt=\"Crypko 圖庫包含 71314 張 JPG\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>先確認 faces 裡放的是圖片檔。這裡的檔名索引供資料讀取使用，輸出作業時會另外從 1.jpg 開始編號。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=420s\" target=\"_blank\" rel=\"noopener\">2022 原片 7:00</a></figcaption></figure><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001490.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001490.webp\" alt=\"官方 Colab 從 Hugging Face 下載並解壓 faces.zip\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>下載區塊把資料放到工作目錄；後面的 get_dataset 會從 workspace_dir/faces 開始找圖。Windows 讀者可直接取得同一份 faces.zip 並解壓到這個位置。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1490s\" target=\"_blank\" rel=\"noopener\">2022 原片 24:50</a></figcaption></figure><p>原 Colab 的 <code>apt-get</code>、<code>bash</code> 是 Linux 環境命令。Windows 可從官方 Colab 指向的 <a href=\"https://huggingface.co/datasets/LeoFeng/MLHW_6/tree/main\" target=\"_blank\" rel=\"noopener\">LeoFeng/MLHW_6</a> 取得 <code>faces.zip</code>，解壓後把 <code>workspace_dir</code> 指到含有 <code>faces</code> 的父資料夾。本篇報告算例已備好其中 320 張訓練圖，可直接跑後面的命令。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001540.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001540.webp\" alt=\"get_dataset 依序做 Resize、ToTensor 與 Normalize\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>這四個 transform 決定送入網路的 shape 與數值。新增 augmentation 時，就在這條路徑中安排，並讓真圖與生成器的輸出範圍保持一致。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1540s\" target=\"_blank\" rel=\"noopener\">2022 原片 25:40</a></figcaption></figure><p>Notebook 原本直接把正規化張量交給 <code>imshow</code>，保存的文字輸出出現「clipping input data」。顯示前用 <code>(image+1)/2</code> 還原到 \\([0,1]\\)，就能看原本的顏色。下圖保留的是原 Notebook 已保存的顯示結果；你自己的檢查圖應套用這個還原步驟。</p><figure><a href=\"assets/slides/morning-gan2022/notebook-cell-10-output-01.webp\"><img src=\"assets/slides/morning-gan2022/notebook-cell-10-output-01.webp\" alt=\"官方 Notebook 保存的四張訓練圖片\" loading=\"lazy\" width=\"592\" height=\"176\"></a><figcaption>原 cell 10 的保存輸出；同一 cell 的文字訊息指出 imshow 將超出顯示範圍的值截斷。讀圖與正規化的用途，沿上面的程式順序理解。</figcaption></figure><p>影片最後有人問，在本機執行是否會遇到前處理的 CPU 開銷。助教回覆自己的測試沒有碰到這個問題。你重跑時若發現 GPU 常在等資料，可以分別記錄「取得下一批資料」與「模型更新」的耗時，再調整 DataLoader 的 workers。本篇 CPU 小實驗每一步直接讀取 16 張圖，所有輸入檔名可由結果檔所指向的訓練清單與 probe 設定找到。</p>"
+    },
+    {
+      "id": "hw2022-model-shapes",
+      "title": "2022 的五層 critic：尺寸相同，卷積核已換成 4×4",
+      "html": "\n<p>兩個模型仍採卷積架構：G 把噪聲逐步展開成圖，D 把圖逐步收成分數。2022 的 G 與前文採相同的空間放大順序；D 的前四個卷積改用 kernel=4、stride=2、padding=1。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001140.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001140.webp\" alt=\"DCGAN 的生成器與判別器都由卷積區塊構成\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>G 這一側增加空間解析度，D 這一側壓縮影像資訊。最後的 loss 把 D 的回應傳回 G，兩個模型才會互相影響。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1140s\" target=\"_blank\" rel=\"noopener\">2022 原片 19:00</a></figcaption></figure><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001580.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001580.webp\" alt=\"2022 Generator 將噪聲投影再送入三個上採樣區塊\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>l1 先產生 8×feature_dim×4×4 個值。feature_dim=64 時是 8,192 個值，reshape 後為 512×4×4，再一路放大到 RGB 64×64。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1580s\" target=\"_blank\" rel=\"noopener\">2022 原片 26:20</a></figcaption></figure><p>G 的三個中間 block 是 ConvTranspose2d→BatchNorm→ReLU，最後接 ConvTranspose2d→Tanh。2022 原碼的最後轉置卷積也設 <code>bias=False</code>，因此完整寬度 G 有 <strong>5,142,080</strong> 個參數；本篇寬度 8 的 G 有 <strong>172,360</strong> 個參數。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001620.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001620.webp\" alt=\"2022 Discriminator 的四次降採樣與最後分數卷積\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>第一個 Conv2d、三個 conv_bn_lrelu、最後的 Conv2d，加起來是五個卷積層。做報告時把每個取樣位置寫清楚，就能直接對上層號。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1620s\" target=\"_blank\" rel=\"noopener\">2022 原片 27:00</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"2022 critic 的五個 activation 取樣位置\"><table><thead><tr><th>位置</th><th>完整寬度，每張圖的 shape</th><th>本篇寬度 8</th><th>取樣點</th></tr></thead><tbody><tr><td>conv1</td><td>64×32×32</td><td>8×32×32</td><td>LeakyReLU 後</td></tr><tr><td>conv2</td><td>128×16×16</td><td>16×16×16</td><td>LeakyReLU 後</td></tr><tr><td>conv3</td><td>256×8×8</td><td>32×8×8</td><td>LeakyReLU 後</td></tr><tr><td>conv4</td><td>512×4×4</td><td>64×4×4</td><td>LeakyReLU 後</td></tr><tr><td>conv5</td><td>1×1×1</td><td>1×1×1</td><td>raw score，沒有 Sigmoid</td></tr></tbody></table></div><p>對前四層，卷積的邊長公式為\n\\[\nH_{\\mathrm{out}}=\\left\\lfloor\\frac{H+2p-(k-1)-1}{s}+1\\right\\rfloor\n=\\left\\lfloor\\frac{H-2}{2}+1\\right\\rfloor.\n\\]\n因此 64→32→16→8→4；最後 4×4、stride=1 的卷積得到 1×1。原 Notebook 裡部分 shape 註解沿用錯誤通道數，計算時看 <code>in_dim</code>、<code>out_dim</code> 與實際輸出。</p>\n<p>本篇的 clipping 與 GP 都移除 D 的 BatchNorm 和 Sigmoid，讓四組共用同一個 critic 結構。窄版 critic 有 <strong>44,537</strong> 個參數，完整寬度有 <strong>2,764,737</strong> 個。已直接載入官方 cells 13–15，在寬度 8／64 比對 G；D 則取掉 BN／Sigmoid 後複製相同卷積權重，兩個寬度的輸出最大差都為 0。細節保存在 <a href=\"sources/notes/morning-gan2022-model-comparison-20261111.json\">模型對照結果</a>。</p>"
+    },
+    {
+      "id": "hw2022-trainer-config",
+      "title": "把 Trainer 的設定接到真正使用它的地方",
+      "html": "\n<p><code>TrainerGAN</code> 把模型、optimizer、資料與輸出位置放在同一個物件裡。<code>prepare_environment()</code> 建立資料讀取與資料夾，<code>train()</code> 執行兩方更新，<code>inference()</code> 載入 G 並輸出圖片。先看這三個入口，再回頭讀較長的訓練迴圈會順得多。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001648.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001648.webp\" alt=\"權重初始化之後列出 Trainer 的三個主要方法\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>初始化負責給模型起點；Trainer 接著管理資料、更新與成品。Conv weight 用標準差 0.02，BatchNorm scale 以 1 為中心；其他參數保留建立層時的設定。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1648s\" target=\"_blank\" rel=\"noopener\">2022 原片 27:28</a></figcaption></figure><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001695.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001695.webp\" alt=\"Trainer 建構時硬寫 Generator 100 並建立 BCELoss\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>這裡的 Generator(100) 決定輸入維度。要把 config 的 z_dim 改成別的值，就讓模型建構也讀取同一個欄位。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1695s\" target=\"_blank\" rel=\"noopener\">2022 原片 28:15</a></figcaption></figure><p>原碼有兩個需要一起接好的設定。第一個是 <code>z_dim</code>：噪聲讀 config，G 卻寫成 <code>Generator(100)</code>。第二個是 device：固定噪聲、模型、資料與標籤都直接呼叫 <code>.cuda()</code>。在目前這個 Windows 專案的 CPU 版 PyTorch 上，可先把 Trainer 的裝置設定成 <code>cpu</code>，並在建立 optimizer 前把模型放到指定裝置：</p><pre><code class=\"language-python\"># 放在 TrainerGAN.__init__，先建立模型，再建立 optimizer。\nself.device = torch.device(config[&quot;device&quot;])  # config[&quot;device&quot;] = &quot;cpu&quot;\nself.G = Generator(config[&quot;z_dim&quot;]).to(self.device)\nself.D = Discriminator(3).to(self.device)\nself.z_samples = torch.randn(100, config[&quot;z_dim&quot;], device=self.device)\n\n# prepare_environment、train、inference 中的張量也用同一個 device。\nimgs = data.to(self.device)\nz = torch.randn(imgs.size(0), config[&quot;z_dim&quot;], device=self.device)\nr_label = torch.ones(imgs.size(0), device=self.device)\nf_label = torch.zeros(imgs.size(0), device=self.device)</code></pre><p>換用已安裝 CUDA 版 PyTorch 的 Python，並使用可用的 NVIDIA GPU 後，再把 device 設成 <code>cuda</code>。改完模型維度或裝置設定時，重新建立一個 Trainer，讓模型與 optimizer 使用這次的設定。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001935.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001935.webp\" alt=\"原 config 設定 batch size、learning rate、epoch、n_critic 與 z_dim\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>原始設定是 batch=64、learning rate=0.0001、1 個 epoch、n_critic=1、z_dim=100。model_type 會放進輸出資料夾名稱；演算法本身由模型和 loss 的實碼決定。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1935s\" target=\"_blank\" rel=\"noopener\">2022 原片 32:15</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"2022 Trainer 設定與用途\"><table><thead><tr><th>設定</th><th>程式如何使用</th><th>調整時一起觀察</th></tr></thead><tbody><tr><td>batch_size</td><td>DataLoader 每次取圖數</td><td>記憶體、最後一批大小、一次更新的尺度</td></tr><tr><td>lr</td><td>兩套 optimizer 的 learning rate</td><td>真假分數、固定噪聲圖、更新是否劇烈</td></tr><tr><td>n_epoch</td><td>完整遍歷 loader 的次數</td><td>實際 D/G 更新數與保存圖</td></tr><tr><td>n_critic</td><td>每隔幾次 D 更新才更新 G</td><td>D 與 G 各自的更新總數</td></tr><tr><td>z_dim</td><td>每個噪聲向量的維度</td><td>Generator 第一層的 in_dim</td></tr><tr><td>workspace_dir</td><td>faces、logs、checkpoints 的父目錄</td><td>資料夾實際位置</td></tr></tbody></table></div><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001740.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001740.webp\" alt=\"prepare_environment 用開始時間建立 logs 與 checkpoints 子目錄\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>時間字串在 prepare_environment 執行時建立一次。這一輪訓練即使跨日，後續輸出仍放進同一個子目錄。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1740s\" target=\"_blank\" rel=\"noopener\">2022 原片 29:00</a></figcaption></figure><p>原始 <code>steps</code> 從 0 開始，在 D 已更新後才檢查 <code>steps % n_critic</code>，最後才加 1。設成 5 時，G 的前三次更新發生在 D 第 1、6、11 次之後。本篇報告算例直接數「已完成的 D 更新」：第 5、10、15 次後更新 G；跑完 200 次 D，就完成 40 次 G。這個約定會寫入結果檔，換更新比例時可以照數字比較。</p>"
+    },
+    {
+      "id": "hw2022-objective-switch",
+      "title": "把 NOTE 變成可執行的 WGAN 與 GP 更新",
+      "html": "\n<p>2022 原碼裡的 <code>model_type</code> 會替輸出資料夾命名。切換演算法時，要一起改 D 的輸出、D/G loss、optimizer，以及限制 critic 的方式。沿著下面四個位置改，就能把前文的公式接進 Trainer。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001200.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001200.webp\" alt=\"WGAN 與 WGAN-GP 的主要修改位置\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>WGAN 讓 D 輸出實數分數，改用真假分數差，並限制 critic。GP 把限制寫進 loss，取樣位置在真圖與生成圖之間。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1200s\" target=\"_blank\" rel=\"noopener\">2022 原片 20:00</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原始 GAN、WGAN clipping 與 WGAN-GP 的實作位置\"><table><thead><tr><th>位置</th><th>原始 DCGAN＋BCELoss</th><th>WGAN clipping</th><th>WGAN-GP</th></tr></thead><tbody><tr><td>D 最後一層</td><td>Sigmoid，輸出真假機率</td><td>移除 Sigmoid，輸出 raw score</td><td>移除 Sigmoid，輸出 raw score</td></tr><tr><td>D 目標</td><td>真圖 target=1、假圖 target=0 的 BCE 平均</td><td>fake mean − real mean</td><td>fake mean − real mean ＋ λGP</td></tr><tr><td>G 目標</td><td>假圖 target=1 的 BCE</td><td>−fake mean</td><td>−fake mean</td></tr><tr><td>critic 限制</td><td>原版中間 block 有 BN</td><td>每次 D 更新後把參數 clip 到 [−c,c]</td><td>在插值圖上計算逐張輸入梯度懲罰</td></tr><tr><td>本篇受控比較</td><td>前半篇已有 BCE 實跑</td><td>無 BN；RMSprop 5e−5</td><td>無 BN；RMSprop 5e−5</td></tr></tbody></table></div><p>這也可以回答報告第一題。第一個差異是 <strong>學習目標</strong>：原 DCGAN 的 D 做真假分類，G 透過「讓假圖被判為真」得到更新訊號；WGAN 的 critic 用真假分數差形成目標。第二個差異是 <strong>critic 的函數限制</strong>：WGAN 要控制輸入改變時分數能改變多快，讓分數差對應 Wasserstein 目標中的受限函數族。weight clipping 用參數範圍限制這個函數族，GP 則直接對抽到的插值位置加入輸入梯度懲罰。</p>\n<p>寫報告時，把公式和程式位置連起來，例如「移除 Sigmoid，因為 critic 現在輸出用於分數差的實數」。這比只列出兩個 API 名字更容易讓讀者跟上理由。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001815.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001815.webp\" alt=\"D 步驟先建立真圖、噪聲與生成圖，再各自送入 D\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>原碼直接用 self.G(z) 建立 D 的假圖。在這個步驟用 no_grad 產生假圖，可省去回到 G 參數的梯度圖；接下來 G 自己的更新會重新產生一批假圖。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1815s\" target=\"_blank\" rel=\"noopener\">2022 原片 30:15</a></figcaption></figure><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001830.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001830.webp\" alt=\"D 的三種 loss 提示與實際執行的 BCE 程式\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>上半部 NOTE 列出三種公式，下半部仍執行 BCE。改 WGAN 時，把真正執行的 loss_D 改成 fake mean−real mean；GP 再加上已加權的懲罰。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1830s\" target=\"_blank\" rel=\"noopener\">2022 原片 30:30</a></figcaption></figure><p>原 clipping 程式被註解掉，設定表也沒有 <code>clip_value</code>。採 clipping 時，新增例如 <code>clip_value=0.01</code>，在 <code>opt_D.step()</code> 之後執行下列動作。改採 GP 時，使用 penalty 更新 critic，保留完整參數值：</p><pre><code class=\"language-python\">with torch.no_grad():\n    for parameter in self.D.parameters():\n        parameter.clamp_(-self.config[&quot;clip_value&quot;],\n                         self.config[&quot;clip_value&quot;])</code></pre><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001778.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001778.webp\" alt=\"原 Trainer 的 gp 方法仍是 pass\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>gp 是這份作業留給讀者補上的函式。要接到原本 NOTE 的 self.gp(r_imgs, f_imgs)，函式也要接收 real 和 fake 兩個輸入。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1778s\" target=\"_blank\" rel=\"noopener\">2022 原片 29:38</a></figcaption></figure><pre><code class=\"language-python\">def gp(self, real, fake, lambda_gp=10.0):\n    alpha = torch.rand(len(real), 1, 1, 1, device=real.device)\n    mixed = (alpha*real.detach()\n             + (1-alpha)*fake.detach()).requires_grad_(True)\n    score = self.D(mixed)\n    grad = torch.autograd.grad(\n        score.sum(), mixed, create_graph=True\n    )[0]\n    per_image_norm = grad.flatten(1).norm(p=2, dim=1)\n    return lambda_gp*(per_image_norm-1).square().mean()\n\n# D 的 loss：\nloss_D = f_logit.mean() - r_logit.mean() + self.gp(r_imgs, f_imgs)</code></pre><p>這段先把每張圖的所有像素梯度攤平，再取 L2 norm，每張圖得到一個數字。<code>create_graph=True</code> 保留「梯度本身如何隨 critic 參數改變」的計算，讓 penalty 的 backward 可以更新 critic。critic 採逐張獨立的 forward 時，<code>score.sum()</code> 對第 \\(i\\) 張圖微分，就留下它自己的分數項。</p>\n<p>原 Notebook 的註解建議把 BatchNorm 換成 InstanceNorm，GP 論文第 5 頁則提出 LayerNorm。本篇四組比較都不在 critic 放 normalization；每張圖的分數只依賴自己的輸入，也讓 clipping 與 GP 共用同一個五層網路。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001845.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001845.webp\" alt=\"G 的更新重新生成圖片並使用自己的一套 optimizer\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>G 的路徑是 z→G→D→loss_G。WGAN 與 GP 在這裡都用 −mean D(G(z))；D 的權重可暫時凍結，對輸入圖片的導數仍會傳回 G。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1845s\" target=\"_blank\" rel=\"noopener\">2022 原片 30:45</a></figcaption></figure><p>原碼在 D 段沒有 detach，但 G 真正更新前會執行 <code>G.zero_grad()</code>，把先前累積的 G 梯度清掉。本篇算例在 D 段直接用 <code>no_grad</code> 產生假圖，G 段則暫時凍結 D 參數，保留通往 G 的計算路徑。BatchNorm 的 train/eval 行為可沿前文的例子一起追。</p>"
+    },
+    {
+      "id": "hw2022-gradient-measurement",
+      "title": "報告的 gradient norm：先決定要對哪個張量微分",
+      "html": "\n<p>報告第二題要用訓練資料，讓 discriminator 至少有四層，比較 clipping 與 GP 的逐層 gradient norm，縱軸採 log scale。圖能不能重做，關鍵就在「gradient」到底對哪一個張量微分。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001080.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001080.webp\" alt=\"2022 報告第二題要求逐層梯度與對數縱軸\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>右側原圖來自 WGAN-GP 論文。論文第 4 頁說明，這裡量 critic loss 對各層 activation 的梯度；本篇把每層的取樣位置和彙整方式列在下方。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1080s\" target=\"_blank\" rel=\"noopener\">2022 原片 18:00</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"三個梯度的取樣對象\"><table><thead><tr><th>微分的對象</th><th>量到什麼</th><th>這裡的用途</th></tr></thead><tbody><tr><td>參數 θ</td><td>loss 對卷積權重、bias 的梯度</td><td>optimizer 決定參數更新方向</td></tr><tr><td>中間 activation hₗ</td><td>loss 穿過後續層後，傳回本層的梯度</td><td>本題的逐層曲線</td></tr><tr><td>輸入圖片 x̂</td><td>critic 分數對圖片像素的梯度</td><td>GP 中靠近 1 的 norm 目標</td></tr></tbody></table></div><p><strong>Activation</strong> 就是某一層運算後產生的中間張量。本篇在 conv1–4 的 LeakyReLU <strong>之後</strong>取樣，conv5 則取沒有 Sigmoid 的原始分數。橫軸依輸入端到分數端編為 1、2、3、4、5；每層的 shape 已列在前面的表裡。</p>\n<p>四組模型訓練完後，都餵入訓練清單中的同一批 16 張真圖，取真圖分支\n\\[\nL_{\\mathrm{real}}=-\\frac{1}{B}\\sum_{i=1}^{B}D(x_i),\\qquad B=16.\n\\]\n令 \\(h_{\\ell,i}\\) 是第 \\(i\\) 張圖在第 \\(\\ell\\) 層的 activation。圖上的一個點定義為\n\\[\ng_\\ell=\\frac{1}{B}\\sum_{i=1}^{B}\n\\left\\|\\frac{\\partial L_{\\mathrm{real}}}{\\partial h_{\\ell,i}}\\right\\|_2.\n\\]\n做法是<strong>先把每張圖的 \\(C\\times H\\times W\\) 攤平、取 L2 norm，再對 batch 取平均</strong>。訓練時的 fake 分支和插值分支各走自己的 forward；這張圖固定觀察真圖分支。GP 透過訓練過程改變 critic 參數，影響最後量到的曲線。</p><pre><code class=\"language-python\"># D.forward(..., return_activations=True) 回傳五個指定位置的張量。\nreal = real.detach().requires_grad_(True)\nscore, activations = D(real, return_activations=True)\nreal_loss = -score.mean()\ngrads = torch.autograd.grad(real_loss, activations)\n\nlayer_norms = [\n    grad.flatten(1).norm(p=2, dim=1).mean().item()\n    for grad in grads\n]\n# layer_norms 有五個正值，直接交給 plt.semilogy 畫圖。</code></pre><p>最後一層很適合先手算。它的每張 activation 就是 \\(D(x_i)\\)，所以\n\\[\n\\frac{\\partial L_{\\mathrm{real}}}{\\partial h_{5,i}}=-\\frac1B,\n\\qquad g_5=\\frac1{16}=0.0625.\n\\]\n因此四條線在第五層交會是這個量測定義的結果。若把 batch 改成 32，而 loss 繼續取 mean，最後一層就會變成 0.03125；若改成 sum，最後一層則為 1。</p>\n<h3>用四個乘法先看懂曲線為什麼會傾斜</h3>\n<p>設一個純量網路 \\(h_1=ax,\\ h_2=ah_1,\\ h_3=ah_2,\\ h_4=ah_3\\)，loss 是 \\(-h_4\\)。往回微分，每過一層就再乘一次 \\(a\\)。附檔也用 PyTorch 算過下表：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"四層純量網路的鏈式法則\"><table><thead><tr><th>每層乘數 a</th><th>|∂L/∂h₁|</th><th>|∂L/∂h₂|</th><th>|∂L/∂h₃|</th><th>|∂L/∂h₄|</th></tr></thead><tbody><tr><td>0.1</td><td>0.001</td><td>0.01</td><td>0.1</td><td>1</td></tr><tr><td>1</td><td>1</td><td>1</td><td>1</td><td>1</td></tr><tr><td>2</td><td>8</td><td>4</td><td>2</td><td>1</td></tr></tbody></table></div><p>小乘數一路相乘，越靠輸入端越小；大乘數則把往回傳的訊號放大。卷積網路同時有許多通道、空間位置與加總路徑，實際倍率也受這些結構影響。接下來的實驗直接用五層 critic 量，不需要先假定哪一個 \\(c\\) 會得到哪種曲線。</p>\n<p><a href=\"sources/papers/wgan-gp-1704.00028v3.pdf#page=4\">WGAN-GP 論文第 3.2 節</a>原本在 Swiss Roll 資料上使用深層 ReLU MLP；2022 作業把練習換成動漫圖的訓練資料。重做報告時，把模型、layer 位置、loss reduction、batch size 和 norm 彙整方式都寫在圖說附近，讀者就能照同一個定義量一次。</p>"
+    },
+    {
+      "id": "hw2022-gradient-experiment",
+      "title": "親自跑四條線：clipping 範圍怎麼改變梯度",
+      "html": "\n<p>這次從同一份 G、D 初始權重出發，使用相同的 320 張訓練圖、每一步的圖片索引與噪聲，跑三個 clipping 範圍 \\(c=0.001,0.01,0.1\\)，再跑 \\(\\lambda=10\\) 的 GP。四組都使用 RMSprop、learning rate=0.00005，把 optimizer 固定後再看限制方式的影響。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"2022 逐層梯度實驗的共同設定\"><table><thead><tr><th>共同設定</th><th>本次實跑</th></tr></thead><tbody><tr><td>資料</td><td>320 張訓練圖；每輪重新洗牌，200 個 batch 共 3,200 次真圖取樣</td></tr><tr><td>影像／模型</td><td>RGB 64×64；G／critic 寬度 8；critic 五層、無 BN</td></tr><tr><td>更新</td><td>每組 D 200 次、G 40 次；完成 5 次 D 後更新一次 G</td></tr><tr><td>batch／seed</td><td>batch=16；主 seed=2022；四組共用資料與噪聲順序</td></tr><tr><td>梯度觀察</td><td>訓練後固定同一批 16 張訓練圖；Lreal=−mean D(x)</td></tr><tr><td>執行環境</td><td>PyTorch 2.15.0+cpu，2 threads；四組共 41.092 秒</td></tr></tbody></table></div><p>在專案根目錄依序執行。第一條完成訓練並寫出 JSON 與模型；第二條讀實測結果畫圖：</p><pre><code class=\"language-python\">.qa\\torch-env\\Scripts\\python.exe experiments\\morning_gan2022_report.py\n.venv\\Scripts\\python.exe experiments\\morning_gan2022_plot.py</code></pre><p>完整程式是 <a href=\"experiments/morning_gan2022_report.py\">morning_gan2022_report.py</a>，作圖程式是 <a href=\"experiments/morning_gan2022_plot.py\">morning_gan2022_plot.py</a>。要用完整圖庫，可加 <code>--data-dir C:\\你的資料夾\\faces</code>；該資料夾直接放 JPG。換成 CUDA 版 PyTorch 的 Python 後，可加 <code>--device cuda</code>，再依記憶體調整 batch 與寬度。</p><figure><a href=\"assets/experiments/morning-gan2022/activation-gradients.png\"><img src=\"assets/experiments/morning-gan2022/activation-gradients.png\" alt=\"四組 critic 在五個 activation 位置的實測梯度範數\" loading=\"lazy\" width=\"1560\" height=\"915\"></a><figcaption>同一批 B=16 真圖，Lreal=−mean D(x)。conv1–4 取 LeakyReLU 後的 activation，conv5 取 raw score；逐張攤平 C×H×W 取 L2 norm，再對 batch 平均。縱軸以 log scale 顯示原始正值，橫軸由輸入端到分數端。四組最後一層都是 1/16=0.0625。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"四組實跑最後一次觀察的 activation 梯度\"><table><thead><tr><th>組別</th><th>第 1 層</th><th>第 2 層</th><th>第 3 層</th><th>第 4 層</th><th>第 5 層</th></tr></thead><tbody><tr><td>clip-0.001</td><td>3.57161e-09</td><td>3.57499e-07</td><td>2.96824e-05</td><td>0.00196095</td><td>0.0625</td></tr><tr><td>clip-0.01</td><td>0.0186169</td><td>0.0384658</td><td>0.0350403</td><td>0.0197782</td><td>0.0625</td></tr><tr><td>clip-0.1</td><td>1.1353</td><td>0.877087</td><td>0.289628</td><td>0.0730394</td><td>0.0625</td></tr><tr><td>gp-10</td><td>0.327323</td><td>0.352793</td><td>0.145545</td><td>0.0610097</td><td>0.0625</td></tr></tbody></table></div><p>先從右往左讀回傳的方向。<strong>c=0.001</strong> 從第五層的 0.0625 掉到第一層約 \\(3.57\\times10^{-9}\\)，前層接到的訊號很小。<strong>c=0.1</strong> 則在第一層到 1.1353，約為最後一層的 18.2 倍。<strong>c=0.01</strong> 和 GP 在這個五層例子裡都有較大的前層梯度；它們的曲線形狀與尺度也各不相同。</p>\n<p>GP 組第一層是 0.3273，第二層是 0.3528，最後一層是 0.0625。GP 調節的是<strong>插值圖片上的輸入分數梯度</strong>；這裡觀察的中間 activation 梯度會依每層變換而改變。最終更新前的插值 batch 平均輸入梯度 norm 為 1.8212，未加權 penalty 為 0.693879，乘上 10 後才放進 D loss。平方懲罰讓偏離 1 有代價，optimizer 會同時權衡分數差與這項代價。</p>\n<p>本次採用第 200 次 D 更新後的固定觀察點。<a href=\"experiments/output/morning-gan2022/results.json\">完整結果</a>保存四組共 800 筆更新紀錄、各次量測的五層 norm、實際 probe 圖片路徑、固定設定與 checkpoint。若要比較較長訓練，把 <code>--steps</code> 提高，保留同一個量測定義，就能看這些曲線如何改變。</p><figure><a href=\"assets/experiments/morning-gan2022/generated-samples.webp\"><img src=\"assets/experiments/morning-gan2022/generated-samples.webp\" alt=\"四組窄版 GAN 在 G 更新 40 次後的固定噪聲輸出\" loading=\"lazy\" width=\"1090\" height=\"695\"></a><figcaption>每個面板使用相同 32 個 z，取第 200 次 D／第 40 次 G 更新後的模型。c=0.001 仍接近灰色細點，其餘組以中央亮塊和格紋為主。</figcaption></figure><p>這批模型的圖片仍是亮塊、格紋，尚未長出清楚五官。接下來若要改善圖片，就延長更新預算、增加資料或寬度，再用固定噪聲圖和 FID／AFD 追蹤影像變化。這一輪的梯度圖則已能直接用來解釋 clipping 範圍如何改變訊號傳回前層的尺度。</p>"
+    },
+    {
+      "id": "hw2022-training-output",
+      "title": "每個 epoch 的圖片，對到哪一個 checkpoint",
+      "html": "\n<p>2022 Trainer 在每個 epoch 結尾切到 <code>G.eval()</code>，用同一批 100 個噪聲產生格圖，再切回 <code>G.train()</code>。圖片檔名從 <code>Epoch_001.jpg</code> 起算，checkpoint 的索引卻從 0 起算：第一個 epoch 的 G 存成 <code>G_0.pth</code>。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001865.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001865.webp\" alt=\"epoch 結尾生成固定噪聲圖片，並在指定 epoch 保存 G 與 D\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>上半部每個 epoch 都存預覽；下半部的條件是第 1、5、10……個 epoch 存 checkpoint，因此依序會有 G_0、G_4、G_9。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1865s\" target=\"_blank\" rel=\"noopener\">2022 原片 31:05</a></figcaption></figure><p>想把這段改得直接一些，可以讓生成圖片的整個 forward 都放在 <code>no_grad</code> 中，減少保留中間計算圖：</p><pre><code class=\"language-python\">self.G.eval()\nwith torch.no_grad():\n    preview = (self.G(self.z_samples) + 1) / 2\ntorchvision.utils.save_image(preview, filename, nrow=10)\nself.G.train()</code></pre><p>官方 Notebook 保存了一個完整 epoch 的輸出：batch size=64、資料 71,314 張，總共 1,115 個 batch，最後一批是 18 張。保存紀錄的時間是 8 分 49 秒，最後顯示 <code>loss_D=0.138</code>、<code>loss_G=5.99</code>。這些是原 Notebook 那一輪的記錄。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001988.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001988.webp\" alt=\"2022 官方 Notebook 的第一個 epoch 保存格圖\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>畫面同時列出 1,115 個 batch、這一輪的 loss 與預覽檔案位置。已有一些頭像輪廓，仍帶著明顯噪點；可再打開下一張 Notebook 原始內嵌圖看全部 100 格。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1988s\" target=\"_blank\" rel=\"noopener\">2022 原片 33:08</a></figcaption></figure><figure><a href=\"assets/slides/morning-gan2022/notebook-cell-22-output-01.webp\"><img src=\"assets/slides/morning-gan2022/notebook-cell-22-output-01.webp\" alt=\"2022 官方 Notebook 保存的 100 張生成圖片\" loading=\"lazy\" width=\"583\" height=\"578\"></a><figcaption>官方 cell 22 內嵌的完整格圖，與影片中顯示的那一輪對應。各格的臉形與顏色已有差異，細節仍粗糙。</figcaption></figure><p>把你自己的固定噪聲圖、模型路徑與更新數一起記下來，推論時就能選到相同時點。原 Notebook 的 <code>G_*.pth</code> 只存 G 的 state_dict；要恢復訓練的下一步，可沿前文的 checkpoint 節保存 D、兩套 optimizer 與抽樣狀態。本篇報告算例的 <code>*-last.pt</code> 另存了 G、D、兩套 optimizer、更新數與設定，生成程式會依這個格式載入。</p>"
+    },
+    {
+      "id": "hw2022-inference-package",
+      "title": "從選定的 G 分批產圖，再封成一千張 JPG",
+      "html": "\n<p>選定 checkpoint 後，推論只需要 G。2022 原版一次抽 1,000 個 z、一次生成全部圖片，接著逐張存成 <code>output/1.jpg</code> 到 <code>output/1000.jpg</code>。若希望控制一次占用的記憶體，可先抽好整批 z，再拆成每批 32 張生成。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001900.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-001900.webp\" alt=\"inference 載入 G checkpoint，生成一千張圖並逐張保存\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>G_path 決定載入哪一個模型。產圖前切到 eval，讓 BatchNorm 使用訓練時保存的統計；輸出再從 −1～1 還原成 0～1。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=1900s\" target=\"_blank\" rel=\"noopener\">2022 原片 31:40</a></figcaption></figure><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-002024.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-002024.webp\" alt=\"呼叫 inference 時指定保存目錄與 G_0 checkpoint\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>範例路徑含有助教那一輪的日期。重跑時換成你自己的 checkpoint 路徑；G_0 是第一個 epoch，而 G_4 是第五個 epoch。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=2024s\" target=\"_blank\" rel=\"noopener\">2022 原片 33:44</a></figcaption></figure><p>本篇附的 <a href=\"experiments/morning_gan2022_generate.py\">分批生成程式</a>會從報告算例的 checkpoint 讀出 z_dim、模型寬度與 G 權重，切到 eval，在 no_grad 中分批產圖，最後用 JPEG quality=90 保存。重跑時指定一個新的輸出資料夾，例如：</p><pre><code class=\"language-python\">.qa\\torch-env\\Scripts\\python.exe experiments\\morning_gan2022_generate.py --out experiments/output/morning-gan2022-my-images --batch-size 32 --device cpu</code></pre><p>訓練程式存的是含 <code>G</code>、<code>D</code> 等欄位的 checkpoint，這支生成程式會讀其中的 <code>G</code>。若直接使用官方 Notebook 存出的 <code>G_0.pth</code>，則沿原版 <code>trainer.inference(G_path)</code> 載入那份純 state_dict，並使用同一個模型寬度。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000480.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000480.webp\" alt=\"提交圖片的檔名與壓縮檔根目錄規格\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>需要 1.jpg 到 1000.jpg，打開 tgz 就直接看到這些檔案。打包時把圖片檔名當作 arcname，就能得到這個結構。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=480s\" target=\"_blank\" rel=\"noopener\">2022 原片 8:00</a></figcaption></figure><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-002045.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-002045.webp\" alt=\"在 output 內執行 tar，將一千張 JPG 放到 submission.tgz\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>原 Notebook 先進到 output，才執行 tar；如此壓縮檔裡的成員就是 JPG 檔名。Windows 附檔用 tarfile 完成同樣的目錄結構。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=2045s\" target=\"_blank\" rel=\"noopener\">2022 原片 34:05</a></figcaption></figure><p>這次已實際用 GP 第 200 次 D 更新的 checkpoint 產生 <strong>1,000 張 RGB、64×64 JPG</strong>，分批大小 32，噪聲 seed=6060。<a href=\"experiments/output/morning-gan2022-images.tgz\">產出的 tgz</a>大小為 <strong>1,150,805 bytes</strong>，讀回可見根目錄的 <code>1.jpg</code> 到 <code>1000.jpg</code>。<a href=\"experiments/output/morning-gan2022-generation.json\">生成記錄</a>保留模型、seed、圖片與封裝大小。</p><figure><a href=\"assets/experiments/morning-gan2022/submission-first-32.webp\"><img src=\"assets/experiments/morning-gan2022/submission-first-32.webp\" alt=\"本次實際保存的前 32 張 JPG\" loading=\"lazy\" width=\"512\" height=\"256\"></a><figcaption>從已寫入的 JPG 讀回前 32 張再排成格圖。這批使用新的 seed=6060，仍以淡色亮塊與格紋為主；圖片可以直接對到壓縮檔中的 1.jpg～32.jpg。</figcaption></figure><p>換成訓練較久的 G 後，沿相同的分批產圖與封裝流程，就能取得下一批可評估成品。每次另開一個輸出資料夾，裡面維持剛產生的 1,000 張 JPG。</p>"
+    },
+    {
+      "id": "hw2022-submission-notes",
+      "title": "2022 的提交細節，連同報告一起留好",
+      "html": "\n<p>當年的交件分成三份：1,000 張生成圖片的 tgz 交到 JudgeBoi，使用的程式壓成 <code>&lt;student_id&gt;_hw6.zip</code> 交到 NTU COOL，兩題報告交到 Gradescope。程式壓縮包放實際使用的程式；模型與資料另行保存。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000660.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000660.webp\" alt=\"2022 JudgeBoi 的 tgz 大小與選擇 submission 規定\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>原投影片寫 tgz 小於 2 MB，並選定一個 submission；沒有選擇時使用第一次提交。這些是 2022 的平台規格，復做時可用來檢查成品格式。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=660s\" target=\"_blank\" rel=\"noopener\">2022 原片 11:00</a></figcaption></figure><p>2022 平台每天提供 5 次提交，午夜重設；週五 6:00–9:00 是維護時段。影片也說明，當時的進度條和後端運算進度沒有同步，提交後可稍候到 My Submission 看是否已有紀錄與分數。這段操作細節對應當年的 JudgeBoi 介面。</p><figure><a href=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000975.webp\"><img src=\"assets/frames/morning-gan2022/MN7l_OBvIx0-000975.webp\" alt=\"2022 程式提交要求與截止時間\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>程式與生成圖片使用不同的壓縮包；這張投影片標明程式包名稱、內容與 2022/4/22 的截止時間。 <a href=\"https://www.youtube.com/watch?v=MN7l_OBvIx0&amp;t=975s\" target=\"_blank\" rel=\"noopener\">2022 原片 16:15</a></figcaption></figure><p>報告可以依這個順序寫：先用兩段話解釋 GAN／WGAN 的目標與 critic 限制，再列出自己模型的層與取樣位置，接著放 clipping／GP 的逐層 norm 圖。圖旁寫清楚 batch size、loss 的 mean/sum、每張 norm 的維度、更新次數與 optimizer。最後沿曲線指出，梯度往輸入端是縮小、放大，還是維持在接近的量級。</p>\n<p>資料規則在來源中有一處衝突：投影片第 10 頁與影片 7:17 起允許額外資料，並要求保留使用紀錄；第 21 頁的通用規章又列出禁止額外資料。本篇實驗使用官方 Crypko 圖庫。復做當年的正式交件規則時，可連同這兩頁與課程公告一起核對。</p>\n<p>把梯度圖、對應 JSON、固定噪聲圖與選定模型放在同一份實驗紀錄裡，下一次改 clipping 範圍、GP 權重或更新比例時，就有具體的起點可比。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "一個像素讀成 0.25，經 Normalize(mean=0.5,std=0.5) 後是多少？顯示前要做什麼？",
+      "options": [
+        "模型值 −0.5；顯示前加 1 再除以 2。",
+        "模型值 0.125；顯示前乘 2。",
+        "模型值 −0.25；顯示前加 0.5。"
+      ],
+      "answer": 0,
+      "explanation": "(0.25−0.5)/0.5=−0.5。反向換算 (−0.5+1)/2=0.25。G 的 Tanh 輸出與真圖都採這個模型範圍。"
+    },
+    {
+      "question": "轉置卷積的輸入邊長為 16，k=5、s=2、p=2、d=1。若 output_padding 從 1 改成 0，輸出邊長是多少？",
+      "options": [
+        "32",
+        "31",
+        "33"
+      ],
+      "answer": 1,
+      "explanation": "代入 (16−1)×2−2×2+1×(5−1)+0+1=31。原作業 output_padding=1 時才是 32。"
+    },
+    {
+      "question": "D 段有 16 張真圖與 16 張假圖，各批 BCE 取 mean 後再除以 2。對一個假圖 logit a 的導數是什麼？",
+      "options": [
+        "σ(a)/16",
+        "(σ(a)−1)/32",
+        "σ(a)/32"
+      ],
+      "answer": 2,
+      "explanation": "假圖 target=0，所以單例對 logit 的導數為 σ(a)。batch mean 除以 16，兩批平均再除以 2，得到 σ(a)/32。"
+    },
+    {
+      "question": "D 已把某張假圖的 logit 判成 −10。對 G 使用 target=1 的 BCE，這個 logit 上的導數約是多少？",
+      "options": [
+        "−1",
+        "0",
+        "＋1"
+      ],
+      "answer": 0,
+      "explanation": "non-saturating loss 的導數是 σ(a)−1；a=−10 時約 −0.999955。最外側梯度仍把 logit 往上推，之後還會乘上 D 和 G 的內部導數。"
+    },
+    {
+      "question": "G 段想省掉 D 的參數梯度，同時保留回到 G 的梯度路徑，怎麼做？",
+      "options": [
+        "把 D(fake) 包進 torch.no_grad。",
+        "將 D 的參數 requires_grad 設成 False，照常計算 D(fake)。",
+        "先對 fake.detach，再呼叫 D。"
+      ],
+      "answer": 1,
+      "explanation": "凍結 D 參數時仍能對輸入 fake 求導，梯度可穿過 D 回到 G。另兩種做法會切開 G 這次所需的計算路徑。"
+    },
+    {
+      "question": "train 模式下用 with torch.no_grad(): G(z) 產生 D 段的假圖，G 裡的 BatchNorm 會發生什麼？",
+      "options": [
+        "參數權重與 running statistics 都由 optimizer 更新。",
+        "自動改用 eval 的 running statistics。",
+        "不建立 autograd 圖，但仍使用 batch 統計並更新 running statistics。"
+      ],
+      "answer": 2,
+      "explanation": "no_grad 控制 autograd 記錄；train/eval 控制 BN 的 forward 行為。這也是 D 段 G 沒有參數梯度，state_dict 的 BN buffers 卻會變的原因。"
+    },
+    {
+      "question": "原 Notebook 設 steps=0，D 更新後用 steps % 5 == 0 決定是否更新 G，再做 steps+=1。前三次 G 更新出現在完成幾次 D 之後？",
+      "options": [
+        "1、6、11",
+        "5、10、15",
+        "0、5、10"
+      ],
+      "answer": 0,
+      "explanation": "第一次 D 已更新完，steps 仍是 0，因此條件成立。要安排完成 5、10、15 次 D 後才更新 G，可改數已完成的 D 次數。"
+    },
+    {
+      "question": "WGAN 的真圖平均分數 4、假圖平均分數 0.5；兩批所有分數同時加 10，critic loss 與 G loss 怎麼變？",
+      "options": [
+        "兩個 loss 都減少 10。",
+        "critic loss 仍是 −3.5，G loss 從 −0.5 變為 −10.5。",
+        "critic loss 變為 6.5，G loss 維持 −0.5。"
+      ],
+      "answer": 1,
+      "explanation": "critic loss=fake mean−real mean，共同常數抵消。G loss=−fake mean，顯示值會減少 10；常數不改變其導數。"
+    },
+    {
+      "question": "D(x)=3x₁+4x₂，λ=10。這張圖片的加權 gradient penalty 是多少？",
+      "options": [
+        "40",
+        "250",
+        "160"
+      ],
+      "answer": 2,
+      "explanation": "輸入梯度 (3,4) 的 norm=5，所以 λ(norm−1)²=10×16=160。"
+    },
+    {
+      "question": "GP 的 autograd.grad 使用 create_graph=True，主要要保留哪一條計算？",
+      "options": [
+        "讓 penalty 的 backward 能穿過輸入梯度，繼續對 critic 權重微分。",
+        "只把 mixed 設成 requires_grad=True，penalty 的導數不再連到 critic 權重。",
+        "讓下一個 epoch 沿用同一批計算圖。"
+      ],
+      "answer": 0,
+      "explanation": "GP 先求 D 對輸入的導數，接著要用這個導數構成 loss 再更新 D。create_graph=True 保留這個再次微分需要的圖。"
+    },
+    {
+      "question": "critic 用 train 模式 BatchNorm 時，grad_outputs=ones 的結果為什麼需要重新解讀？",
+      "options": [
+        "BatchNorm 會把所有輸入梯度設成 1。",
+        "每個輸出會依賴其他樣本，加總輸出的梯度因此包含跨樣本項。",
+        "BatchNorm 會讓所有卷積權重失去梯度。"
+      ],
+      "answer": 1,
+      "explanation": "原本逐例獨立時，對第 i 張圖微分只留下第 i 個分數的項。BN 用整批均值與變異，使其他分數也依賴第 i 張圖；GP 的逐例解讀因此改變。"
+    },
+    {
+      "question": "兩組一維特徵 A=(−1,−1,1,1)、B=(−√2,0,0,√2)。Gaussian moment 距離為 0，原因是什麼？",
+      "options": [
+        "A 與 B 的每一個點都相同。",
+        "兩組平均與樣本變異數相同。",
+        "距離公式只讀點的個數。"
+      ],
+      "answer": 1,
+      "explanation": "兩組平均都為 0，樣本變異數都為 4/3。使用平均與共變異的 Gaussian 近似，在這個例子得到 0；散點的位置仍可直接看出差異。"
+    },
+    {
+      "question": "2021 評分表中，FID=9,000、AFD=0.50 會通過哪個最高 baseline？",
+      "options": [
+        "Simple",
+        "Strong",
+        "Medium"
+      ],
+      "answer": 2,
+      "explanation": "Medium 同時要求 FID≤11,800 與 AFD≥0.43，兩者已達。Strong 的 AFD 門檻為 0.53，這組結果還差 0.03。"
+    },
+    {
+      "question": "GP 組的平均輸入梯度 norm 接近 1，而固定 z 的圖仍都是相似色塊。下一輪最有用的觀察是什麼？",
+      "options": [
+        "保留梯度紀錄，同時追蹤增加更新後的臉部結構與不同 z 的輸出差異。",
+        "因為 norm 接近 1，直接把圖像品質標成 Strong。",
+        "只把 G loss 的負號去掉再比較。"
+      ],
+      "answer": 0,
+      "explanation": "梯度 norm 說明懲罰項正在調節的量；這批圖的可見問題是結構尚未成形、樣本很集中。固定 z 與新抽 z 的格圖會直接顯示後續訓練有沒有改善這兩點。"
+    },
+    {
+      "question": "恢復相同 G、D 權重與下一批資料，但把 Adam 換成新建的 optimizer，下一步會如何？",
+      "options": [
+        "所有更新完全相同，因為 loss 相同。",
+        "更新可能立刻不同，因為 Adam 保存的動量與平方梯度平均改變了。",
+        "前幾步一定相同，直到新 Adam 累積足夠動量後才開始不同。"
+      ],
+      "answer": 1,
+      "explanation": "本次實算下一步 G 的參數最大差約 0.001115、D 約 0.000440。相同更新前 loss，會因 optimizer 的歷史狀態而走出不同步長。"
+    },
+    {
+      "question": "哪一種 tgz 成員名稱符合原 HW6 圖片提交格式？",
+      "options": [
+        "output/1.jpg ... output/1000.jpg",
+        "images/0001.png ... images/1000.png",
+        "1.jpg ... 1000.jpg，直接在壓縮檔根目錄"
+      ],
+      "answer": 2,
+      "explanation": "原作業要求根目錄的一千張 JPG。用 tarfile.add(path, arcname=path.name) 可明確去掉外層資料夾。"
+    },
+    {
+      "question": "64 張生成圖的平均配對像素 MSE 從 0.016 變成 0.002，格圖也變成相近色塊。這次資料最直接支持哪個觀察？",
+      "options": [
+        "生成樣本在像素空間更集中，需要追不同 z 的變化。",
+        "模型的官方 FID 已經下降到 0.002。",
+        "平均圖像一定更清楚。"
+      ],
+      "answer": 0,
+      "explanation": "這個量是在 RGB 像素空間計算；相近顏色與紋理會讓它變小。配合格圖，最直接看到的是樣本集中。"
+    },
+    {
+      "question": "G 採 eval 生成時，想確認 JPG 存檔後的畫面，應該看哪個檔案？",
+      "options": [
+        "只看 JPEG 前的 tensor 格圖。",
+        "讀回實際 JPG，並和保存前的畫面對照。",
+        "只看 loss 曲線最後一點。"
+      ],
+      "answer": 1,
+      "explanation": "本次第一張 JPG 讀回相對原張量的正規化像素 MSE 約 0.005188。JPEG 的有損壓縮會改變像素，實際檔案最直接反映交出去的畫面。"
+    },
+    {
+      "question": "原版 G、D 都在 train 模式，完成一次 D 更新與一次 G 更新，各個 BN 的批次計數增加多少？",
+      "options": [
+        "G 增加 2，D 增加 3。",
+        "G 增加 1，D 增加 1。",
+        "G 增加 0，D 增加 2。",
+        "G 增加 2，D 增加 2。"
+      ],
+      "answer": 0,
+      "explanation": "D 階段生成一次假圖，D 分別看真、假兩批；G 階段再生成一次假圖並通過 D，因此是 2 與 3 次 forward。"
+    },
+    {
+      "question": "D(x)=3x₁+4x₂，GP=(||∇xD||−1)²，λ=10。加權 GP 對權重 (3,4) 的梯度是多少？",
+      "options": [
+        "(3,4)。",
+        "(6,8)。",
+        "(48,64)。",
+        "(96,128)。"
+      ],
+      "answer": 2,
+      "explanation": "梯度 norm=5，λGP=10×16。對 w 求導為 10×2×(5−1)×w/5=(48,64)。"
+    },
+    {
+      "question": "長度 2 的卷積核 [1,1] 經 SN 變成 [1/√2,1/√2]。對長度 3 輸入做 stride=1 卷積，最大放大倍率是多少？",
+      "options": [
+        "必定是 1。",
+        "√(3/2)，約 1.224745。",
+        "1/√2，約 0.707107。",
+        "2。"
+      ],
+      "answer": 1,
+      "explanation": "完整空間矩陣為 [[1,1,0],[0,1,1]]/√2；相鄰輸出共享中間輸入，最大奇異值是 √(3/2)。"
+    },
+    {
+      "question": "2022 原 Trainer 的 config 把 z_dim 改成 64，但建構仍是 Generator(100)。下一步最直接要改哪裡？",
+      "options": [
+        "把 G 的輸出 RGB 通道改成 64。",
+        "讓 Generator 的 in_dim 也讀 config[\"z_dim\"]。",
+        "只把 model_type 改成 WGAN。"
+      ],
+      "answer": 1,
+      "explanation": "G 第一個 Linear 接受 100 維輸入，噪聲卻會變成 64 維；模型建構與噪聲必須使用同一個 z_dim。"
+    },
+    {
+      "question": "2022 原碼把 model_type 從 GAN 改成 WGAN-GP，這個字串直接改變什麼？",
+      "options": [
+        "輸出資料夾名稱的後綴。",
+        "自動把 BCELoss 換成 gradient penalty。",
+        "自動移除 Discriminator 的 Sigmoid。"
+      ],
+      "answer": 0,
+      "explanation": "prepare_environment 用 model_type 組合目錄名。實際演算法要修改模型輸出、loss、optimizer 與 critic 的限制方式。"
+    },
+    {
+      "question": "這次報告曲線在 conv1–4 的哪裡取 activation？",
+      "options": [
+        "每層卷積的 weight 張量。",
+        "每層輸入圖片的檔案內容。",
+        "LeakyReLU 之後的特徵張量。"
+      ],
+      "answer": 2,
+      "explanation": "本次定義為 conv1–4 的 LeakyReLU 後輸出，conv5 則取 raw score。選擇不同位置會改變梯度值，所以圖說必須寫清楚。"
+    },
+    {
+      "question": "B=16，Lreal=−mean D(x)，最後一層 activation 就是每張圖的 raw score。最後一層平均梯度 norm 是多少？",
+      "options": [
+        "1",
+        "0.0625",
+        "16"
+      ],
+      "answer": 1,
+      "explanation": "每張 score 的導數是 −1/16，其 L2 norm 是 1/16；再對 16 張取平均，仍是 0.0625。"
+    },
+    {
+      "question": "同一個量測把 B 從 16 改成 32，仍用 mean loss。最後一層的 norm 變成多少？",
+      "options": [
+        "0.03125",
+        "0.0625",
+        "0.125"
+      ],
+      "answer": 0,
+      "explanation": "最後一層每張 score 的導數變成 −1/32。比較不同 batch 的曲線時，先對齊 loss reduction 的尺度。"
+    },
+    {
+      "question": "activation 梯度 shape 為 (16,32,8,8)，本篇如何得到該層曲線的一個點？",
+      "options": [
+        "先對 batch 取平均向量，再取一次 norm。",
+        "對所有 batch 與空間元素一起取一次 norm。",
+        "逐張攤平 32×8×8，取 L2 norm，再平均 16 張。"
+      ],
+      "answer": 2,
+      "explanation": "實碼為 grad.flatten(1).norm(2,dim=1).mean()。先得到每張圖的 norm，再做 batch 平均，對應正文公式。"
+    },
+    {
+      "question": "四層純量網路每層都乘 0.1，L=−h4。|∂L/∂h1| 是多少？",
+      "options": [
+        "0.1",
+        "0.001",
+        "0.0001"
+      ],
+      "answer": 1,
+      "explanation": "從 h1 到 h4 還有三個乘法，鏈式法則得到 0.1³=0.001。第一層之前的乘法不在這段導數內。"
+    },
+    {
+      "question": "本篇以「已完成的 D 更新數」安排 n_critic=5。D 完成 200 次時，G 更新幾次？",
+      "options": [
+        "40 次，發生在 D 第 5、10……200 次之後。",
+        "41 次，因為要算第 0 次。",
+        "200 次，因為 D/G 使用同一個迴圈。"
+      ],
+      "answer": 0,
+      "explanation": "200/5=40。這個計數方式直接對應完成的更新數，與原 Notebook 從 steps=0 判斷的起始時點不同。"
+    },
+    {
+      "question": "資料已是五個正的 activation gradient norm，要讓縱軸用 log scale，哪個作法對應本篇？",
+      "options": [
+        "先取 log，再用 semilogy 對同一批數字畫圖。",
+        "原始正值直接交給 semilogy。",
+        "先把 norm 的正負號改成負數，再取 log。"
+      ],
+      "answer": 1,
+      "explanation": "semilogy 已把 y 軸設成對數尺度，輸入保留原始 norm。若先取 log 又使用 semilogy，就改變了要表達的量。"
+    },
+    {
+      "question": "2022 的 FID=9,500、AFD=0.55，最高通過哪個 baseline？",
+      "options": [
+        "Medium",
+        "Boss",
+        "Strong"
+      ],
+      "answer": 2,
+      "explanation": "Strong 要 FID≤10,000 且 AFD≥0.50，兩項都達到。Boss 要 FID≤9,000 且 AFD≥0.60。"
+    },
+    {
+      "question": "2022 原 Notebook 的 G_4.pth 對應哪個 epoch？",
+      "options": [
+        "第 4 個。",
+        "第 5 個。",
+        "第 40 個。"
+      ],
+      "answer": 1,
+      "explanation": "檔名使用從 0 開始的 e；e=4 是第五個 epoch。預覽圖片則使用 epoch+1，因此是 Epoch_005.jpg。"
+    },
+    {
+      "question": "目前附的 Python 環境是 PyTorch 2.15.0+cpu，照講義重跑小實驗，device 應設什麼？",
+      "options": [
+        "cpu；換用 CUDA 版 PyTorch 的 Python 與可用 GPU 後再設 cuda。",
+        "只要電腦有 NVIDIA GPU 就直接設 cuda。",
+        "把 z_dim 設成 cuda。"
+      ],
+      "answer": 0,
+      "explanation": "裝置選擇要對應實際使用的 PyTorch 執行環境。本文兩支訓練／生成命令都已在 cpu 實跑。"
+    }
+  ],
+  "related": [
+    "gan",
+    "gan-wasserstein",
+    "normalization",
+    "anomaly-detection-workshop",
+    "gradient-optimization"
+  ],
+  "updated": "2026-11-11",
+  "order": 77.8
+}

@@ -1,0 +1,525 @@
+{
+  "id": "regression-covid-workshop-2021",
+  "title": "2021 HW1：把三天問卷資料接成一條 PyTorch 迴歸流程",
+  "topic": "基礎與訓練",
+  "summary": "讀懂93個輸入與第3天的陽性比例，從 tensor、梯度、DataLoader 一路跑到驗證、選模型與CSV。逐行拆開原 Notebook，重算標準化問題，並用2021資料副本實跑三組網路。",
+  "level": "入門實作",
+  "minutes": 110,
+  "prerequisites": [
+    "ml-problem"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "7n3t_Yf2x6Q",
+      "title": "[ML2021] HW1 & Pytorch Tutorial 1",
+      "url": "https://www.youtube.com/watch?v=7n3t_Yf2x6Q",
+      "year": 2021,
+      "kind": "video",
+      "read": "全片 0:00–59:54；英文自動字幕2286段全讀，61張候選原幀逐組檢視，關鍵程式碼與分數另看原尺寸。"
+    },
+    {
+      "id": "Q4yskCCixhw",
+      "title": "ML2021 Hw1 slides",
+      "url": "https://www.youtube.com/watch?v=Q4yskCCixhw",
+      "year": 2021,
+      "kind": "video",
+      "read": "全片 0:00–18:58；CUDA ASR medium/float16，39段0.08–1137.68秒全讀，20張候選原幀逐組檢視。"
+    },
+    {
+      "id": "hw1-2021-slides",
+      "title": "HW1 COVID-19 Cases Prediction",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2021-course-data/hw/HW01/HW01.pdf",
+      "year": 2021,
+      "kind": "slides",
+      "pdf": "sources/pdf/ml2021-hw01.pdf",
+      "read": "30頁全文，含作業目標、資料、RMSE、評分、繳交、提示與規則。"
+    },
+    {
+      "id": "pytorch-2021-slides",
+      "title": "PyTorch Tutorial 1",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2021-course-data/hw/Pytorch/Pytorch_Tutorial_1.pdf",
+      "year": 2021,
+      "kind": "slides",
+      "pdf": "sources/pdf/ml2021-pytorch-tutorial-1.pdf",
+      "read": "46頁全文；tensor、shape、autograd、Dataset/DataLoader、nn、optim與完整訓練／推論。"
+    },
+    {
+      "id": "hw1-2021-notebook",
+      "title": "Heng-Jui Chang @ NTUEE：官方 HW01.ipynb",
+      "url": "https://github.com/ga642381/ML2021-Spring/blob/main/HW01/HW01.ipynb",
+      "year": 2021,
+      "kind": "code",
+      "read": "36格全文（16個code cells）；下載、preprocess、模型、train/dev/test、作圖、參數、輸出。"
+    },
+    {
+      "id": "hw1-2021-data-mirror",
+      "title": "Offliners/NTUML-2021Spring：公開 HW1 資料副本",
+      "url": "https://github.com/Offliners/NTUML-2021Spring/tree/main/HW1/data",
+      "year": 2021,
+      "kind": "code",
+      "read": "讀取完整2700筆train與893筆test；原官方Drive下載網址HTTP404，本講義實驗採用此公開修課repo副本。"
+    },
+    {
+      "id": "torch-std-doc",
+      "title": "PyTorch：torch.std",
+      "url": "https://docs.pytorch.org/docs/stable/generated/torch.std.html",
+      "year": 2026,
+      "kind": "code",
+      "read": "確認 correction=1 的樣本標準差定義；例子以現有PyTorch環境實跑。"
+    },
+    {
+      "id": "torch-linear-doc",
+      "title": "PyTorch：nn.Linear",
+      "url": "https://docs.pytorch.org/docs/stable/generated/torch.nn.Linear.html",
+      "year": 2026,
+      "kind": "code",
+      "read": "確認 weight 為out_features×in_features、輸入最後一維與輸出形狀。"
+    },
+    {
+      "id": "torch-crossentropy-doc",
+      "title": "PyTorch：CrossEntropyLoss",
+      "url": "https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html",
+      "year": 2026,
+      "kind": "code",
+      "read": "對照原PyTorch Tutorial 1第32頁的分類損失；確認logits、類別索引與實跑兩類小例子。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "goal",
+      "title": "這份作業要你猜哪一個數字？",
+      "html": "<p>你手上有美國某一州連續三天的問卷統計。第1、2天的資料都完整，第3天少了最後一個值：<strong>第3天 tested_positive 的百分比</strong>。模型要把剩下的資訊接起來，補出這個百分比。第三天的其他問卷統計也會放進輸入。官方HW1投影片第5頁稱它為「new tested positive cases」的比例；本文沿用作業提供的tested_positive欄位。</p><p>因此，一筆樣本的答案可能是20.7049346，意思是資料中的20.7049346%。輸出是一個連續數值，這就是迴歸。整個實作會反覆回到四件事：餵什麼資料、用什麼函數、怎麼算猜錯多少、怎麼調函數裡的參數。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-000190.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-000190.webp\" alt=\"三天問卷與陽性比例：第3天的陽性比例留空\" width=\"1280\" height=\"720\"></a><figcaption>第1、2天提供問卷與陽性比例；第3天提供問卷，模型補上缺少的比例。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=190s\" target=\"_blank\" rel=\"noopener\">3:10 原片</a></figcaption></figure><p><a href=\"notebooks/regression-covid-workshop-2021.ipynb\" download>下載已執行的跟做 Notebook</a>。讀到程式段落時，可以直接對照已留下的輸出；想改特徵或訓練設定，再執行相對應的格子。</p>"
+    },
+    {
+      "id": "survey",
+      "title": "一列資料背後，是一州一天的問卷統計",
+      "html": "<p>助教使用的是 CMU Delphi 自2020年4月起透過 Facebook 進行的每日問卷資料。問卷會問到類似 COVID-19／流感的症狀、檢測、社交活動、心理狀況等。研究團隊從受訪者的回答估計州內的狀況，作業再挑選40個資料較乾淨的州與部分欄位。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-000273.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-000273.webp\" alt=\"從州內人口抽樣、填問卷，再估計州內狀況\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>模型讀到的是整理後的比例。讀一列時，把它想成某一州三天的統計資料，就能對上後面的欄位。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=273s\" target=\"_blank\" rel=\"noopener\">4:33 原片</a></figcaption></figure><p>原投影片把每天的18個數字分成四組。CSV 會在每一天重複相同欄名，所以位置和天數要一起看。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"2021 HW1每天18個欄位\"><table><thead><tr><th scope=\"col\">每天的欄位組</th><th scope=\"col\">數量</th><th scope=\"col\">CSV 欄名</th></tr></thead><tbody><tr><th scope=\"row\">症狀相關</th><td>4</td><td><code>cli, ili, hh_cmnty_cli, nohh_cmnty_cli</code></td></tr><tr><th scope=\"row\">行為</th><td>8</td><td><code>wearing_mask, travel_outside_state, work_outside_home, shop, restaurant, spent_time, large_event, public_transit</code></td></tr><tr><th scope=\"row\">心理健康</th><td>5</td><td><code>anxious, depressed, felt_isolated, worried_become_ill, worried_finances</code></td></tr><tr><th scope=\"row\">檢測陽性比例</th><td>1</td><td><code>tested_positive</code></td></tr></tbody></table></div><p>例如戴口罩比例、跨州旅行比例、焦慮比例，都可以成為模型使用的線索。這些線索是否幫得上忙，後面用固定的驗證集比較。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-000335.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-000335.webp\" alt=\"40州與每天4個症狀、8個行為、5個心理健康及1個陽性比例\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>40個州先編成向量；每天的問卷有4＋8＋5＋1＝18個數值。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=335s\" target=\"_blank\" rel=\"noopener\">5:35 原片</a></figcaption></figure>"
+    },
+    {
+      "id": "state",
+      "title": "把 Arizona 放進向量：one-hot 怎麼用",
+      "html": "<p>神經網路吃數字。這份作業把每一州分配到40個位置中的一格：該州的位置填1，其餘填0。CSV 開頭是 AL、AK、AZ、AR……，所以 Arizona 對應第3格，也就是從0開始的索引2。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-000379.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-000379.webp\" alt=\"AZ在40維one-hot的第3格為1，其餘為0\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>每一格有固定的州別意義；預測時沿用同一個欄位順序。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=379s\" target=\"_blank\" rel=\"noopener\">6:19 原片</a></figcaption></figure><p>把州直接編成1、2、3……，會讓第一層線性運算把州碼當成有數值距離的量。one-hot 則讓每個州在第一層取得自己的權重。例如某個隱藏神經元只看州別時，AZ 樣本會取出它對 AZ 的權重，再加上其他問卷特徵的貢獻。</p><p>州別40格只出現一次，因為同一筆樣本的三天都屬於同一州。</p>"
+    },
+    {
+      "id": "columns",
+      "title": "把95欄拆開，93個輸入就不會拿錯",
+      "html": "<p>官方訓練 CSV 有2700筆，含 <code>id</code> 共95欄。先去掉 <code>id</code>，剩下94個值；最後一個是答案，取出後就留下93個輸入。測試 CSV 有893筆，含 <code>id</code> 共94欄，剛好少了答案。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原CSV移除id後的索引對照\"><table><thead><tr><th scope=\"col\">區段</th><th scope=\"col\">去掉id後的索引（含首尾）</th><th scope=\"col\">用途</th></tr></thead><tbody><tr><th scope=\"row\">州別</th><td>0–39</td><td>40維one-hot</td></tr><tr><th scope=\"row\">第1天</th><td>40–57</td><td>18個值；tested_positive在57</td></tr><tr><th scope=\"row\">第2天</th><td>58–75</td><td>18個值；tested_positive在75</td></tr><tr><th scope=\"row\">第3天可見資料</th><td>76–92</td><td>17個問卷值</td></tr><tr><th scope=\"row\">第3天答案</th><td>93</td><td>只存在train CSV，作為y</td></tr></tbody></table></div><p>這張表使用「去掉 id 後」的索引。若直接數原始 CSV 的欄位，所有位置要再往右移一格。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-000423.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-000423.webp\" alt=\"2700筆訓練資料分成州別、三天特徵與最後答案\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>右側綠框是 y；紅、藍框的93個值組成 x。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=423s\" target=\"_blank\" rel=\"noopener\">7:03 原片</a></figcaption></figure><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-000447.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-000447.webp\" alt=\"893筆測試資料的第3天少一個答案欄\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>測試輸入和訓練輸入都要有相同的93個欄位、相同順序。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=447s\" target=\"_blank\" rel=\"noopener\">7:27 原片</a></figcaption></figure>"
+    },
+    {
+      "id": "actual-row",
+      "title": "用真正的第1筆資料，先做一個笨但有用的預測",
+      "html": "<p>本講義使用的2021資料副本，train 第1筆的州是 AL。前兩天的 tested_positive 是19.586492與20.1518381，答案是20.7049346。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"第1筆AL資料的三天陽性比例\"><table><thead><tr><th scope=\"col\">天數</th><th scope=\"col\">tested_positive（%）</th></tr></thead><tbody><tr><th scope=\"row\">第1天</th><td>19.586492</td></tr><tr><th scope=\"row\">第2天</th><td>20.1518381</td></tr><tr><th scope=\"row\">第3天答案</th><td>20.7049346</td></tr></tbody></table></div><p>如果先猜「第3天和第2天差不多」，預測就是20.1518381，誤差約 −0.55310 個百分點。如果再猜「延續昨天的增幅」，第2天比第1天多0.5653461個百分點，預測會是 \\(2\\times20.1518381-19.586492=20.7171842\\)，與這筆答案差約0.01225個百分點。</p><p>這兩個猜法讓我們知道，前兩天的比例值得先看。後面的實驗會把它們套到全部270筆 dev，再和神經網路一起比較。</p><p>資料來源是<a href=\"https://github.com/Offliners/NTUML-2021Spring/tree/main/HW1/data\" target=\"_blank\" rel=\"noopener\">公開修課 repository 的2021 HW1資料副本</a>。官方 Notebook 原有的兩個 Drive 下載連結在本次讀取時回傳404；副本保留2700／893筆、40州與三天欄位結構。</p>"
+    },
+    {
+      "id": "metric",
+      "title": "MSE 拿來訓練，RMSE 用來讀懂誤差",
+      "html": "<p>對第 \\(n\\) 筆資料，模型猜 \\(\\hat y_n=f_\\theta(x_n)\\)，答案是 \\(y_n\\)。先算差、平方、平均，就是 MSE；再開平方就是 RMSE：</p><p>\\[\\operatorname{MSE}=\\frac1N\\sum_{n=1}^{N}(\\hat y_n-y_n)^2,\\qquad \\operatorname{RMSE}=\\sqrt{\\operatorname{MSE}}.\\]</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-000487.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-000487.webp\" alt=\"原投影片將RMSE的模型輸出與正確答案標出\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>作業排行榜使用RMSE。誤差越大，平方後的影響增加得越快。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=487s\" target=\"_blank\" rel=\"noopener\">8:07 原片</a></figcaption></figure><p>原圖把正確答案標成帶帽的<em>y</em>；本文用<em>y</em>記答案、帶帽的<em>y</em>記預測。對照程式時，兩者分別是<code>target</code>與<code>pred</code>，MSE都計算這兩個數值的平方差。</p><p>例如兩筆預測分別差1與−3個百分點，MSE是 \\((1^2+(-3)^2)/2=5\\)，RMSE約2.236個百分點。正負誤差平方後都會留下，猜高與猜低不會互相抵銷。</p><p>原程式使用 <code>nn.MSELoss(reduction='mean')</code> 訓練。對同一組資料，平方根會保留大小順序，所以挑最小MSE與挑最小RMSE會選到相同模型。閱讀數字時保留名稱：MSE的單位是百分點平方，RMSE回到百分點。</p><p>PyTorch Tutorial 1 第32頁還列出分類用的<code>nn.CrossEntropyLoss()</code>。多類別分類時，模型對每個類別輸出一個分數，再拿正確類別計算損失；本份HW1要預測連續百分比，所以使用MSE。分類API的輸入格式可接著讀<a href=\"https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html\" target=\"_blank\" rel=\"noopener\">官方CrossEntropyLoss文件</a>。</p>"
+    },
+    {
+      "id": "split",
+      "title": "2700筆怎麼分給 train 和 dev",
+      "html": "<p>作業只提供一份有答案的 train CSV，因此範例從它切出 dev：列索引除以10餘0的資料拿來驗證，其餘拿來更新參數。索引0、10、20……進 dev，得到270筆；剩下2430筆進 train。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"原作業的固定train dev切分\"><code>indices = np.arange(2700)\ndev_mask = indices % 10 == 0\ntrain_mask = indices % 10 != 0\n\nx_train, y_train = x[train_mask], y[train_mask]\nx_dev, y_dev = x[dev_mask], y[dev_mask]</code></pre><p>一輪訓練用 train 算梯度、改參數。這輪結束後再看 dev，決定模型是否進步、要不要保存。test 的893筆沒有答案欄，最後用選好的模型產生CSV，歷史競賽由 Kaggle 評分。</p><p>這個切法依 CSV 列索引決定。若你想研究跨時間或跨州預測，必須另外定義相應的分組切法；本篇為了跟原示範對得上，保留同一個2430／270分割。</p>"
+    },
+    {
+      "id": "tensor",
+      "title": "Tensor：先看數字的種類，再看形狀",
+      "html": "<p>PyTorch是開源機器學習框架。這堂教學看重兩個功能：tensor運算可以使用GPU，autograd會沿著實際執行的運算追蹤梯度。資料由torch.utils.data送進來，層與損失由torch.nn定義，更新規則交給torch.optim。</p><p>PyTorch 把資料、權重和中間結果都放在 tensor。可以先把它想成帶著形狀與數字型別的陣列：一列93個值是 \\((93,)\\)，270筆組成一批就是 \\((270,93)\\)。最後一維代表每筆的特徵數。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-001380.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-001380.webp\" alt=\"一維、二維、三維tensor及每一維的長度\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>shape回答每條軸有多長；維度數回答總共有幾條軸。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=1380s\" target=\"_blank\" rel=\"noopener\">23:00 原片</a></figcaption></figure><pre tabindex=\"0\" role=\"region\" aria-label=\"建立tensor與基本運算\"><code>a = torch.tensor([1, 2, 3])                # int64\nb = torch.tensor([1., 2., 3.])             # float32\nx = torch.tensor([[1, 2], [3, 4]], dtype=torch.float32)\ntorch.zeros(2, 3)                          # shape (2, 3)\ntorch.ones(2, 3)                           # shape (2, 3)\nx.shape                                   # torch.Size([2, 2])\nx.pow(2).sum()                             # 1+4+9+16 = 30\nx.mean()                                  # 2.5</code></pre><p>迴歸輸入、答案和網路權重使用浮點數。從 NumPy 轉換時會受到原陣列 dtype 影響，所以跟做程式在讀 CSV 時明確指定 <code>np.float32</code>。投影片的建構範例有整數輸入與浮點顯示混用；上面把 dtype 寫清楚，執行時就能對上。</p><details><summary>影片的框架比較與延伸工具</summary><p>2021投影片第5頁把PyTorch的開發者列為Facebook AI、TensorFlow列為Google Brain，並以研究／部署與除錯便利性整理當時選框架的背景。這堂HW1實作使用PyTorch。</p><p>第43–44頁列出當時的延伸工具：torchaudio處理語音與聲音、torchtext處理文字、torchvision處理影像，skorch把scikit-learn介面與PyTorch接起來；另外介紹Hugging Face Transformers、Fairseq與ESPnet等研究程式。碰到對應任務時，可以先找現成的資料處理與模型實作，再讀它們的訓練方式。</p></details><p>原投影片第8頁的兩組名稱也常出現在範例裡：<code>torch.float</code>是<code>torch.float32</code>的別名，<code>torch.long</code>是<code>torch.int64</code>的別名。看見<code>FloatTensor</code>與<code>LongTensor</code>時，也可以先用這兩種數值型別對照。</p>"
+    },
+    {
+      "id": "shape",
+      "title": "squeeze、unsqueeze、transpose 各改了什麼",
+      "html": "<p><code>squeeze</code> 移除長度為1的軸；<code>unsqueeze</code> 新增長度為1的軸。原片的示範是 \\((1,2,3)\\rightarrow(2,3)\\)，以及 \\((2,3)\\rightarrow(2,1,3)\\)。數值沒有增加或刪除，改的是我們怎麼分組看這些值。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-001493.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-001493.webp\" alt=\"squeeze把長度為1的第0軸移除\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>(1,2,3)的外層只有一份，squeeze(0)拿掉這層包裝。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=1493s\" target=\"_blank\" rel=\"noopener\">24:53 原片</a></figcaption></figure><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-001530.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-001530.webp\" alt=\"unsqueeze在第1軸插入長度1的軸\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>unsqueeze(1)讓(2,3)變成(2,1,3)，供後續運算對齊。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=1530s\" target=\"_blank\" rel=\"noopener\">25:30 原片</a></figcaption></figure><p><code>transpose(0,1)</code> 交換兩條軸：原本2列3欄，會變成3列2欄。<code>reshape</code> 則按元素的排列重新分組，例如6個元素排成2×3。用哪一個，取決於你要交換座標意義，還是改分組方式。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-001550.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-001550.webp\" alt=\"transpose交換2乘3矩陣的兩條軸\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>原本的列變成欄；輸出shape是(3,2)。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=1550s\" target=\"_blank\" rel=\"noopener\">25:50 原片</a></figcaption></figure><pre tabindex=\"0\" role=\"region\" aria-label=\"只移除輸出最後一維\"><code>pred = torch.tensor([[1.], [3.]])  # (2, 1)\npred.squeeze(1).shape               # (2,)\none = torch.tensor([[1.]])          # batch size = 1\none.squeeze(1).shape                # (1,)，仍保留batch軸\none.squeeze().shape                 # ()，變成純量</code></pre><p>HW1最後一層輸出 \\((N,1)\\)，答案是 \\((N,)\\)，所以原碼用 <code>squeeze(1)</code> 對齊。指定軸，也讓最後一批只有一筆時仍保留 batch 軸。</p>"
+    },
+    {
+      "id": "cat",
+      "title": "沿著哪一條軸把資料接起來",
+      "html": "<p><code>torch.cat</code> 沿指定軸接長資料。原片用三個 tensor：\\((2,1,3)\\)、\\((2,3,3)\\)、\\((2,2,3)\\)，沿 <code>dim=1</code> 接起來，得到 \\((2,6,3)\\)。中間那條軸相加：1＋3＋2＝6；其他軸要對齊。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-001605.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-001605.webp\" alt=\"三個tensor沿第1軸串接成2乘6乘3\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>cat沒有新增軸，只有指定的那條軸變長。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=1605s\" target=\"_blank\" rel=\"noopener\">26:45 原片</a></figcaption></figure><p>在測試迴圈中，每批輸出都是一段 \\((B,)\\) 的預測。把這些輸出放進 list，最後 <code>torch.cat(preds, dim=0)</code>，就得到整份893筆預測。這也說明為什麼要保留測試資料原本的順序。</p><p>影片另對照了 NumPy 與 PyTorch 的常用名稱：<code>np.reshape</code> 對上 tensor 的 <code>reshape</code>／<code>view</code>，<code>np.squeeze</code> 對上 <code>squeeze</code>，新增軸則用 <code>unsqueeze</code>。跟做時用 <code>reshape</code> 表達重新分組，較容易直接從 shape 推回結果。</p>"
+    },
+    {
+      "id": "device",
+      "title": "資料和模型要放在同一個地方計算",
+      "html": "<p>tensor可以放在CPU或CUDA裝置。原片先問 <code>torch.cuda.is_available()</code>，再選擇裝置。把模型搬過去後，每批x、y也要一起搬過去。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-001736.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-001736.webp\" alt=\"確認CUDA可用性，並列出多張GPU的cuda裝置編號\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>device是資料放哪裡、運算在哪裡做的選擇。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=1736s\" target=\"_blank\" rel=\"noopener\">28:56 原片</a></figcaption></figure><pre tabindex=\"0\" role=\"region\" aria-label=\"模型資料裝置與NumPy轉換\"><code>device = torch.device(\"cuda\" if torch.cuda.is_available() else \"cpu\")\nmodel = Regressor(input_dim, hidden=HIDDEN).to(device)\nx, y = x.to(device), y.to(device)\n\n# 需要交回NumPy作圖時：\nvalues = prediction.detach().cpu().numpy()</code></pre><p><code>x.to(device)</code> 回傳目標裝置上的 tensor，寫成 <code>x = x.to(device)</code> 才會讓後面的變數指向它。<code>detach()</code> 取出不繼續追蹤梯度的結果，<code>cpu()</code> 再把資料移回CPU供NumPy使用。本篇小網路的重跑環境是CPU版PyTorch；原影片使用Colab的環境。</p><p>原投影片第20頁另外示範多張GPU的編號：<code>cuda:0</code>、<code>cuda:1</code>分別指定不同裝置，模型與該批資料一起放到選定的裝置。GPU能同時處理許多相似的乘加運算，這正適合一批樣本經過同一組網路權重的計算。</p>"
+    },
+    {
+      "id": "autograd",
+      "title": "讓 PyTorch 算出「改哪個參數會怎樣」",
+      "html": "<p>先看原片最小的例子：\\(x=\\begin{bmatrix}1&0\\\\-1&1\\end{bmatrix}\\)，把每個元素平方再加起來，\\(z=1+0+1+1=3\\)。對每一個元素微分，\\(\\partial z/\\partial x_{ij}=2x_{ij}\\)，梯度因此是 \\(\\begin{bmatrix}2&0\\\\-2&2\\end{bmatrix}\\)。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-001803.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-001803.webp\" alt=\"矩陣x等於1、0、負1、1，z定義為所有元素的平方和\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>先把x的每個元素平方再相加，得到純量z；下一步再問z對每一格x的變化。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=1803s\" target=\"_blank\" rel=\"noopener\">30:03 原片</a></figcaption></figure><pre tabindex=\"0\" role=\"region\" aria-label=\"原片平方和的autograd例子\"><code>x = torch.tensor([[1., 0.], [-1., 1.]], requires_grad=True)\nz = x.pow(2).sum()\nz.backward()\nprint(z.item())  # 3.0\nprint(x.grad)   # tensor([[ 2., 0.], [-2., 2.]])</code></pre><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-001876.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-001876.webp\" alt=\"requires_grad與backward後的x.grad\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>requires_grad=True讓運算建立可微分的路徑；backward沿路把梯度算回來。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=1876s\" target=\"_blank\" rel=\"noopener\">31:16 原片</a></figcaption></figure><p>換成網路時，PyTorch替我們追蹤各層運算，最後從 loss 回傳到權重。梯度會累積在參數的 <code>.grad</code>，因此每批開始先 <code>optimizer.zero_grad()</code>，這一批算完再用 <code>optimizer.step()</code> 更新。</p>"
+    },
+    {
+      "id": "linear",
+      "title": "Linear 層的尺寸，從一個內積看懂",
+      "html": "<p><code>nn.Linear(32,64)</code> 把最後一維的32個輸入，變成64個輸出。每個輸出都有自己的32個權重與一個偏移，所以 <code>weight.shape</code> 是 \\((64,32)\\)，<code>bias.shape</code> 是 \\((64,)\\)。一批資料的shape會從 \\((N,32)\\) 變成 \\((N,64)\\)。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-002117.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-002117.webp\" alt=\"Linear32到64只改最後一維\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>前面的batch軸保留下來，每筆都經過同一組權重。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=2117s\" target=\"_blank\" rel=\"noopener\">35:17 原片</a></figcaption></figure><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-002242.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-002242.webp\" alt=\"Linear權重64乘32與bias64的實際shape\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>權重第一軸對應輸出，第二軸對應輸入。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=2242s\" target=\"_blank\" rel=\"noopener\">37:22 原片</a></figcaption></figure><p>縮小到兩維就能手算。設 \\(x=(3,4)\\)，\\(W=\\begin{bmatrix}1&2\\\\-1&1\\end{bmatrix}\\)，\\(b=(0.5,-0.5)\\)。兩個輸出分別是 \\(1\\times3+2\\times4+0.5=11.5\\) 與 \\(-1\\times3+1\\times4-0.5=0.5\\)。PyTorch替整批資料一起做這種加權相加。</p><p>公式可寫成欄向量的 \\(y=Wx+b\\)；程式使用一列一筆的batch時，則是 \\(Y=XW^T+b\\)。<a href=\"https://docs.pytorch.org/docs/stable/generated/torch.nn.Linear.html\" target=\"_blank\" rel=\"noopener\">nn.Linear 文件</a>也以這個最後一維規則說明輸入與輸出。</p><p>最後一維規則也適用於多條前置軸。原投影片第26頁的<code>(10,5,32)</code>，經過<code>Linear(32,64)</code>會變成<code>(10,5,64)</code>；10與5都保留，只有每個位置的32個特徵轉成64個。</p>"
+    },
+    {
+      "id": "activation",
+      "title": "中間加 ReLU，兩層才會學到彎折",
+      "html": "<p>兩個Linear層串起來，\\(W_2(W_1x+b_1)+b_2\\)仍可整理成一個線性變換加偏移。中間加入非線性函數，模型才能形成分段或彎曲的輸入輸出關係。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-002262.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-002262.webp\" alt=\"Sigmoid的S形曲線與ReLU的折線\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>Sigmoid把值壓進0到1之間；ReLU保留正值、把負值變成0。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=2262s\" target=\"_blank\" rel=\"noopener\">37:42 原片</a></figcaption></figure><p>原PyTorch教學用 <code>Linear(10,32) → Sigmoid → Linear(32,1)</code> 示範如何組模型。到了HW1實際程式，換成 <code>Linear(93,64) → ReLU → Linear(64,1)</code>。兩段的輸入維度與啟動函數各有自己的示範用途。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-002380.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-002380.webp\" alt=\"nn.Module與Sequential組成10到32到1的教學模型\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>__init__宣告層；forward決定資料經過哪些運算。HW1會用同一個寫法換上93到64到1。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=2380s\" target=\"_blank\" rel=\"noopener\">39:40 原片</a></figcaption></figure><p>HW1最後一層直接輸出數值。答案以百分比儲存，例如20.7；最後再加Sigmoid會把輸出壓到0到1，必須連同目標縮放一起重新設計。原碼保留線性輸出，讓MSE直接比較相同尺度的數值。</p>"
+    },
+    {
+      "id": "dataset-loader",
+      "title": "Dataset 管一筆資料，DataLoader 組出一批",
+      "html": "<p><code>Dataset</code>回答三個問題：建構時怎麼讀與整理資料，<code>__len__</code>回報有幾筆，<code>__getitem__(i)</code>交出第i筆。train／dev交出一對 <code>(x, y)</code>；test交出x。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-001947.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-001947.webp\" alt=\"Dataset的init、getitem與len分別讀資料、取樣本與回報大小\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>把每筆怎麼取得寫在Dataset裡，訓練迴圈就能專心處理一批資料。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=1947s\" target=\"_blank\" rel=\"noopener\">32:27 原片</a></figcaption></figure><p><code>DataLoader</code>負責按順序或打亂後取樣，再把幾筆疊成一個mini-batch。原碼 <code>batch_size=270</code>，2430筆train剛好每輪9批，270筆dev剛好1批。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-002045.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-002045.webp\" alt=\"DataLoader連續取樣本後疊成mini-batch\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>shuffle改變取樣次序；batch_size決定每次更新看多少筆。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=2045s\" target=\"_blank\" rel=\"noopener\">34:05 原片</a></figcaption></figure><pre tabindex=\"0\" role=\"region\" aria-label=\"三種DataLoader的shuffle設定\"><code>train_loader = DataLoader(train_dataset, batch_size=270,\n                          shuffle=True, drop_last=False,\n                          num_workers=0)\ndev_loader = DataLoader(dev_dataset, batch_size=270, shuffle=False)\ntest_loader = DataLoader(test_dataset, batch_size=270, shuffle=False)</code></pre><p>訓練打亂順序，讓一批資料的組合隨epoch改變；驗證保持固定即可。測試則保留CSV順序，讓預測能對回id。<code>drop_last=False</code>會保留最後不足一批的資料；893筆test分成270、270、270、83。</p><p>原Notebook設 <code>num_workers=0</code>，資料在主程序讀取，並開啟 <code>pin_memory=True</code>供GPU資料搬移使用。本篇CPU跟做版保留單程序讀取，直接用 <code>TensorDataset</code>包好已轉換的x、y；訓練迴圈拿到的內容相同。</p>"
+    },
+    {
+      "id": "csv-code",
+      "title": "原 Notebook 先做的三步：去表頭、去id、取答案",
+      "html": "<p>CSV剛讀進來是一列列字串。原碼先去掉表頭，再去掉id欄，最後轉成浮點數：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"原Notebook讀取與拆出x y\"><code>with open(path, \"r\") as f:\n    data = list(csv.reader(f))\n    data = np.array(data[1:])[:, 1:].astype(float)\n\ntarget = data[:, -1]       # train檔最後一欄\nfeats = list(range(93))    # 0到92\ndata = data[:, feats]</code></pre><p><code>data[1:]</code>沿列方向去掉第一列，<code>[:,1:]</code>沿欄方向去掉第一欄。<code>target</code>在選特徵前取出，才能保留第3天的答案；<code>range(93)</code>的最後一個索引是92。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-002844.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-002844.webp\" alt=\"原Notebook的csv.reader、去表頭去id與特徵選擇\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>讀檔之後先對照shape，再看最後一欄的角色，就能辨認每個切片在做什麼。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=2844s\" target=\"_blank\" rel=\"noopener\">47:24 原片</a></figcaption></figure><p>完整原檔：<a href=\"sources/notebooks/ml2021-hw01-official.ipynb\" download>官方 HW01.ipynb 本地副本</a>，作者為 Heng-Jui Chang @ NTUEE。本篇的跟做 Notebook 另外保留原始id，方便預測輸出時直接帶回。</p>"
+    },
+    {
+      "id": "normalization",
+      "title": "原碼裡最值得停下來的一段：每份資料各算一次平均",
+      "html": "<p>問卷比例的尺度不同：有的接近1，有的接近80。原程式對第40欄之後的連續特徵做標準化，讓每欄以自己的平均與標準差衡量。州別one-hot維持0和1。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"官方Dataset中的標準化原碼\"><code>self.data[:, 40:] = (\n    self.data[:, 40:] - self.data[:, 40:].mean(dim=0, keepdim=True)\n) / self.data[:, 40:].std(dim=0, keepdim=True)</code></pre><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-002894.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-002894.webp\" alt=\"Dataset切出train或dev之後，對自己的資料計算mean與std\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這段放在每個Dataset的初始化裡。train、dev、test各建立一次Dataset，也就各算一份統計量。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=2894s\" target=\"_blank\" rel=\"noopener\">48:14 原片</a></figcaption></figure><p>問題出在<strong>同一個原始數值，被換成不同座標</strong>。用三個數字就能看見：train=[2,4,6]，平均4、樣本標準差2；dev=[6,8,10]，平均8、樣本標準差也為2。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"標準化座標比較\"><table><thead><tr><th scope=\"col\">資料</th><th scope=\"col\">用自己的平均／標準差</th><th scope=\"col\">沿用train平均4、標準差2</th></tr></thead><tbody><tr><th scope=\"row\">train [2,4,6]</th><td>[-1,0,1]</td><td>[-1,0,1]</td></tr><tr><th scope=\"row\">dev [6,8,10]</th><td>[-1,0,1]</td><td>[1,2,3]</td></tr></tbody></table></div><p>原始值6在train變成1，在dev卻變成−1。模型學的是train那套座標，評估時應把dev也放進同一套座標。若每次新來一批資料都重算，某筆資料轉換後的值還會受到同批其他資料影響。</p><p>這裡的樣本標準差是 \\(\\sqrt{\\sum_i(x_i-\\bar x)^2/(n-1)}\\)。<a href=\"https://docs.pytorch.org/docs/stable/generated/torch.std.html\" target=\"_blank\" rel=\"noopener\">torch.std 的 correction=1</a>對應原範例預設。若換成NumPy的預設母體標準差，分母會是n，數值也會改變。</p>"
+    },
+    {
+      "id": "shared-statistics",
+      "title": "把 train 的座標系留下來",
+      "html": "<p>先切分，再用train算平均與標準差；train、dev、test都套同一份。這樣模型在訓練與推論時看到的數字含義一致。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"共用train標準化統計量\"><code>mean = x_train[:, 40:].mean(dim=0, keepdim=True)\nstd = x_train[:, 40:].std(dim=0, correction=1, keepdim=True)\n\nx_train[:, 40:] = (x_train[:, 40:] - mean) / std\nx_dev[:, 40:]   = (x_dev[:, 40:]   - mean) / std\nx_test[:, 40:]  = (x_test[:, 40:]  - mean) / std</code></pre><p><code>dim=0</code>沿樣本那條軸統計，留下每個特徵各自的平均；<code>keepdim=True</code>保留 \\((1,d)\\) 的shape，方便對整批資料相減相除。本份資料的53個連續train欄位，實際計算都具有非零標準差。</p><p>挑42特徵時，我們維持「前40格州別，後2格陽性比例」的順序，因此 <code>[:,40:]</code>仍對應連續特徵。若你重新排列欄位，就要跟著調整哪些欄位應標準化。</p><p>後面的實驗同時留下「各算各的」與「共用train統計」兩種跑法。先把數學上的座標問題說清楚，再看這份資料中分數實際差多少。</p>"
+    },
+    {
+      "id": "hw1-network",
+      "title": "93 → 64 → 1：每一個shape都對得起來",
+      "html": "<p>原HW1網路是一個隱藏層：每筆93個輸入先轉成64個隱藏值，經過ReLU，再合成一個預測。第一層參數是 \\(93\\times64+64=6016\\)，第二層是 \\(64+1=65\\)，合計6081個。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"HW1網路完整定義\"><code>HIDDEN = 64\n\nclass Regressor(nn.Module):\n    def __init__(self, input_dim, hidden=64):\n        super().__init__()\n        self.net = nn.Sequential(\n            nn.Linear(input_dim, hidden),\n            nn.ReLU(),\n            nn.Linear(hidden, 1)\n        )\n\n    def forward(self, x):\n        return self.net(x).squeeze(1)</code></pre><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-003007.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-003007.webp\" alt=\"原HW1使用64隱藏單元、ReLU與MSELoss\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>forward最後的squeeze(1)讓預測shape從(N,1)變成(N,)，與答案對齊。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=3007s\" target=\"_blank\" rel=\"noopener\">50:07 原片</a></figcaption></figure><p>如果選42個輸入，參數量是 \\(42\\times64+64+64+1=2817\\)。<code>input_dim</code>從資料取得，換特徵時模型第一層也會跟著改。</p><h3>少了 squeeze，程式可能照跑，卻比較錯對象</h3><p>假設預測是 <code>[[1],[3]]</code>，shape為(2,1)，答案是 <code>[1,3]</code>，shape為(2,)。直接相減會廣播成(2,2)：每個預測都和兩個答案各比一次，平方誤差矩陣變成 <code>[[0,4],[4,0]]</code>，平均為2。先 <code>squeeze(1)</code>後，才是兩筆各自對齊，MSE為0。跟做Notebook已把兩種結果都印出來。</p><p>跟做Notebook在第一個程式格設<code>HIDDEN = 64</code>，建立模型時傳入<code>hidden=HIDDEN</code>。想試16或128個隱藏單元，只改這個變數，再從頭執行；兩層相接的維度、結果紀錄與checkpoint會一起使用新寬度。42輸入時，16、64、128個隱藏單元分別有705、2817、5633個參數。</p>"
+    },
+    {
+      "id": "one-update",
+      "title": "一次更新到底做了什麼",
+      "html": "<p>把整個網路縮成 \\(\\hat y=wx+b\\)。只看一筆 \\(x=2,y=5\\)，目前 \\(w=1,b=0\\)，預測2，平方損失是9。梯度是 \\(\\partial L/\\partial w=2(2-5)\\times2=-12\\)，\\(\\partial L/\\partial b=2(2-5)=-6\\)。</p><p>learning rate設0.1，沿梯度反方向更新：\\(w\\leftarrow1-0.1(-12)=2.2\\)，\\(b\\leftarrow0-0.1(-6)=0.6\\)。新預測 \\(2.2\\times2+0.6=5\\)，這一筆的損失變成0。跟做程式實際執行得到同樣結果。</p><p>真實網路有數千個參數，一個batch還有270筆資料。<code>loss.backward()</code>負責把平均損失的梯度算到每個參數，optimizer再用設定的規則更新。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-002420.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-002420.webp\" alt=\"torch.optim.SGD接收model.parameters與learning rate\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>把model.parameters交給optimizer，它才知道要更新哪一組權重與偏移。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=2420s\" target=\"_blank\" rel=\"noopener\">40:20 原片</a></figcaption></figure><p>原碼使用SGD加momentum=0.9，讓更新帶著先前方向的累積；learning rate=0.001控制每次移動幅度。這個0.001與手算例子的0.1屬於各自的示範設定。</p>"
+    },
+    {
+      "id": "training-loop",
+      "title": "把一次更新放進兩層迴圈",
+      "html": "<p>外層epoch表示整份train資料看過幾輪，內層逐批讀取。每批開始清掉上一批梯度，計算預測和誤差，反向傳播，更新權重。順序完整走完，才算一次參數更新。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"完整訓練迴圈\"><code>for epoch in range(n_epochs):\n    model.train()\n    for x, y in train_loader:\n        x, y = x.to(device), y.to(device)\n        optimizer.zero_grad()\n        pred = model(x)\n        mse = criterion(pred, y)\n        mse.backward()\n        optimizer.step()\n\n    dev_mse = evaluate(model, dev_loader)</code></pre><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-002566.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-002566.webp\" alt=\"原片依序標註train、清梯度、forward、loss、backward\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>每一批都做一次optimizer.step；一個epoch包含這份作業的9次更新。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=2566s\" target=\"_blank\" rel=\"noopener\">42:46 原片</a></figcaption></figure><p><code>model(x)</code>會走你定義的forward；<code>loss.item()</code>取出一個Python數值，適合記錄和畫圖。把loss數值存下來，就能觀察訓練過程，而不用保存每次運算的整張梯度圖。</p><p>原碼用seed=42069控制NumPy與PyTorch的隨機起點，並設定cuDNN使用確定性演算法、關閉benchmark。本篇三組CPU實驗使用相同seed、資料分割、batch size與optimizer設定，記錄了實際PyTorch／NumPy版本。</p>"
+    },
+    {
+      "id": "evaluation",
+      "title": "驗證時，模型先停止更新",
+      "html": "<p>一輪結束後用目前權重預測dev。<code>model.eval()</code>把模型切到評估模式，像Dropout、BatchNorm這類層會使用相應的評估行為；<code>torch.no_grad()</code>讓這段推論不建立梯度追蹤。本份Linear／ReLU網路沒有Dropout或BatchNorm，仍採這個完整寫法，之後換架構也接得上。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-002620.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-002620.webp\" alt=\"eval加no_grad的驗證迴圈與加權平均\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>每批MSE乘以該批筆數，累加後再除以總筆數。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=2620s\" target=\"_blank\" rel=\"noopener\">43:40 原片</a></figcaption></figure><pre tabindex=\"0\" role=\"region\" aria-label=\"逐批計算完整dev的MSE\"><code>model.eval()\ntotal_squared_error = 0.0\ncount = 0\nwith torch.no_grad():\n    for x, y in dev_loader:\n        x, y = x.to(device), y.to(device)\n        pred = model(x)\n        batch_mse = criterion(pred, y)\n        total_squared_error += batch_mse.item() * len(x)\n        count += len(x)\ndev_mse = total_squared_error / count</code></pre><p>最後一批比較小時，這個加權不能省。例如第一批2筆、MSE=2，第二批1筆、MSE=8；整體應是 \\((2\\times2+8\\times1)/3=4\\)。直接平均兩個batch的MSE會變成5，讓那一筆資料占太大比重。</p><p>原程式把損失包在 <code>cal_loss</code>，train和dev都呼叫它。如果你把L2懲罰加進那裡，dev數字也會變成「MSE＋懲罰」。跟作業RMSE比較時，dev維持純預測MSE；訓練的總損失可以另外定義。</p>"
+    },
+    {
+      "id": "configuration",
+      "title": "3000輪、270一批、等201輪：原設定怎麼讀",
+      "html": "<p>原Notebook把可調參數集中成一個config。先把它們各自控制的事對上，比一開始同時改五個數字更容易知道進步從哪裡來。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-003095.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-003095.webp\" alt=\"原Notebook的3000 epochs、batch270、SGD、learning rate與early stop設定\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這組設定會在每個epoch評估dev，保存目前最好的模型。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=3095s\" target=\"_blank\" rel=\"noopener\">51:35 原片</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"HW1原始訓練參數\"><table><thead><tr><th scope=\"col\">設定</th><th scope=\"col\">原值</th><th scope=\"col\">實際影響</th></tr></thead><tbody><tr><th scope=\"row\">n_epochs</th><td>3000</td><td>最多走3000輪train</td></tr><tr><th scope=\"row\">batch_size</th><td>270</td><td>2430筆train每輪9次更新</td></tr><tr><th scope=\"row\">optimizer</th><td>SGD</td><td>依梯度與momentum更新</td></tr><tr><th scope=\"row\">lr</th><td>0.001</td><td>控制更新幅度</td></tr><tr><th scope=\"row\">momentum</th><td>0.9</td><td>保留先前更新方向的累積</td></tr><tr><th scope=\"row\">early_stop</th><td>200</td><td>原判斷為計數 &gt; 200，所以連續201輪未改善才停</td></tr></tbody></table></div><p>dev MSE下降時，更新最小值、存權重，並把未改善計數歸0。沒下降就加1。原碼用嚴格的小於判斷進步；同分會累加未改善計數。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-003058.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-003058.webp\" alt=\"dev改善便存model，沒有改善就增加early stop計數\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>保存的是dev表現最佳那輪的權重，訓練可以在那之後繼續探索。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=3058s\" target=\"_blank\" rel=\"noopener\">50:58 原片</a></figcaption></figure>"
+    },
+    {
+      "id": "curves",
+      "title": "訓練結束後，選哪一輪的權重",
+      "html": "<p>原影片的完整特徵示範，在第1493輪記錄到dev MSE=0.7590，接著到第1694輪停止；相差201輪，正好對上程式的early stop條件。推論時再載入第1493輪保存的最佳權重。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-003121.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-003121.webp\" alt=\"原片第1493輪loss0.7590，訓練在1694輪結束\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>畫面顯示的是dev MSE。取平方根後，RMSE約0.871個百分點。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=3121s\" target=\"_blank\" rel=\"noopener\">52:01 原片</a></figcaption></figure><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-003139.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-003139.webp\" alt=\"原片train與dev的MSE學習曲線\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>train一路降低而dev逐漸停滯時，繼續把train壓低的效益已經減少。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=3139s\" target=\"_blank\" rel=\"noopener\">52:19 原片</a></figcaption></figure><p>原碼每個batch記一次train loss，每個epoch記一次dev loss，所以畫在同一張圖時要對上更新步數。本篇重跑圖把橫軸統一成epoch：train顯示該輪各batch的加權平均，dev顯示輪末固定權重的誤差。</p><p>散點圖則把實際答案放橫軸、預測放縱軸。固定橫軸真值，點與對角線 \\(y=x\\) 的縱向差是預測誤差，縱向距離是誤差絕對值；上方是高估，下方是低估。觀察高值區、低值區或特定州是否偏一側，會比只看單一平均分數更容易找到下一步。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-003173.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-003173.webp\" alt=\"原片Ground Truth對Prediction散點圖\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>固定橫軸真值，點與對角線的縱向差是預測誤差，縱向距離是誤差絕對值；整體形狀也能看出系統性的高估或低估。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=3173s\" target=\"_blank\" rel=\"noopener\">52:53 原片</a></figcaption></figure>"
+    },
+    {
+      "id": "save-infer",
+      "title": "存模型時，把它學習的座標一起存下來",
+      "html": "<p>原片用 <code>torch.save(model.state_dict(), path)</code>保存權重，再建立相同架構並 <code>load_state_dict</code>讀回。<code>state_dict</code>裡有參數值；架構由程式重新建立。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-002688.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-002688.webp\" alt=\"torch.save保存state_dict，再由load_state_dict載入\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>訓練和預測可以在不同時間執行，只要建立相同層的結構。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=2688s\" target=\"_blank\" rel=\"noopener\">44:48 原片</a></figcaption></figure><p>本篇把隱藏層寬度、42個特徵索引、train平均與標準差也一起放進checkpoint。這樣新資料選哪幾欄、如何標準化，都能沿用訓練時的決定。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"保存與還原同一組模型和前處理\"><code>torch.save({\n    \"state_dict\": best_state,\n    \"features\": features,\n    \"mean\": train_mean,\n    \"std\": train_std,\n    \"input_dim\": len(features),\n    \"hidden\": HIDDEN\n}, path)\n\nckpt = torch.load(path, map_location=device, weights_only=True)\nmodel = Regressor(ckpt[\"input_dim\"], hidden=ckpt[\"hidden\"]).to(device)\nmodel.load_state_dict(ckpt[\"state_dict\"])\nx = raw_test[:, ckpt[\"features\"]].clone()\nx[:, 40:] = (x[:, 40:] - ckpt[\"mean\"]) / ckpt[\"std\"]\nmodel.eval()\nwith torch.no_grad():\n    prediction = model(x.to(device))</code></pre><p>跟做Notebook最後一格實際讀回C組checkpoint，前三筆test預測約為20.98664、3.47960、3.54779。這一步把「訓練時的資料處理」接到「之後真的要拿來預測」的流程。</p>"
+    },
+    {
+      "id": "csv-output",
+      "title": "893筆預測，怎麼變成一份CSV",
+      "html": "<p>test_loader每次交出x，經過模型後把預測移回CPU收集，最後接成一列893個數字。沒有y，因此測試迴圈只做forward。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-002665.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-002665.webp\" alt=\"測試迴圈把每批pred收進list\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>測試順序維持原CSV順序，後面才能把每個預測交回正確的id。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=2665s\" target=\"_blank\" rel=\"noopener\">44:25 原片</a></figcaption></figure><pre tabindex=\"0\" role=\"region\" aria-label=\"把模型預測保存成CSV\"><code>model.eval()\npreds = []\nwith torch.no_grad():\n    for x in test_loader:\n        preds.append(model(x.to(device)).cpu())\npred = torch.cat(preds, dim=0).numpy()\n\nwith open(\"pred.csv\", \"w\", newline=\"\") as f:\n    writer = csv.writer(f)\n    writer.writerow([\"id\", \"tested_positive\"])\n    writer.writerows(zip(test_ids, pred))</code></pre><p>檔案第一列是 <code>id,tested_positive</code>。原範例用enumerate產生0起算的id；本篇直接保留原test檔的id。Windows寫CSV時加上 <code>newline=\"\"</code>，由csv模組處理換行。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-003205.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-003205.webp\" alt=\"Colab檔案面板中生成的pred.csv\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>原片在檔案面板下載pred.csv，接著上傳Kaggle。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=3205s\" target=\"_blank\" rel=\"noopener\">53:25 原片</a></figcaption></figure><p>本篇的三組預測都已保存在實驗資料夾，例如<a href=\"experiments/regression-covid-2021/C-42-train-statistics-pred.csv\" download>C組的893筆CSV</a>。本機dev有答案，可以算誤差；test的答案由歷史競賽保留，這裡記錄模型輸出。</p>"
+    },
+    {
+      "id": "feature-selection",
+      "title": "把93個輸入縮成42個，原片只改哪兩行",
+      "html": "<p>助教的medium baseline提示是保留40州，加上第1、2天的tested_positive。去掉id後，兩個欄位的位置分別是57和75，所以選法是：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"原片medium baseline的兩處修改\"><code># 在Dataset的target_only分支\nfeats = list(range(40)) + [57, 75]\n\n# 在建立資料集之前\ntarget_only = True</code></pre><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-003450.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-003450.webp\" alt=\"助教填入list(range(40))加57與75\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>索引57和75來自40州＋每天18欄的排列，並且都屬於前兩天。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=3450s\" target=\"_blank\" rel=\"noopener\">57:30 原片</a></figcaption></figure><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-003428.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-003428.webp\" alt=\"把target_only設為True\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>特徵清單寫好後，還要切換設定，讓Dataset真的走這個分支。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=3428s\" target=\"_blank\" rel=\"noopener\">57:08 原片</a></figcaption></figure><p>這個選法把模型的注意力集中在近期陽性比例與州別，也把參數從6081減到2817。名稱 <code>target_only</code>在原程式裡指的是「保留前兩天與目標同類型的欄位，加上州別」。第3天的答案仍放在y。</p><p>改完特徵就重新建立Dataset、DataLoader和模型，重新訓練、載入最佳權重，再產生新的CSV。原片的流程包含這整段重跑。</p>"
+    },
+    {
+      "id": "historical-score",
+      "title": "原影片的榜單數字，放回它的實驗脈絡",
+      "html": "<p>助教英文示範裡，完整特徵的CSV在public leaderboard得到1.46226；改用42特徵的CSV得到1.05796。當時畫面上的simple、medium、strong門檻分別是2.03004、1.28359、0.88017。</p><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-003517.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-003517.webp\" alt=\"原片兩份CSV的public RMSE分別為1.05796與1.46226\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這兩個分數來自2021影片中的Kaggle提交。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=3517s\" target=\"_blank\" rel=\"noopener\">58:37 原片</a></figcaption></figure><figure><a href=\"assets/frames/7n3t_Yf2x6Q/frame-003590.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/7n3t_Yf2x6Q/frame-003590.webp\" alt=\"原片結尾顯示simple medium strong三個baseline分數\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>門檻是當時競賽的畫面紀錄；strong旁另有可能調整難度的說明。 <a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=3590s\" target=\"_blank\" rel=\"noopener\">59:50 原片</a></figcaption></figure><p>排行榜的public與private使用不同部分的測試資料。原規則要求在截止前選兩份submission，供最後private評分。選模型時，一併看固定dev、特徵的合理性與public結果，才知道自己在改什麼。</p><p>下一節是本講義新跑的本機dev比較，使用同一個2430／270切分。把歷史示範和本次結果各自放在對應的資料集上讀，會看見特徵選擇的效果如何隨評估資料改變。</p>"
+    },
+    {
+      "id": "rerun",
+      "title": "同一份dev實跑：42個特徵這次排在哪裡",
+      "html": "<p><strong>這次固定dev的結果，93特徵＋共用train統計（B組）最低，RMSE約0.87062；42特徵（C組）約0.97986。</strong>原片42特徵在public榜單的改善，給了我們一個值得試的選法；這裡實際重跑，留下它在本份dev上的位置。</p><p>三組都使用2430筆train、270筆dev、seed=42069、64隱藏單元、ReLU、SGD lr=0.001、momentum=0.9、batch=270、最多3000輪、連續201輪未改善停止。執行環境為PyTorch 2.15.0+cpu、NumPy 2.5.4。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"本講義六種方法的固定dev比較\"><table style=\"min-width:640px\"><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">參數數</th><th scope=\"col\" style=\"white-space:nowrap\">最佳／停止epoch</th><th scope=\"col\">dev MSE</th><th scope=\"col\">dev RMSE</th></tr></thead><tbody><tr><th scope=\"row\">A：93特徵，各份資料各自標準化</th><td style=\"white-space:nowrap\">6081</td><td style=\"white-space:nowrap\">1323／1524</td><td style=\"white-space:nowrap\">0.758092</td><td style=\"white-space:nowrap\">0.870685</td></tr><tr><th scope=\"row\">B：93特徵，共用train統計</th><td style=\"white-space:nowrap\">6081</td><td style=\"white-space:nowrap\">1323／1524</td><td style=\"white-space:nowrap\">0.757973</td><td style=\"white-space:nowrap\">0.870617</td></tr><tr><th scope=\"row\">C：42特徵，共用train統計</th><td style=\"white-space:nowrap\">2817</td><td style=\"white-space:nowrap\">500／701</td><td style=\"white-space:nowrap\">0.960119</td><td style=\"white-space:nowrap\">0.979857</td></tr><tr><th scope=\"row\">所有樣本都猜train平均</th><td style=\"white-space:nowrap\">1個平均值</td><td style=\"white-space:nowrap\">無訓練</td><td style=\"white-space:nowrap\">58.947918</td><td style=\"white-space:nowrap\">7.677755</td></tr><tr><th scope=\"row\">直接猜第2天比例</th><td style=\"white-space:nowrap\">0</td><td style=\"white-space:nowrap\">無訓練</td><td style=\"white-space:nowrap\">0.923834</td><td style=\"white-space:nowrap\">0.961163</td></tr><tr><th scope=\"row\">延續前兩天增減量：2×day2−day1</th><td style=\"white-space:nowrap\">0</td><td style=\"white-space:nowrap\">無訓練</td><td style=\"white-space:nowrap\">1.712464</td><td style=\"white-space:nowrap\">1.308611</td></tr></tbody></table></div><p>A與B只改dev／test使用的統計量，兩者的dev分數非常接近。修正標準化的理由是固定特徵座標；在這份分割中，它帶來的RMSE變動約0.000068。C組訓練較快、參數較少，但dev誤差高於B，也略高於直接延用第2天比例。</p><p>前面第1筆AL資料用線性外推猜得很準，放到270筆dev後，RMSE卻變成1.30861。這是保留完整dev比較的價值：一個漂亮的例子，接著用整組資料問它通常表現如何。</p><figure><a href=\"assets/experiments/regression-covid-2021/learning-curves.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/regression-covid-2021/learning-curves.png\" alt=\"三組實跑的train與dev學習曲線，虛線標出最佳epoch\" width=\"2025\" height=\"540\" loading=\"lazy\"></a><figcaption>本講義實跑。橫軸為epoch，縱軸為對數尺度MSE；虛線是最佳dev所在輪次。A、B的train繼續下降時，dev已接近平臺。</figcaption></figure><p>三圖的縱軸各自縮放，比較精確高低時看上表；圖用來讀每組的下降速度與train／dev差距。train曲線是輪內更新過程的batch平均，dev曲線是輪末權重的評估。</p><figure><a href=\"assets/experiments/regression-covid-2021/dev-scatter.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/regression-covid-2021/dev-scatter.png\" alt=\"C組270筆dev預測對實際答案，灰線為預測等於答案\" width=\"750\" height=\"675\" loading=\"lazy\"></a><figcaption>C組實際預測的散點圖。這張圖配合RMSE表，讓你同時看整體趨勢與偏離對角線的幅度。</figcaption></figure><p>完整結果、每輪loss、前三組checkpoint與893筆預測都已輸出。可讀<a href=\"experiments/regression-covid-2021/results.json\" download>實驗數值紀錄</a>，或執行<a href=\"experiments/regression-covid-2021/run.py\" download>完整Python程式</a>。Notebook最後以C組示範42欄的checkpoint還原；依本次固定dev挑選時，選B組。</p>"
+    },
+    {
+      "id": "improve",
+      "title": "下一個改動，先回答你想改善哪個現象",
+      "html": "<p>原片給strong baseline的方向有：再挑特徵、改網路深度與寬度、換啟動函數、調batch size、optimizer、learning rate，以及L2 regularization。可以沿著目前曲線，一次挑一個方向。</p><figure><a href=\"assets/frames/Q4yskCCixhw/frame-001022.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Q4yskCCixhw/frame-001022.webp\" alt=\"中文原片列出feature selection、模型架構、訓練設定、L2及sample code問題\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>提示的共同目的，是把資料表示、模型容量與訓練方式放回驗證集比較。 <a href=\"https://www.youtube.com/watch?v=Q4yskCCixhw&amp;t=1022s\" target=\"_blank\" rel=\"noopener\">17:02 原片</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"依訓練現象安排下一個實驗\"><table><thead><tr><th scope=\"col\">看到的現象</th><th scope=\"col\">可以先做的改動</th><th scope=\"col\">記錄什麼</th></tr></thead><tbody><tr><th scope=\"row\">train與dev都停在高誤差</th><td>檢查欄位與尺度，再試learning rate、較寬網路</td><td>loss是否下降、最佳epoch、dev MSE</td></tr><tr><th scope=\"row\">train下降而dev停住或上升</th><td>選較早checkpoint，試較小網路或L2</td><td>同一dev的最低誤差與train／dev差距</td></tr><tr><th scope=\"row\">loss劇烈震盪</th><td>先降低learning rate，觀察batch與optimizer設定</td><td>曲線震盪幅度與收斂速度</td></tr><tr><th scope=\"row\">特徵選擇有改善</th><td>固定其他設定，再逐組加入新特徵</td><td>加入哪一組、參數數量、dev變化</td></tr></tbody></table></div><p>例如C組用42個輸入，接著可以先把Notebook第一個程式格的<code>HIDDEN</code>從64改16，其他設定不動。也可以固定網路，改用Adam並調整適合的learning rate。每一列實驗記下改了什麼、同一dev的誤差、最佳輪次，前後就有可讀的因果線索。</p><h3>L2 放在哪裡</h3><p>如果定義訓練總損失 \\(L=\\operatorname{MSE}+\\lambda\\sum_j w_j^2\\)，梯度會多出 \\(2\\lambda w_j\\)，把權重往較小幅度拉。\\(\\lambda\\)太大會限制模型擬合；用同一dev比較適合的值。dev評分仍計算純MSE，才能和RMSE對應。</p><p>原碼的 <code>cal_loss</code> 留有L1／L2的修改提示。若改用optimizer的 <code>weight_decay</code>，要依所選optimizer的定義解讀係數；同一次實驗先保留一個明確的正則化入口。</p>"
+    },
+    {
+      "id": "historical-admin",
+      "title": "2021年的評分與繳交，集中放在這裡",
+      "html": "<p>這一節保留兩支影片的課務內容，日期和分數都屬於2021春季HW1。</p><figure><a href=\"assets/frames/Q4yskCCixhw/frame-000650.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Q4yskCCixhw/frame-000650.webp\" alt=\"simple medium strong各有public private一分，程式上傳四分\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>三種baseline乘上兩個榜單，共6分；程式上傳4分，合計10分。 <a href=\"https://www.youtube.com/watch?v=Q4yskCCixhw&amp;t=650s\" target=\"_blank\" rel=\"noopener\">10:50 原片</a></figcaption></figure><details><summary>展開當年的帳號、提交、報告與期限</summary><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"2021 HW1課務資訊\"><table><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">2021課程要求</th></tr></thead><tbody><tr><th scope=\"row\">Kaggle名稱</th><td>修課生用「學號_名稱」；旁聽生的名稱不要混入學號。</td></tr><tr><th scope=\"row\">每日提交</th><td>每天最多5次，以UTC換日；台灣時間每天08:00開始新的一天。</td></tr><tr><th scope=\"row\">最後選擇</th><td>截止前勾選兩份submission供private leaderboard評分。</td></tr><tr><th scope=\"row\">基本分</th><td>simple／medium／strong各有public、private兩項，每項1分，加上傳程式4分，共10分。</td></tr><tr><th scope=\"row\">額外報告</th><td>拿滿10分後，可交少於100個英文字的PDF，說明方法與public／private分數，加0.5分；程式與報告可供全班觀摩。</td></tr><tr><th scope=\"row\">程式壓縮包</th><td>檔名「學號_hw1.zip」，內含.py或.ipynb，符合加分資格者附PDF。NTU COOL只看最後一份提交。</td></tr><tr><th scope=\"row\">檔案內容</th><td>原繳交包不放模型權重或資料集；使用sample code或其他程式時列作者與來源。</td></tr><tr><th scope=\"row\">歷史期限</th><td>Kaggle：2021/03/26 23:59（UTC+8）；NTU COOL：2021/03/28 23:59（UTC+8）。當年不接受遲交。</td></tr></tbody></table></div><p>Colab當年的下載路徑是 <code>File → Download → Download .ipynb</code>。Windows在資料夾右鍵選壓縮，macOS在右鍵選單壓縮；命令列示範為 <code>zip -r name.zip directory</code>。</p><figure><a href=\"assets/frames/Q4yskCCixhw/frame-000815.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Q4yskCCixhw/frame-000815.webp\" alt=\"原片示範Reference註明Heng-Jui Chang與官方Notebook網址\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>沿用範例程式時，讓讀者找得到原作者與原始版本。 <a href=\"https://www.youtube.com/watch?v=Q4yskCCixhw&amp;t=815s\" target=\"_blank\" rel=\"noopener\">13:35 原片</a></figcaption></figure><p>原課程要求獨立完成，使用提供的資料，保留模型直接輸出的預測，不共享程式或預測檔，也不以其他方法超過每日5次提交。額外資料與pre-trained model不在當年允許範圍；投影片記載違反規則時學期總成績乘0.9，教師與助教保留調整規則、成績的權利。</p><p>當年的提問管道是NTU COOL、助教信箱與課堂助教。影片也引導學生先用官方文件處理語法與API問題，再帶具體程式和結果詢問。</p></details>"
+    },
+    {
+      "id": "sources-roadmap",
+      "title": "要回看時，直接跳到需要的那一段",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"影片內容跳轉索引\"><table><thead><tr><th scope=\"col\">想確認的內容</th><th scope=\"col\">英文影片位置</th><th scope=\"col\">搭配原件</th></tr></thead><tbody><tr><th scope=\"row\">任務、資料與RMSE</th><td><a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=15s\">0:15–約8:20</a></td><td>HW1 PDF第3–12頁</td></tr><tr><th scope=\"row\">歷史評分、上傳與提示</th><td><a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=500s\">約8:20–17:18</a></td><td>HW1 PDF第13–30頁</td></tr><tr><th scope=\"row\">PyTorch tensor、shape與autograd</th><td><a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=1062s\">約17:42–31:20</a></td><td>PyTorch Tutorial 1 PDF</td></tr><tr><th scope=\"row\">Dataset、DataLoader、網路與訓練</th><td><a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=1880s\">約31:20–45:10</a></td><td>PyTorch Tutorial 1 PDF</td></tr><tr><th scope=\"row\">HW1 Notebook逐段操作</th><td><a href=\"https://www.youtube.com/watch?v=7n3t_Yf2x6Q&amp;t=2720s\">約45:20–59:38</a></td><td>官方HW01.ipynb全36格</td></tr><tr><th scope=\"row\">中文作業說明</th><td><a href=\"https://www.youtube.com/watch?v=Q4yskCCixhw\">0:00–18:58</a></td><td>與HW1 PDF對照</td></tr></tbody></table></div><p>中文影片 <code>Q4yskCCixhw</code> 的實際片名是 <em>ML2021 Hw1 slides</em>，開頭先介紹課程網站，再講HW1；原課表另把同一支片掛在Colab Tutorial的英文欄。這裡按影片實際內容收在HW1。</p><p>原PDF：<a href=\"sources/pdf/ml2021-hw01.pdf\">HW1 30頁</a>、<a href=\"sources/pdf/ml2021-pytorch-tutorial-1.pdf\">PyTorch Tutorial 1 46頁</a>。接續主課可讀<a href=\"#/lesson/neural-network-modeling\">神經網路建模</a>與<a href=\"#/lesson/generalization-validation\">泛化與驗證</a>；想把PyTorch再拆細練習，可讀<a href=\"#/lesson/pytorch-tensor-data-workshop\">tensor與資料處理</a>及<a href=\"#/lesson/pytorch-training-loop\">訓練迴圈</a>。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "這份作業要預測哪個值？",
+      "options": [
+        "第4天總確診人數",
+        "第3天tested_positive比例",
+        "第1天州別"
+      ],
+      "answer": 1,
+      "explanation": "答案是第3天缺少的陽性比例；第3天其他問卷特徵也包含在輸入。"
+    },
+    {
+      "question": "train CSV含id共有95欄，模型原始輸入有幾欄？",
+      "options": [
+        "94",
+        "95",
+        "93"
+      ],
+      "answer": 2,
+      "explanation": "去掉id剩94，再把最後答案取為y，x剩93。"
+    },
+    {
+      "question": "移除id後，第2天tested_positive的索引是哪一個？",
+      "options": [
+        "75",
+        "76",
+        "93"
+      ],
+      "answer": 0,
+      "explanation": "0–39為州，40–57為day1，58–75為day2；最後索引75。"
+    },
+    {
+      "question": "Arizona的one-hot怎麼表示？",
+      "options": [
+        "第三格為1，其餘為0",
+        "整個向量都填3",
+        "把AZ當浮點數輸入"
+      ],
+      "answer": 0,
+      "explanation": "CSV前幾州是AL、AK、AZ，AZ對應從0起算的索引2。"
+    },
+    {
+      "question": "兩筆誤差為1與−3，MSE與RMSE分別是多少？",
+      "options": [
+        "MSE=−1、RMSE=1",
+        "MSE=5、RMSE=√5",
+        "MSE=4、RMSE=2"
+      ],
+      "answer": 1,
+      "explanation": "先平方再平均得到(1+9)/2=5，再開平方。"
+    },
+    {
+      "question": "2700筆資料中每10筆取1筆dev，train與dev各幾筆？",
+      "options": [
+        "2400／300",
+        "2700／270",
+        "2430／270"
+      ],
+      "answer": 2,
+      "explanation": "索引0、10、20……共有270筆，剩2430筆。"
+    },
+    {
+      "question": "torch.tensor([1,2,3])預設是什麼dtype？",
+      "options": [
+        "int64",
+        "float32",
+        "bool"
+      ],
+      "answer": 0,
+      "explanation": "整數literal通常推斷成int64；回歸輸入可明確指定float32。"
+    },
+    {
+      "question": "(2,3)的tensor執行unsqueeze(1)後shape是？",
+      "options": [
+        "(1,2,3)",
+        "(2,1,3)",
+        "(2,3,1)"
+      ],
+      "answer": 1,
+      "explanation": "在索引1插入長度1的新軸。"
+    },
+    {
+      "question": "(2,1,3)、(2,3,3)、(2,2,3)沿dim=1做cat，得到？",
+      "options": [
+        "(6,6,9)",
+        "(2,3,6)",
+        "(2,6,3)"
+      ],
+      "answer": 2,
+      "explanation": "只有第1軸的長度相加：1+3+2=6。"
+    },
+    {
+      "question": "batch只有一筆、輸出shape(1,1)時，為何使用squeeze(1)？",
+      "options": [
+        "保留batch軸，得到(1,)",
+        "會新增一筆資料",
+        "把值標準化"
+      ],
+      "answer": 0,
+      "explanation": "只移除輸出那條長度1的軸；無參數squeeze會把兩條軸都移除。"
+    },
+    {
+      "question": "x=[[1,0],[-1,1]]，z為所有元素平方和，梯度是多少？",
+      "options": [
+        "[[1,0],[-1,1]]",
+        "[[2,0],[-2,2]]",
+        "[[3,3],[3,3]]"
+      ],
+      "answer": 1,
+      "explanation": "每格微分為2x，z本身為3。"
+    },
+    {
+      "question": "nn.Linear(32,64)的weight.shape是？",
+      "options": [
+        "(32,64)",
+        "(32,)",
+        "(64,32)"
+      ],
+      "answer": 2,
+      "explanation": "每個輸出有32個權重，共64個輸出。"
+    },
+    {
+      "question": "Dataset.__getitem__(i)主要做什麼？",
+      "options": [
+        "回傳第i筆樣本",
+        "更新全部權重",
+        "計算整份dev分數"
+      ],
+      "answer": 0,
+      "explanation": "DataLoader反覆取樣再組batch；Dataset定義單筆如何取得。"
+    },
+    {
+      "question": "2430筆train、batch_size270，一個epoch幾次更新？",
+      "options": [
+        "10次",
+        "9次",
+        "270次"
+      ],
+      "answer": 1,
+      "explanation": "2430÷270=9，這個設定剛好整除。"
+    },
+    {
+      "question": "train=[2,4,6]，樣本標準差2。新值6沿用train統計後是多少？",
+      "options": [
+        "−1",
+        "0",
+        "1"
+      ],
+      "answer": 2,
+      "explanation": "(6−4)/2=1；dev自行重算平均8會把同一個6映成−1。"
+    },
+    {
+      "question": "固定train平均與標準差應在什麼時候計算？",
+      "options": [
+        "先切分，再只從train計算",
+        "train與dev合起來計算",
+        "每次收到一批test就重算"
+      ],
+      "answer": 0,
+      "explanation": "沿用同一組train統計，推論時每個原始值有固定座標。"
+    },
+    {
+      "question": "93→64→1含bias的參數數量？",
+      "options": [
+        "6016",
+        "6081",
+        "5952"
+      ],
+      "answer": 1,
+      "explanation": "93×64+64+64×1+1=6081。"
+    },
+    {
+      "question": "pred形狀(2,1)、target形狀(2,)，直接相減後可能變成？",
+      "options": [
+        "(2,)",
+        "(1,1)",
+        "(2,2)"
+      ],
+      "answer": 2,
+      "explanation": "broadcast讓每個預測和兩個target都相減；先對齊shape。"
+    },
+    {
+      "question": "每批訓練時，哪個順序正確？",
+      "options": [
+        "zero_grad→forward→loss→backward→step",
+        "step→zero_grad→backward→forward",
+        "forward→step→loss→backward"
+      ],
+      "answer": 0,
+      "explanation": "先清上批梯度，這批算完梯度後才更新權重。"
+    },
+    {
+      "question": "兩批MSE分別為2與8，筆數2與1，整體MSE為多少？",
+      "options": [
+        "5",
+        "4",
+        "10"
+      ],
+      "answer": 1,
+      "explanation": "(2×2+8×1)/(2+1)=4。"
+    },
+    {
+      "question": "原碼early_stop_cnt > 200，連續多久沒改善才停？",
+      "options": [
+        "200輪",
+        "199輪",
+        "201輪"
+      ],
+      "answer": 2,
+      "explanation": "計數達201才符合嚴格大於200；原片1493到1694也差201。"
+    },
+    {
+      "question": "若train總損失加入L2，作業dev評分應計算什麼？",
+      "options": [
+        "純預測MSE，再按需求開平方為RMSE",
+        "MSE加L2後直接當RMSE",
+        "只計算權重大小"
+      ],
+      "answer": 0,
+      "explanation": "訓練可以用正則化引導更新；dev依作業定義比較預測誤差。"
+    },
+    {
+      "question": "42特徵包含哪一組？",
+      "options": [
+        "40州＋第3天答案＋id",
+        "40州＋第1與第2天tested_positive",
+        "全部三天18個特徵"
+      ],
+      "answer": 1,
+      "explanation": "40＋2=42，選取索引0–39、57、75。"
+    },
+    {
+      "question": "本次固定dev中，哪個方法的RMSE最低？",
+      "options": [
+        "42特徵C組",
+        "直接沿用day2",
+        "93特徵共用train統計B組"
+      ],
+      "answer": 2,
+      "explanation": "B組約0.870617，A組約0.870685，C組約0.979857。"
+    },
+    {
+      "question": "第1筆線性外推很準，270筆dev的結果如何？",
+      "options": [
+        "RMSE約1.30861，高於直接沿用day2的0.96116",
+        "全部dev都幾乎完全準確",
+        "無法計算，因為dev沒有y"
+      ],
+      "answer": 0,
+      "explanation": "dev保留答案，可把單筆直覺擴展到全體樣本比較。"
+    },
+    {
+      "question": "保存模型後，推論前處理還要保留什麼？",
+      "options": [
+        "只要把test平均變成0",
+        "特徵順序與train的平均／標準差",
+        "每次重新任選42欄"
+      ],
+      "answer": 1,
+      "explanation": "權重對應固定欄位與尺度；checkpoint連同這些設定保存，才接回同一個函數。"
+    }
+  ],
+  "related": [
+    "ml-problem",
+    "neural-network-modeling",
+    "pytorch-tensor-data-workshop",
+    "pytorch-training-loop",
+    "generalization-validation",
+    "regression-workshop"
+  ],
+  "updated": "2026-11-14"
+}

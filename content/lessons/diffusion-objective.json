@@ -1,0 +1,629 @@
+{
+  "id": "diffusion-objective",
+  "title": "Diffusion 的訓練目標：從最大概似到整條路徑的 ELBO",
+  "topic": "影像生成",
+  "summary": "從四筆資料與兩個隱藏狀態算出 ELBO、後驗差距與 E/M 更新，再實際訓練四個反向機率，看固定加噪流程如何接到生成資料。",
+  "level": "進階",
+  "minutes": 115,
+  "order": 61,
+  "prerequisites": [
+    "diffusion-basics"
+  ],
+  "routes": [
+    "generation",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "ml2023-ddpm-v7-part2",
+      "title": "2023・Diffusion Model 原理剖析（2/4）",
+      "url": "https://www.youtube.com/watch?v=73qwu77ZsTM",
+      "year": 2023,
+      "kind": "video",
+      "pdf": "sources/pdf/ml2023-ddpm-v7.pdf",
+      "read": "2026-11-11 完整重讀 609 段 unbatched ASR（0.56–1627.20 秒；片長 1627.25 秒）與共用 PDF 第1–51頁全文。逐張查看13張候選原幀，沿用8張有完整公式的原幀；新抽1020/1068秒是同頁動畫子步，保留候選而未重複插入。覆核 MLE、Bayes分解、Gaussian圖面符號與固定q路徑。"
+    },
+    {
+      "id": "paper-ddpm",
+      "title": "Denoising Diffusion Probabilistic Models",
+      "url": "https://arxiv.org/html/2006.11239v2",
+      "year": 2020,
+      "kind": "paper",
+      "read": "本次再讀 §2 Eq1–7、§3.1 與 §3.2 至 Eq11；正文採用固定正向q、反向joint與負ELBO，將Gaussian後驗及MSE推導連至相鄰講義。"
+    },
+    {
+      "id": "paper-luo-diffusion",
+      "title": "Understanding Diffusion Models: A Unified Perspective",
+      "url": "https://arxiv.org/html/2208.11970v1",
+      "year": 2022,
+      "kind": "paper",
+      "read": "本次閱讀 ELBO 小節完整 Eq1–16、VAE期望/重參數化段落，以及 diffusion 的低變異Bayes分解相關段落；新增有限狀態算例以 Eq15 的 ELBO+posterior KL 恆等式展開。"
+    },
+    {
+      "id": "morning-elbo2026-torch-distributions",
+      "title": "PyTorch 2.15・Distributions：score function 與 pathwise derivative",
+      "url": "https://docs.pytorch.org/docs/2.15/distributions.html",
+      "year": 2026,
+      "kind": "code",
+      "read": "已讀官方 score-function 與 pathwise-derivative 說明及 sample/log_prob、rsample 範例；對照CPU Torch2.15.0的實際autograd結果。"
+    },
+    {
+      "id": "morning-elbo2026-examples",
+      "title": "ELBO、E/M 與取樣梯度的有限狀態實驗",
+      "url": "experiments/morning_elbo2026_examples.py",
+      "year": 2026,
+      "kind": "code",
+      "read": "本次撰寫並CPU執行：固定模型/q、可學先驗、精確E/M、五個K的二項分布與各20000次重複抽樣、100000次score樣本。手算/autograd/中央差分及全部輸出已核對。"
+    },
+    {
+      "id": "morning-elbo2026-binary-training",
+      "title": "固定 q 的兩步二元擴散：實際 SGD 與生成",
+      "url": "experiments/morning_elbo2026_binary_training.py",
+      "year": 2026,
+      "kind": "code",
+      "read": "本次撰寫並CPU執行：四個logits、八路徑精確梯度、800步列舉SGD、4000步批次取樣SGD、兩組各20000筆生成。負ELBO、NLL與posterior KL均以完整八路徑評估；結果逐項核對。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "model-distribution",
+      "title": "訓練生成模型，是讓整批輸出接近資料",
+      "html": "<p>生成模型每次可以畫出不同圖片。要評估它學到了什麼，得看長期抽樣後會得到怎樣的一批圖：有哪些種類、常出現哪些構圖、細節落在哪些範圍。課堂用下面這張圖，把生成器與它產生的分布連在一起。</p><figure><a href=\"assets/frames/73qwu77ZsTM/frame-000090.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/73qwu77ZsTM/frame-000090.webp\" alt=\"簡單隨機變數經生成器形成圖像分布\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>左邊從簡單分布抽出 z，經過網路得到 x。訓練改變網路參數，也就改變右邊的生成分布，目標是接近真實資料的分布。 <a href=\"https://www.youtube.com/watch?v=73qwu77ZsTM&amp;t=90s\" target=\"_blank\" rel=\"noopener\">原片 1:30</a></figcaption></figure><p>用 \\(p_\\theta(x)\\) 表示模型對資料 \\(x\\) 的分布，\\(\\theta\\) 是網路參數。本篇沿著一條具體路線走：先問模型如何給資料機率，再處理藏在生成過程裡的變數，最後寫出 Diffusion 可以訓練的 ELBO 目標。</p><p>只需要先抓住兩個動作：把不同可能性加總，就得到邊際分布；把某些觀察固定，就得到條件分布。接下來都會用小表格算一次。</p>"
+    },
+    {
+      "id": "conditional-distribution",
+      "title": "固定一句提示，仍然可以有很多合理結果",
+      "html": "<figure><a href=\"assets/frames/73qwu77ZsTM/frame-000164.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/73qwu77ZsTM/frame-000164.webp\" alt=\"給定奔跑的狗條件後的生成分布\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>條件「一隻在奔跑的狗」固定後，生成分布集中到符合條件的圖片。每張圖的狗、背景和姿勢仍可不同。 <a href=\"https://www.youtube.com/watch?v=73qwu77ZsTM&amp;t=164s\" target=\"_blank\" rel=\"noopener\">原片 2:44</a></figcaption></figure><p>有條件的模型寫成 \\(p_\\theta(x\\mid c)\\)。例如 \\(c\\) 是「一隻在奔跑的狗」，訓練時看到的是不同狗、不同草地、不同動作。模型要學的是這些可能結果的分布。</p><p>下面先以無條件 \\(p_\\theta(x)\\) 推導，讓式子短一點。若每筆資料附有條件 \\(c\\)，就把相關模型分布改成 \\(p_\\theta(x\\mid c)\\)、\\(p_\\theta(x_{t-1}\\mid x_t,c)\\)，並對資料中的 \\((x,c)\\) 配對取平均。條件要跟著同一筆樣本，後面的機率運算照樣成立。</p>"
+    },
+    {
+      "id": "maximum-likelihood",
+      "title": "四筆資料就能看出最大概似在選什麼",
+      "html": "<p>假設資料只有 A、B 兩類，獨立觀察到 A、A、A、B。候選模型給 A 的機率是 \\(a\\)，給 B 的機率就是 \\(1-a\\)。這四筆資料的 likelihood 為：</p><p>\\[\\mathcal L(a)=a^3(1-a).\\]</p><table><thead><tr><th>模型的 \\(a\\)</th><th>四筆資料 likelihood</th><th>平均負 log likelihood</th></tr></thead><tbody><tr><td>0.50</td><td>0.062500</td><td>0.693147</td></tr><tr><td>0.75</td><td>0.105469</td><td>0.562335</td></tr><tr><td>0.90</td><td>0.072900</td><td>0.654667</td></tr></tbody></table><p>在這三個候選中，\\(a=0.75\\) 最能配合觀察到的比例。把 A 的機率推到 0.9，會壓低那筆 B 的機率，整個乘積反而下降。若直接微分 log likelihood，解 \\(3/a-1/(1-a)=0\\)，同樣得到 \\(a=0.75\\)。</p><figure><a href=\"assets/frames/73qwu77ZsTM/frame-000393.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/73qwu77ZsTM/frame-000393.webp\" alt=\"最大概似以獨立樣本的機率乘積選參數\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>給定一批來自資料分布的樣本，最大概似選出讓它們聯合 likelihood 最大的參數。圖中假設樣本獨立，所以可以相乘。 <a href=\"https://www.youtube.com/watch?v=73qwu77ZsTM&amp;t=393s\" target=\"_blank\" rel=\"noopener\">原片 6:33</a></figcaption></figure><p>一般資料 \\(\\{x^{(1)},\\dots,x^{(n)}\\}\\) 的目標寫成 \\(\\prod_i p_\\theta(x^{(i)})\\)。取 log 會把乘積變加總；log 是單調遞增函數，所以最大值的位置相同。實作通常最小化平均負值：</p><p>\\[\\operatorname{NLL}(\\theta)=-\\frac1n\\sum_{i=1}^{n}\\log p_\\theta(x^{(i)}).\\]</p><p>本篇所有 log 都是自然對數。資料的類別機率用乘積；連續資料使用相應的機率密度，稍後會把它寫完整。</p>"
+    },
+    {
+      "id": "likelihood-and-kl",
+      "title": "把資料比例寫進去，就會出現 KL",
+      "html": "<figure><a href=\"assets/frames/73qwu77ZsTM/frame-000682.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/73qwu77ZsTM/frame-000682.webp\" alt=\"由平均 log likelihood 推到資料分布與模型分布的 KL\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>課堂把 log likelihood 接到 KL。以樣本近似母體期望時，正文採用 1/n 的樣本平均；這個正比例縮放不改變 argmax。 <a href=\"https://www.youtube.com/watch?v=73qwu77ZsTM&amp;t=682s\" target=\"_blank\" rel=\"noopener\">原片 11:22</a></figcaption></figure><p>剛才四筆資料的經驗分布是 \\(r=(0.75,0.25)\\)。平均 NLL 可直接寫成：</p><p>\\[\\begin{aligned}&-\\sum_x r(x)\\log p_\\theta(x)\\\\&=H(r)+D_{\\mathrm{KL}}(r\\|p_\\theta),\\end{aligned}\\]</p><p>其中 \\(H(r)=-\\sum_xr(x)\\log r(x)\\)，而 \\(D_{\\mathrm{KL}}(r\\|p)=\\sum_xr(x)\\log[r(x)/p(x)]\\)。資料固定後，\\(H(r)=0.562335\\) 也固定；改模型時，會改變的是右邊的 KL。</p><table><thead><tr><th>\\(p_\\theta(A)\\)</th><th>\\(D_{\\mathrm{KL}}(r\\|p_\\theta)\\)</th><th>\\(H(r)+D_{\\mathrm{KL}}\\)</th></tr></thead><tbody><tr><td>0.50</td><td>0.130812</td><td>0.693147</td></tr><tr><td>0.75</td><td>0</td><td>0.562335</td></tr><tr><td>0.90</td><td>0.092332</td><td>0.654667</td></tr></tbody></table><p>對具有共同密度基準、相關期望存在的母體分布，對應關係是：</p><p>\\[\\begin{aligned}\n-\\mathbb E_{x\\sim p_{\\mathrm{data}}}\\log p_\\theta(x)\n&=H(p_{\\mathrm{data}})\\\\\n&\\quad+D_{\\mathrm{KL}}(p_{\\mathrm{data}}\\|p_\\theta).\n\\end{aligned}\\]</p><p>有限資料用樣本平均估計左邊的期望。這也說明了 KL 的方向：我們平均的是資料常出現的 \\(x\\)，因此前項是 \\(p_{\\mathrm{data}}\\)。</p>"
+    },
+    {
+      "id": "density-and-latent",
+      "title": "連續輸出，用密度描述附近的可能性",
+      "html": "<figure><a href=\"assets/frames/73qwu77ZsTM/frame-000940.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/73qwu77ZsTM/frame-000940.webp\" alt=\"VAE decoder 以 Gaussian 分布描述網路輸出附近的資料\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>下方讓網路輸出 Gaussian 的均值。原圖的指數省略了平方與變異數尺度；正文補成完整常態密度。上方 0/1 圖是固定輸出的示意。 <a href=\"https://www.youtube.com/watch?v=73qwu77ZsTM&amp;t=940s\" target=\"_blank\" rel=\"noopener\">原片 15:40</a></figcaption></figure><p>如果 \\(x\\) 是連續數值，單一點的機率為 0；我們用密度 \\(p_\\theta(x\\mid z)\\) 描述附近區間有多可能。對小區間寬度 \\(\\Delta\\)，其機率約為 \\(p_\\theta(x\\mid z)\\Delta\\)。</p><p>讓網路輸出均值 \\(\\mu_\\theta(z)\\)，並先固定每個座標的變異數為 \\(\\sigma^2&gt;0\\)。\\(d\\) 維 Gaussian 密度是：</p><p>\\[\\begin{aligned}\np_\\theta(x\\mid z)\n&=\\frac{1}{(2\\pi\\sigma^2)^{d/2}}\\\\\n&\\quad\\cdot\\exp\\left(-\\frac{\\|x-\\mu_\\theta(z)\\|_2^2}{2\\sigma^2}\\right).\n\\end{aligned}\\]</p><p>負號讓密度隨距離下降，平方與 \\(\\sigma^2\\) 決定下降的速度，前面的常數讓整個空間的積分為 1。以一維 \\(\\mu=0,\\sigma^2=0.25\\) 為例，\\(x=0\\) 的密度為 0.797885，\\(x=1\\) 的密度為 0.107982；兩者比例為 \\(e^{-2}\\)。</p><p>訓練時觀察到圖片 \\(x\\)，但產生它的隱藏變數 \\(z\\) 沒有標在資料裡。模型給 \\(x\\) 的密度，要把所有 \\(z\\) 的貢獻加起來：</p><p>\\[\\begin{aligned}p_\\theta(x)&=\\int p(z)\\,p_\\theta(x\\mid z)\\,dz\\\\&=\\int p_\\theta(x,z)\\,dz.\\end{aligned}\\]</p><p>這個「把隱藏變數加總掉」的動作就是邊際化。<a href=\"#/lesson/vae\">VAE 講義</a>會從編碼器與重建的角度看同一個關係。</p>"
+    },
+    {
+      "id": "two-hidden-causes",
+      "title": "先把積分縮成兩種可能",
+      "html": "<p>用兩個隱藏狀態 \\(z=1,2\\) 做一個可完全算完的模型。先驗各為 0.5；第一種狀態產生 A 的機率為 0.8，第二種為 0.2。觀察到 \\(x=A\\) 時：</p><table><thead><tr><th>\\(z\\)</th><th>\\(p(z)\\)</th><th>\\(p(A\\mid z)\\)</th><th>\\(p(A,z)\\)</th><th>\\(p(z\\mid A)\\)</th></tr></thead><tbody><tr><td>1</td><td>0.5</td><td>0.8</td><td>0.4</td><td>0.8</td></tr><tr><td>2</td><td>0.5</td><td>0.2</td><td>0.1</td><td>0.2</td></tr></tbody></table><p>先把 joint 相加：\\(p(A)=0.4+0.1=0.5\\)。再用 Bayes 得到 \\(p(z\\mid A)=p(A,z)/p(A)\\)。看到 A 之後，第一種隱藏狀態的機率提高到 0.8。</p><p>這個模型可以列完兩格；大型模型的 \\(z\\) 可能是高維連續向量，直接積分就昂貴。接下來挑一個容易抽樣、容易算密度的分布 \\(q(z\\mid x)\\)，讓訓練目標可以用取樣平均估計。</p>"
+    },
+    {
+      "id": "elbo-from-expectation",
+      "title": "在 log 裡面乘除同一個 q",
+      "html": "<p>先固定觀察 \\(x\\)，選一個在 joint 有貢獻的區域為正、且已正規化的 \\(q(z\\mid x)\\)。乘除同一個 \\(q\\)，就得到：</p><p>\\[\\begin{aligned}\np_\\theta(x)\n&=\\int q(z\\mid x)\\frac{p_\\theta(x,z)}{q(z\\mid x)}\\,dz\\\\\n&=\\mathbb E_q\\!\\left[\\frac{p_\\theta(x,z)}{q(z\\mid x)}\\right].\n\\end{aligned}\\]</p><p>兩種隱藏狀態的例子取 \\(q=(0.5,0.5)\\)，括號裡的比值是 \\((0.8,0.2)\\)，平均就是 0.5。接著取 log。因為 log 是凹函數，Jensen 不等式給出：</p><p>\\[\\begin{aligned}\\log p_\\theta(x)&\\geq\\mathbb E_{q(z\\mid x)}[\\log p_\\theta(x,z)]\\\\&\\quad-\\mathbb E_{q(z\\mid x)}[\\log q(z\\mid x)].\\end{aligned}\\]</p><p>右邊稱為 evidence lower bound，簡寫 ELBO。它用到 joint 與 \\(q\\) 的 log 值；可以先抽 \\(z\\sim q\\)，再算括號裡的值、取平均。因此我們把難算的邊際 log likelihood，接到一個可抽樣估計的目標。</p><figure><a href=\"assets/frames/73qwu77ZsTM/frame-001135.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/73qwu77ZsTM/frame-001135.webp\" alt=\"ELBO 與 log evidence 之間的 posterior KL 差距\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>中間多出來的項是 q 與真正後驗 p(z|x) 的 KL。這個非負差距，使下方的期望成為 log p(x) 的下界。 <a href=\"https://www.youtube.com/watch?v=73qwu77ZsTM&amp;t=1135s\" target=\"_blank\" rel=\"noopener\">原片 18:55</a></figcaption></figure><p>要看出差距來自哪裡，用 \\(p_\\theta(z\\mid x)=p_\\theta(x,z)/p_\\theta(x)\\) 代回，就有：</p><p>\\[\\begin{aligned}\n\\log p_\\theta(x)\n&=\\operatorname{ELBO}(\\theta,q;x)\\\\\n&\\quad+D_{\\mathrm{KL}}\\!\\left(q(z\\mid x)\\|p_\\theta(z\\mid x)\\right).\n\\end{aligned}\\]</p><p>當 \\(q\\) 等於模型的真正後驗時，KL 為 0，下界便貼上 log likelihood。推導可對照 <a href=\"https://arxiv.org/html/2208.11970v1#S2.SS1\">課堂引用的 Luo 整理</a>。</p>"
+    },
+    {
+      "id": "elbo-gap",
+      "title": "同一個模型，換 q 就能看見下界的鬆緊",
+      "html": "<p>繼續固定剛才的模型：\\(p(A,z)=(0.4,0.1)\\)，所以 \\(\\log p(A)=\\log0.5=-0.693147\\)。只改 \\(q\\)，結果如下：</p><table><thead><tr><th>\\(q(z\\mid A)\\)</th><th>ELBO</th><th>後驗 KL</th><th>兩項相加</th></tr></thead><tbody><tr><td>(0.5, 0.5)</td><td>−0.916291</td><td>0.223144</td><td>−0.693147</td></tr><tr><td>(0.9, 0.1)</td><td>−0.729837</td><td>0.036690</td><td>−0.693147</td></tr><tr><td>(0.8, 0.2)</td><td>−0.693147</td><td>0</td><td>−0.693147</td></tr></tbody></table><p>第二列可以手算：\\(0.9\\log(0.4/0.9)+0.1\\log(0.1/0.1)=-0.729837\\)。第三列的 \\(q\\) 正好等於真正後驗，所以每個比值 \\(p(A,z)/q(z\\mid A)\\) 都是 0.5，下界貼上 evidence。</p><figure><a href=\"assets/experiments/diffusion-objective/elbo-gap.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/diffusion-objective/elbo-gap.png\" alt=\"兩個隱藏狀態例子的 ELBO 曲線與 evidence\" loading=\"lazy\" width=\"1360\" height=\"765\"></a><figcaption>固定 p(A)=0.5，橫軸只改 q 對第一個隱藏狀態的機率。當 q=(0.8,0.2) 時，ELBO 與 log evidence 相等；曲線由附檔程式逐點計算。</figcaption></figure><p>這張圖只改 \\(q\\)，模型的 evidence 始終固定。訓練時若模型參數 \\(\\theta\\) 也會變，就把「模型給資料的機率」與「近似後驗造成的差距」一起放回上面的等式看。VAE 會學近似後驗的 encoder；接下來的 DDPM 選擇一個事先指定的加噪過程作為 \\(q\\)。</p>"
+    },
+    {
+      "id": "fixed-q-changing-model",
+      "title": "固定 q 改模型：下界升高時，三個數字一起看",
+      "html": "\n<p>前一節固定模型，只調整 \\(q\\)。現在換一個可以更新參數的模型，狀態順序仍固定為 \\(z\\in\\{1,2\\}\\)：</p>\n<p>\\[\\begin{aligned}\np_\\theta(z=1)&=\\theta,\\\\\np_\\theta(z=2)&=1-\\theta,\\\\\np(A\\mid z=1)&=0.9,\\\\\np(A\\mid z=2)&=0.4.\n\\end{aligned}\\]</p>\n<p>這一例的發射機率是 \\((0.9,0.4)\\)。把兩個 joint 相加，資料 A 的機率就隨 \\(\\theta\\) 改變：</p>\n<p>\\[\\begin{aligned}\np_\\theta(A)&=0.9\\theta+0.4(1-\\theta)\\\\\n&=0.4+0.5\\theta.\n\\end{aligned}\\]</p>\n<p>固定 \\(q=(0.1,0.9)\\)，ELBO 中會變的部分是 \\(0.1\\log\\theta+0.9\\log(1-\\theta)\\)。對 \\(\\theta\\) 微分，令 \\(0.1/\\theta-0.9/(1-\\theta)=0\\)，得到最大值在 \\(\\theta=0.1\\)。因此從 \\(\\theta=0.5\\) 改到 0.1，確實是在提高這個固定 \\(q\\) 的下界。三項完整算起來如下，所有 log 都是自然對數：</p>\n<table><thead><tr><th>\\(\\theta\\)</th><th>\\(p_\\theta(A)\\)</th><th>\\(\\log p_\\theta(A)\\)</th><th>ELBO</th><th>後驗 KL</th></tr></thead><tbody>\n<tr><td>0.5</td><td>0.65</td><td>−0.430783</td><td>−1.203262</td><td>0.772479</td></tr>\n<tr><td>0.1</td><td>0.45</td><td>−0.798508</td><td>−0.835198</td><td>0.036690</td></tr></tbody></table>\n<p>第一列可以逐項代入：joint 是 \\((0.45,0.20)\\)，後驗是 \\((9/13,4/13)\\)。所以</p>\n<p>\\[\\begin{aligned}\n\\mathcal E(0.5,q)\n&=0.1\\log(0.45/0.1)\\\\\n&\\quad+0.9\\log(0.20/0.9)\\\\\n&=-1.203262.\n\\end{aligned}\\]</p>\n<p>更新後 joint 變成 \\((0.09,0.36)\\)，後驗變成 \\((0.2,0.8)\\)，比較接近固定的 \\(q=(0.1,0.9)\\)。下界上升約 0.368064，KL 卻下降約 0.735789；兩者相加，log evidence 下降約 0.367725。等式中的兩項都要帶著看：</p>\n<p>\\[\\Delta\\log p_\\theta(A)=\\Delta\\mathcal E+\\Delta D_{\\mathrm{KL}}.\\]</p>\n<figure><a href=\"assets/experiments/morning-elbo2026/fixed-q-prior.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/morning-elbo2026/fixed-q-prior.webp\" alt=\"固定 q=(0.1,0.9) 時，ELBO 與 log evidence 隨先驗參數 theta 的曲線\" loading=\"lazy\" width=\"1500\" height=\"900\"></a><figcaption>第二個有限狀態模型使用 p(A|z)=(0.9,0.4)，橫軸更新先驗 θ。橙線在 θ=.1 最高；藍線 log(.4+.5θ) 隨 θ 增加。兩線的垂直差就是後驗 KL。標記的 .5→.1 更新由 examples.py 精算。</figcaption></figure>"
+    },
+    {
+      "id": "fixed-q-gradient",
+      "title": "同一個起點，兩個目標的梯度會往哪裡走？",
+      "html": "\n<p>把 \\(\\theta\\) 寫成 sigmoid，讓更新後的機率始終落在 0 到 1：</p>\n<p>\\[\\begin{aligned}\n\\theta&=\\sigma(\\eta)=\\frac1{1+e^{-\\eta}},\\\\\n\\frac{\\partial\\theta}{\\partial\\eta}&=\\theta(1-\\theta).\n\\end{aligned}\\]</p>\n<p>固定 \\(q\\) 對 \\(\\eta\\) 微分，兩個 log 項合併後特別簡單：</p>\n<p>\\[\\begin{aligned}\n\\frac{\\partial\\mathcal E}{\\partial\\eta}\n&=q_1(1-\\theta)-q_2\\theta\\\\\n&=q_1-\\theta.\n\\end{aligned}\\]</p>\n<p>資料機率的梯度則是：</p>\n<p>\\[\\begin{aligned}\n\\frac{\\partial\\log p_\\theta(A)}{\\partial\\eta}\n&=\\frac{0.5\\theta(1-\\theta)}{0.4+0.5\\theta}\\\\\n&=p_\\theta(z=1\\mid A)-\\theta.\n\\end{aligned}\\]</p>\n<p>在 \\(\\theta=0.5\\)、\\(q_1=0.1\\) 時，ELBO 的梯度是 −0.4，log evidence 的梯度是 \\(9/13-1/2=0.192308\\)。做梯度上升，前者會降低 \\(\\eta\\) 與 \\(\\theta\\)，後者會提高它們。這就是上一張圖中兩條曲線往不同方向上升的局部版本。</p>\n<p>若先把 \\(q_1\\) 設成當前後驗 \\(9/13\\)，再固定這個 \\(q\\) 求導，兩個梯度都變成 0.192308。附檔同時計算手算公式、PyTorch autograd 與步長 \\(10^{-5}\\) 的中央差分；三者吻合。接下來的 E 步，就會先做這個「把 \\(q\\) 貼到目前後驗」的動作。</p>"
+    },
+    {
+      "id": "complete-em-step",
+      "title": "把 E 步補回來，才接得上單調上升",
+      "html": "\n<p>從 \\(\\theta=0.5\\) 重新開始。E 步先固定模型，把 \\(q\\) 設成目前的真正後驗；M 步固定剛得到的 \\(q\\)，提高 ELBO。這裡只有兩個狀態，每一步都能直接算完。</p>\n<table><thead><tr><th>動作</th><th>\\(\\theta\\)</th><th>\\(q_1\\)</th><th>ELBO</th><th>後驗 KL</th><th>log evidence</th></tr></thead><tbody>\n<tr><td>起點</td><td>0.5</td><td>0.1</td><td>−1.203262</td><td>0.772479</td><td>−0.430783</td></tr>\n<tr><td>E：換 q</td><td>0.5</td><td>\\(9/13\\)</td><td>−0.430783</td><td>0</td><td>−0.430783</td></tr>\n<tr><td>M：換 θ</td><td>\\(9/13\\)</td><td>\\(9/13\\)</td><td>−0.354878</td><td>0.062054</td><td>−0.292823</td></tr>\n<tr><td>下一個 E</td><td>\\(9/13\\)</td><td>\\(81/97\\)</td><td>−0.292823</td><td>0</td><td>−0.292823</td></tr></tbody></table>\n<p>E 步把下界抬到原本的 log evidence；模型本身沒有改。M 步的最大值仍在 \\(\\theta'=q_1\\)，所以選 \\(\\theta'=9/13\\)。這時 \\(p_{\\theta'}(A)=97/130\\approx0.746154\\)，新的後驗第一格是 \\(81/97\\)。因此 M 步後還會有一個小 gap，下一個 E 步再把它補齊。</p>\n<p>讓 E 步使用目前模型的精確後驗 \\(q_{\\mathrm{old}}\\)，且 M 步使同一個 \\(q_{\\mathrm{old}}\\) 下的 ELBO 不下降，就能把四個量串起來：</p>\n<p>\\[\\begin{aligned}\n\\log p_{\\theta_{\\mathrm{new}}}(A)\n&\\ge \\mathcal E(\\theta_{\\mathrm{new}},q_{\\mathrm{old}};A)\\\\\n&\\ge \\mathcal E(\\theta_{\\mathrm{old}},q_{\\mathrm{old}};A)\\\\\n&=\\log p_{\\theta_{\\mathrm{old}}}(A).\n\\end{aligned}\\]</p>\n<p>第一個不等號來自 KL 非負，第二個來自 M 步提高下界，最後的等號來自 E 步已經貼緊後驗。讀這條鏈時，留意兩個 ELBO 使用的是同一份 \\(q_{\\mathrm{old}}\\)。</p>\n<figure><a href=\"assets/experiments/morning-elbo2026/em-steps.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/morning-elbo2026/em-steps.webp\" alt=\"E 與 M 四個階段中的 ELBO 與 log evidence\" loading=\"lazy\" width=\"1500\" height=\"870\"></a><figcaption>從 θ=.5、q₁=.1 出發。E 步只提高橙色下界；M 步同時更新模型與後驗，留下約 .0621 的 gap；下一個 E 步使 gap 回到零。圖中的小數由同一組 joint 精算。</figcaption></figure>"
+    },
+    {
+      "id": "em-four-data",
+      "title": "四筆資料的 E/M：把每筆的責任比例平均",
+      "html": "\n<p>若資料是 A、A、A、B，兩種狀態產生 B 的機率分別為 0.1 與 0.6。對每一筆資料，E 步算出「由狀態 1 產生」的後驗機率，常稱為 responsibility，這裡記成 \\(r_A,r_B\\)：</p>\n<p>\\[\\begin{aligned}\nr_A&=\\frac{0.9\\theta}{0.4+0.5\\theta},\\\\\nr_B&=\\frac{0.1\\theta}{0.6-0.5\\theta}.\n\\end{aligned}\\]</p>\n<p>M 步把四筆資料的責任比例平均：</p>\n<p>\\[\\theta_{\\mathrm{new}}=\\frac{3r_A+r_B}{4}.\\]</p>\n<p>例如從 \\(\\theta=0.1\\) 開始，\\(r_A=0.2\\)、\\(r_B=1/55\\)，因此第一步 \\(\\theta_{\\mathrm{new}}=17/110\\approx0.154545\\)。程式連續更新 300 次，得到 \\(\\theta\\approx0.7\\)、\\(p_\\theta(A)=0.75\\)，平均負 log likelihood 為 0.562335。這與前面的最大概似四筆資料例子接上了：模型用 \\(\\theta\\) 調整混合比例，最後讓 A 的機率配合資料中的 \\(3/4\\)。</p>\n<p>這裡每次都能算到精確後驗，並對固定 \\(q\\) 找到 M 步最大值。若改用可學習的近似 \\(q_\\phi\\)，就以實際算出的 ELBO 和後驗差距追蹤更新；下一段會先把期望值如何變成樣本平均算清楚。</p>"
+    },
+    {
+      "id": "monte-carlo-elbo",
+      "title": "只抽四次，ELBO 的估計值會長什麼樣子？",
+      "html": "\n<p>回到第一個固定模型：joint 是 \\((0.4,0.1)\\)，取樣分布 \\(q=(0.5,0.5)\\)。每次先抽 \\(z\\)，再算重要性權重 \\(w=p(A,z)/q(z\\mid A)\\)。</p>\n<table><thead><tr><th>抽到</th><th>機率</th><th>\\(w\\)</th><th>\\(\\log w\\)</th></tr></thead><tbody>\n<tr><td>\\(z=1\\)</td><td>0.5</td><td>0.8</td><td>−0.223144</td></tr>\n<tr><td>\\(z=2\\)</td><td>0.5</td><td>0.2</td><td>−1.609438</td></tr></tbody></table>\n<p>抽 \\(K\\) 次後，以平均 log 權重估計 ELBO：</p>\n<p>\\[\\widehat{\\mathcal E}_K=\\frac1K\\sum_{k=1}^K\\log w_k.\\]</p>\n<p>它的期望是 \\(\\mathcal E=-0.916291\\)。這個兩點分布的單次變異數是 \\((\\log2)^2\\)，所以獨立取樣平均的標準差為 \\(\\log2/\\sqrt K\\)。這正是多抽樣可以縮小的波動。</p>\n<p>若 \\(K=4\\)，剛好抽到三次 \\(z=1\\)、一次 \\(z=2\\)，樣本平均是：</p>\n<p>\\[\\begin{aligned}\n\\widehat{\\mathcal E}_4\n&=\\frac{3\\log0.8+\\log0.2}{4}\\\\\n&=-0.569717.\n\\end{aligned}\\]</p>\n<p>這次估計高於真正的 \\(\\log p(A)=-0.693147\\)。抽到三次或四次 \\(z=1\\) 都會如此，總機率是 \\((\\binom43+\\binom44)/16=5/16\\)。ELBO 的下界關係用的是對 \\(q\\) 的完整期望；當畫面顯示一個隨機批次平均，請同時看樣本數與估計波動。這個例子的 \\(K=4\\) 標準差仍有 0.346574。</p>"
+    },
+    {
+      "id": "mean-log-or-log-mean",
+      "title": "先取 log 或先取平均，會走向哪個答案？",
+      "html": "\n<p>同一批權重也能先平均再取 log。這兩個運算順序對應不同的量：</p>\n<table><thead><tr><th>計算方式</th><th>大量樣本時的目標</th><th>本例數值</th></tr></thead><tbody>\n<tr><td>\\(\\frac1K\\sum_k\\log w_k\\)</td><td>\\(\\mathbb E_q[\\log w]\\)</td><td>ELBO = −0.916291</td></tr>\n<tr><td>\\(\\log(\\frac1K\\sum_k w_k)\\)</td><td>\\(\\log\\mathbb E_q[w]\\)</td><td>log evidence = −0.693147</td></tr></tbody></table>\n<p>在同一批權重上，log 的凹性給出「平均 log ≤ log 平均」。第一種估計量的期望永遠是 ELBO；第二種在有限 \\(K\\) 時，其期望位於 ELBO 與 log evidence 之間，隨這個有界正權重例子的樣本數增加而接近 log evidence。</p>\n<p>附檔對 \\(K=1,4,16,64,256\\) 列舉二項分布，精算兩個估計量的期望，再各做 20,000 次重複抽樣。這裡連「估計量平均應該落在哪裡」都有確切答案，可以直接比較抽樣結果。</p>\n<figure><a href=\"assets/experiments/morning-elbo2026/sampling-estimates.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/morning-elbo2026/sampling-estimates.webp\" alt=\"四次取樣的 ELBO 估計分布，以及兩種運算順序的期望\" loading=\"lazy\" width=\"1800\" height=\"810\"></a><figcaption>左圖以 k 表示四次中抽到 z=1 的次數；橙色兩柱的總機率為5/16，落在 log evidence 的右側。右圖逐個 K 列舉二項分布計算期望；固定 q 的平均 log 以 ELBO 為中心，log 平均權重逐漸靠近 log evidence。</figcaption></figure>"
+    },
+    {
+      "id": "learning-q-gradient",
+      "title": "如果連 q 也要學，抽樣的機率也在變",
+      "html": "\n<p>先把模型 joint 固定在 \\((0.4,0.1)\\)，這次讓 \\(q_1=\\sigma(\\phi)\\)、\\(q_2=1-q_1\\)。當 \\(\\phi=0\\)，兩個狀態各抽到一半。直接把兩格期望寫開再微分，得到：</p>\n<p>\\[\\left.\\frac{\\partial\\mathcal E}{\\partial\\phi}\\right|_{\\phi=0}\n=\\frac14\\log4=0.346574.\\]</p>\n<p>梯度上升會增加 \\(q_1\\)，朝真正後驗的 0.8 移動。用離散抽樣時，需要把「抽到哪一格的機率改變」算進去。記</p>\n<p>\\[\\begin{aligned}\nf_\\phi(z)&=\\log p(A,z)-\\log q_\\phi(z\\mid A),\\\\\ns_\\phi(z)&=\\frac{\\partial\\log q_\\phi(z\\mid A)}{\\partial\\phi}.\n\\end{aligned}\\]</p>\n<p>對期望內的機率與函數各微分一次：</p>\n<p>\\[\\begin{aligned}\n\\frac{\\partial\\mathcal E}{\\partial\\phi}\n&=\\mathbb E_q[f_\\phi s_\\phi]\n  +\\mathbb E_q[\\partial_\\phi f_\\phi]\\\\\n&=\\mathbb E_q[f_\\phi s_\\phi]\n  -\\mathbb E_q[s_\\phi]\\\\\n&=\\mathbb E_q[f_\\phi s_\\phi].\n\\end{aligned}\\]</p>\n<p>最後一步用到 \\(\\mathbb E_q[s_\\phi]=\\partial_\\phi\\sum_zq_\\phi(z\\mid A)=0\\)。在 \\(\\phi=0\\) 時，\\(s\\) 兩格為 \\((0.5,-0.5)\\)。逐格相乘就能檢查：</p>\n<table><thead><tr><th>\\(z\\)</th><th>\\(f_\\phi\\)</th><th>\\(s_\\phi\\)</th><th>\\(f_\\phi s_\\phi\\)</th></tr></thead><tbody>\n<tr><td>1</td><td>−0.223144</td><td>0.5</td><td>−0.111572</td></tr>\n<tr><td>2</td><td>−1.609438</td><td>−0.5</td><td>0.804719</td></tr></tbody></table>\n<p>兩格平均是 0.346574。若抽到離散索引後，只對 \\(\\log p-\\log q\\) 這段式子反傳，就剩下 \\(-s_\\phi\\)，其期望是 0。PyTorch 的 <a href=\"https://docs.pytorch.org/docs/2.15/distributions.html#score-function\">score-function 範例</a> 用 <code>sample()</code> 搭配 <code>log_prob()</code> 建立這一項梯度。對本例的 ELBO 上升方向，可寫成：</p>\n<pre><code>indices = dist.sample((100000,))\nlog_q = dist.log_prob(indices)\nf = log_joint[indices] - log_q\nsurrogate = (f.detach() * log_q).mean()\n# 要以一般 optimizer 做梯度下降，使用 -surrogate。</code></pre>\n<p><code>detach()</code> 讓這裡的 \\(f\\) 作為 score 項係數；它本身的額外導數期望已在上面算成 0。程式中索引 0 對應數學的 \\(z=1\\)，索引 1 對應 \\(z=2\\)。實際抽 100,000 次，score 估計為 0.350340；只對抽樣後的 \\(f\\) 微分則得到 0.004110。</p>\n<p>還可以減掉與 \\(z\\) 無關的 baseline \\(b\\)，因為 \\(\\mathbb E_q[b\\,s_\\phi]=0\\)。這個兩格且 \\(q_1=0.5\\) 的例子若取 \\(b=\\mathcal E=-0.916291\\)，兩格的 \\((f-b)s\\) 恰好都等於 0.346574，抽樣變異降到 0。這個結果來自本例的數字；程式同時保留未加 baseline 的結果，讓你看見它消掉了哪些波動。</p>\n<p>連續的 \\(q_\\phi\\) 若有可微的重參數化表示，則可使用 <a href=\"https://docs.pytorch.org/docs/2.15/distributions.html#pathwise-derivative\">pathwise derivative／<code>rsample()</code></a>。VAE 常從這條路回傳到 encoder；DDPM 原始設定把正向 \\(q\\) 固定，下一段會直接對反向模型的 \\(\\theta\\) 求導。</p>"
+    },
+    {
+      "id": "whole-path-latent",
+      "title": "DDPM 把整條中間路徑當成隱藏變數",
+      "html": "<figure><a href=\"assets/frames/73qwu77ZsTM/frame-001476.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/73qwu77ZsTM/frame-001476.webp\" alt=\"DDPM 的反向 Markov 鏈與對中間路徑的邊際化\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>從 xT 往 x0 的每一步，都定義一個條件分布。原圖 Gaussian 指數漏了負號、平方與尺度；正文以完整常態密度說明，底部則是把所有中間狀態積分掉。 <a href=\"https://www.youtube.com/watch?v=73qwu77ZsTM&amp;t=1476s\" target=\"_blank\" rel=\"noopener\">原片 24:36</a></figcaption></figure><p>VAE 可以只有一個隱藏向量 \\(z\\)。DDPM 則把 \\(x_1,x_2,\\dots,x_T\\) 整條路徑都視為隱藏變數。模型先指定起點：</p><p>\\[p(x_T)=\\mathcal N(x_T;0,I).\\]</p><p>再定義每個反向步驟。本篇先固定正變異數 \\(\\sigma_t^2\\)，由網路決定均值：</p><p>\\[\\begin{gathered}\np_\\theta(x_{t-1}\\mid x_t)\\\\\n=\\mathcal N\\!\\left(x_{t-1};\\mu_\\theta(x_t,t),\\sigma_t^2I\\right).\n\\end{gathered}\\]</p><p>給定目前的 \\(x_t\\)，這個分布描述下一個 \\(x_{t-1}\\) 的可能性。把各步條件機率相乘，就得到整條路徑的 joint：</p><p>\\[p_\\theta(x_{0:T})=p(x_T)\\prod_{t=1}^{T}p_\\theta(x_{t-1}\\mid x_t).\\]</p><p>原始圖片 \\(x_0\\) 的密度則是：</p><p>\\[p_\\theta(x_0)=\\int p_\\theta(x_{0:T})\\,dx_1\\cdots dx_T.\\]</p><p>假設一張圖有 \\(d\\) 個數值，就要把 \\(T\\) 個 \\(d\\) 維中間狀態積分掉。這個積分把所有能通往 \\(x_0\\) 的路徑加總；ELBO 讓我們改用能抽樣的路徑分布來估計訓練目標。</p>"
+    },
+    {
+      "id": "known-forward-process",
+      "title": "用自己指定的加噪鏈提供 q",
+      "html": "<figure><a href=\"assets/frames/73qwu77ZsTM/frame-001606.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/73qwu77ZsTM/frame-001606.webp\" alt=\"以已知加噪鏈作為 DDPM 的變分路徑分布\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>把 VAE 的 z 換成整條 x1:T，就得到 DDPM 的 ELBO。下方 q 的每一步由固定的加噪規則決定，因此可以產生訓練需要的中間狀態。 <a href=\"https://www.youtube.com/watch?v=73qwu77ZsTM&amp;t=1606s\" target=\"_blank\" rel=\"noopener\">原片 26:46</a></figcaption></figure><p>DDPM 使用已知的前向過程：</p><p>\\[q(x_{1:T}\\mid x_0)=\\prod_{t=1}^{T}q(x_t\\mid x_{t-1}),\\]</p><p>\\[\\begin{gathered}\nq(x_t\\mid x_{t-1})\\\\\n=\\mathcal N\\!\\left(x_t;\\sqrt{1-\\beta_t}\\,x_{t-1},\\beta_tI\\right),\\\\\n0&lt;\\beta_t&lt;1.\n\\end{gathered}\\]</p><p>\\(\\beta_t\\) 是事先選好的新增噪聲變異數。給定訓練圖 \\(x_0\\)，就能依這個規則產生中間狀態。前向 \\(q\\) 由 schedule 決定，反向 \\(p_\\theta\\) 的均值由網路學習。</p><p>把整條路徑當成上一節的 \\(z\\)，得到：</p><p>\\[\\begin{aligned}\n\\mathcal E_\\theta(x_0)\n&=\\mathbb E_{q(x_{1:T}\\mid x_0)}\n\\Bigl[\\log p_\\theta(x_{0:T})\\\\\n&\\hspace{5em}-\\log q(x_{1:T}\\mid x_0)\\Bigr].\n\\end{aligned}\\]</p><p>它滿足 \\(\\mathcal E_\\theta(x_0)\\leq\\log p_\\theta(x_0)\\)。<a href=\"https://arxiv.org/html/2006.11239v2#S2\">DDPM 原論文 §2</a>使用這個結構，並把負 ELBO 當作要最小化的 loss。</p>"
+    },
+    {
+      "id": "expand-path-objective",
+      "title": "把 joint 展開，網路要負責的部分就出現了",
+      "html": "<p>把前向與反向乘積展開成 log 加總：</p><p>\\[\\begin{aligned}\n\\mathcal E_\\theta(x_0)\n&=\\mathbb E_q\\Bigl[\\log p(x_T)\\\\\n&\\quad+\\sum_{t=1}^{T}\\log p_\\theta(x_{t-1}\\mid x_t)\\\\\n&\\quad-\\sum_{t=1}^{T}\\log q(x_t\\mid x_{t-1})\\Bigr].\n\\end{aligned}\\]</p><p>固定 schedule 與標準常態先驗後，\\(p(x_T)\\) 和前向 \\(q\\) 都由已知規則決定。網路參數出現在每個反向條件 \\(p_\\theta(x_{t-1}\\mid x_t)\\) 裡。訓練會對資料 \\(x_0\\) 與依它抽出的路徑取平均，讓反向模型學會回到資料。</p><p>整個目標的差距則是：</p><p>\\[\\begin{gathered}\n\\log p_\\theta(x_0)-\\mathcal E_\\theta(x_0)\\\\\n=D_{\\mathrm{KL}}\\!\\left(q(x_{1:T}\\mid x_0)\\|p_\\theta(x_{1:T}\\mid x_0)\\right).\n\\end{gathered}\\]</p><p>左邊的 \\(q\\) 是自己指定的加噪路徑；右邊的 \\(p_\\theta(x_{1:T}\\mid x_0)\\) 是「在生成模型中，已知最後生成了 \\(x_0\\)，中間路徑會是什麼」。兩者都以 \\(x_0\\) 為條件，但來自不同的 joint 定義。</p><p>後續把這個負 ELBO 拆開時，\\(t=1\\) 會成為重建 \\(x_0\\) 的項，\\(t\\geq2\\) 則比較前向後驗與模型的 Gaussian 分布。先保留這個邊界，才會正確處理最後一步。</p>"
+    },
+    {
+      "id": "fixed-forward-gradient",
+      "title": "DDPM 固定 q：每次重新加噪，更新反向模型",
+      "html": "\n<p><a href=\"https://arxiv.org/html/2006.11239v2#S3.SS1\">DDPM 原論文 §3.1</a>把前向變異數 schedule 固定。對應原片末段，先從資料取 \\(x_0\\)，再依固定 \\(q\\) 抽中間狀態；下一個訓練批次仍會重新抽噪聲，固定的是分布規則。</p>\n<p>在可交換微分與期望的設定下，對模型參數求導時，前向 \\(\\log q\\) 與固定先驗 \\(\\log p(x_T)\\) 的導數都是零，因此：</p>\n<p>\\[\\nabla_\\theta\\mathcal E_\\theta(x_0)\n=\\mathbb E_q\\!\\left[\n\\sum_{t=1}^{T}\\nabla_\\theta\n\\log p_\\theta(x_{t-1}\\mid x_t)\n\\right].\\]</p>\n<p>一條依 \\(q\\) 抽出的路徑，就能提供這個梯度的取樣估計。實際用負 ELBO 作 loss 時，式子前面加負號，交給梯度下降。此時被抽出的 \\(x_{t-1},x_t\\) 作為訓練輸入與目標；求導會穿過反向網路的機率或密度。</p>\n<p>若把第 \\(t\\) 步的期望梯度記成 \\(g_t\\)，均勻抽 \\(\\tau\\in\\{1,\\ldots,T\\}\\) 時：</p>\n<p>\\[\\mathbb E_\\tau[Tg_\\tau]=\\sum_{t=1}^Tg_t.\\]</p>\n<p>所以只抽一個時間步也能估計整個加總。省略 \\(T\\) 會把期望梯度縮成 \\(1/T\\)；在固定 \\(T\\) 下可透過學習率調整整體尺度。若各步的取樣機率是 \\(\\rho_t>0\\)，使用 \\(g_\\tau/\\rho_\\tau\\) 才對應原本的加總。</p>\n<p>DDPM 接著利用已知的 Gaussian 後驗，把整條路徑目標改寫成每一步的 KL，降低估計波動；再選噪聲預測參數化。這段推導與時間步權重放在<a href=\"#/lesson/diffusion-posterior\">下一篇</a>。下面先用八條有限路徑，把「固定 \\(q\\)、更新反向模型」真的跑一次。</p>"
+    },
+    {
+      "id": "enumerate-four-paths",
+      "title": "只剩四條路徑時，邊際與 ELBO 都能列出來",
+      "html": "<p>把圖片暫時換成狀態 0、1，只走兩步。固定觀察 \\(x_0=0\\)：前向第一步有 0.1 機率翻轉狀態，第二步有 0.2 機率翻轉。模型從均勻的 \\(p(x_2)=(0.5,0.5)\\) 開始反向生成，兩步的翻轉率依序為 0.2、0.1。</p><p>以下每一列都固定 \\(x_0=0\\)。\\(q\\) 欄是給定它之後的路徑機率；\\(p\\) 欄則包含生成 \\(x_0=0\\) 本身的 joint 機率。</p><table><thead><tr><th>\\(x_1\\)</th><th>\\(x_2\\)</th><th>\\(q(x_1,x_2\\mid x_0=0)\\)</th><th>\\(p(x_0=0,x_1,x_2)\\)</th><th>\\(p/q\\)</th></tr></thead><tbody><tr><td>0</td><td>0</td><td>0.72</td><td>0.36</td><td>0.5</td></tr><tr><td>0</td><td>1</td><td>0.18</td><td>0.09</td><td>0.5</td></tr><tr><td>1</td><td>0</td><td>0.02</td><td>0.01</td><td>0.5</td></tr><tr><td>1</td><td>1</td><td>0.08</td><td>0.04</td><td>0.5</td></tr></tbody></table><p>例如第二列的 \\(q=0.9\\times0.2=0.18\\)，模型 joint 是 \\(0.5\\times0.2\\times0.9=0.09\\)。把 \\(p\\) 欄加總，得到 \\(p(x_0=0)=0.5\\)。</p><p>因為每列 \\(p/q\\) 都是 0.5，ELBO 是 \\(\\sum q\\log0.5=\\log0.5=-0.693147\\)。這個例子的下界剛好貼上 log likelihood。你可以直接看出：模型的整條 joint、前向給定資料的路徑、以及邊際 evidence，三者是怎麼在同一張表裡相接的。</p>"
+    },
+    {
+      "id": "what-is-known",
+      "title": "把訓練與生成時已知的東西放回式子",
+      "html": "<table><thead><tr><th>場景</th><th>已知資訊</th><th>怎麼取得其他量</th></tr></thead><tbody><tr><td>準備訓練對</td><td>資料 \\(x_0\\)、固定 schedule</td><td>從前向 \\(q\\) 抽中間狀態與噪聲</td></tr><tr><td>評估可算的下界</td><td>抽出的狀態、模型參數 \\(\\theta\\)</td><td>計算 joint 與前向 \\(q\\) 的 log 值</td></tr><tr><td>生成新資料</td><td>先驗與訓練好的反向模型</td><td>先抽 \\(x_T\\)，逐步用 \\(p_\\theta(x_{t-1}\\mid x_t)\\) 生成</td></tr></tbody></table><p>訓練時 \\(x_0\\) 是手上的資料，所以可以用它計算目標。生成時的 \\(x_0\\) 尚未出現，模型從隨機起點往回產生它。後驗式裡寫了哪些條件，會決定哪些數值可以直接計算、哪些要交給網路估計。</p>"
+    },
+    {
+      "id": "binary-training-setup",
+      "title": "四個可訓練機率，做一個完整的兩步擴散模型",
+      "html": "\n<p>接下來的訓練例子仍用狀態 0、1，資料固定為 \\([0,0,0,1]\\)。因此 \\(p_{\\mathrm{data}}(x_0=0)=0.75\\)、\\(p_{\\mathrm{data}}(x_0=1)=0.25\\)。第一步以 0.1 機率翻轉；這一例將第二步翻轉率設為 0.5：</p>\n<p>\\[\\begin{aligned}\nQ_1&=\\begin{bmatrix}.9&.1\\\\.1&.9\\end{bmatrix},\\\\\nQ_2&=\\begin{bmatrix}.5&.5\\\\.5&.5\\end{bmatrix}.\n\\end{aligned}\\]</p>\n<p>每列是出發狀態 0、1，每欄是抵達狀態 0、1。乘過第一步後，\\(q_{\\mathrm{data}}(x_1=0)=.75\\times.9+.25\\times.1=.7\\)，第二格是 .3。第二步把任何 \\(x_1\\) 都送到均勻分布，因此 \\(q(x_2\\mid x_0)=(.5,.5)\\)，恰好配合生成時的均勻先驗。</p>\n<p>反向模型只要學四個機率。每個機率用一個 logit 表示：</p>\n<p>\\[\\begin{aligned}\np_\\theta(x_0=1\\mid x_1=s)&=\\sigma(\\eta_{1,s}),\\\\\np_\\theta(x_1=1\\mid x_2=s)&=\\sigma(\\eta_{2,s}),\\\\\ns&\\in\\{0,1\\}.\n\\end{aligned}\\]</p>\n<p>四個 logits 初始都設 0，所以所有反向機率都是 .5。程式的 <code>logits[0,s]</code> 對應 \\(\\eta_{1,s}\\)，<code>logits[1,s]</code> 對應 \\(\\eta_{2,s}\\)。模型每次看目前狀態與步數，輸出前一個狀態為 1 的機率；這四格表就是本例的可訓練模型。</p>"
+    },
+    {
+      "id": "eight-path-objective",
+      "title": "把資料比例乘進來，八條路徑就是整個 loss",
+      "html": "\n<p>每個 \\(x_0\\) 有四條 \\((x_1,x_2)\\) 路徑。訓練還要對資料平均，因此權重是 \\(r(x_0,x_1,x_2)=p_{\\mathrm{data}}(x_0)q(x_1,x_2\\mid x_0)\\)：</p>\n<table><thead><tr><th>\\(x_0\\)</th><th>\\(x_1\\)</th><th>\\(x_2\\)</th><th>\\(q(x_1,x_2\\mid x_0)\\)</th><th>\\(r\\)</th></tr></thead><tbody>\n<tr><td>0</td><td>0</td><td>0</td><td>.45</td><td>.3375</td></tr>\n<tr><td>0</td><td>0</td><td>1</td><td>.45</td><td>.3375</td></tr>\n<tr><td>0</td><td>1</td><td>0</td><td>.05</td><td>.0375</td></tr>\n<tr><td>0</td><td>1</td><td>1</td><td>.05</td><td>.0375</td></tr>\n<tr><td>1</td><td>0</td><td>0</td><td>.05</td><td>.0125</td></tr>\n<tr><td>1</td><td>0</td><td>1</td><td>.05</td><td>.0125</td></tr>\n<tr><td>1</td><td>1</td><td>0</td><td>.45</td><td>.1125</td></tr>\n<tr><td>1</td><td>1</td><td>1</td><td>.45</td><td>.1125</td></tr></tbody></table>\n<p>例如最後一列：抽到資料 1 的機率 .25，第一步維持 1 的機率 .9，第二步維持 1 的機率 .5，相乘為 .1125。八列的 \\(r\\) 加起來正好是 1。</p>\n<p>每列的模型 joint 由反向鏈相乘，再用 \\(r\\) 加權，得到平均負 ELBO：</p>\n<p>\\[\\begin{aligned}\np_\\theta(x_0,x_1,x_2)\n&=\\tfrac12 p_\\theta(x_1\\mid x_2)\n               p_\\theta(x_0\\mid x_1),\\\\\nL(\\theta)\n&=-\\sum_{x_0,x_1,x_2}r(x_0,x_1,x_2)\\\\\n&\\qquad\\cdot\\log\n  \\frac{p_\\theta(x_0,x_1,x_2)}\n       {q(x_1,x_2\\mid x_0)}.\n\\end{aligned}\\]</p>\n<p>初始的每條模型 joint 都是 \\(1/8\\)。直接代入八列，得到 \\(L=1.061211\\)。此時模型的資料邊際為 \\((.5,.5)\\)，平均 NLL 是 .693147，兩者差 .368064，就是對資料平均的後驗 KL。程式評估時保留固定的 \\(q\\) 與先驗項，讓這三個值可以直接相加核對。</p>"
+    },
+    {
+      "id": "binary-first-gradient",
+      "title": "手算第一步更新，再對照 autograd",
+      "html": "\n<p>對一個 Bernoulli 預測 \\(\\sigma(\\eta)\\)，目標 \\(y\\in\\{0,1\\}\\) 的負 log likelihood 對 logit 的導數為 \\(\\sigma(\\eta)-y\\)。我們把它乘上出現該條件狀態的權重，就得到每格 logit 的平均梯度。</p>\n<p>先看 \\(\\eta_{1,0}\\)：它負責 \\(x_1=0\\) 時預測 \\(x_0\\)。這種條件的總機率是 .7，而 \\(x_0=1,x_1=0\\) 的 joint 是 \\(.25\\times.1=.025\\)。因此在初始預測 .5 時：</p>\n<p>\\[\\frac{\\partial L}{\\partial\\eta_{1,0}}\n=.7\\times.5-.025=.325.\\]</p>\n<p>同樣地，\\(x_1=1\\) 的總機率 .3，目標 1 的 joint 是 \\(.25\\times.9=.225\\)，所以第二格梯度是 \\(.3\\times.5-.225=-.075\\)。在反向第二步，每個 \\(x_2\\) 的機率都是 .5；\\(x_1=1,x_2=s\\) 的 joint 為 \\(.3\\times.5=.15\\)，所以兩格梯度都是 \\(.5\\times.5-.15=.1\\)。</p>\n<p>\\[G=\\nabla_\\eta L=\n\\begin{bmatrix}.325&-.075\\\\.1&.1\\end{bmatrix}.\\]</p>\n<p>使用學習率 1 做一次梯度下降，\\(\\eta_{\\mathrm{new}}=\\eta-G\\)：</p>\n<p>\\[\\begin{aligned}\n\\eta_{\\mathrm{new}}\n&=\\begin{bmatrix}-.325&.075\\\\-.1&-.1\\end{bmatrix},\\\\\n\\sigma(\\eta_{\\mathrm{new}})\n&\\approx\n\\begin{bmatrix}.419458&.518741\\\\.475021&.475021\\end{bmatrix}.\n\\end{aligned}\\]</p>\n<p>負 ELBO 從 1.061211 降到 .940624，NLL 降到 .661950，模型生成 1 的邊際機率變成 .466619。PyTorch 算出的四格梯度與上面手算值逐格吻合。若改用一次 256 筆的隨機批次，第一個批次的梯度是 \\((.337891,-.080078;.093750,.121094)\\)，會因抽到的資料與路徑而有波動。</p>"
+    },
+    {
+      "id": "binary-optimal-reverse",
+      "title": "最適的反向機率，可以先用 Bayes 算出來",
+      "html": "\n<p>八列的 joint 已知，因此我們能先知道這個小模型應該學到什麼。由 \\(x_1\\) 回到 \\(x_0\\)：</p>\n<p>\\[\\begin{aligned}\np^*(x_0=1\\mid x_1=0)\n&=\\frac{.25\\times.1}{.7}=\\frac1{28},\\\\\np^*(x_0=1\\mid x_1=1)\n&=\\frac{.25\\times.9}{.3}=.75.\n\\end{aligned}\\]</p>\n<p>第二步加噪已讓 \\(x_2\\) 與 \\(x_1\\) 獨立，因此從任一個 \\(x_2\\) 往回看，\\(x_1=1\\) 的機率都是 .3。四格解析解合起來是：</p>\n<p>\\[\\begin{bmatrix}\n1/28&.75\\\\.3&.3\n\\end{bmatrix}.\\]</p>\n<p>從均勻 \\(x_2\\) 開始，先得到 \\(p^*(x_1=1)=.3\\)，再往回一步：</p>\n<p>\\[\\begin{aligned}\np^*(x_0=1)\n&=.7\\times\\frac1{28}+.3\\times.75\\\\\n&=.025+.225=.25.\n\\end{aligned}\\]</p>\n<p>這組反向鏈完整重現了資料與正向路徑的 joint。因此給定每個 \\(x_0\\)，模型的路徑後驗也等於指定的 \\(q\\)，gap 為 0，負 ELBO 與 NLL 同為資料熵 .562335。選第二步翻轉率 .5，正是為了讓終點先驗也精確吻合，方便把這整條等式算到閉合。</p>\n<figure><a href=\"assets/experiments/morning-elbo2026/binary-conditionals.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/morning-elbo2026/binary-conditionals.webp\" alt=\"四個反向機率的初始值、解析解及實際取樣訓練結果\" loading=\"lazy\" width=\"1500\" height=\"900\"></a><figcaption>解析解是 (1/28,.75;.3,.3)。列舉訓練 800 步在圖的顯示精度下與解析解重合；橙柱是 batch 256、學習率 .25、4000 步取樣訓練的實際結果。</figcaption></figure>"
+    },
+    {
+      "id": "binary-training-results",
+      "title": "列舉訓練與取樣訓練，都從同一個起點跑",
+      "html": "\n<p>附檔實際跑了兩組 SGD。第一組每次列舉八條路徑，計算精確期望後更新；第二組每次重新抽資料與加噪路徑，用批次平均更新。兩組初始 logits 都是 0，使用 CPU、float64、PyTorch 2.15.0+cpu、單一執行緒。</p>\n<table><thead><tr><th>設定</th><th>列舉訓練</th><th>取樣訓練</th></tr></thead><tbody>\n<tr><td>每次更新的來源</td><td>八列精確加權</td><td>256 筆資料與路徑</td></tr>\n<tr><td>學習率</td><td>1.0</td><td>0.25</td></tr>\n<tr><td>更新次數</td><td>800</td><td>4000</td></tr>\n<tr><td>最終負 ELBO</td><td>0.562335145</td><td>0.562430420</td></tr>\n<tr><td>最終 NLL</td><td>0.562335145</td><td>0.562401282</td></tr>\n<tr><td>後驗 KL</td><td>約 \\(1.2\\times10^{-16}\\)</td><td>0.000029138</td></tr>\n<tr><td>\\(p_\\theta(x_0=1)\\)</td><td>0.250000000</td><td>0.255002014</td></tr></tbody></table>\n<p>取樣訓練的 seed 是 20261111，實際前向取樣依序使用資料、第一步翻轉、第二步翻轉的亂數。每個記錄點都重新列舉八條路徑，精算表中的 loss、NLL 與 gap，方便比較模型本身隨更新如何變化。</p>\n<p>取樣訓練在第 3000 步的負 ELBO 為 .562345，第 4000 步為 .562430；固定學習率的隨機更新會在最適值附近波動，圖與結果檔保留了這段變化。</p><p>取樣訓練的核心只有這幾行，完整函數在 <a href=\"experiments/morning_elbo2026_binary_training.py\">訓練程式</a>：</p>\n<pre><code>a, b, c, log_q = draw_forward(batch_size, generator)\nlog_p = reverse_log_joint(logits, a, b, c)\nloss = -(log_p - log_q).mean()\noptimizer.zero_grad()\nloss.backward()\noptimizer.step()</code></pre>\n<p><code>a,b,c</code> 依序是 \\(x_0,x_1,x_2\\)。<code>reverse_log_joint</code> 把固定先驗的 log 與兩個反向 Bernoulli log 機率相加。四個 logits 的更新由 <code>loss.backward()</code> 實際產生。</p>\n<figure><a href=\"assets/experiments/morning-elbo2026/binary-training.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/morning-elbo2026/binary-training.webp\" alt=\"精確列舉與取樣 SGD 的負 ELBO、NLL 和生成邊際機率\" loading=\"lazy\" width=\"1800\" height=\"825\"></a><figcaption>左圖在每個記錄點精算平均負 ELBO 與 NLL；兩者垂直差是後驗 KL。右圖精確加總反向 joint 得到 pθ(x₀=1)。橫軸 0–1 為線性，1 之後為對數刻度；兩組各使用表列學習率與更新次數。</figcaption></figure>"
+    },
+    {
+      "id": "sample-trained-chain",
+      "title": "訓練好之後，從噪聲端抽出 20,000 筆資料",
+      "html": "\n<p>生成時先抽均勻 \\(x_2\\)，再用學好的兩格條件機率抽 \\(x_1\\)，最後抽 \\(x_0\\)。以解析解為例，\\(x_2=1\\) 時先以 .3 機率抽到 \\(x_1=1\\)；若抽到 1，再以 .75 機率生成 \\(x_0=1\\)。若抽到 \\(x_1=0\\)，最後一步的 1 機率則是 \\(1/28\\)。</p>\n<p>實際使用取樣訓練後的四格機率，對兩種 \\(x_2\\) 加總，模型的精確 \\(p_\\theta(x_0=1)=.255002\\)。再用 seed 20261113 生成 20,000 筆，得到 5040 個 1，比例為 .252。列舉訓練模型則以 seed 20261112 生成 4976 個 1，比例 .2488。</p>\n<figure><a href=\"assets/experiments/morning-elbo2026/binary-samples.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/experiments/morning-elbo2026/binary-samples.webp\" alt=\"兩個訓練模型的精確生成邊際與20,000次實際取樣結果\" loading=\"lazy\" width=\"1500\" height=\"825\"></a><figcaption>灰柱是資料中 1 的比例 .25。藍柱對應列舉訓練，橙柱對應取樣訓練；每組分別畫模型精確邊際與實際生成比例。生成結果保存在 binary-training.json，包括各狀態數量及前12條 x₂→x₁→x₀ 路徑。</figcaption></figure>\n<p>重跑時可先看四格條件機率，再看加總後的資料邊際，最後看有限次生成比例。這三層能把「模型學到了哪個條件」、「整條鏈生成什麼分布」和「這次實際抽到了多少個 1」接在一起。</p>"
+    },
+    {
+      "id": "run-the-small-example",
+      "title": "改 q、改資料比例，重新看一次表格",
+      "html": "<p>下載<a href=\"experiments/diffusion_objective_examples.py\" download>本組推導的數值程式</a>，安裝 NumPy、Matplotlib 後執行：</p><pre><code>python experiments/diffusion_objective_examples.py</code></pre><p><a href=\"experiments/output/diffusion-objective/verified-examples.json\">已實跑的輸出</a>包含最大概似、兩個隱藏狀態與四條路徑的全部數字，也會重新產生 ELBO 曲線。</p><ol><li>把四筆資料的比例從 3:1 改成 2:2，重算三個候選模型的 NLL。</li><li>固定 joint=(0.4,0.1)，把 \\(q\\) 改成 (0.6,0.4)，檢查 ELBO 加後驗 KL 仍為 \\(\\log0.5\\)。</li><li>在四路徑例子中，只改模型的一個反向翻轉率，重新計算 evidence 與 ELBO，觀察兩者之間的差距。</li></ol><p>再看<a href=\"#/lesson/diffusion-basics\">入門篇的訓練迴圈</a>，就能把「抽一張圖、抽一個時間、自己加噪」連回這個機率目標。</p><p>下一篇：<a href=\"#/lesson/diffusion-posterior\">從 Gaussian 後驗推到噪聲 MSE</a>，把這裡的整條路徑拆成每一步能直接計算的目標。</p>"
+    },
+    {
+      "id": "run-elbo-training",
+      "title": "重跑推導、梯度與訓練結果",
+      "html": "\n<p>在專案根目錄使用現有 CPU 環境，依序執行：</p>\n<pre><code>.qa\\torch-env\\Scripts\\python.exe experiments/morning_elbo2026_examples.py\n.qa\\torch-env\\Scripts\\python.exe experiments/morning_elbo2026_binary_training.py\n.qa\\torch-env\\Scripts\\python.exe experiments/morning_elbo2026_plots.py</code></pre>\n<p>第一支輸出 <a href=\"experiments/output/morning-elbo2026/examples.json\">有限狀態與梯度數值</a>；第二支輸出 <a href=\"experiments/output/morning-elbo2026/binary-training.json\">訓練曲線、四個 logits 與生成結果</a>；第三支讀取這兩份結果畫圖。實驗使用 NumPy 2.5.4、PyTorch 2.15.0+cpu；畫圖使用 Matplotlib 與 Windows 微軟正黑體。</p>\n<p>想觀察樣本數對梯度波動的影響，可以把同一個取樣模型改成較小 batch：</p>\n<pre><code>.qa\\torch-env\\Scripts\\python.exe experiments/morning_elbo2026_binary_training.py --batch-size 32 --steps 4000 --seed 20261111</code></pre>\n<p>這會重寫該次的 <code>binary-training.json</code>；正文表格對應預設 batch 256 的已實跑結果。調整後先比較記錄點的精確 NLL、負 ELBO 與 gap，再比較生成比例。若只想閱讀四個訓練好的 logits，直接開結果檔的 <code>trained_models.sampled.final.logits</code> 即可。</p>\n<p>把本篇的固定 \\(q\\) 期望接到<a href=\"#/lesson/diffusion-posterior\">Gaussian 後驗與噪聲 MSE</a>，就會看見 DDPM 如何用可直接抽出的 \\(x_t\\)，把整條路徑的訓練拆成每次只選一個時間步。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "獨立觀察到 A、A、A、B，模型給 A 的機率為 a。哪個 a 能最大化這四筆資料的 likelihood？",
+      "options": [
+        "0.50",
+        "0.75",
+        "0.90",
+        "1.00"
+      ],
+      "answer": 1,
+      "explanation": "目標是 \\(a^3(1-a)\\)。令 log likelihood 的導數 \\(3/a-1/(1-a)=0\\)，得到 a=0.75。a=1 會讓 B 的機率為 0，整體 likelihood 也為 0。"
+    },
+    {
+      "question": "固定同一批 n 筆資料，把 log likelihood 加總改成平均，最大化後得到的參數會如何？",
+      "options": [
+        "每個參數都縮小 n 倍",
+        "資料多的類別會失去權重",
+        "變成最小化反方向的 KL",
+        "argmax 不變，目標數值縮小 n 倍"
+      ],
+      "answer": 3,
+      "explanation": "除以固定的正數 n 會等比例縮放整個目標，排序不變。平均值便於比較不同批次大小，也能對應期望值的樣本估計。"
+    },
+    {
+      "question": "在均值為 0、變異數為 0.25 的一維 Gaussian 中，密度 p(1) / p(0) 是多少？",
+      "options": [
+        "\\(e^{-2}\\)",
+        "\\(e^{-1}\\)",
+        "\\(e^{2}\\)",
+        "0"
+      ],
+      "answer": 0,
+      "explanation": "比例中的正規化常數會約掉，剩下 \\(\\exp[-1^2/(2\\times0.25)]=e^{-2}\\)。密度隨偏離均值而下降。"
+    },
+    {
+      "question": "先驗 p(z=1)=p(z=2)=0.5，且 p(A|1)=0.8、p(A|2)=0.2。觀察到 A 後，p(z=1|A) 是多少？",
+      "options": [
+        "0.4",
+        "0.5",
+        "0.8",
+        "1.0"
+      ],
+      "answer": 2,
+      "explanation": "第一個 joint 為 0.5×0.8=0.4；evidence 為 0.4+0.1=0.5。Bayes 給出 0.4/0.5=0.8。"
+    },
+    {
+      "question": "同一模型的 log p(A)=−0.693147。若選 q=(0.9,0.1)，ELBO=−0.729837，兩者差距代表什麼？",
+      "options": [
+        "模型與資料分布的 KL，等於 0.729837",
+        "q 與模型真正後驗的 KL，約為 0.036690",
+        "生成圖像的平均平方誤差，約為 0.036690",
+        "因為 ELBO 是負數，所以差距也一定是負數"
+      ],
+      "answer": 1,
+      "explanation": "差距是 \\(D_{\\mathrm{KL}}(q(z\\mid A)\\|p(z\\mid A))\\)。相減得到 \\(-0.693147-(-0.729837)=0.036690\\)，為非負數；q 等於真正後驗時差距為 0。"
+    },
+    {
+      "question": "這篇固定噪聲 schedule 的 DDPM 裡，哪個分布由網路參數 θ 學習？",
+      "options": [
+        "前向的 \\(q(x_t\\mid x_{t-1})\\)",
+        "標準常態先驗 \\(p(x_T)\\)",
+        "資料的經驗分布",
+        "反向的 \\(p_\\theta(x_{t-1}\\mid x_t)\\)"
+      ],
+      "answer": 3,
+      "explanation": "本篇的前向 schedule 與標準常態先驗事先指定。網路讀取目前狀態與時間，輸出反向 Gaussian 的均值，因此 θ 出現在反向條件分布。"
+    },
+    {
+      "question": "若每個狀態有 10 個數值、T=3，計算 pθ(x0) 時，要積分掉的中間變數共有幾維？",
+      "options": [
+        "10",
+        "20",
+        "30",
+        "40"
+      ],
+      "answer": 2,
+      "explanation": "固定觀察 x0，隱藏狀態是 x1、x2、x3，共 3×10=30 維。joint 包含 x0:T，但邊際化只對 x1:T 積分。"
+    },
+    {
+      "question": "四路徑例子的模型 joint 為 0.36、0.09、0.01、0.04，對應 q 為 0.72、0.18、0.02、0.08。哪組 evidence 與 ELBO 正確？",
+      "options": [
+        "p(x0=0)=0.5，ELBO=log 0.5",
+        "p(x0=0)=1，ELBO=log 0.5",
+        "p(x0=0)=0.5，ELBO=0.5",
+        "p(x0=0)=0.36，ELBO=log 0.36"
+      ],
+      "answer": 0,
+      "explanation": "evidence 是模型 joint 對四條路徑加總，得到 0.5。每列 p/q 都等於 0.5，所以 q 加權的 log(p/q) 也是 log 0.5，這個例子的下界正好貼上 log evidence。"
+    },
+    {
+      "question": "固定 joint=(0.4,0.1)，改用 q=(0.6,0.4)。哪組 ELBO 與後驗 KL 正確？",
+      "options": [
+        "ELBO=−0.693147，KL=0",
+        "ELBO=−0.797797，KL=0.104650",
+        "ELBO=−0.797797，KL=−0.104650",
+        "ELBO=−0.104650，KL=0.797797"
+      ],
+      "answer": 1,
+      "explanation": "ELBO 是 \\(0.6\\log(0.4/0.6)+0.4\\log(0.1/0.4)=-0.797797\\)。真正後驗為 (.8,.2)，所以 KL 為 .104650。兩者相加等於 \\(\\log.5=-.693147\\)。"
+    },
+    {
+      "question": "第二個模型中 pθ(z=1)=θ、p(A|1)=.9、p(A|2)=.4。θ=.1 時，pθ(A) 與後驗第一格是多少？",
+      "options": [
+        "p(A)=.45，p(1|A)=.2",
+        "p(A)=.65，p(1|A)=.1",
+        "p(A)=.09，p(1|A)=.9",
+        "p(A)=.36，p(1|A)=.1"
+      ],
+      "answer": 0,
+      "explanation": "兩格 joint 是 .9×.1=.09 與 .4×.9=.36，加總為 .45；後驗第一格為 .09/.45=.2。"
+    },
+    {
+      "question": "固定 q=(.1,.9)，第二個模型的 ELBO 對 θ 的最大值落在哪裡？",
+      "options": [
+        "θ=.5",
+        "θ=.9",
+        "θ=.1",
+        "θ=1"
+      ],
+      "answer": 2,
+      "explanation": "與 θ 有關的部分為 \\(.1\\log\\theta+.9\\log(1-\\theta)\\)。令導數 \\(.1/\\theta-.9/(1-\\theta)=0\\)，得到 θ=.1；二階導數為負，因此是最大值。"
+    },
+    {
+      "question": "θ=.5→.1 時，ELBO 上升約 .368064，後驗 KL 下降約 .735789。log evidence 會怎麼變？",
+      "options": [
+        "上升約 .735789",
+        "維持固定",
+        "上升約 1.103853",
+        "下降約 .367725"
+      ],
+      "answer": 3,
+      "explanation": "直接套 \\(\\Delta\\log p=\\Delta\\mathcal E+\\Delta\\mathrm{KL}\\)：.368064−.735789=−.367725。新舊 evidence 是 .45 與 .65。"
+    },
+    {
+      "question": "令 θ=σ(η)。在 θ=.5、q=(.1,.9) 時，ELBO 與 log evidence 對 η 的梯度依序為何？",
+      "options": [
+        "−.4、+.192308",
+        "+.4、−.192308",
+        "−.4、−.4",
+        "+.192308、+.192308"
+      ],
+      "answer": 0,
+      "explanation": "固定 q 時 \\(\\partial_\\eta\\mathcal E=q_1-\\theta=.1-.5=-.4\\)；資料目標使用目前後驗，\\(\\partial_\\eta\\log p(A)=9/13-.5=.192308\\)。"
+    },
+    {
+      "question": "完整 E/M 從 θ=.5 開始，E 步應把 q 設成哪個向量？",
+      "options": [
+        "(.1,.9)",
+        "(.9,.1)",
+        "(9/13,4/13)",
+        "(.5,.5)"
+      ],
+      "answer": 2,
+      "explanation": "當前 joint=(.45,.20)，evidence=.65；正規化後為 (.45/.65,.20/.65)=(9/13,4/13)。這時後驗 KL 為零。"
+    },
+    {
+      "question": "E 步得到 q₁=9/13。固定這個 q 做精確 M 步，θ 與新的 pθ(A) 是多少？",
+      "options": [
+        "θ=.1，p(A)=.45",
+        "θ=9/13，p(A)=97/130",
+        "θ=81/97，p(A)=.65",
+        "θ=.5，p(A)=.65"
+      ],
+      "answer": 1,
+      "explanation": "固定 q 的 ELBO 最大值在 θ=q₁。代入 \\(p_\\theta(A)=.4+.5\\theta\\)，得到 \\(2/5+(1/2)(9/13)=97/130\\)。"
+    },
+    {
+      "question": "E/M 的單調性推導中，哪一項使最後一步 ELBO 等於舊模型的 log evidence？",
+      "options": [
+        "M 步使用很小的學習率",
+        "每個 batch 至少有256筆",
+        "舊模型的先驗必須均勻",
+        "E 步把 q 設成舊模型的精確後驗"
+      ],
+      "answer": 3,
+      "explanation": "這使 \\(D_{\\mathrm{KL}}(q_{\\mathrm{old}}\\|p_{\\theta_{\\mathrm{old}}}(z|x))=0\\)。再讓 M 步提高同一 q 下的 ELBO，就能串起新 log evidence ≥ 新 ELBO ≥ 舊 ELBO = 舊 log evidence。"
+    },
+    {
+      "question": "資料 A、A、A、B，θ=.1 時責任比例 rA=.2、rB=1/55。M 步更新後的 θ 是多少？",
+      "options": [
+        ".2",
+        "17/110≈.154545",
+        "1/55≈.018182",
+        ".7"
+      ],
+      "answer": 1,
+      "explanation": "把四筆的責任比例平均：\\((3\\times.2+1/55)/4=17/110\\)。.7 是這組資料反覆 E/M 的最適解。"
+    },
+    {
+      "question": "固定 joint=(.4,.1)、q=(.5,.5)。四次抽樣中三次 z=1、一次 z=2，平均 log 權重是多少？",
+      "options": [
+        "log .65≈−.430783",
+        "log .5≈−.693147",
+        "−.569717",
+        "−.916291"
+      ],
+      "answer": 2,
+      "explanation": "\\(\\widehat{\\mathcal E}_4=(3\\log.8+\\log.2)/4=-.569717\\)。log .65 是同一批先平均權重再取 log 的結果。"
+    },
+    {
+      "question": "在前題的抽樣設定中，K=4 的平均 log 權重高於 log evidence 的機率是多少？",
+      "options": [
+        "5/16",
+        "1/16",
+        "1/2",
+        "0"
+      ],
+      "answer": 0,
+      "explanation": "抽到三次或四次 z=1 時會高於 log .5；其二項機率為 \\((\\binom43+\\binom44)/2^4=5/16\\)。"
+    },
+    {
+      "question": "本例單次 log 權重標準差為 log 2。獨立抽 K=64 次後，平均 log 權重的標準差是多少？",
+      "options": [
+        "log 2 / 64",
+        "8 log 2",
+        "(log 2)²",
+        "log 2 / 8≈.086643"
+      ],
+      "answer": 3,
+      "explanation": "獨立平均的變異數除以 K，標準差除以 \\(\\sqrt K\\)。所以為 \\(\\log2/\\sqrt{64}=\\log2/8\\)。"
+    },
+    {
+      "question": "同一批權重 .8、.8、.8、.2，平均 log 與 log 平均的關係為何？",
+      "options": [
+        "兩者都是 log .5",
+        "平均 log 約−.569717；log 平均約−.430783",
+        "平均 log 約−.430783；log 平均約−.569717",
+        "兩者都是−.916291"
+      ],
+      "answer": 1,
+      "explanation": "平均權重是 .65，取 log 為−.430783；平均 log 為−.569717。log 的凹性給出平均 log ≤ log 平均。"
+    },
+    {
+      "question": "當 q 固定為(.5,.5)，把平均 log 權重的樣本數一直增加，估計值會集中到哪裡？",
+      "options": [
+        "真正後驗第一格 .8",
+        "log evidence −.693147",
+        "ELBO −.916291",
+        "0"
+      ],
+      "answer": 2,
+      "explanation": "這個估計量的期望是 E_q[log w]，本例為−.916291。增加樣本數會縮小估計波動；若先平均權重再取 log，則會接近 log evidence。"
+    },
+    {
+      "question": "固定 joint=(.4,.1)，令 q₁=σ(φ)。φ=0 時 ELBO 對 φ 的精確梯度是多少？",
+      "options": [
+        "log 4 / 4≈.346574",
+        "0",
+        "−.346574",
+        "log .5≈−.693147"
+      ],
+      "answer": 0,
+      "explanation": "在 q₁=.5 時，\\(\\partial_\\phi\\mathcal E=q_1(1-q_1)\\log[(.4/q_1)/(.1/(1-q_1))]=\\frac14\\log4\\)。正梯度使 q₁朝真正後驗 .8 增加。"
+    },
+    {
+      "question": "離散 sample() 得到索引後，只對 log joint−log q 這段式子微分，本例的期望梯度是多少？",
+      "options": [
+        ".346574",
+        ".8",
+        "−.916291",
+        "0"
+      ],
+      "answer": 3,
+      "explanation": "剩下的導數是 \\(-s_\\phi(z)\\)。因為 \\(\\mathbb E_q[s_\\phi]=\\partial_\\phi\\sum_zq_\\phi(z)=0\\)，其期望為零；score-function 項會計入抽樣機率改變的影響。"
+    },
+    {
+      "question": "為什麼本例 q=(.5,.5) 使用精確 ELBO 當 baseline，兩個單次 score 梯度會完全相同？",
+      "options": [
+        "所有 baseline 都會讓變異數為0",
+        "兩格 (f−b)s 恰好都等於 log4/4",
+        "使用 baseline 後就不再抽樣",
+        "baseline 會讓模型 joint 相等"
+      ],
+      "answer": 1,
+      "explanation": "兩格 f 是 \\((\\log.8,\\log.2)\\)，b 是兩格平均，s 是(.5,−.5)。所以兩個乘積都等於 \\(\\frac14(\\log.8-\\log.2)=\\log4/4\\)。"
+    },
+    {
+      "question": "固定 q 的 DDPM 每個 batch 重新抽噪聲。哪個說法符合這個訓練流程？",
+      "options": [
+        "重新抽噪聲會更新前向 schedule 的參數",
+        "每個資料點必須永遠使用同一條路徑",
+        "固定的是前向分布規則；反向模型對抽出的狀態求梯度",
+        "q 必須每一步換成生成模型的精確後驗"
+      ],
+      "answer": 2,
+      "explanation": "schedule 固定，但可反覆從相同分布抽出不同路徑。反傳會更新 pθ 的參數；q 與先驗的 log 項對 θ 的導數為零。"
+    },
+    {
+      "question": "T=100，均勻抽一個時間 τ，要讓單步梯度估計的期望等於100步的梯度加總，應使用哪個量？",
+      "options": [
+        "gτ/100",
+        "gτ²",
+        "gτ",
+        "100gτ"
+      ],
+      "answer": 3,
+      "explanation": "\\(\\mathbb E_\\tau[100g_\\tau]=\\sum_{t=1}^{100}(1/100)\\,100g_t=\\sum_tg_t\\)。只用 gτ 的期望是原加總的1/100。"
+    },
+    {
+      "question": "新二元訓練例子的第一步翻轉率 .1、資料1比例 .25。第一步後 x₁=1 的機率是多少？",
+      "options": [
+        ".1",
+        ".3",
+        ".5",
+        ".7"
+      ],
+      "answer": 1,
+      "explanation": "資料0佔.75，其中.1翻到1；資料1佔.25，其中.9留在1。加總 .75×.1+.25×.9=.3。"
+    },
+    {
+      "question": "八條訓練路徑中 (x₀,x₁,x₂)=(1,1,1) 的資料與路徑 joint 權重 r 是多少？",
+      "options": [
+        ".1125",
+        ".45",
+        ".225",
+        ".3375"
+      ],
+      "answer": 0,
+      "explanation": "r 包含資料比例：.25×.9×.5=.1125。給定 x₀=1 後的路徑機率才是 .9×.5=.45。"
+    },
+    {
+      "question": "初始四個反向預測都是 .5。η₁,₀ 對負 ELBO 的梯度是多少？",
+      "options": [
+        "−.325",
+        ".025",
+        "−.075",
+        ".325"
+      ],
+      "answer": 3,
+      "explanation": "對條件 x₁=0 加權，總質量 .7，目標1的 joint=.025，因此梯度是 \\(.7\\times.5-.025=.325\\)。"
+    },
+    {
+      "question": "從 η=0 用學習率1做梯度下降，四格梯度是(.325,−.075;.1,.1)。新的第一列 logits 是什麼？",
+      "options": [
+        "(.325,−.075)",
+        "(.419458,.518741)",
+        "(−.325,.075)",
+        "(.5,.5)"
+      ],
+      "answer": 2,
+      "explanation": "梯度下降用 η_new=η−G，所以第一列是(−.325,.075)。(.419458,.518741)是再通過sigmoid後的機率。"
+    },
+    {
+      "question": "最適反向 p*(x₀=1|x₁=0) 為何是 1/28？",
+      "options": [
+        "因為模型有28個參數",
+        "因為 joint=.025，條件總質量=.7，兩者相除",
+        "因為第一步加噪率是1/28",
+        "因為最後生成1的比例是1/28"
+      ],
+      "answer": 1,
+      "explanation": "P(x₀=1,x₁=0)=.25×.1=.025，P(x₁=0)=.7，因此 .025/.7=1/28。最後還要對 x₁ 加總才得到資料邊際。"
+    },
+    {
+      "question": "若最適反向機率為(1/28,.75;.3,.3)，生成 x₀=1 的邊際是多少？",
+      "options": [
+        ".25",
+        ".3",
+        ".75",
+        "1/28"
+      ],
+      "answer": 0,
+      "explanation": "先從均勻 x₂ 得到 P(x₁=1)=.3，再算 \\(.7(1/28)+.3(.75)=.025+.225=.25\\)。"
+    },
+    {
+      "question": "取樣訓練後的負 ELBO=.562430420、NLL=.562401282。對資料平均的後驗 KL 約是多少？",
+      "options": [
+        "1.124831702",
+        "−.000029138",
+        ".562401282",
+        ".000029138"
+      ],
+      "answer": 3,
+      "explanation": "負 ELBO = NLL + 平均後驗 KL，因此差為 .562430420−.562401282=.000029138。兩者均是把八條路徑精確加總後的評估。"
+    },
+    {
+      "question": "取樣訓練模型的精確 pθ(x₀=1)=.255002，生成20000次得到5040個1。這次生成比例是多少？",
+      "options": [
+        ".255002",
+        ".252",
+        ".250000",
+        ".2488"
+      ],
+      "answer": 1,
+      "explanation": "5040/20000=.252。它是這次有限生成的樣本比例；.255002則由模型兩步反向joint精確加總得到。"
+    }
+  ],
+  "related": [
+    "diffusion-posterior",
+    "diffusion-sampling",
+    "diffusion-basics",
+    "vae",
+    "generation-control",
+    "flow-matching-workshop"
+  ],
+  "updated": "2026-11-11",
+  "keywords": [
+    "Diffusion",
+    "DDPM",
+    "ELBO",
+    "最大概似",
+    "MLE",
+    "變分推論",
+    "後驗",
+    "邊際分布",
+    "機率密度",
+    "Jensen inequality",
+    "KL divergence",
+    "EM",
+    "Monte Carlo",
+    "score function",
+    "梯度估計",
+    "固定前向過程"
+  ]
+}

@@ -1,0 +1,626 @@
+{
+  "id": "logistic-generative-discriminative-2016",
+  "title": "同一個 sigmoid，為什麼會得到不同答案？從 13 點到 XOR",
+  "topic": "基礎與訓練",
+  "summary": "先算 13 筆資料的兩種分類答案，再用 XOR 看距離與隱藏層如何改變可分性。",
+  "level": "入門",
+  "minutes": 110,
+  "prerequisites": [
+    "ml-problem"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "hSXFuypLukA",
+      "title": "2016・ML Lecture 5: Logistic Regression",
+      "url": "https://www.youtube.com/watch?v=hSXFuypLukA",
+      "year": 2016,
+      "kind": "video",
+      "pdf": "sources/pdf/ml2020-logistic-regression-v3.pdf",
+      "read": "Creator zh-TW 字幕 1,231 cues 全文已讀，0–4034.30 秒；ffprobe 片長 4033.515102 秒，字幕末端超出 0.784898 秒。35 張候選中的首批 33 張接觸表全看，22 張原尺寸實看，20 張採用；原片 960×720，既有工具輸出 1280×960。完整逐段閱讀與更正見 sources/notes/logistic2016-reading-20261113.json。"
+    },
+    {
+      "id": "ml2020-logistic-regression-v3",
+      "title": "Logistic Regression v3 官方投影片（2016 課程）",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/ML_2016/Lecture/Logistic%20Regression%20(v3).pdf",
+      "year": 2016,
+      "kind": "slides",
+      "pdf": "sources/pdf/ml2020-logistic-regression-v3.pdf",
+      "read": "31 頁文字全文已讀；第 6、7、19、26、29 頁另看完整渲染。核對標籤、負號、Naive Bayes 計數、Euclidean 距離與 hidden 圖座標；保留來源目錄既有的 ml2020 catalog ID。"
+    },
+    {
+      "id": "logistic2016-ngjordan2001",
+      "title": "On Discriminative vs. Generative Classifiers: A comparison of logistic regression and naive Bayes",
+      "url": "https://papers.nips.cc/paper_files/paper/2001/file/7b7a53e239400a13bd6be6c91c4f6c4e-Paper.pdf",
+      "year": 2001,
+      "kind": "paper",
+      "pdf": "sources/papers/logistic2016-ngjordan2001.pdf",
+      "read": "完整 8 頁文字已讀。第 1–3 頁核 joint／conditional；第 3–5 頁理論使用的 0–1 empirical-risk 線性分類器與其條件，和直接最小化 CE 分開記錄；第 6–7 頁核 15 組 UCI 與重複切分的實驗設定。"
+    },
+    {
+      "id": "logistic2016-glorot2010",
+      "title": "Understanding the difficulty of training deep feedforward neural networks",
+      "url": "https://proceedings.mlr.press/v9/glorot10a/glorot10a.pdf",
+      "year": 2010,
+      "kind": "paper",
+      "pdf": "sources/papers/logistic2016-glorot2010.pdf",
+      "read": "完整 8 頁文字已讀，第 5 頁原尺寸看過。圖 5 為兩層網路的兩個權重，tanh 設定在第 4 頁；本篇依此說明原課地形圖，並直接推導固定特徵單層 BCE 的 Hessian。"
+    },
+    {
+      "id": "logistic2016-models-code",
+      "title": "13 點、prior、softmax 與 XOR 的完整實算",
+      "url": "experiments/logistic2016_models.py",
+      "kind": "code",
+      "read": "NumPy 2.5.4、CPU float64 完整執行。3 張圖原尺寸全看；XOR 9 個手算梯度以 PyTorch 自動微分獨立重算，最大差約 1.53e−16。"
+    },
+    {
+      "id": "logistic2016-follow-along",
+      "title": "Logistic Regression 逐格跟做 Notebook",
+      "url": "experiments/logistic2016_models_follow_along.ipynb",
+      "kind": "code",
+      "read": "23 格中的 11 格程式全部依序實執行，保留輸出；作者逐格重讀。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "two-questions",
+      "title": "同樣輸出機率，參數可以從不同地方來",
+      "html": "<p>原課有一組 13 筆小資料，唯一的 C1 輸入是 (1,1)。Naive Bayes 對它給出 3/7 的 C1 機率，判成 C2；我們選一條簡單的直線，就能把 13 筆全部分對。沿著這個差異往回追，會碰到兩個問題：<strong>參數是怎麼估出來的，以及模型保留了輸入的哪些關係</strong>。</p><p>這堂 2016 年的課，從 logistic regression 接到兩種訓練方式，再用 13 筆小資料和 XOR 把問題攤開。這篇會把每個例子補成可以代數字、改設定、重新執行的版本。讀完後，你會知道為什麼同一種 sigmoid 形式可能畫出不同邊界，也能算出兩個隱藏單元如何讓 XOR 分得開。</p><figure><a href=\"assets/frames/hSXFuypLukA/frame-001335.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-001335.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"Logistic regression 與 linear regression 並排：左邊輸出 sigmoid 機率，右邊輸出任意實數；兩邊的更新式外形相同。\"></a><figcaption>先看最上面：logistic regression 在加權總和之後接 sigmoid。下方更新式裡的函數值，會隨模型與 loss 的選擇改變。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=1335s\" target=\"_blank\" rel=\"noopener\">原片 22:15</a></figcaption></figure><p>本篇固定把 C1 編成 \\(y=1\\)、C2 編成 \\(y=0\\)，模型的 C1 機率寫成 \\(p\\)。判斷時採 \\(p\\geq0.5\\) 選 C1；後面碰到剛好 0.5，會沿用這個規則。</p>"
+    },
+    {
+      "id": "conditional-likelihood",
+      "title": "給定輸入後，替實際答案算機率",
+      "html": "<p>對一筆輸入 \\(x_n\\)，先算</p><div class=\"math-block\">\\[\\begin{aligned}z_n&=w^\\top x_n+b,\\\\p_n&=\\sigma(z_n)=\\frac{1}{1+e^{-z_n}}.\\end{aligned}\\]</div><p>如果標註是 C1，這筆答案拿到的機率是 \\(p_n\\)；標註是 C2，則是 \\(1-p_n\\)。假設給定輸入與參數後，各筆標籤條件獨立，把它們的條件機率相乘，就得到這次要最大化的 likelihood：</p><div class=\"math-block\">\\[\\mathcal L(w,b)=\\prod_{n=1}^{N}p_n^{y_n}(1-p_n)^{1-y_n}.\\]</div><figure><a href=\"assets/frames/hSXFuypLukA/frame-000335.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-000335.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"原片以 C1、C1、C2 的標籤，寫出 f(x1) 乘 f(x2) 乘一減 f(x3) 的 likelihood。\"></a><figcaption>圖中的前三筆標籤是 C1、C1、C2，所以乘積前三項是 p₁、p₂、1−p₃。這裡固定輸入，計算的是這批標籤的條件 likelihood。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=335s\" target=\"_blank\" rel=\"noopener\">原片 5:35</a></figcaption></figure><p>取負對數，再除以樣本數，就得到平均 binary cross-entropy，簡稱 BCE：</p><div class=\"math-block\">\\[\\begin{aligned}\\ell_n&=-y_n\\log p_n\\\\&\\quad-(1-y_n)\\log(1-p_n),\\\\L&=\\frac1N\\sum_n\\ell_n.\\end{aligned}\\]</div><p>以下都用自然對數，loss 的單位是 nats。想把「乘積最大」和「交叉熵最小」用三組完整機率比一次，可接著看<a href=\"#/lesson/ml-problem?section=classification-likelihood\">三筆答案的 likelihood 算例</a>。</p>"
+    },
+    {
+      "id": "bce-gradient",
+      "title": "一次更新，看的是預測機率和答案的差",
+      "html": "<p>先看一筆資料。把 \\(p=\\sigma(z)\\) 代進 BCE，可以整理成</p><div class=\"math-block\">\\[\\begin{aligned}\\ell(z,y)&=\\log(1+e^z)-yz,\\\\\\frac{\\partial\\ell}{\\partial z}&=p-y,\\\\\\frac{\\partial\\ell}{\\partial w_i}&=(p-y)x_i,\\\\\\frac{\\partial\\ell}{\\partial b}&=p-y.\\end{aligned}\\]</div><p>例如答案是 C1，模型只給 \\(p=0.2\\)，則 \\(p-y=-0.8\\)。梯度下降會把這筆資料的 logit 往上推；答案是 C2 而模型給 0.8，方向就反過來。</p><p>一批有 \\(N\\) 筆，就把各筆的貢獻加起來再除以 \\(N\\)。先用同一份舊參數算完 \\(w\\) 與 \\(b\\) 的梯度，再一起更新。後面的 13 點實驗會直接使用這個式子。</p><p>程式計算可用 <code>logaddexp(0, z) - y*z</code>。它把 \\(\\log(1+e^z)\\) 算得穩定，直接接收 logit。完整的矩陣更新與 PyTorch 版本在<a href=\"#/lesson/neural-network-modeling?section=deep2016-head-gradient\">分類頭的梯度</a>。</p>"
+    },
+    {
+      "id": "sigmoid-square",
+      "title": "平方誤差多乘的那一項，會改變更新速度",
+      "html": "<p>同樣的 sigmoid 輸出，也可以搭配 \\(\\ell_{\\mathrm{sq}}=\\tfrac12(p-y)^2\\)。這時對 logit 的導數是</p><div class=\"math-block\">\\[\\frac{\\partial\\ell_{\\mathrm{sq}}}{\\partial z}=(p-y)\\,p(1-p).\\]</div><p>右邊多了 sigmoid 的導數 \\(p(1-p)\\)。答案是 1、預測卻接近 0 時，\\(p-y\\) 接近 −1，但 \\(p(1-p)\\) 很小，兩者相乘後，更新也變得很小。BCE 的導數則接近 −1。</p><figure><a href=\"assets/frames/hSXFuypLukA/frame-001644.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-001644.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"平方誤差的梯度多了 sigmoid 輸出乘一減輸出的因子；原片下方以答案零、預測接近一說明飽和。\"></a><figcaption>這裡觀察 p(1−p) 如何讓飽和處的梯度縮小。圖中間微分的是未乘 1/2 的單筆平方項，因此寫了係數 2；本篇採 1/2(p−y)²，對應的梯度沒有這個 2。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=1644s\" target=\"_blank\" rel=\"noopener\">原片 27:24</a></figcaption></figure><p>想看同一個錯誤起點實際差多少，可接<a href=\"#/lesson/ml-problem?section=classification-first-step\">第一步 SGD 的八個數量級差距</a>。Adam 如何處理這些小梯度，則接在<a href=\"#/lesson/ml-problem?section=classification-adam-epsilon\">epsilon 的實算</a>。</p>"
+    },
+    {
+      "id": "surface-context",
+      "title": "原課那張立體地形，畫的是兩層網路",
+      "html": "<figure><a href=\"assets/frames/hSXFuypLukA/frame-001703.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-001703.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"黑色交叉熵曲面與紅色平方誤差曲面，以兩個權重為橫軸顯示不同的平坦區域。\"></a><figcaption>此圖來自 Glorot 與 Bengio 2010 論文圖 5；兩個橫軸分別是兩層網路中的一個權重。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=1703s\" target=\"_blank\" rel=\"noopener\">原片 28:23</a></figcaption></figure><p>原論文使用含 tanh 隱藏單元的兩層網路，比較 cross-entropy 與 quadratic cost 的地形。參數改變時，隱藏表示也跟著改。讀這張圖時，可以把注意力放在平方誤差出現的平坦區域。模型設定與圖說見<a href=\"https://proceedings.mlr.press/v9/glorot10a/glorot10a.pdf\" target=\"_blank\" rel=\"noopener\">原論文第 4–5 頁</a>。</p><p>若特徵固定，模型只有 \\(z=w^\\top x+b\\) 這一層，BCE 對參數是凸函數。把 bias 併入參數，令 \\(\\tilde x_n=[x_n;1]\\)，它的 Hessian 是</p><div class=\"math-block\">\\[\\nabla^2L=\\frac1N\\sum_n p_n(1-p_n)\\,\\tilde x_n\\tilde x_n^\\top.\\]</div><p>每一項前面的係數非負；任選方向 \\(v\\)，得到的二次型是 \\(\\tfrac1N\\sum_n p_n(1-p_n)(v^\\top\\tilde x_n)^2\\geq0\\)。後面會看到一個有趣的結果：資料可分時，凸的 BCE 也可能一路逼近 0，讓最佳值出現在參數尺度趨向無限大的極限。</p>"
+    },
+    {
+      "id": "same-sigmoid",
+      "title": "先估 Gaussian，或直接估分類參數，都會遇到 sigmoid",
+      "html": "<p>前一份<a href=\"#/lesson/generative-classification-2016\">生成式分類講義</a>先估兩類的平均值、共同 covariance 和類別比例。當兩類都是 Gaussian，而且共用可逆的 covariance \\(\\Sigma\\)，Bayes 公式整理後得到</p><div class=\"math-block\">\\[\\begin{aligned}P(C_1\\mid x)&=\\sigma(w^\\top x+b),\\\\w&=\\Sigma^{-1}(\\mu_1-\\mu_2),\\\\b&=-\\tfrac12\\mu_1^\\top\\Sigma^{-1}\\mu_1\\\\&\\quad+\\tfrac12\\mu_2^\\top\\Sigma^{-1}\\mu_2+\\log\\frac{\\pi_1}{\\pi_2}.\\end{aligned}\\]</div><p>\\(\\mu_k\\) 是第 k 類的平均值，\\(\\pi_k=P(C_k)\\) 是先驗。這條路先擬合每類輸入的分布，再把參數換成 \\(w,b\\)。Logistic regression 則直接用標註資料，調整 \\(w,b\\) 以降低條件 BCE。</p><figure><a href=\"assets/frames/hSXFuypLukA/frame-002016.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-002016.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"原片把 sigmoid 分成兩條估計路徑：直接找 w、b，或先找均值與 covariance。\"></a><figcaption>兩條路的 posterior 都寫成 sigmoid。這裡的推導使用共同 Σ；圖中 b 的兩個 covariance 上標，應一律讀成同一個 Σ，老師在前段口頭作了更正。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=2016s\" target=\"_blank\" rel=\"noopener\">原片 33:36</a></figcaption></figure><p>Logistic regression 的建模選擇是<strong>條件 log-odds 對目前的特徵呈線性</strong>，也就是 \\(\\log\\frac{p}{1-p}=w^\\top x+b\\)。若希望彎曲的邊界，可以先改特徵；本篇後半會用 XOR 把這一步算出來。</p>"
+    },
+    {
+      "id": "different-objectives",
+      "title": "一個目標看輸入加答案，另一個看給定輸入後的答案",
+      "html": "<p>把生成式模型的參數合稱 \\(\\theta\\)。標記資料的 joint log-likelihood 可以拆成</p><div class=\"math-block\">\\[\\begin{aligned}\\sum_n\\log p_\\theta(x_n,y_n)&=\\sum_n\\log p_\\theta(y_n\\mid x_n)\\\\&\\quad+\\sum_n\\log p_\\theta(x_n).\\end{aligned}\\]</div><p>右側第一項在看分類答案，第二項在看輸入本身的分布。Gaussian 生成式估計會一起兼顧它們；直接用 logistic regression 的 conditional likelihood 訓練，評分的是第一項。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"生成式與判別式估計的比較\"><table><caption>同一批標記資料，兩種評分方式</caption><thead><tr><th scope=\"col\">路徑</th><th scope=\"col\">估計內容</th><th scope=\"col\">訓練分數</th><th scope=\"col\">最後分類</th></tr></thead><tbody><tr><th scope=\"row\">共同 Gaussian</th><td>各類 μ、共同 Σ、先驗 π</td><td>整批 log p(x,y)</td><td>Bayes 後得到 sigmoid</td></tr><tr><th scope=\"row\">Logistic regression</th><td>條件 log-odds 的 w、b</td><td>整批 log p(y|x)</td><td>直接得到 sigmoid</td></tr></tbody></table></div><p>因此兩組估計可能落在不同的 \\(w,b\\)。這個差異可以直接從訓練目標讀出來。想看 joint 機率上升、posterior 卻下降的完整兩格算例，可接<a href=\"#/lesson/phoneme-classification-workshop?section=ml2023-generative-question\">2023 HW2 的課堂問答</a>。Ng 與 Jordan 對這兩種估計的比較，見<a href=\"sources/papers/logistic2016-ngjordan2001.pdf\">2001 原論文第 1–3 頁</a>。</p>"
+    },
+    {
+      "id": "pokemon-comparison",
+      "title": "原課的 73% 與 79%，接在同一份七特徵實驗後面",
+      "html": "<figure><a href=\"assets/frames/hSXFuypLukA/frame-002170.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-002170.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"寶可夢的兩個分類邊界並排，下方列出七個特徵，以及生成式百分之七十三、判別式百分之七十九的原課結果。\"></a><figcaption>上方平面使用 Defense 與 Sp. Defense 兩個座標；下方 73%／79% 是原課使用七個特徵的比較。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=2170s\" target=\"_blank\" rel=\"noopener\">原片 36:10</a></figcaption></figure><p>老師先用兩個特徵畫出不同的邊界，再報告使用 total、HP、Attack、Sp. Attack、Defense、Sp. Defense、Speed 七項特徵時的 73% 和 79%。兩張散點圖的用途是看邊界形狀；下方的百分比對應七特徵設定。</p><p>這是原課報告的結果。現在取得的 CSV、訓練／測試切法、Total 與六個基礎數值欄位的關係，以及可重跑的 Gaussian 結果，都放在<a href=\"#/lesson/generative-classification-2016\">寶可夢生成式分類實驗</a>。接下來改用完全寫得下來的 13 筆資料，追查一次預測如何被假設改變。</p>"
+    },
+    {
+      "id": "thirteen-points",
+      "title": "13 筆資料裡，只有一筆是 C1",
+      "html": "<figure><a href=\"assets/frames/hSXFuypLukA/frame-002219.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-002219.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"四種二維輸入：一個一一屬於 Class 1，一零、零一、零零各四筆屬於 Class 2。\"></a><figcaption>每個直立小框是一筆二維輸入；×4 表示相同輸入與標籤各出現四次。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=2219s\" target=\"_blank\" rel=\"noopener\">原片 36:59</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"十三筆訓練資料\"><table><caption>把原片的小框寫成資料表</caption><thead><tr><th scope=\"col\">輸入 x</th><th scope=\"col\">類別</th><th scope=\"col\">標籤 y</th><th scope=\"col\">出現次數</th></tr></thead><tbody><tr><th scope=\"row\">(1,1)</th><td>C1</td><td>1</td><td>1</td></tr><tr><th scope=\"row\">(1,0)</th><td>C2</td><td>0</td><td>4</td></tr><tr><th scope=\"row\">(0,1)</th><td>C2</td><td>0</td><td>4</td></tr><tr><th scope=\"row\">(0,0)</th><td>C2</td><td>0</td><td>4</td></tr></tbody></table></div><p>現在要替 \\(x=(1,1)\\) 分類。這個輸入在資料裡出現過一次，而且標註是 C1。接下來沿 Naive Bayes 的估計方式走，會得到比 0.5 小的 C1 posterior。每一步都只用這張表的次數。</p>"
+    },
+    {
+      "id": "naive-factorization",
+      "title": "Naive Bayes 先把同類裡的兩個特徵分開",
+      "html": "<p>這裡兩個特徵都只有 0、1。Bernoulli Naive Bayes 會對每一類，各自估計兩個「取到 1 的機率」，然後採用</p><div class=\"math-block\">\\[P(x_1,x_2\\mid C_k)=P(x_1\\mid C_k)\\,P(x_2\\mid C_k).\\]</div><p>這叫<strong>給定類別後的條件獨立假設</strong>。例如在 C2 裡，一旦把 \\(P(x_1=1\\mid C_2)\\) 和 \\(P(x_2=1\\mid C_2)\\) 估好，模型就直接把兩個值相乘，當成 \\(P(1,1\\mid C_2)\\)。</p><figure><a href=\"assets/frames/hSXFuypLukA/frame-002271.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-002271.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"原片在一一的分類問題旁邊寫出 Naive Bayes 的條件機率乘積。\"></a><figcaption>等號右邊把兩個特徵拆開。接下來的 3/7，就是從這個乘積和類別比例算出來的。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=2271s\" target=\"_blank\" rel=\"noopener\">原片 37:51</a></figcaption></figure><p>因此，這一步最值得問的是：同一類裡，第一個特徵取 1 時，第二個特徵的出現比例是否真的和整類一樣？把計算做完後，我們會回到這個問題。</p>"
+    },
+    {
+      "id": "naive-marginals",
+      "title": "先算類別比例，再算各類的兩個邊際機率",
+      "html": "<p>全體有 13 筆，C1 佔一筆、C2 佔十二筆，所以 \\(\\pi_1=1/13\\)、\\(\\pi_2=12/13\\)。C1 的唯一一筆是 (1,1)，兩個特徵各自取 1 的比例都是 1。</p><p>C2 的 12 筆裡，\\(x_1=1\\) 出現於四筆 (1,0)；\\(x_2=1\\) 出現於四筆 (0,1)。兩個邊際機率因此都是 \\(4/12=1/3\\)。</p><figure><a href=\"assets/frames/hSXFuypLukA/frame-002370.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-002370.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"先驗是一比十三與十二比十三，C1 的兩個特徵機率為一，C2 的兩個特徵機率為三分之一。\"></a><figcaption>原片底列兩個特徵機率的條件都印成 C1；依這 12 筆負類的計數，兩項都應讀為 C2：P(x₁=1｜C2)=1/3、P(x₂=1｜C2)=1/3。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=2370s\" target=\"_blank\" rel=\"noopener\">原片 39:30</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Naive Bayes 的估計參數\"><table><caption>直接以各類中的比例做最大 likelihood 估計</caption><thead><tr><th scope=\"col\">類別</th><th scope=\"col\">先驗</th><th scope=\"col\">P(x₁=1｜類別)</th><th scope=\"col\">P(x₂=1｜類別)</th></tr></thead><tbody><tr><th scope=\"row\">C1</th><td>1/13</td><td>1</td><td>1</td></tr><tr><th scope=\"row\">C2</th><td>12/13</td><td>1/3</td><td>1/3</td></tr></tbody></table></div><p>分母要跟著問題走：先驗的分母是全體 13 筆；特徵機率的分母，是正在看的那一類有幾筆。</p>"
+    },
+    {
+      "id": "naive-posterior",
+      "title": "把兩個分數放回 Bayes，答案是 3/7",
+      "html": "<p>對輸入 (1,1)，先算各類的 likelihood 乘先驗：</p><div class=\"math-block\">\\[\\begin{aligned}s_1&=1\\times1\\times\\frac1{13}=\\frac3{39},\\\\s_2&=\\frac13\\times\\frac13\\times\\frac{12}{13}=\\frac4{39}.\\end{aligned}\\]</div><p>兩個分數相加後正規化：</p><div class=\"math-block\">\\[P(C_1\\mid1,1)=\\frac{s_1}{s_1+s_2}=\\frac{3}{7}\\approx0.428571.\\]</div><figure><a href=\"assets/frames/hSXFuypLukA/frame-002447.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-002447.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"Bayes 公式的分子是一乘一乘一比十三，另一類分數是三分之一乘三分之一乘十二比十三，結果小於零點五。\"></a><figcaption>原片停在「小於 0.5」；完整算出來是 3/7。圖底部 C2 那一列的兩個特徵條件誤印為 C1，本篇都依負類計數使用 C2。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=2447s\" target=\"_blank\" rel=\"noopener\">原片 40:47</a></figcaption></figure><p>C2 的條件 likelihood 是 C1 的 \\(1/9\\)，但它的先驗是 C1 的 12 倍。乘起來後，C2 的 joint score 仍較大，模型就選了 C2。</p><p>另外三種輸入都有至少一個 0，C1 的 Bernoulli likelihood 都是 0，因此也被判成 C2。對這 13 筆資料，Naive Bayes 得到 12/13 正確，唯一的 C1 被漏掉。</p>"
+    },
+    {
+      "id": "lost-dependence",
+      "title": "拆開之後，沒有出現過的組合拿到了 1/9",
+      "html": "<p>回到 C2 的 12 筆資料：只要 \\(x_1=1\\)，輸入就一定是 (1,0)。在這份經驗分布中，</p><div class=\"math-block\">\\[\\begin{aligned}P_{\\mathrm{emp}}(x_2=1\\mid x_1=1,C_2)&=0,\\\\P_{\\mathrm{emp}}(x_2=1\\mid C_2)&=\\frac13.\\end{aligned}\\]</div><p>Naive Bayes 保留了每一欄取 1 的比例，並用乘積重建兩欄的組合。重建後的表格長這樣：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"C2 經驗分布與條件獨立乘積\"><table><caption>比較每一種二維組合</caption><thead><tr><th scope=\"col\">輸入</th><th scope=\"col\">C2 實際比例</th><th scope=\"col\">Naive Bayes 的乘積</th></tr></thead><tbody><tr><th scope=\"row\">(0,0)</th><td>1/3</td><td>(2/3)×(2/3)=4/9</td></tr><tr><th scope=\"row\">(0,1)</th><td>1/3</td><td>(2/3)×(1/3)=2/9</td></tr><tr><th scope=\"row\">(1,0)</th><td>1/3</td><td>(1/3)×(2/3)=2/9</td></tr><tr><th scope=\"row\">(1,1)</th><td>0</td><td>(1/3)×(1/3)=1/9</td></tr></tbody></table></div><p>若改用四格都能各自估計的 joint 機率表，這批資料的最大 likelihood 估計會給 \\(P(1,1\\mid C_2)=0\\)，而 C1 對 (1,1) 的機率是 1，posterior 就變成 1。這個例子的關鍵，是<strong>選了哪一種 class-conditional 模型，以及它如何保留特徵之間的關係</strong>。</p>"
+    },
+    {
+      "id": "duplicated-feature",
+      "title": "只把第一欄複製一次，Naive Bayes 就改判 C1",
+      "html": "<p>做一個很小的變體：把每筆資料改成 \\((x_1,x_2,x_1)\\)。第三欄完全複製第一欄，查詢也從 (1,1) 改成 (1,1,1)。資料仍是同樣 13 筆。</p><p>Naive Bayes 會把三欄各自的機率相乘。C1 的條件 likelihood 仍為 1，C2 的則從 \\(1/9\\) 變成 \\(1/27\\)：</p><div class=\"math-block\">\\[\\begin{aligned}P(C_1\\mid1,1,1)&=\\frac{1/13}{1/13+(12/13)(1/27)}\\\\&=\\frac9{13}\\approx0.692308.\\end{aligned}\\]</div><p>答案從 C2 翻成 C1。第三欄與第一欄完全綁在一起，但乘積形式又計入了一次同方向的證據。這個變體讓「條件獨立」的影響很具體：<strong>特徵如何拆成乘積，會改變 posterior 的大小與分類決定</strong>。</p><p>跟做本裡可以把複製欄改成第二欄；在這份對稱資料上，仍會得到 9/13。若把資料次數改得不對稱，兩種複製方式就值得各算一次。</p>"
+    },
+    {
+      "id": "finite-separator",
+      "title": "先自己選一條線，13 筆就能全部分對",
+      "html": "<p>直接看資料表，C1 是兩個特徵都為 1 的那個角落。選一組很簡單的參數：</p><div class=\"math-block\">\\[z=2x_1+2x_2-3,\\qquad p=\\sigma(z).\\]</div><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"有限參數的十三點分類結果\"><table><caption>用 w=(2,2)、b=−3 逐一代入</caption><thead><tr><th scope=\"col\">輸入</th><th scope=\"col\">z</th><th scope=\"col\">P(C1｜x)</th><th scope=\"col\">預測</th></tr></thead><tbody><tr><th scope=\"row\">(1,1)</th><td>1</td><td>0.731059</td><td>C1</td></tr><tr><th scope=\"row\">(1,0)</th><td>−1</td><td>0.268941</td><td>C2</td></tr><tr><th scope=\"row\">(0,1)</th><td>−1</td><td>0.268941</td><td>C2</td></tr><tr><th scope=\"row\">(0,0)</th><td>−3</td><td>0.047426</td><td>C2</td></tr></tbody></table></div><p>這組參數是講義直接選出來的有限解。門檻 \\(p=0.5\\) 對應 \\(z=0\\)，也就是 \\(x_1+x_2=1.5\\)。這條線把右上角的 C1 和其餘三個角落分開，訓練資料 13/13 正確。</p><figure><a href=\"assets/figures/logistic2016-models/01-thirteen-points.png\"><img src=\"assets/figures/logistic2016-models/01-thirteen-points.png\" width=\"2048\" height=\"912\" loading=\"lazy\" alt=\"左圖畫出十三筆資料的四個位置、次數與直線邊界；右圖比較負類的實際四格機率與 Naive Bayes 乘積。\"></a><figcaption>本機實算。左圖保留每個位置的資料筆數；右圖顯示條件獨立乘積如何把機率分配到 (1,1)。資料、參數與兩張圖的數值都在<a href=\"experiments/output/logistic2016-models/results.json\">結果檔</a>。</figcaption></figure>"
+    },
+    {
+      "id": "direct-fit",
+      "title": "從零開始訓練，先照顧多數類，再分出那一筆 C1",
+      "html": "<p>現在交給 gradient descent 自己找參數。設定 \\(w=(0,0),b=0\\)，每一步使用全部 13 筆的平均 BCE，learning rate 取 0.5，更新 20,000 次。</p><p>第 0 步的機率全是 0.5，依本篇的平手規則全部選 C1。第一步的平均梯度為 \\(\\nabla_wL=(1.5/13,1.5/13)\\)、\\(\\partial L/\\partial b=5.5/13\\)，因此兩個權重與 bias 都先往負方向移。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"十三點 logistic regression 的訓練軌跡\"><table><caption>相同資料、平均 BCE、固定 learning rate 0.5</caption><thead><tr><th scope=\"col\">步數</th><th scope=\"col\">平均 BCE</th><th scope=\"col\">訓練答對筆數</th><th scope=\"col\">(1,1) 的 C1 機率</th></tr></thead><tbody><tr><th scope=\"row\">0</th><td>0.693147</td><td>1/13</td><td>0.500000</td></tr><tr><th scope=\"row\">1</th><td>0.598637</td><td>12/13</td><td>0.418989</td></tr><tr><th scope=\"row\">10</th><td>0.351933</td><td>12/13</td><td>0.163753</td></tr><tr><th scope=\"row\">100</th><td>0.193874</td><td>12/13</td><td>0.250456</td></tr><tr><th scope=\"row\">1,000</th><td>0.036136</td><td>13/13</td><td>0.815940</td></tr><tr><th scope=\"row\">5,000</th><td>0.007100</td><td>13/13</td><td>0.962351</td></tr><tr><th scope=\"row\">20,000</th><td>0.001730</td><td>13/13</td><td>0.990762</td></tr></tbody></table></div><p>前幾步讓十二筆 C2 的答案改善很快，唯一 C1 的機率則先下降。之後兩個權重逐漸轉正，把 (1,1) 往 C1 推。最後得到 \\(w=(11.080944,11.080944)\\)、\\(b=-17.486730\\)。</p><p>這張表也說明為什麼要把平均 loss 和各類的答案一起看：第 1 步已經有 12/13 正確，但 C1 還沒分出來；第 1,000 步後，所有分類都對，機率與 loss 仍繼續改變。</p>"
+    },
+    {
+      "id": "separable-likelihood",
+      "title": "全部分對後，BCE 為什麼還能繼續下降？",
+      "html": "<p>回到剛才手選的參數，把它們同乘正數 \\(a\\)：\\(w=(2a,2a),b=-3a\\)。四種輸入的 logit 變成 \\(a,-a,-a,-3a\\)。對所有 \\(a&gt;0\\)，正負號都相同，所以分類結果一直是 13/13。</p><p>平均 BCE 則是</p><div class=\"math-block\">\\[L(a)=\\frac{9\\log(1+e^{-a})+4\\log(1+e^{-3a})}{13}.\\]</div><p>前面的 9 來自一筆 C1 加上八筆只含一個 1 的 C2；其餘四筆 (0,0) 貢獻第二項。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"參數縮放、分類結果與 BCE\"><table><caption>同一條邊界，改變機率的集中程度</caption><thead><tr><th scope=\"col\">a</th><th scope=\"col\">(1,1) 的 C1 機率</th><th scope=\"col\">平均 BCE</th><th scope=\"col\">參數長度 √17a</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>0.731059</td><td>0.231823</td><td>4.123106</td></tr><tr><th scope=\"row\">2</th><td>0.880797</td><td>0.088635</td><td>8.246211</td></tr><tr><th scope=\"row\">5</th><td>0.993307</td><td>0.004649</td><td>20.615528</td></tr><tr><th scope=\"row\">10</th><td>0.999955</td><td>0.00003143</td><td>41.231056</td></tr></tbody></table></div><figure><a href=\"assets/figures/logistic2016-models/02-separable-likelihood.png\"><img src=\"assets/figures/logistic2016-models/02-separable-likelihood.png\" width=\"2048\" height=\"752\" loading=\"lazy\" alt=\"左圖顯示相同分類邊界的尺度增加時平均 BCE 持續降低；右圖顯示從零開始的梯度下降也持續降低 BCE。\"></a><figcaption>左圖沿指定的縮放方向代入公式；右圖是上一節真正執行的 gradient descent。兩個縱軸都使用對數刻度。</figcaption></figure><p>當 \\(a\\to\\infty\\)，正確答案的機率越來越接近 1，\\(L(a)\\to0\\)。對任何有限參數，sigmoid 都介於 0 與 1 之間，因此 BCE 仍大於 0。這份可分資料的純 conditional likelihood，會把最好的分數推向參數尺度趨於無限大的極限。</p><p>若訓練目標加入參數大小的正則項，模型還要付出另一份代價；若依驗證結果選步數，則會在有限的訓練位置留下模型。同一條邊界如何配上不同信心，也可以接<a href=\"#/lesson/pseudo-labeling?section=confidence-vs-boundary\">未標記資料中的縮放算例</a>。</p>"
+    },
+    {
+      "id": "assumptions-data",
+      "title": "資料少時，把學習曲線和模型假設放在一起看",
+      "html": "<p>生成式方法會指定每一類的輸入如何分布。若這些限制很貼近資料，少量樣本估出的結果就可能相當穩定；若限制拿掉了分類要用的關係，13 點例子就示範了答案如何改變。</p><p>Ng 與 Jordan 的研究把 Naive Bayes 與 logistic regression 放在不同訓練量下比較，並以 15 組 UCI 資料重複切分觀察學習曲線。論文中的理論分析與實驗設定可從<a href=\"sources/papers/logistic2016-ngjordan2001.pdf\">第 3–7 頁</a>接著讀。</p><p>實作上，可以固定同一套驗證資料，分別使用較小、較大的訓練子集，記錄兩種模型的錯誤率。類別不平衡時，再列各類召回率。這樣能看出差距來自資料量、模型限制，還是某一類一直沒被辨認出來。切分與候選比較的細節見<a href=\"#/lesson/generalization-validation?section=roles\">驗證資料的用途</a>。</p>"
+    },
+    {
+      "id": "prior-change",
+      "title": "保留類別內分布，換一個先驗會怎樣？",
+      "html": "<figure><a href=\"assets/frames/hSXFuypLukA/frame-002807.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-002807.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"原課列出生成式模型的幾個用途，第三點是先驗與類別條件機率可以由不同來源估計。\"></a><figcaption>這裡接第三點：當每一類的輸入分布維持相同、類別比例改變時，可以重新組合先驗與 class-conditional。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=2807s\" target=\"_blank\" rel=\"noopener\">原片 46:47</a></figcaption></figure><p>沿用 13 點 Naive Bayes 在 (1,1) 的兩個條件 likelihood：C1 是 1，C2 是 1/9。把 C1 先驗記為 \\(\\pi\\)，重新做一次 Bayes：</p><div class=\"math-block\">\\[P(C_1\\mid1,1)=\\frac{\\pi}{\\pi+(1-\\pi)/9}=\\frac{9\\pi}{1+8\\pi}.\\]</div><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"固定 class-conditional 下的先驗變更\"><table><caption>只改 C1 的先驗 π</caption><thead><tr><th scope=\"col\">π</th><th scope=\"col\">P(C1｜1,1)</th><th scope=\"col\">依 0.5 門檻判斷</th></tr></thead><tbody><tr><th scope=\"row\">0.02</th><td>0.155172</td><td>C2</td></tr><tr><th scope=\"row\">1/13</th><td>0.428571</td><td>C2</td></tr><tr><th scope=\"row\">0.10</th><td>0.500000</td><td>C1（平手規則）</td></tr><tr><th scope=\"row\">0.50</th><td>0.900000</td><td>C1</td></tr></tbody></table></div><p>在這個位置，\\(\\pi=0.1\\) 正好讓兩類打平。用 log-odds 看也很直接：當 class-conditionals 固定，先驗由舊值換到新值，只要加上</p><div class=\"math-block\">\\[\\Delta=\\log\\frac{\\pi_{\\mathrm{new}}}{1-\\pi_{\\mathrm{new}}}-\\log\\frac{\\pi_{\\mathrm{old}}}{1-\\pi_{\\mathrm{old}}}.\\]</div><p>這是在相同類別內分布下，對類別比例變化的計算。原課用語音辨識說明不同來源的機率如何組合；本節把同樣的想法縮成一個能直接重算的數字。</p>"
+    },
+    {
+      "id": "multiclass-softmax",
+      "title": "類別多起來，就讓各類分數一起正規化",
+      "html": "<p>二類時，一個 logit 已經能表示 C1 相對 C2 的傾向。三類時，可以替各類各算一個分數 \\(s_k=w_k^\\top x+b_k\\)，再用 softmax：</p><div class=\"math-block\">\\[p_k=\\frac{e^{s_k}}{\\sum_{j=1}^{K}e^{s_j}}.\\]</div><figure><a href=\"assets/frames/hSXFuypLukA/frame-003003.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-003003.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"三個分數三、一、負三先取指數，再除以共同總和，得到三類機率。\"></a><figcaption>三個分數共用分母，輸出相加為 1。圖中數字經過四捨五入；第三類機率很小但大於 0。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=3003s\" target=\"_blank\" rel=\"noopener\">原片 50:03</a></figcaption></figure><p>所有分數一起加同一個常數，分子與分母會同乘一個因子，機率保持相同。因此程式通常先減去最大分數，再取指數。二類的情形則可寫成 \\(p_1=\\sigma(s_1-s_2)\\)，完整算例在<a href=\"#/lesson/ml-problem?section=classification-logit-gap\">二元 softmax 的分數差</a>。</p><p>接下來把它接回生成式估計：共同 Gaussian 的 Bayes posterior，也會自然整理成這個形式。</p>"
+    },
+    {
+      "id": "multiclass-gaussian",
+      "title": "共同 covariance 消掉的項，剛好留下線性分數",
+      "html": "<p>假設有 K 類，每一類都是 \\(\\mathcal N(\\mu_k,\\Sigma)\\)，而且共用同一個正定 covariance。先把每類的 joint score 取對數：</p><div class=\"math-block\">\\[\\begin{aligned}&\\log\\left[\\pi_k\\,p(x\\mid C_k)\\right]\\\\&=\\log\\pi_k\\\\&\\quad-\\tfrac12(x-\\mu_k)^\\top\\Sigma^{-1}(x-\\mu_k)\\\\&\\quad-\\tfrac12\\log|\\Sigma|-\\tfrac d2\\log(2\\pi).\\end{aligned}\\]</div><p>展開二次項，裡面有一份 \\(-\\tfrac12x^\\top\\Sigma^{-1}x\\)，對所有類別都相同；Gaussian 的共同正規化常數也相同。做 Bayes 的正規化時，它們會一起消掉，留下</p><div class=\"math-block\">\\[\\begin{aligned}s_k(x)&=x^\\top\\Sigma^{-1}\\mu_k\\\\&\\quad-\\tfrac12\\mu_k^\\top\\Sigma^{-1}\\mu_k+\\log\\pi_k,\\\\P(C_k\\mid x)&=\\frac{e^{s_k(x)}}{\\sum_j e^{s_j(x)}}.\\end{aligned}\\]</div><p>每個 \\(s_k(x)\\) 都對 x 呈線性，所以就是一個 softmax 分類器的分數形式。若各類使用不同 covariance，\\(x^\\top\\Sigma_k^{-1}x\\) 會隨類別改變，分數中就會留下二次項。二類時這個差別如何彎曲邊界，可以接<a href=\"#/lesson/generative-classification-2016\">Gaussian 分類的實算</a>。</p>"
+    },
+    {
+      "id": "multiclass-numbers",
+      "title": "三個一維 Gaussian，用兩條路算出同一組答案",
+      "html": "<p>用一個新的小例子代數字：三類平均值分別是 0、1、2，共同 variance 是 1，先驗各為 1/3。現在輸入 \\(x=1\\)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"三類 Gaussian 與 softmax 的數值\"><table><caption>共同 variance=1，輸入 x=1，先驗各 1/3</caption><thead><tr><th scope=\"col\">類別</th><th scope=\"col\">平均值 μ</th><th scope=\"col\">Gaussian density</th><th scope=\"col\">線性分數 s</th><th scope=\"col\">posterior</th></tr></thead><tbody><tr><th scope=\"row\">C1</th><td>0</td><td>0.241971</td><td>−1.098612</td><td>0.274069</td></tr><tr><th scope=\"row\">C2</th><td>1</td><td>0.398942</td><td>−0.598612</td><td>0.451863</td></tr><tr><th scope=\"row\">C3</th><td>2</td><td>0.241971</td><td>−1.098612</td><td>0.274069</td></tr></tbody></table></div><p>第一條路把 density 各乘 1/3，再除以三者總和；第二條路代入 \\(s_k=x\\mu_k-\\mu_k^2/2+\\log\\pi_k\\)，接 softmax。兩條路都得到 \\((0.274069,0.451863,0.274069)\\)，所以選 C2。</p><p>再做一次先驗變體：把先驗改成 \\((0.2,0.3,0.5)\\)，三個 Gaussian 的平均值與 variance 保持原樣。新的 posterior 是</p><div class=\"math-block\">\\[(0.167418,\\;0.414038,\\;0.418544).\\]</div><p>這次 C3 略高於 C2。雖然 \\(x=1\\) 正好落在 C2 的平均值，C3 較高的先驗讓它的 joint score 成為 0.120985，略高於 C2 的 0.119683。分類答案由 density 和 prior 一起決定。</p>"
+    },
+    {
+      "id": "multiclass-loss",
+      "title": "one-hot 答案會從機率表裡挑出哪一項？",
+      "html": "<p>設正確類別是 C2，三類的 one-hot 標籤就是 \\(t=(0,1,0)\\)。Cross-entropy 會把正確類別那一項留下來：</p><div class=\"math-block\">\\[\\ell=-\\sum_{k=1}^{K}t_k\\log p_k=-\\log p_2.\\]</div><figure><a href=\"assets/frames/hSXFuypLukA/frame-003284.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-003284.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"三類分數經 softmax 後與 one-hot target 比較；原片公式少印了交叉熵前面的負號。\"></a><figcaption>圖中的求和式前面應加負號，老師在 54:17 左右已口頭更正。本篇使用 −Σtₖlog pₖ。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=3284s\" target=\"_blank\" rel=\"noopener\">原片 54:44</a></figcaption></figure><p>對 one-hot 答案，理想情況是把正確類別的機率推近 1，loss 就逼近 0。若目標本身是一份軟機率分布 t，當預測等於 t 時，cross-entropy 的值是 t 的熵 \\(H(t)\\)；one-hot 的熵恰好是 0。</p><p>這一步和前面二類 BCE 的目標一致，都是提高實際答案的條件 likelihood。完整的三類 forward、梯度與更新，可以接<a href=\"#/lesson/neural-network-modeling?section=deep2016-classifier-example\">15 個參數的分類器</a>。下一段改變輸入的表示，看看分類器能做到什麼。</p>"
+    },
+    {
+      "id": "xor-data",
+      "title": "換成 XOR：兩個特徵不同時，答案才是 C1",
+      "html": "<p>前面的 13 點能用一條直線分開。現在換成四筆 XOR 資料：兩個特徵相同時是 C2，不同時是 C1。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"XOR 的四筆資料\"><table><caption>C1 編為 1，C2 編為 0</caption><thead><tr><th scope=\"col\">輸入</th><th scope=\"col\">答案</th><th scope=\"col\">y</th></tr></thead><tbody><tr><th scope=\"row\">(0,0)</th><td>C2</td><td>0</td></tr><tr><th scope=\"row\">(0,1)</th><td>C1</td><td>1</td></tr><tr><th scope=\"row\">(1,0)</th><td>C1</td><td>1</td></tr><tr><th scope=\"row\">(1,1)</th><td>C2</td><td>0</td></tr></tbody></table></div><figure><a href=\"assets/frames/hSXFuypLukA/frame-003430.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-003430.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"四個角落的 XOR 資料，零零與一一為藍色 Class 2，零一與一零為紅色 Class 1。\"></a><figcaption>同類分別站在兩個對角。模型仍是加權總和接 sigmoid，分類門檻對應一條直線。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=3430s\" target=\"_blank\" rel=\"noopener\">原片 57:10</a></figcaption></figure><p>若沿用 \\(p=\\sigma(w_1x_1+w_2x_2+b)\\)，門檻 \\(p=0.5\\) 對應 \\(w_1x_1+w_2x_2+b=0\\)。問題於是變成：有沒有一條直線，能把兩個紅點放在同一側、兩個藍點放到另一側？</p>"
+    },
+    {
+      "id": "xor-linear-proof",
+      "title": "四個不等式，直接看出直線卡在哪裡",
+      "html": "<p>要把四筆都分對，參數必須同時滿足：</p><div class=\"math-block\">\\[\\begin{aligned}(0,0)\\text{ 是 C2}:&\\quad b&lt;0,\\\\(1,0)\\text{ 是 C1}:&\\quad w_1+b\\geq0,\\\\(0,1)\\text{ 是 C1}:&\\quad w_2+b\\geq0,\\\\(1,1)\\text{ 是 C2}:&\\quad w_1+w_2+b&lt;0.\\end{aligned}\\]</div><p>把中間兩式相加，得到 \\(w_1+w_2+2b\\geq0\\)，因此</p><div class=\"math-block\">\\[w_1+w_2+b\\geq-b&gt;0.\\]</div><p>這與最後一式要求小於 0 衝突，所以這組原始特徵上的 affine logit，沒有能同時分對四點的參數。</p><figure><a href=\"assets/frames/hSXFuypLukA/frame-003500.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-003500.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"原片展示兩條不同方向的線，各自可以照顧其中一個紅角落，另一個紅點仍在另一側。\"></a><figcaption>旋轉或移動直線，仍會碰到四點的幾何限制。上面的不等式把這個限制寫成了完整推導。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=3500s\" target=\"_blank\" rel=\"noopener\">原片 58:20</a></figcaption></figure><p>接下來改變每筆資料交給分類器的座標，讓新的空間適合用一條線分類。</p>"
+    },
+    {
+      "id": "xor-distances",
+      "title": "用到兩個角落的距離，重新描述四筆資料",
+      "html": "<p>原課提出兩個新特徵：\\(r_1\\) 是到 (0,0) 的 Euclidean 距離，\\(r_2\\) 是到 (1,1) 的距離。</p><div class=\"math-block\">\\[\\begin{aligned}r_1(x)&=\\sqrt{x_1^2+x_2^2},\\\\r_2(x)&=\\sqrt{(x_1-1)^2+(x_2-1)^2}.\\end{aligned}\\]</div><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"XOR 的 Euclidean 距離表示\"><table><caption>四筆資料逐一換座標</caption><thead><tr><th scope=\"col\">原始 x</th><th scope=\"col\">新表示 (r₁,r₂)</th><th scope=\"col\">r₁+r₂</th><th scope=\"col\">答案</th></tr></thead><tbody><tr><th scope=\"row\">(0,0)</th><td>(0, √2)</td><td>√2 ≈ 1.414214</td><td>C2</td></tr><tr><th scope=\"row\">(0,1)</th><td>(1,1)</td><td>2</td><td>C1</td></tr><tr><th scope=\"row\">(1,0)</th><td>(1,1)</td><td>2</td><td>C1</td></tr><tr><th scope=\"row\">(1,1)</th><td>(√2, 0)</td><td>√2 ≈ 1.414214</td><td>C2</td></tr></tbody></table></div><figure><a href=\"assets/frames/hSXFuypLukA/frame-003639.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-003639.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"左側四個 XOR 點經距離轉換後，兩個紅點重疊在一一，兩個藍點分別是零根號二與根號二零。\"></a><figcaption>表格給出精確距離。左圖右下角原片誤標成 (0,1)，依座標應為 (1,0)，老師在這段口頭更正；新空間的紅點代表兩筆重疊的資料。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=3639s\" target=\"_blank\" rel=\"noopener\">原片 60:39</a></figcaption></figure><p>現在選 \\(r_1+r_2&gt;1.7\\) 為 C1，就能把四筆全部分對。1.7 是講義選的門檻，任何介於 \\(\\sqrt2\\) 和 2 之間的值都可達成同樣分類。</p><p>這兩個新特徵各自是原始 x 的非線性函數；最後的分類器則只需要對新特徵做線性加總。若仍想輸出機率，可以用 \\(\\sigma(a(r_1+r_2-1.7))\\)，其中 \\(a&gt;0\\)。</p>"
+    },
+    {
+      "id": "xor-squared-distances",
+      "title": "把根號拿掉後，紅點剛好落在兩個藍點中間",
+      "html": "<p>再改一個條件：新特徵用 \\(r_1^2,r_2^2\\)。這時四筆資料變成</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"平方距離的 XOR 表示\"><table><caption>同樣兩個參考角落，改用平方距離</caption><thead><tr><th scope=\"col\">原始 x</th><th scope=\"col\">(r₁²,r₂²)</th><th scope=\"col\">兩項相加</th></tr></thead><tbody><tr><th scope=\"row\">(0,0)</th><td>(0,2)</td><td>2</td></tr><tr><th scope=\"row\">(0,1)</th><td>(1,1)</td><td>2</td></tr><tr><th scope=\"row\">(1,0)</th><td>(1,1)</td><td>2</td></tr><tr><th scope=\"row\">(1,1)</th><td>(2,0)</td><td>2</td></tr></tbody></table></div><p>兩個 C1 重疊在 (1,1)，正好是 C2 的 (0,2) 與 (2,0) 的中點。對任何 affine score，中點分數等於兩個端點分數的平均。若兩個藍端點都在負側，紅色中點也會在負側，於是這個表示又無法用直線把答案分開。</p><p>兩種距離都描述同一批輸入，但交給線性分類器的幾何形狀不同。挑表示時，可以直接算出幾個代表點的新座標，看看分類需要的關係是否被留下來。</p>"
+    },
+    {
+      "id": "xor-cascade",
+      "title": "讓兩個 sigmoid 做特徵，最後再接一個分類器",
+      "html": "<p>距離特徵是手動設計的。原課接著把特徵轉換也寫成可調參數的函數：兩個 sigmoid 接收原始 \\(x_1,x_2\\)，輸出 \\(h_1,h_2\\)；最後一個 sigmoid 根據 \\(h_1,h_2\\) 做分類。</p><figure><a href=\"assets/frames/hSXFuypLukA/frame-003768.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-003768.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"原片用紅框把前面兩個 sigmoid 標為特徵轉換，把最後一個 sigmoid 標為分類。\"></a><figcaption>這裡有兩個隱藏單元和一個輸出單元。原圖為了簡潔省略 bias；下面會把每個 bias 一起寫出來。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=3768s\" target=\"_blank\" rel=\"noopener\">原片 62:48</a></figcaption></figure><p>前面兩個輸出是<strong>新座標</strong>。它們先把不同原始輸入映到新的位置；後面的分類器再判斷這些位置屬於哪一類。把全部參數接到同一份 loss，就可以讓特徵轉換與分類一起更新。</p>"
+    },
+    {
+      "id": "xor-hidden-values",
+      "title": "把原片的 0.73、0.27、0.05 算回來",
+      "html": "<p>為了把原圖變成可執行算例，這裡建構一組明確權重：</p><div class=\"math-block\">\\[\\begin{aligned}h_1&=\\sigma(-2x_1+2x_2-1),\\\\h_2&=\\sigma(2x_1-2x_2-1).\\end{aligned}\\]</div><p>代入 (0,1)，兩個 logit 是 1 與 −3，得到 \\((0.731059,0.047426)\\)。代入 (1,0)，兩個值互換。相同的兩個位元 00、11 則都得到 \\((0.268941,0.268941)\\)。</p><figure><a href=\"assets/frames/hSXFuypLukA/frame-003841.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-003841.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"第一個隱藏 sigmoid 在零一角落輸出零點七三，第二個在一零角落輸出零點七三，另外兩個對角各輸出零點二七。\"></a><figcaption>原片給出四捨五入後的隱藏輸出。本篇明列的權重會重現這些數字，方便逐項代入。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=3841s\" target=\"_blank\" rel=\"noopener\">原片 64:01</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"兩個 sigmoid 的 XOR 表示\"><table><caption>同一套權重處理四筆輸入</caption><thead><tr><th scope=\"col\">原始 x</th><th scope=\"col\">h₁</th><th scope=\"col\">h₂</th><th scope=\"col\">h₁+h₂</th></tr></thead><tbody><tr><th scope=\"row\">(0,0)</th><td>0.268941</td><td>0.268941</td><td>0.537883</td></tr><tr><th scope=\"row\">(0,1)</th><td>0.731059</td><td>0.047426</td><td>0.778484</td></tr><tr><th scope=\"row\">(1,0)</th><td>0.047426</td><td>0.731059</td><td>0.778484</td></tr><tr><th scope=\"row\">(1,1)</th><td>0.268941</td><td>0.268941</td><td>0.537883</td></tr></tbody></table></div><p>表格已經給出一個很簡單的分類方式：看兩個新座標的和。C1 的和大於 C2 的和，中間可以放一個門檻。</p>"
+    },
+    {
+      "id": "xor-output",
+      "title": "門檻放在 0.65，九個參數就完成一次分類",
+      "html": "<p>把輸出 logit 設為 \\(z=10h_1+10h_2-6.5\\)，也就是 \\(10(h_1+h_2-0.65)\\)。這組網路共有 9 個參數：輸入到 hidden 的 4 個權重、2 個 bias，hidden 到輸出的 2 個權重和 1 個 bias。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"九參數 XOR 網路的完整輸出\"><table><caption>明列權重的 forward 結果</caption><thead><tr><th scope=\"col\">輸入</th><th scope=\"col\">輸出 logit</th><th scope=\"col\">P(C1｜x)</th><th scope=\"col\">預測</th></tr></thead><tbody><tr><th scope=\"row\">(0,0)</th><td>−1.121172</td><td>0.245794</td><td>C2</td></tr><tr><th scope=\"row\">(0,1)</th><td>1.284845</td><td>0.783273</td><td>C1</td></tr><tr><th scope=\"row\">(1,0)</th><td>1.284845</td><td>0.783273</td><td>C1</td></tr><tr><th scope=\"row\">(1,1)</th><td>−1.121172</td><td>0.245794</td><td>C2</td></tr></tbody></table></div><figure><a href=\"assets/frames/hSXFuypLukA/frame-003944.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-003944.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"原片將兩個隱藏輸出畫到新平面，兩個紅點與重疊的藍點由直線分開。\"></a><figcaption>原片右下圖的兩個軸名互換了；老師在 64:59–65:27 口頭更正。本篇和下方實算圖固定使用橫軸 h₁、縱軸 h₂，因此 (0,1) 映到 (0.731059,0.047426)。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=3944s\" target=\"_blank\" rel=\"noopener\">原片 65:44</a></figcaption></figure><figure><a href=\"assets/figures/logistic2016-models/03-xor-representations.png\"><img src=\"assets/figures/logistic2016-models/03-xor-representations.png\" width=\"1840\" height=\"1600\" loading=\"lazy\" alt=\"四個面板比較原始 XOR、Euclidean 距離、平方距離與兩個 sigmoid 表示；Euclidean 距離和 sigmoid 表示能以圖中的直線分開兩類。\"></a><figcaption>本機實算，所有點的位置都由上面的公式產生。紅色方塊是 C1，藍色圓點是 C2；重疊的原始輸入直接標在同一個新座標旁。右下圖使用本篇明列的 hidden 權重。</figcaption></figure>"
+    },
+    {
+      "id": "xor-gradient",
+      "title": "讓分類誤差往前傳，隱藏座標也會移動",
+      "html": "<p>這組手設權重的四筆平均 BCE 是 0.263182。現在對全部 9 個參數做一次 learning rate 0.1 的 gradient descent，看看「學特徵」具體改了什麼。</p><p>對第 n 筆資料，輸出 logit 的梯度是 \\(\\delta_n=(p_n-y_n)/4\\)。傳回第 j 個 hidden logit 時，要再乘輸出權重 \\(v_j\\) 與 sigmoid 的導數：</p><div class=\"math-block\">\\[a_{nj}=\\delta_n\\,v_j\\,h_{nj}(1-h_{nj}).\\]</div><p>把四筆排成矩陣 X，hidden 排成 H，並讓 W 的每一欄對應一個 hidden unit，就有</p><div class=\"math-block\">\\[\\begin{aligned}\\nabla_WL&=X^\\top A,\\\\\\nabla_{b_h}L&=\\sum_n a_n,\\\\\\nabla_vL&=H^\\top\\delta,\\\\\\nabla_{b_o}L&=\\sum_n\\delta_n.\\end{aligned}\\]</div><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"XOR 網路的一次梯度\"><table><caption>全部梯度都在同一份舊參數上計算</caption><thead><tr><th scope=\"col\">參數組</th><th scope=\"col\">梯度</th></tr></thead><tbody><tr><th scope=\"row\">hidden 權重 W</th><td>第一列 (0.096338, 0.014287)<br>第二列 (0.014287, 0.096338)</td></tr><tr><th scope=\"row\">hidden bias</th><td>(0.110625, 0.110625)</td></tr><tr><th scope=\"row\">輸出權重 v</th><td>(−0.009127, −0.009127)</td></tr><tr><th scope=\"row\">輸出 bias</th><td>0.014534</td></tr></tbody></table></div><p>一次更新後，(0,1) 的 hidden 從 \\((0.731059,0.047426)\\) 移到 \\((0.728596,0.046500)\\)。00 與 11 原本重疊，這一步之後分別移到 \\((0.266772,0.266772)\\) 和 \\((0.264614,0.264614)\\)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"XOR 更新前後的預測與 loss\"><table><caption>所有 9 個參數同時更新一次</caption><thead><tr><th scope=\"col\">輸入</th><th scope=\"col\">更新前 P(C1)</th><th scope=\"col\">更新後 P(C1)</th></tr></thead><tbody><tr><th scope=\"row\">(0,0)</th><td>0.245794</td><td>0.237664</td></tr><tr><th scope=\"row\">(0,1)</th><td>0.783273</td><td>0.777335</td></tr><tr><th scope=\"row\">(1,0)</th><td>0.783273</td><td>0.777335</td></tr><tr><th scope=\"row\">(1,1)</th><td>0.245794</td><td>0.229932</td></tr><tr><th scope=\"row\">四筆平均 BCE</th><td>0.263182</td><td>0.259103</td></tr></tbody></table></div><p>這一步的正例機率略降，兩個負例的機率下降得更多，整批 BCE 因而下降。訓練目標把各筆貢獻加總，參數同時服務全部輸入。完整的 9 個梯度與更新後參數都收在結果檔；若想繼續逐條追導數，可接<a href=\"#/lesson/backpropagation?section=worked\">兩層網路的反向傳播手算</a>。</p>"
+    },
+    {
+      "id": "nonlinear-depth",
+      "title": "非線性讓前一層真正改變下一層看到的形狀",
+      "html": "<p>如果把 hidden sigmoid 改成直接傳遞 affine 結果，兩層會合成一層：</p><div class=\"math-block\">\\[\\begin{aligned}h&=W^\\top x+b_h,\\\\z&=v^\\top h+b_o\\\\&=(v^\\top W^\\top)x+(v^\\top b_h+b_o).\\end{aligned}\\]</div><p>最後仍是原始 x 上的 affine logit。對本篇的對稱權重，兩個線性 hidden 輸出相加甚至恆等於 −2，四筆就會得到同一個答案。加入 sigmoid 後，兩個不同位元的輸入被移到新的位置，最後一層才能用一條線完成 XOR。</p><figure><a href=\"assets/frames/hSXFuypLukA/frame-004009.webp\"><img src=\"assets/frames/hSXFuypLukA/frame-004009.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" alt=\"原片把數個加權加總與 sigmoid 單元串在一起，紅框標示其中一個 neuron。\"></a><figcaption>原片在結尾把這種組合接到 neural network，紅框圈出一個單元。 <a href=\"https://www.youtube.com/watch?v=hSXFuypLukA&amp;t=4009s\" target=\"_blank\" rel=\"noopener\">原片 66:49</a></figcaption></figure><p>沿這個觀點讀神經網路，每一層都在決定下一層收到什麼表示。接著可以看<a href=\"#/lesson/neural-network-modeling?section=deep2016-features-head\">特徵與分類頭</a>，或從<a href=\"#/lesson/neural-network-modeling?section=linear-collapse\">多層線性如何合併</a>繼續推導。</p>"
+    },
+    {
+      "id": "follow-along",
+      "title": "先跑完，再挑一個條件改動",
+      "html": "<p><a href=\"experiments/logistic2016_models_follow_along.ipynb\">跟做 Notebook</a>有 11 個已執行的程式格，依序走完 13 點計數、Naive Bayes、複製特徵、直接訓練、先驗、多類 Gaussian 和 XOR。每格保留輸出，可以從第一格一路對到最後一次更新。</p><p>要一次產生所有數字與三張圖，安裝 NumPy、Matplotlib 後，在專案根目錄執行：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"執行 Logistic Regression 算例\"><code class=\"language-shell\">python experiments/logistic2016_models.py</code></pre><p>若想先算最小的一段，這幾行就能得到 XOR 的 hidden、機率和四個答案：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"計算九參數 XOR 網路的 Python 程式\"><code class=\"language-python\">import numpy as np\n\nsigmoid = lambda z: np.exp(-np.logaddexp(0.0, -z))\nx = np.array([[0., 0.], [0., 1.], [1., 0.], [1., 1.]])\nW1 = np.array([[-2., 2.], [2., -2.]])\nh = sigmoid(x @ W1 + np.array([-1., -1.]))\np = sigmoid(h @ np.array([10., 10.]) - 6.5)\nprint(h)\nprint(p)\nprint((p &gt;= .5).astype(int))</code></pre><p>機率依序約為 \\((0.245794,0.783273,0.783273,0.245794)\\)，分類是 \\((0,1,1,0)\\)。完整實驗使用 CPU float64；<a href=\"experiments/output/logistic2016-models/results.json\">結果檔</a>保留更多位數。</p><p>接著可以做三個變體：</p><ol><li>把 13 點資料中的 C1 增加為兩筆，C2 次數維持 4、4、4。未複製特徵的 Naive Bayes posterior 會變成 3/5。</li><li>把有限 separator 的尺度改為 0.5、3，觀察同一條邊界的機率與 BCE。</li><li>把 XOR 的距離和門檻從 1.7 改成 1.3 或 2.1，先用四列資料表預測哪些答案會改變，再執行。</li></ol><p>這三種改動分別碰到資料計數、參數尺度與表示空間的分類門檻。一次改一項，就能對到是哪個決定造成結果變化。</p>"
+    },
+    {
+      "id": "reading-map",
+      "title": "沿原課閱讀時，可以直接接到這些段落",
+      "html": "<p>本篇沿 2016《Logistic Regression》完整影片與 31 頁官方投影片整理。前半的 BCE 與更新接回既有算例，後半把生成式／判別式、13 點與 XOR 完整展開。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Logistic Regression 原片與講義對照\"><table><caption>原片段落與閱讀入口</caption><thead><tr><th scope=\"col\">原片範圍</th><th scope=\"col\">內容</th><th scope=\"col\">本篇入口</th></tr></thead><tbody><tr><th scope=\"row\">0:00–12:23</th><td>Sigmoid、標記資料的 likelihood、BCE</td><td><a href=\"#/lesson/logistic-generative-discriminative-2016?section=conditional-likelihood\">條件 likelihood</a></td></tr><tr><th scope=\"row\">12:23–24:17</th><td>梯度、與 linear regression 的更新比較</td><td><a href=\"#/lesson/logistic-generative-discriminative-2016?section=bce-gradient\">p−y 的梯度</a></td></tr><tr><th scope=\"row\">24:17–30:27</th><td>平方誤差、飽和、loss 地形</td><td><a href=\"#/lesson/logistic-generative-discriminative-2016?section=sigmoid-square\">平方誤差多乘的因子</a></td></tr><tr><th scope=\"row\">30:27–31:21</th><td>中場過場與恢復講課</td><td>接下一列</td></tr><tr><th scope=\"row\">31:21–36:17</th><td>Gaussian 與直接分類；寶可夢比較</td><td><a href=\"#/lesson/logistic-generative-discriminative-2016?section=same-sigmoid\">同一個 sigmoid 形式</a></td></tr><tr><th scope=\"row\">36:17–43:29</th><td>13 點、Naive Bayes 與沒出現的組合</td><td><a href=\"#/lesson/logistic-generative-discriminative-2016?section=thirteen-points\">13 筆資料</a></td></tr><tr><th scope=\"row\">43:29–47:21</th><td>模型假設、資料量、先驗來源</td><td><a href=\"#/lesson/logistic-generative-discriminative-2016?section=assumptions-data\">資料量與假設</a></td></tr><tr><th scope=\"row\">47:21–56:26</th><td>多類 softmax、Gaussian 連接、cross-entropy</td><td><a href=\"#/lesson/logistic-generative-discriminative-2016?section=multiclass-softmax\">多類機率</a></td></tr><tr><th scope=\"row\">56:26–65:59</th><td>XOR、距離轉換、兩個 hidden sigmoid</td><td><a href=\"#/lesson/logistic-generative-discriminative-2016?section=xor-data\">XOR 的四筆資料</a></td></tr><tr><th scope=\"row\">65:59–67:13.5</th><td>串成 neural network 與片尾</td><td><a href=\"#/lesson/logistic-generative-discriminative-2016?section=nonlinear-depth\">非線性的作用</a></td></tr></tbody></table></div><p>原始教材可由<a href=\"sources/pdf/ml2020-logistic-regression-v3.pdf\">31 頁官方投影片</a>和<a href=\"https://www.youtube.com/watch?v=hSXFuypLukA\" target=\"_blank\" rel=\"noopener\">完整影片</a>對照。兩篇延伸原文是<a href=\"sources/papers/logistic2016-ngjordan2001.pdf\">Ng 與 Jordan 的生成式／判別式比較</a>，以及<a href=\"sources/papers/logistic2016-glorot2010.pdf\">Glorot 與 Bengio 的訓練地形與初始化研究</a>。</p><p>程式裡的複製特徵、參數縮放、訓練軌跡、先驗與三類 Gaussian、XOR 明列權重及一次更新，都是這份講義為了把原課概念算完整而加入的例子。每一項的輸入、設定與結果都放在同一份實驗程式與 Notebook 裡。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "在本篇的 logistic regression likelihood 裡，固定輸入 x 後，模型正在替什麼算機率？",
+      "options": [
+        "每一筆輸入在資料庫中出現的次數",
+        "參數本身的 prior",
+        "實際觀察到的類別標籤"
+      ],
+      "answer": 2,
+      "explanation": "每筆因子是 p(y_n｜x_n)。輸入固定後，調整參數，讓整批實際標籤的條件 likelihood 變大。"
+    },
+    {
+      "question": "答案 y=0，模型給 C1 機率 p=0.8，這筆 BCE 是哪個式子？",
+      "options": [
+        "−log(0.2)",
+        "log(0.2)",
+        "−log(0.8)"
+      ],
+      "answer": 0,
+      "explanation": "y=0 對應 C2，模型給實際答案的機率是 1−p=0.2，因此 loss 是 −log(0.2)，約 1.609438。"
+    },
+    {
+      "question": "Sigmoid 搭配 BCE，一筆資料對 logit z 的導數是多少？",
+      "options": [
+        "(p−y)²",
+        "p−y",
+        "p(1−p)"
+      ],
+      "answer": 1,
+      "explanation": "將 BCE 寫成 log(1+exp(z))−yz 後，微分得到 sigmoid(z)−y，也就是 p−y。"
+    },
+    {
+      "question": "使用 1/2(p−y)² 時，對 logit 的梯度相較於 BCE，多乘了哪一項？",
+      "options": [
+        "1/p",
+        "x 的總和",
+        "p(1−p)"
+      ],
+      "answer": 2,
+      "explanation": "平方誤差對 p 微分得到 p−y，再沿 sigmoid 乘上 p(1−p)。飽和時這個因子很小。"
+    },
+    {
+      "question": "原課引用 Glorot 論文的立體 loss 地形，兩個橫軸代表什麼？",
+      "options": [
+        "兩類資料的 covariance",
+        "兩層網路中各選一個權重",
+        "固定特徵單層 logistic regression 的兩個資料座標"
+      ],
+      "answer": 1,
+      "explanation": "原論文圖 5 的設定是兩層網路，各層選一個權重當作橫軸。固定特徵的單層 affine-logit BCE，則有半正定的 Hessian。"
+    },
+    {
+      "question": "二類 Gaussian 要整理成線性的 log-odds，本篇使用了什麼 covariance 條件？",
+      "options": [
+        "兩類使用相同的正定 covariance",
+        "所有 feature 的 variance 必須為 1",
+        "每一類 covariance 都可以任意不同"
+      ],
+      "answer": 0,
+      "explanation": "共同 covariance 讓 x 的共同二次項抵消，剩下 wᵀx+b。各類 covariance 不同時，通常會留下類別相關的二次項。"
+    },
+    {
+      "question": "Joint log-likelihood 相較於 conditional log-likelihood，多考慮了哪一項？",
+      "options": [
+        "Σ log p(x_n)",
+        "分類正確率",
+        "參數平方和"
+      ],
+      "answer": 0,
+      "explanation": "log p(x,y)=log p(y｜x)+log p(x)。生成式估計也會評分輸入分布。"
+    },
+    {
+      "question": "13 點例子中，C2 的先驗如何估計？",
+      "options": [
+        "1/3",
+        "4/13",
+        "12/13"
+      ],
+      "answer": 2,
+      "explanation": "先驗以全體樣本數為分母。C2 有 12 筆，全體有 13 筆，所以是 12/13。"
+    },
+    {
+      "question": "在 C2 的 12 筆資料中，P(x₁=1｜C2) 是多少？",
+      "options": [
+        "1/2",
+        "1/3",
+        "1/13"
+      ],
+      "answer": 1,
+      "explanation": "C2 裡有四筆 (1,0)，所以第一欄取 1 的比例是 4/12=1/3。"
+    },
+    {
+      "question": "原始兩欄 Naive Bayes 對 (1,1) 算出的 P(C1｜x) 是多少？",
+      "options": [
+        "3/7",
+        "9/13",
+        "1"
+      ],
+      "answer": 0,
+      "explanation": "C1 score=1/13=3/39；C2 score=(1/3)(1/3)(12/13)=4/39。正規化後是 3/(3+4)=3/7。"
+    },
+    {
+      "question": "只看 C2 的經驗資料，已知 x₁=1 時，x₂=1 的比例是多少？",
+      "options": [
+        "1/3",
+        "1/9",
+        "0"
+      ],
+      "answer": 2,
+      "explanation": "C2 中 x₁=1 的四筆全是 (1,0)，所以在這個條件下，x₂=1 沒有出現。"
+    },
+    {
+      "question": "把第一欄完整複製成第三欄，對 (1,1,1) 的 Naive Bayes posterior 會變成多少？",
+      "options": [
+        "仍是 3/7",
+        "9/13",
+        "1/27"
+      ],
+      "answer": 1,
+      "explanation": "C2 的乘積 likelihood 從 1/9 變成 1/27，C1 仍為 1。代入先驗後，posterior 是 9/13。"
+    },
+    {
+      "question": "若把 C1 的 (1,1) 從一筆增加成兩筆，C2 仍各四筆，未複製欄位的 posterior 是多少？",
+      "options": [
+        "2/13",
+        "3/5",
+        "3/7"
+      ],
+      "answer": 1,
+      "explanation": "新的 scores 是 2/14 與 (12/14)(1/9)。兩者正規化後為 3/5。"
+    },
+    {
+      "question": "使用 z=2x₁+2x₂−3，輸入 (1,0) 的 logit 和分類為何？",
+      "options": [
+        "z=−1，選 C2",
+        "z=1，選 C1",
+        "z=0，依平手規則選 C1"
+      ],
+      "answer": 0,
+      "explanation": "代入得 2×1+2×0−3=−1，sigmoid 約為 0.268941，小於 0.5。"
+    },
+    {
+      "question": "13 點的 gradient descent 從 w=0、b=0 開始，第一步後兩個權重為何先變負？",
+      "options": [
+        "因為 sigmoid 的導數在零是負的",
+        "因為所有 feature 都是負數",
+        "因為 13 筆平均梯度先由大量 C2 貢獻主導"
+      ],
+      "answer": 2,
+      "explanation": "起點 p=0.5，平均 w 梯度各為 1.5/13，b 梯度為 5.5/13。梯度下降因此先把它們往負方向移。"
+    },
+    {
+      "question": "把 (w,b)=(2,2,−3) 同乘正數 a，對 13 點的分類會怎麼改變？",
+      "options": [
+        "a 越大，正確率越低",
+        "所有 a>0 都保持 13/13 正確",
+        "a=2 時只有一半正確"
+      ],
+      "answer": 1,
+      "explanation": "正數縮放保留 logit 的正負號。機率與 BCE 會改變，z=0 的分類邊界相同。"
+    },
+    {
+      "question": "可分資料的純 logistic BCE 為何可以逼近 0，卻沒有有限參數使它恰為 0？",
+      "options": [
+        "有限 logit 的 sigmoid 介於 0 與 1，正確類機率只能在尺度增大時逼近 1",
+        "因為 convex 函數一定沒有最小值",
+        "因為 BCE 至少固定為 log 2"
+      ],
+      "answer": 0,
+      "explanation": "這份資料存在分隔方向。沿正向放大參數，所有正確類機率逼近 1，loss 趨近 0；對有限參數，每筆的正確類機率仍小於 1。"
+    },
+    {
+      "question": "保留 P(1,1｜C1)=1、P(1,1｜C2)=1/9，C1 prior 為多少時 posterior 正好等於 0.5？",
+      "options": [
+        "0.5",
+        "1/13",
+        "0.1"
+      ],
+      "answer": 2,
+      "explanation": "解 9π/(1+8π)=1/2，可得 18π=1+8π，所以 π=0.1。"
+    },
+    {
+      "question": "用先驗 log-odds 的差去調整分類分數時，本節固定了哪個條件？",
+      "options": [
+        "每類的樣本筆數一樣",
+        "每類的 covariance 必須是單位矩陣",
+        "各類的 class-conditional 分布保持相同"
+      ],
+      "answer": 2,
+      "explanation": "固定 p(x｜Ck) 後，posterior odds 只需要按新舊 prior odds 的比例調整。"
+    },
+    {
+      "question": "Softmax 的所有分數一起加 100，輸出會怎麼變？",
+      "options": [
+        "最高類別的機率固定增加 100",
+        "維持相同",
+        "全部變成 1"
+      ],
+      "answer": 1,
+      "explanation": "每個分子與分母都同乘 exp(100)，共同因子抵消。減去最大 logit 也是使用同樣性質。"
+    },
+    {
+      "question": "三個 Gaussian 平均值 0、1、2，共同 variance=1、prior 各 1/3。輸入 x=1，哪類 posterior 最高？",
+      "options": [
+        "C2",
+        "C3",
+        "C1"
+      ],
+      "answer": 0,
+      "explanation": "C2 的 density 最高；先驗相同，posterior 約為 0.451863，兩側各約 0.274069。"
+    },
+    {
+      "question": "上一題改用 prior=(0.2,0.3,0.5)，其他設定相同，哪類 posterior 略高？",
+      "options": [
+        "C1",
+        "C3",
+        "C2"
+      ],
+      "answer": 1,
+      "explanation": "C3 的 joint score 約 0.120985，略高於 C2 的 0.119683，所以 C3 posterior 約 0.418544，稍高於 C2 的 0.414038。"
+    },
+    {
+      "question": "如果目標是軟分布 t，預測剛好等於 t，cross-entropy 的值是什麼？",
+      "options": [
+        "必定是 0",
+        "t 各元素的算術平均",
+        "t 的熵 H(t)"
+      ],
+      "answer": 2,
+      "explanation": "H(t,p)=−Σt log p，代入 p=t 就是 H(t)。one-hot 的熵是 0，因此該特例的理想 loss 為 0。"
+    },
+    {
+      "question": "XOR 的兩個 C1 點要求 w₁+b≥0、w₂+b≥0，配合 b<0，會推出什麼？",
+      "options": [
+        "w₁+w₂+b≥−b>0",
+        "w₁=w₂=0",
+        "w₁+w₂+b<0"
+      ],
+      "answer": 0,
+      "explanation": "把兩個 C1 的不等式相加再減去 b，可得這個結論，與 (1,1) 要屬 C2 的負 logit 條件衝突。"
+    },
+    {
+      "question": "輸入 (0,0) 到 (0,0)、(1,1) 的 Euclidean 距離是多少？",
+      "options": [
+        "(0,2)",
+        "(1,1)",
+        "(0,√2)"
+      ],
+      "answer": 2,
+      "explanation": "到自己是 0；到 (1,1) 的距離是 sqrt(1²+1²)=√2。"
+    },
+    {
+      "question": "用 Euclidean 距離表示 XOR，哪個 r₁+r₂ 門檻能分對四筆？",
+      "options": [
+        "2.5",
+        "1.7",
+        "1.0"
+      ],
+      "answer": 1,
+      "explanation": "C2 的和是 √2，C1 的和是 2。門檻落在兩者之間即可，例如 1.7。"
+    },
+    {
+      "question": "XOR 改用平方距離後，為何 affine score 無法把紅點與藍點分開？",
+      "options": [
+        "因為紅點是兩個藍點的中點",
+        "因為平方距離有負值",
+        "因為資料只剩一筆"
+      ],
+      "answer": 0,
+      "explanation": "新座標的藍點是 (0,2)、(2,0)，紅點是 (1,1)。Affine score 在中點的值等於兩端平均，所以兩端都在負側時，中點也在負側。"
+    },
+    {
+      "question": "h₁=σ(−2x₁+2x₂−1)、h₂=σ(2x₁−2x₂−1)。輸入 (0,1) 的 hidden 約為多少？",
+      "options": [
+        "(0.731059,0.047426)",
+        "(0.268941,0.268941)",
+        "(0.047426,0.731059)"
+      ],
+      "answer": 0,
+      "explanation": "兩個 hidden logits 分別是 1、−3，因此是 σ(1) 與 σ(−3)。本篇固定 h₁ 為橫軸、h₂ 為縱軸。"
+    },
+    {
+      "question": "在手設的 XOR hidden 權重下，哪兩筆會映到相同座標？",
+      "options": [
+        "四筆全部相同",
+        "(0,1) 與 (1,0)",
+        "(0,0) 與 (1,1)"
+      ],
+      "answer": 2,
+      "explanation": "00、11 的兩個 hidden logits 都是 −1，hidden 都為 (0.268941,0.268941)。"
+    },
+    {
+      "question": "2→2→1 的全連接網路，每個 hidden 和輸出都有 bias，共幾個參數？",
+      "options": [
+        "6",
+        "9",
+        "12"
+      ],
+      "answer": 1,
+      "explanation": "輸入到 hidden 有 4 個權重與 2 個 bias；hidden 到輸出有 2 個權重與 1 個 bias，共 9 個。"
+    },
+    {
+      "question": "輸出 z=10(h₁+h₂−0.65)，若 hidden 和約為 0.778484，C1 機率約是多少？",
+      "options": [
+        "0.5",
+        "0.245794",
+        "0.783273"
+      ],
+      "answer": 2,
+      "explanation": "logit 約為 1.284845，sigmoid 後是 0.783273。"
+    },
+    {
+      "question": "XOR 一次更新後，兩個正例的 C1 機率略降，但平均 BCE 也下降，表中原因是什麼？",
+      "options": [
+        "兩個負例的機率改善，讓整批 loss 總和下降",
+        "BCE 只計算負例",
+        "正例在更新時被刪除"
+      ],
+      "answer": 0,
+      "explanation": "參數同時影響四筆資料。這一步的負例改善超過正例 loss 的增加，平均 BCE 從 0.263182 降至 0.259103。"
+    },
+    {
+      "question": "四筆平均 BCE 的輸出 logit 梯度，為什麼是 (p−y)/4？",
+      "options": [
+        "因為 hidden 層有四個單元",
+        "因為 loss 對四筆取平均",
+        "因為 sigmoid 的導數固定是 1/4"
+      ],
+      "answer": 1,
+      "explanation": "單筆 BCE 導數是 p−y，平均四筆後每筆貢獻要除以 4。Sigmoid 導數只有在 logit=0 時等於 1/4。"
+    },
+    {
+      "question": "把 hidden sigmoid 改成直接傳遞 affine 結果，兩層組合會變成什麼？",
+      "options": [
+        "任意非線性函數",
+        "平方距離模型",
+        "一個新的 affine 函數"
+      ],
+      "answer": 2,
+      "explanation": "把 h 代入下一層後，權重矩陣與 bias 可以合併；對原始 x 仍是 affine logit。"
+    },
+    {
+      "question": "原課寶可夢圖下方的 73% 與 79%，對應哪個設定？",
+      "options": [
+        "本篇 13 點的準確率",
+        "使用七個特徵的原課比較",
+        "上方散點圖的兩個特徵重算結果"
+      ],
+      "answer": 1,
+      "explanation": "原課上方用 Defense、Sp. Defense 畫兩維邊界，下方百分比則明列 total、HP、Attack、Sp. Attack、Defense、Sp. Defense、Speed 七項特徵。"
+    },
+    {
+      "question": "要比較資料量對兩種分類器的影響，哪組紀錄最直接？",
+      "options": [
+        "固定驗證資料，記錄不同訓練量下的錯誤率與各類表現",
+        "換資料切法直到某模型贏",
+        "只留下最後一個訓練 loss"
+      ],
+      "answer": 0,
+      "explanation": "這樣能對照學習曲線，也能看見少數類是否一直被漏掉。模型、訓練量與評估資料的角色都清楚。"
+    }
+  ],
+  "related": [
+    "generative-classification-2016",
+    "ml-problem",
+    "neural-network-modeling",
+    "backpropagation",
+    "semi-supervised",
+    "pseudo-labeling",
+    "phoneme-classification-workshop"
+  ],
+  "keywords": [
+    "logistic regression",
+    "generative",
+    "discriminative",
+    "Naive Bayes",
+    "conditional independence",
+    "likelihood",
+    "cross-entropy",
+    "sigmoid",
+    "softmax",
+    "XOR",
+    "feature transformation"
+  ],
+  "updated": "2026-11-13",
+  "order": 2.7
+}

@@ -1,0 +1,751 @@
+{
+  "id": "alphatensor-matrix-multiplication-2022",
+  "title": "矩陣乘法怎麼少算幾次：從 Strassen 到 AlphaTensor",
+  "summary": "先把二階矩陣的八次乘法改成七次，逐項追蹤交叉項如何抵消。再把算法寫成三張係數表與張量分解，走過搜尋動作、完整正確性證明、官方76項實數方案與47項模二方案，最後接到分塊與硬體時間的選擇。",
+  "minutes": 240,
+  "prerequisites": [
+    "linear-combination-systems-2021"
+  ],
+  "related": [
+    "neural-network-modeling",
+    "reinforcement-basics",
+    "actor-critic"
+  ],
+  "keywords": [
+    "線性代數",
+    "矩陣乘法",
+    "Strassen",
+    "AlphaTensor",
+    "雙線性",
+    "張量分解",
+    "tensor",
+    "強化學習",
+    "分塊矩陣",
+    "GF(2)",
+    "模二",
+    "乘法次數",
+    "硬體效能"
+  ],
+  "topic": "基礎與訓練",
+  "level": "進階",
+  "routes": [
+    "foundations",
+    "linear-algebra"
+  ],
+  "status": "ready",
+  "updated": "2026-11-17",
+  "order": 88,
+  "sources": [
+    {
+      "id": "KPcA8QCTm5U",
+      "title": "李宏毅 — AlphaTensor",
+      "year": 2022,
+      "kind": "video",
+      "label": "原課影片",
+      "url": "https://www.youtube.com/watch?v=KPcA8QCTm5U",
+      "video": "sources/video/KPcA8QCTm5U.mp4",
+      "transcript_path": "sources/transcripts/KPcA8QCTm5U.local-asr-medium.json",
+      "read": "3580秒原片、126段完整口述已讀；含七乘法抵消、搜尋動作、硬體實驗與最後問答。"
+    },
+    {
+      "id": "la2022-alphatensor",
+      "title": "AlphaTensor 官方投影片",
+      "year": 2022,
+      "kind": "slides",
+      "label": "38頁PDF",
+      "url": "https://drive.google.com/file/d/1MtNUrZrIbzJmR1WaimBesvEsnDImOyAv/view",
+      "pdf": "sources/pdf/la2022-alphatensor.pdf",
+      "text_path": "sources/text/la2022-alphatensor.json",
+      "read": "38頁全文與原尺寸由來源審讀完整閱讀；正文依原課h順序並保留錯路由中間狀態。"
+    },
+    {
+      "id": "alphatensor-official-repository",
+      "title": "Google DeepMind — AlphaTensor 官方係數與示範程式",
+      "year": 2022,
+      "kind": "code",
+      "url": "https://github.com/google-deepmind/alphatensor",
+      "local_path": "sources/code/alphatensor2022",
+      "read": "README、LICENSE與完整8格explore_factorizations.ipynb已讀，實際使用四套發布因素。"
+    },
+    {
+      "id": "alphatensor-real-factors",
+      "title": "AlphaTensor 實數係數資料",
+      "year": 2022,
+      "kind": "data",
+      "url": "https://github.com/google-deepmind/alphatensor/blob/main/algorithms/factorizations_r.npz",
+      "local_path": "sources/code/alphatensor2022/algorithms/factorizations_r.npz",
+      "read": "二階7項、四階49項、4×5×5的76項完整係數重建；官方輸出採(AB)轉置順序。"
+    },
+    {
+      "id": "alphatensor-f2-factors",
+      "title": "AlphaTensor 模二係數資料",
+      "year": 2022,
+      "kind": "data",
+      "url": "https://github.com/google-deepmind/alphatensor/blob/main/algorithms/factorizations_f2.npz",
+      "local_path": "sources/code/alphatensor2022/algorithms/factorizations_f2.npz",
+      "read": "四階47項的4096係數完整模二重建與E11整數反例。"
+    },
+    {
+      "id": "alphatensor-deepmind-introduction",
+      "title": "DeepMind — Discovering novel algorithms with AlphaTensor",
+      "year": 2022,
+      "kind": "article",
+      "url": "https://deepmind.google/blog/discovering-novel-algorithms-with-alphatensor/",
+      "read": "官方研究介紹全文已讀；數學與實驗細節以原課及發布程式為主要來源。"
+    },
+    {
+      "id": "la2022-fall",
+      "title": "Linear Algebra 2022 Fall 課程表",
+      "year": 2022,
+      "kind": "course",
+      "url": "https://googly-mingto.github.io/LA_2022_fall/2022-fall.html"
+    }
+  ],
+  "sections": [
+    {
+      "id": "one-product-less",
+      "title": "從八次乘法，省成七次",
+      "html": "\n<p>先拿這兩張二階矩陣來算：</p>\n\\[\\begin{gathered}A=\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix},\\qquad\nB=\\begin{pmatrix}5&6\\\\7&8\\end{pmatrix},\\\\\nAB=\\begin{pmatrix}19&22\\\\43&50\\end{pmatrix}.\\end{gathered}\\]\n<p>一般算法對每個答案做兩次乘法，四個答案一共八次。Strassen 把一些加減放到乘法前後，讓七個乘積彼此共用，仍然得到同一張答案。</p>\n<p>沿著這個小例子往下走，就能看懂 AlphaTensor 在找什麼：一套適用於所有輸入的乘法配方。接下來會把每一項如何抵消算清楚，再親手執行官方發布的七十六次與模二四十七次方案。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/01-naive.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/01-naive.png\" alt=\"A=[[1,2],[3,4]] 與 B=[[5,6],[7,8]]，直接得到 C=[[19,22],[43,50]]。\" width=\"1190\" height=\"957\" loading=\"eager\" fetchpriority=\"high\" decoding=\"async\"></a><figcaption>A=[[1,2],[3,4]] 與 B=[[5,6],[7,8]]，直接得到 C=[[19,22],[43,50]]。</figcaption></figure>\n"
+    },
+    {
+      "id": "source-route",
+      "title": "從原課的手算，接到可修改的實驗",
+      "html": "\n<p>本篇依李宏毅 2022 年 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U\" target=\"_blank\" rel=\"noopener\">AlphaTensor 原課</a>、<a href=\"https://drive.google.com/file/d/1MtNUrZrIbzJmR1WaimBesvEsnDImOyAv/view\" target=\"_blank\" rel=\"noopener\">官方投影片</a>與 Google DeepMind 發布的係數資料編寫。原片的公式旁會保留實際畫面；數字圖則取自本篇已執行的計算。</p>\n<p>先備只需要「矩陣逐列乘逐欄」與分配律。需要把矩陣乘法和線性組合接起來時，可回到<a href=\"#/lesson/linear-combination-systems-2021\">線性組合與方程組</a>。後半的 tensor 會從四個輸出的係數表重新介紹。</p>\n<p>文中的歷史結果以 2022 年發表時點為準。一般實數運算與 \\(\\mathrm{GF}(2)\\) 模二運算會分別列出；後者的加法把 \\(1+1\\) 算成 \\(0\\)。</p>\n"
+    },
+    {
+      "id": "row-meets-column",
+      "title": "一個答案，來自一列與一欄",
+      "html": "\n<p>令 \\(A\\) 為 \\(m\\times n\\)，\\(B\\) 為 \\(n\\times p\\)。內側的 \\(n\\) 相同，讓每一對數字都有對應位置；結果 \\(C=AB\\) 的尺寸是 \\(m\\times p\\)。</p>\n\\[\\begin{aligned}c_{ik}&=\\sum_{j=1}^{n}a_{ij}b_{jk},\\\\\n&=a_{i1}b_{1k}+\\cdots+a_{in}b_{nk}.\\end{aligned}\\]\n<p>固定 \\(i,k\\)，沿著 \\(j\\) 把左邊的一列和右邊的一欄配對。開頭的左上角就是 \\(1\\cdot5+2\\cdot7=19\\)。原投影片第 4 頁的 \\(b_j\\) 應讀成「\\(B\\) 的第 \\(j\\) 欄」；尺寸圖也照這個對應。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t228000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t228000.png\" alt=\"原課的矩陣尺寸與列乘欄對位。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>A 的列與 B 的欄在 C 的一格交會，三張矩陣尺寸分別為 m×n、n×p、m×p。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=228s\" target=\"_blank\" rel=\"noopener\">原片 03:48</a></figcaption></figure>\n"
+    },
+    {
+      "id": "naive-operation-count",
+      "title": "先數清楚一般算法用了幾次",
+      "html": "\n<p>每個輸出做 \\(n\\) 次乘法，輸出有 \\(mp\\) 個位置，所以乘法數是</p>\n\\[mnp.\\]\n<p>把 \\(n\\) 個乘積加起來要 \\(n-1\\) 次加法，總加法數為 \\(mp(n-1)\\)。方陣邊長為 \\(N\\) 時，這兩個數分別是 \\(N^3\\) 與 \\(N^2(N-1)\\)。</p>\n<p>二階例子因此是八次乘法、四次加法。接著改變的是整套算式的安排；每個輸出最後仍要等於原本的列乘欄。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t414000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t414000.png\" alt=\"二階矩陣的四個輸出與八個逐項乘積。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原課把二階乘法的四個輸出展開，每格兩個乘積，合計八次。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=414s\" target=\"_blank\" rel=\"noopener\">原片 06:54</a></figcaption></figure>\n"
+    },
+    {
+      "id": "h1-makes-extra-products",
+      "title": "先做一個大一點的乘積",
+      "html": "\n<p>原課先定義</p>\n\\[h_1=(a_{11}+a_{22})(b_{11}+b_{22}).\\]\n<p>把它展開，四項都寫下來：</p>\n\\[\\begin{aligned}h_1&=a_{11}b_{11}+a_{11}b_{22}\\\\\n&\\quad+a_{22}b_{11}+a_{22}b_{22}.\\end{aligned}\\]\n<p>第一項是 \\(c_{11}\\) 需要的項；其餘三項先留著。想法是讓後面的乘積既能提供其他答案需要的項，也能把這些多出的項抵消。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t552000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t552000.png\" alt=\"c₁₁ 改寫後的乘積展開，顯示交叉項。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先把 (a₁₁+a₂₂)(b₁₁+b₂₂) 展開，目標項旁邊也會多出交叉項。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=552s\" target=\"_blank\" rel=\"noopener\">原片 09:12</a></figcaption></figure>\n"
+    },
+    {
+      "id": "h2-removes-a-cross-term",
+      "title": "第二項先消掉一個交叉項",
+      "html": "\n<p>取</p>\n\\[h_2=a_{22}(b_{21}-b_{11}).\\]\n<p>相加時，\\(h_1\\) 裡的 \\(+a_{22}b_{11}\\) 被 \\(h_2\\) 裡的 \\(-a_{22}b_{11}\\) 消掉：</p>\n\\[\\begin{aligned}h_1+h_2\n&=a_{11}b_{11}+a_{11}b_{22}\\\\\n&\\quad+a_{22}b_{22}+a_{22}b_{21}.\n\\end{aligned}\\]\n<p>這一步同時留下 \\(a_{22}b_{21}\\)。它稍後會用在左下角，因此這次乘法的價值會出現在兩個答案裡。</p>\n"
+    },
+    {
+      "id": "h3-h4-finish-c11",
+      "title": "再用兩項，把左上角補完整",
+      "html": "\n<p>接著定義</p>\n\\[\\begin{aligned}\nh_3&=(a_{11}+a_{12})b_{22},\\\\\nh_4&=(a_{12}-a_{22})(b_{21}+b_{22}).\n\\end{aligned}\\]\n<p>先減去 \\(h_3\\)：</p>\n\\[\\begin{aligned}h_1+h_2-h_3\n&=a_{11}b_{11}+a_{22}b_{22}\\\\\n&\\quad+a_{22}b_{21}-a_{12}b_{22}.\n\\end{aligned}\\]\n<p>而 \\(h_4\\) 展開為</p>\n\\[\\begin{aligned}\nh_4&=a_{12}b_{21}+a_{12}b_{22}\\\\\n&\\quad-a_{22}b_{21}-a_{22}b_{22}.\n\\end{aligned}\\]\n<p>兩行相加，含 \\(a_{22}\\) 的兩項和 \\(a_{12}b_{22}\\) 都消掉，最後留下</p>\n\\[\\begin{aligned}\nc_{11}&=h_1+h_2-h_3+h_4\\\\\n&=a_{11}b_{11}+a_{12}b_{21}.\n\\end{aligned}\\]\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t564000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t564000.png\" alt=\"c₁₁ 的完整展開與紅色抵消線。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原課用刪線逐一消掉 c₁₁ 的多餘項，留下 a₁₁b₁₁+a₁₂b₂₁。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=564s\" target=\"_blank\" rel=\"noopener\">原片 09:24</a></figcaption></figure>\n"
+    },
+    {
+      "id": "seven-h-definitions",
+      "title": "七個乘積，沿用原課的標號",
+      "html": "\n<p>完整配方如下。每一行都只有一次「左邊乘右邊」；括號裡先做加減。</p>\n\\[\\begin{aligned}\nh_1&=(a_{11}+a_{22})(b_{11}+b_{22}),\\\\\nh_2&=a_{22}(b_{21}-b_{11}),\\\\\nh_3&=(a_{11}+a_{12})b_{22},\\\\\nh_4&=(a_{12}-a_{22})(b_{21}+b_{22}),\\\\\nh_5&=a_{11}(b_{12}-b_{22}),\\\\\nh_6&=(a_{21}+a_{22})b_{11},\\\\\nh_7&=(a_{11}-a_{21})(b_{11}+b_{12}).\n\\end{aligned}\\]\n<p>四個答案按這個方式組合：</p>\n\\[\\begin{aligned}\nc_{11}&=h_1+h_2-h_3+h_4,\\\\\nc_{12}&=h_5+h_3,\\\\\nc_{21}&=h_6+h_2,\\\\\nc_{22}&=h_5+h_1-h_6-h_7.\n\\end{aligned}\\]\n<p>\\(h_7\\) 的左括號是 \\(a_{11}-a_{21}\\)，所以右下角要減去 \\(h_7\\)。後面的程式和圖都保留這個版本。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t792000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t792000.png\" alt=\"原課七個乘積與四個輸出組合總表。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>七個中間乘積與四個輸出組合，沿用本篇 h₁ 到 h₇ 的順序。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=792s\" target=\"_blank\" rel=\"noopener\">原片 13:12</a></figcaption></figure>\n"
+    },
+    {
+      "id": "seven-products-numeric",
+      "title": "把七個乘積全部算出來",
+      "html": "\n<p>將開頭的 \\(A,B\\) 代入，左右兩個括號與乘積如下。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/02-seven-products.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/02-seven-products.png\" alt=\"七個 h 依序為 65、8、24、-30、-2、35、-22，組合後得到同一個 C。\" width=\"1248\" height=\"728\" loading=\"lazy\" decoding=\"async\"></a><figcaption>七個 h 依序為 65、8、24、-30、-2、35、-22，組合後得到同一個 C。</figcaption></figure>\n<p>例如 \\(h_4=(2-4)(7+8)=-30\\)，而 \\(h_7=(1-3)(5+6)=-22\\)。負值照原樣保留，到了組合輸出時再按係數加減。</p>\n\\[\\begin{aligned}\nc_{11}&=65+8-24-30=19,\\\\\nc_{12}&=-2+24=22,\\\\\nc_{21}&=35+8=43,\\\\\nc_{22}&=-2+65-35-(-22)=50.\n\\end{aligned}\\]\n<p>四個答案都回到直接乘法的結果。</p>\n"
+    },
+    {
+      "id": "middle-two-outputs",
+      "title": "中間兩個答案，各用兩項就完成",
+      "html": "\n<p>右上角只用 \\(h_5+h_3\\)：</p>\n\\[\\begin{aligned}\nh_5+h_3\n&=a_{11}b_{12}-a_{11}b_{22}\\\\\n&\\quad+a_{11}b_{22}+a_{12}b_{22}\\\\\n&=a_{11}b_{12}+a_{12}b_{22}.\n\\end{aligned}\\]\n<p>左下角用 \\(h_6+h_2\\)：</p>\n\\[\\begin{aligned}\nh_6+h_2\n&=a_{21}b_{11}+a_{22}b_{11}\\\\\n&\\quad+a_{22}b_{21}-a_{22}b_{11}\\\\\n&=a_{21}b_{11}+a_{22}b_{21}.\n\\end{aligned}\\]\n<p>這兩段都靠同一個交叉項一正一負抵消。圖上的顏色把共用的乘積接到不同輸出。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t612000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t612000.png\" alt=\"c₁₂ 與 c₂₁ 的完整展開與抵消線。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>c₁₂ 與 c₂₁ 各用兩個中間乘積，展開後多餘項一正一負抵消。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=612s\" target=\"_blank\" rel=\"noopener\">原片 10:12</a></figcaption></figure>\n"
+    },
+    {
+      "id": "c22-cancellation",
+      "title": "右下角的四項，逐步消到只剩兩項",
+      "html": "\n<p>先把 \\(h_5+h_1\\) 合起來：</p>\n\\[\\begin{aligned}\nh_5+h_1\n&=a_{11}b_{12}+a_{11}b_{11}\\\\\n&\\quad+a_{22}b_{11}+a_{22}b_{22}.\n\\end{aligned}\\]\n<p>再減去 \\(h_6=a_{21}b_{11}+a_{22}b_{11}\\)：</p>\n\\[\\begin{aligned}\nh_5+h_1-h_6\n&=a_{11}b_{12}+a_{11}b_{11}\\\\\n&\\quad+a_{22}b_{22}-a_{21}b_{11}.\n\\end{aligned}\\]\n<p>最後一項展開為</p>\n\\[\\begin{aligned}\nh_7&=a_{11}b_{11}+a_{11}b_{12}\\\\\n&\\quad-a_{21}b_{11}-a_{21}b_{12}.\n\\end{aligned}\\]\n<p>把整個 \\(h_7\\) 減掉，前三個待消項剛好一一抵消，得到</p>\n\\[c_{22}=a_{21}b_{12}+a_{22}b_{22}.\\]\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t648000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t648000.png\" alt=\"c₂₂ 由 h₅+h₁−h₆−h₇ 展開後的抵消。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>c₂₂ 的四項展開逐一劃消，保留第二列乘第二欄需要的兩項。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=648s\" target=\"_blank\" rel=\"noopener\">原片 10:48</a></figcaption></figure>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/05-c22-cancellation.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/05-c22-cancellation.png\" alt=\"c22 使用 h5+h1-h6-h7；係數表只留下 a21b12 與 a22b22。\" width=\"1322\" height=\"915\" loading=\"lazy\" decoding=\"async\"></a><figcaption>c22 使用 h5+h1-h6-h7；係數表只留下 a21b12 與 a22b22。</figcaption></figure>\n"
+    },
+    {
+      "id": "coefficient-grid-proof",
+      "title": "把每個交叉項放進表格",
+      "html": "\n<p>也可以先把 \\(a_{11},a_{12},a_{21},a_{22}\\) 排成四列，\\(b_{11},b_{12},b_{21},b_{22}\\) 排成四欄。格子 \\((i,j)\\) 記錄 \\(a_i b_j\\) 的係數。</p>\n<p>例如 \\(c_{11}\\) 的目標表，只有 \\(a_{11}b_{11}\\) 與 \\(a_{12}b_{21}\\) 那兩格是 1。將 \\(h_1,h_2,-h_3,h_4\\) 的表格相加，所有其他格都回到 0。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/04-c11-cancellation.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/04-c11-cancellation.png\" alt=\"c11 的四個乘積貢獻相加，只留下 a11b11 與 a12b21 的係數 1。\" width=\"1322\" height=\"915\" loading=\"lazy\" decoding=\"async\"></a><figcaption>c11 的四個乘積貢獻相加，只留下 a11b11 與 a12b21 的係數 1。</figcaption></figure>\n<p>這份表直接處理符號係數，因此換成另一組輸入數字時，抵消關係仍然成立。後面的 tensor 就是把四個輸出各自的係數表疊在一起。</p>\n"
+    },
+    {
+      "id": "shared-products",
+      "title": "一個乘積可以被好幾個輸出使用",
+      "html": "\n<p>\\(h_1\\) 同時出現在 \\(c_{11}\\) 與 \\(c_{22}\\)；\\(h_2\\) 同時出現在 \\(c_{11}\\) 與 \\(c_{21}\\)。程式只算一次，再把已算好的值拿去相加。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/03-shared-contributions.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/03-shared-contributions.png\" alt=\"每欄是一個 h，各列相加分別得到 19、22、43、50。\" width=\"1224\" height=\"645\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每欄是一個 h，各列相加分別得到 19、22、43、50。</figcaption></figure>\n<p>表格中的零表示該輸出沒有使用這個 \\(h\\)，負數則包含輸出組合的減號。把每列相加，就得到對應的一個 \\(c\\)。</p>\n"
+    },
+    {
+      "id": "addition-count",
+      "title": "省下一次乘法，增加了哪些加減",
+      "html": "\n<p>七個乘積的輸入加減次數依序是 \\(2,1,1,2,1,1,2\\)，合計 10 次。輸出端的四個組合依序要 \\(3,1,1,3\\) 次，合計 8 次。</p>\n<div class=\"table-scroll\" tabindex=\"0\" aria-label=\"兩種二階矩陣算法的運算次數\">\n<table><thead><tr><th>算法</th><th>乘法</th><th>輸入與輸出加減</th></tr></thead>\n<tbody><tr><td>逐列乘逐欄</td><td>8</td><td>4</td></tr><tr><td>本課七項配方</td><td>7</td><td>18</td></tr></tbody></table></div>\n<p>這裡把每個加法或減法各算一次。往大矩陣的區塊套用時，省下的是一次整塊矩陣乘法，而新增的是區塊逐元素加減；兩者的規模成長速度不同。</p>\n"
+    },
+    {
+      "id": "blocks-follow-the-same-formula",
+      "title": "把一個數字換成一塊矩陣",
+      "html": "\n<p>將四階矩陣切成四塊二階矩陣：</p>\n\\[\\begin{gathered}\nA=\\begin{pmatrix}A_{11}&A_{12}\\\\A_{21}&A_{22}\\end{pmatrix},\\\\\nB=\\begin{pmatrix}B_{11}&B_{12}\\\\B_{21}&B_{22}\\end{pmatrix}.\n\\end{gathered}\\]\n<p>例如 \\(H_1=(A_{11}+A_{22})(B_{11}+B_{22})\\)。原來七個 \\(h\\) 的公式都可以換成區塊版本，四個輸出區塊也用相同的加減組合。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t864000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t864000.png\" alt=\"矩陣分成二乘二區塊的示意。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把大矩陣分成四塊，二階的加減與乘法公式便可作用在區塊上。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=864s\" target=\"_blank\" rel=\"noopener\">原片 14:24</a></figcaption></figure>\n<p>所有加減都是同尺寸矩陣逐元素運算；每個乘積的左邊都來自 \\(A\\)，右邊都來自 \\(B\\)。因此剛才逐項展開的抵消仍然成立。</p>\n"
+    },
+    {
+      "id": "keep-block-product-order",
+      "title": "區塊相乘時，左右順序一路保留",
+      "html": "\n<p>區塊的分配律是</p>\n\\[\\begin{aligned}\n(X+Y)(Z+W)&=XZ+XW\\\\\n&\\quad+YZ+YW.\n\\end{aligned}\\]\n<p>其中 \\(XZ\\) 一直保持左邊的 \\(X\\) 乘右邊的 \\(Z\\)。例如</p>\n\\[\\begin{gathered}\nX=\\begin{pmatrix}0&1\\\\0&0\\end{pmatrix},\\qquad\nZ=\\begin{pmatrix}0&0\\\\1&0\\end{pmatrix},\\\\\nXZ=\\begin{pmatrix}1&0\\\\0&0\\end{pmatrix},\\qquad\nZX=\\begin{pmatrix}0&0\\\\0&1\\end{pmatrix}.\n\\end{gathered}\\]\n<p>這兩個結果不同。七項配方的證明只需要分配律與加法抵消，整個推導都維持 \\(A\\) 區塊在左、\\(B\\) 區塊在右，所以也適用於這些區塊乘積。</p>\n"
+    },
+    {
+      "id": "seven-times-seven",
+      "title": "拆兩層，乘法數就變成七乘七",
+      "html": "\n<p>四階矩陣先拆成七個二階矩陣乘法，每個二階乘法再拆成七個純量乘法，因此共有 \\(7^2=49\\) 次。直接算法則是 \\(4^3=64\\) 次。</p>\n<p>八階矩陣再多拆一層，得到 \\(7^3=343\\) 次；直接算法是 \\(8^3=512\\) 次。每一層都沿用同一套局部配方。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t978000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t978000.png\" alt=\"大矩陣分塊後再繼續細分的遞迴圖。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每個較小區塊繼續套七乘法，形成分層遞迴。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=978s\" target=\"_blank\" rel=\"noopener\">原片 16:18</a></figcaption></figure>\n"
+    },
+    {
+      "id": "recursive-numeric-example",
+      "title": "把四階例子的第一格也算給自己看",
+      "html": "\n<p>下圖使用完整四階整數矩陣，兩層遞迴得到的答案與直接乘法一致。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/15-recursive-blocks.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/15-recursive-blocks.png\" alt=\"四階矩陣拆成兩層二階乘法，純量乘法數從 64 變成 49。\" width=\"1190\" height=\"926\" loading=\"lazy\" decoding=\"async\"></a><figcaption>四階矩陣拆成兩層二階乘法，純量乘法數從 64 變成 49。</figcaption></figure>\n<p>例如結果左上角，以直接方法核對是</p>\n\\[\\begin{aligned}\nc_{11}&=0\\cdot0+(-1)\\cdot1\\\\\n&\\quad+2\\cdot(-1)+1\\cdot1\\\\\n&=-2.\n\\end{aligned}\\]\n<p>這次七項遞迴使用 49 次純量乘法與 198 次加減。Notebook 會保留整張答案，改動任一輸入後可再次核對。</p>\n"
+    },
+    {
+      "id": "stop-at-small-blocks",
+      "title": "可以決定在哪個尺寸停止拆分",
+      "html": "\n<p>四階例子若只拆最外面一層，留下七個二階乘法直接算，純量乘法數是 \\(7\\cdot8=56\\)。加減包含最外層的 \\(18\\cdot2^2=72\\) 次，以及七個小乘法各自的四次加法，共 \\(72+28=100\\) 次。</p>\n<p>繼續拆到底，乘法從 56 降到 49，加減則從 100 增到 198。Notebook 的 <code>LEAF_SIZE</code> 就是這個停止拆分的邊長。</p>\n<p>實作時可依矩陣尺寸、資料布局與目標硬體選停止位置；後面會把這些選擇接到 AlphaTensor 的回饋設計。</p>\n"
+    },
+    {
+      "id": "padding-a-three-by-three",
+      "title": "三階矩陣補零後，答案在哪裡",
+      "html": "\n<p>三階矩陣可以在右邊和底部加零，補成四階。補入的乘積都是零，所以完整四階乘積的左上三階區域就是原本的答案。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/16-padding.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/16-padding.png\" alt=\"答案可由補零乘積左上角取回；此例用 49 次乘法，直接三階乘法為 27 次。\" width=\"1044\" height=\"1051\" loading=\"lazy\" decoding=\"async\"></a><figcaption>答案可由補零乘積左上角取回；此例用 49 次乘法，直接三階乘法為 27 次。</figcaption></figure>\n<p>這個做法讓同一份二次方遞迴程式可以處理其他尺寸。這組三階例子的運算帳也很直接：補到四階後用 49 次乘法，直接三階算法只要 27 次。資料形狀與停止拆分的位置，會影響實際選哪一條路。</p>\n"
+    },
+    {
+      "id": "recursion-count-formulas",
+      "title": "把整棵遞迴樹的運算數寫成公式",
+      "html": "\n<p>邊長 \\(N=2^d\\)，並且一路拆到純量時，第 \\(d\\) 層共有 \\(7^d\\) 個乘法。因此</p>\n\\[\\begin{aligned}M(N)&=7^d=N^{\\log_2 7},\\\\ \\log_2 7&\\approx2.8074.\\end{aligned}\\]\n<p>加減次數從每個非葉節點的 18 次區塊加減累積：</p>\n\\[\\begin{aligned}\nS_d&=7S_{d-1}+18\\cdot4^{d-1},\\\\\nS_0&=0,\\\\\nS_d&=6(7^d-4^d).\n\\end{aligned}\\]\n<p>最後一式可直接代回遞迴式核對：\\(7\\cdot6(7^{d-1}-4^{d-1})+18\\cdot4^{d-1}=6(7^d-4^d)\\)。乘法與加減都長成 \\(7^d\\) 的規模，於是整體階數是 \\(N^{\\log_2 7}\\)。</p>\n"
+    },
+    {
+      "id": "cost-per-operation",
+      "title": "運算成本不同，分界點也跟著變",
+      "html": "\n<p>用 \\(\\mu\\) 表示一次乘法的成本、\\(\\alpha\\) 表示一次加減的成本。二階直接法與七項法的加權成本分別為</p>\n\\[\\begin{aligned}\nC_{\\rm direct}&=8\\mu+4\\alpha,\\\\\nC_{\\rm seven}&=7\\mu+18\\alpha.\n\\end{aligned}\\]\n<p>七項法在這個小模型裡較省，恰好是 \\(\\mu\\gt14\\alpha\\)。若設 \\(\\mu=10,\\alpha=1\\)，二階的兩個成本為 84 與 88；四階都為 688；八階則為 5568 與 5104。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/17-operation-cost.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/17-operation-cost.png\" alt=\"乘法成本設為 10、加減為 1，圖中列出各尺寸兩種算法的運算次數與加權成本。\" width=\"1327\" height=\"666\" loading=\"lazy\" decoding=\"async\"></a><figcaption>乘法成本設為 10、加減為 1，圖中列出各尺寸兩種算法的運算次數與加權成本。</figcaption></figure>\n<p>圖用指定的單次成本計算。原課在 24:38 附近也討論常數與實際執行速度；後面改用硬體時間做回饋時，就會直接把目標設備量到的時間放進去。</p>\n"
+    },
+    {
+      "id": "a-neural-layer-is-a-matrix-product",
+      "title": "神經網路的一層，怎麼排成矩陣",
+      "html": "\n<p>若一層有 \\(n\\) 個輸入、\\(m\\) 個輸出，權重排成 \\(W\\in\\mathbb R^{m\\times n}\\)。對一筆欄向量 \\(x\\)，先算 \\(Wx+b\\)，再逐元素套入 activation。</p>\n\\[\\begin{aligned}\nz_i&=\\sum_{j=1}^{n}w_{ij}x_j+b_i,\\\\\nz&=Wx+b.\n\\end{aligned}\\]\n<p>把每個輸出用到的權重排成一列，就能收進同一張矩陣。原圖聚焦矩陣乘法，下面的數值例再加入偏差。這也解釋了為什麼矩陣乘法是深度學習裡反覆出現的基本工作。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t1158000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t1158000.png\" alt=\"原課以權重矩陣、輸入向量與 ReLU 表示一層計算。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把一層神經網路的權重排成矩陣，輸入向量經矩陣乘法與非線性函式形成輸出。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=1158s\" target=\"_blank\" rel=\"noopener\">原片 19:18</a></figcaption></figure>\n<p>神經網路的建模可接回<a href=\"#/lesson/neural-network-modeling\">神經網路模型</a>；如果想先看訓練工作在解什麼問題，可讀<a href=\"#/lesson/ml-problem\">機器學習問題與模型</a>。</p>\n"
+    },
+    {
+      "id": "put-a-batch-in-columns",
+      "title": "把多筆資料排成欄，一次相乘",
+      "html": "\n<p>將一批輸入排成 \\(X=[x_1\\ \\cdots\\ x_q]\\)，每欄是一筆。於是 \\(WX\\) 的第 \\(j\\) 欄就是 \\(Wx_j\\)，每欄再加上同一個偏差 \\(b\\)。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t1338000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t1338000.png\" alt=\"多個樣本向量排成矩陣欄的 batch 計算。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把多個樣本並排成欄，同一張權重矩陣可同時計算整個 batch。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=1338s\" target=\"_blank\" rel=\"noopener\">原片 22:18</a></figcaption></figure>\n<p>本篇數字例子取</p>\n\\[\\begin{gathered}\nW=\\begin{pmatrix}1&2&-1\\\\0&1&3\\end{pmatrix},\\\\\nX=\\begin{pmatrix}1&0&2\\\\2&1&-1\\\\0&3&1\\end{pmatrix},\n\\qquad b=\\begin{pmatrix}1\\\\-2\\end{pmatrix},\\\\\nY=\\begin{pmatrix}6&0&0\\\\0&8&0\\end{pmatrix}.\n\\end{gathered}\\]\n<p>第一筆得到 \\((5,2)^\\mathsf{T}+b=(6,0)^\\mathsf{T}\\)。其餘兩欄照相同規則算，得到圖中的另外兩筆輸出。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/19-batch.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/19-batch.png\" alt=\"X 的三欄是三筆輸入，WX 加上偏差後與逐筆算出的結果一致。\" width=\"1555\" height=\"593\" loading=\"lazy\" decoding=\"async\"></a><figcaption>X 的三欄是三筆輸入，WX 加上偏差後與逐筆算出的結果一致。</figcaption></figure>\n<p>現在我們有一套會重複出現的工作，以及幾份可以共用乘積的配方。下一步把「如何選這些配方」改寫成一個有明確狀態與完成條件的遊戲。</p>\n"
+    },
+    {
+      "id": "bilinear-two-inputs",
+      "title": "固定一邊時，另一邊可以拆開算",
+      "html": "\n<p>矩陣乘法分別對兩個輸入線性。固定 \\(B\\) 時，\\((A_1+A_2)B=A_1B+A_2B\\)；固定 \\(A\\) 時，\\(A(B_1+B_2)=AB_1+AB_2\\)。這個「分別線性」稱為<strong>雙線性</strong>。</p>\n<p>若兩邊一起相加，分配律會給四項：</p>\n\\[\\begin{aligned}(A_1+A_2)(B_1+B_2)\n&=A_1B_1+A_1B_2\\\\&\\quad+A_2B_1+A_2B_2.\\end{aligned}\\]\n<p>圖中的兩個交叉項也必須保留。Strassen 每個 \\(h_r\\) 正好是一個只取自 \\(A\\) 的線性組合，乘上一個只取自 \\(B\\) 的線性組合；展開後的交叉項可以用係數逐一追蹤。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/18-bilinearity.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/18-bilinearity.png\" alt=\"展開 (A1+A2)(B1+B2)，得到四個矩陣乘積。\" width=\"1365\" height=\"936\" loading=\"lazy\" decoding=\"async\"></a><figcaption>展開 (A1+A2)(B1+B2)，得到四個矩陣乘積。</figcaption></figure>\n"
+    },
+    {
+      "id": "flatten-with-an-order",
+      "title": "把四個輸入格子排成向量",
+      "html": "\n<p>先固定列優先順序：</p>\n\\[\\begin{gathered}a=(a_{11},a_{12},a_{21},a_{22})^T,\\\\\nb=(b_{11},b_{12},b_{21},b_{22})^T,\\\\\nc=(c_{11},c_{12},c_{21},c_{22})^T.\\end{gathered}\\]\n<p>例如第一個乘積 \\(h_1=(a_{11}+a_{22})(b_{11}+b_{22})\\)，用兩個長度四的向量就能指定：</p>\n\\[\\begin{gathered}u_1=v_1=(1,0,0,1)^T,\\\\h_1=(u_1^Ta)(v_1^Tb).\\end{gathered}\\]\n<p>向量裡的 \\(1\\)、\\(-1\\)、\\(0\\)，分別表示取用、相減、略過該格。先把展開順序寫清楚，後面讀官方檔案時就有固定的對照。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t1752000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t1752000.png\" alt=\"原課以 u、v 係數向量表示兩側線性組合。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>u 與 v 決定各自從 A、B 取哪些格、用什麼係數組合，再相乘成 h。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=1752s\" target=\"_blank\" rel=\"noopener\">原片 29:12</a></figcaption></figure>\n"
+    },
+    {
+      "id": "three-factor-matrices",
+      "title": "三張係數矩陣，裝下一整套算法",
+      "html": "\n<p>把各次乘法的 \\(u_r\\)、\\(v_r\\) 當成欄，排成 \\(U\\)、\\(V\\)。第三張矩陣 \\(W\\) 決定每個乘積送往哪些輸出：</p>\n\\[\\begin{gathered}h_r=(u_r^Ta)(v_r^Tb),\\\\\nh=(U^Ta)\\odot(V^Tb),\\\\c=Wh.\\end{gathered}\\]\n<p>\\(\\odot\\) 表示相同位置相乘。對 \\(m\\times n\\) 乘 \\(n\\times p\\)、使用 \\(R\\) 個乘積的方案，尺寸是：</p>\n\\[\\begin{gathered}\nU\\in\\mathbb R^{mn\\times R},\\quad\nV\\in\\mathbb R^{np\\times R},\\\\\nW\\in\\mathbb R^{mp\\times R}.\n\\end{gathered}\\]\n<p>這裡的 \\(R\\) 數的是「取自左輸入的線性組合」乘上「取自右輸入的線性組合」的次數。前後的線性組合還會用到加減；本篇採用的已發布係數皆為 \\(0,\\pm1\\)，可以直接用加減完成。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t1842000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t1842000.png\" alt=\"w 係數把中間乘積組合成四個輸出。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>w 決定一個中間乘積要送到哪些輸出位置，以及各自的正負權重。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=1842s\" target=\"_blank\" rel=\"noopener\">原片 30:42</a></figcaption></figure>\n"
+    },
+    {
+      "id": "read-original-uvw",
+      "title": "沿原課記號，讀出七次乘法的係數",
+      "html": "\n<p>在 \\(c_{11}=h_1+h_2-h_3+h_4\\) 中，第一列 \\(W\\) 是 \\((1,1,-1,1,0,0,0)\\)。在 \\(c_{22}=h_5+h_1-h_6-h_7\\) 中，第四列是 \\((1,0,0,0,1,-1,-1)\\)。</p>\n<p>反過來讀第一欄：\\(u_1=v_1=(1,0,0,1)^T\\)，而 \\(w_1=(1,0,0,1)^T\\)。因此 \\(h_1\\) 的值同時加進 \\(c_{11}\\)、\\(c_{22}\\)。一欄就描述一個「選左邊、選右邊、分配結果」的完整動作。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/06-uvw.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/06-uvw.png\" alt=\"U、V、W 的同一欄共同定義一個乘法與它的輸出用途。\" width=\"1555\" height=\"593\" loading=\"lazy\" decoding=\"async\"></a><figcaption>U、V、W 的同一欄共同定義一個乘法與它的輸出用途。</figcaption></figure>\n<p>這張圖沿用原課的 \\(h_7\\) 正負號。把它改成 \\((a_{21}-a_{11})(b_{11}+b_{12})\\) 時，\\(W\\) 對應欄也要反號，才會保留原來的輸出貢獻。</p>\n"
+    },
+    {
+      "id": "ordinary-eight-in-the-same-language",
+      "title": "一般的八次乘法也能這樣寫",
+      "html": "\n<p>例如取 \\(u=e_1\\)、\\(v=e_3\\)、\\(w=e_1\\)，就會把 \\(a_{11}b_{21}\\) 送到 \\(c_{11}\\)；這個配對是錯的。要生成 \\(c_{11}\\) 的第一項，應取 \\(u=e_1,v=e_1,w=e_1\\)，得到 \\(a_{11}b_{11}\\)。第二項則取 \\(u=e_2,v=e_3,w=e_1\\)，得到 \\(a_{12}b_{21}\\)。</p>\n<p>照四個輸出的正確配對各放兩欄，就得到一般八乘法的 \\(U,V,W\\)。原課把八乘法與七乘法改寫成同一套係數形式，正是要讓搜尋問題變成：找出較少欄、但輸出完全一樣的三張係數表。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t1872000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t1872000.png\" alt=\"一般八乘法以 u、v、w 係數表示，右側列 h₁ 至 h₈。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>一般八乘法也能寫成 u、v、w 的係數表示；這一張的 R=8。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=1872s\" target=\"_blank\" rel=\"noopener\">原片 31:12</a></figcaption></figure>\n<p>各方案可以自行命名 \\(h_1,h_2,\\ldots\\)。接下來遊戲例子的第一步用 \\(h_1=a_{11}b_{11}\\)，其定義與 Strassen 的第一項不同，會在每個例子重新列明。</p>\n"
+    },
+    {
+      "id": "from-four-tables-to-one-tensor",
+      "title": "四張係數表疊起來，就是這裡的張量",
+      "html": "\n<p>每個輸出都可以寫成所有 \\(a_i b_j\\) 的線性組合。定義三個索引的係數陣列 \\(T\\)：</p>\n\\[\\begin{gathered}\nc_k=\\sum_{i=1}^{mn}\\sum_{j=1}^{np}T_{ijk}a_i b_j,\\\\\nT\\in\\mathbb R^{mn\\times np\\times mp}.\n\\end{gathered}\\]\n<p>二階乘法裡，它是 \\(4\\times4\\times4\\) 的陣列。固定第三個索引 \\(k\\)，就取出一張 \\(4\\times4\\) 係數表：橫向選 \\(b_j\\)，縱向選 \\(a_i\\)。四張表分別對應四個輸出。</p>\n<p>例如第一張表只有 \\(T_{1,1,1}=1\\)、\\(T_{2,3,1}=1\\)，因為 \\(c_{11}=a_{11}b_{11}+a_{12}b_{21}\\)。全部八個非零位置如下，這裡從 1 起算：</p>\n\\[\\begin{gathered}\n(1,1,1),\\ (2,3,1),\\\\\n(1,2,2),\\ (2,4,2),\\\\\n(3,1,3),\\ (4,3,3),\\\\\n(3,2,4),\\ (4,4,4).\n\\end{gathered}\\]\n<p>本篇把張量先當作這份完整的乘法配對表。原影片在後段用 tensor 表示遊戲狀態；這個係數定義把它接回已經算過的四個輸出。</p>\n"
+    },
+    {
+      "id": "one-product-one-outer-product",
+      "title": "一次乘法，對係數表做了什麼",
+      "html": "\n<p>第 \\(r\\) 項對輸出 \\(k\\) 的貢獻是：</p>\n\\[\\begin{aligned}\nw_{kr}h_r\n&=w_{kr}\\Bigl(\\sum_i u_{ir}a_i\\Bigr)\n             \\Bigl(\\sum_j v_{jr}b_j\\Bigr)\\\\\n&=\\sum_i\\sum_j u_{ir}v_{jr}w_{kr}a_i b_j.\n\\end{aligned}\\]\n<p>因此這一步產生的係數是 \\(u_{ir}v_{jr}w_{kr}\\)，簡寫成外積 \\(u_r\\otimes v_r\\otimes w_r\\)。對 \\(h_1\\)，左邊選 \\(a_{11},a_{22}\\)，右邊選 \\(b_{11},b_{22}\\)，四個交叉項會同時進入第一和第四個輸出。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/07-one-tensor-action.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/07-one-tensor-action.png\" alt=\"h1 產生四種輸入交叉項，依 w 的兩個非零位置送到 c11、c22。\" width=\"1322\" height=\"926\" loading=\"lazy\" decoding=\"async\"></a><figcaption>h1 產生四種輸入交叉項，依 w 的兩個非零位置送到 c11、c22。</figcaption></figure>\n<p>這是三階陣列的一個 rank-one 項。外積本身可以有許多非零格，所需的「左輸入乘右輸入」運算仍只有一次。</p>\n"
+    },
+    {
+      "id": "tensor-equality-is-the-whole-proof",
+      "title": "把所有係數加對，就涵蓋全部輸入",
+      "html": "\n<p>把 \\(R\\) 個乘積相加，輸出 \\(k\\) 的係數變成 \\(\\sum_r u_{ir}v_{jr}w_{kr}\\)。所以正確算法的條件是：</p>\n\\[\\boxed{T=\\sum_{r=1}^R u_r\\otimes v_r\\otimes w_r.}\\]\n<p>充分性直接由展開式得到：每個 \\(a_i b_j\\) 的係數都與矩陣乘法相同，代入任意 \\(A,B\\) 都相同。</p>\n<p>必要性也能直接看：固定 \\(i,j\\)，選 \\(a=e_i,b=e_j\\)。所有乘積中只有 \\(a_i b_j=1\\)，第 \\(k\\) 個輸出便直接讀到該係數。若算法對所有輸入正確，這一格就必須等於 \\(T_{ijk}\\)。遍歷 \\(i,j,k\\) 即得整張係數陣列相等。</p>\n<p>這給了很實用的完成標準：逐項核對張量分解，就把所有矩陣輸入一起涵蓋了。對二階乘法只有 \\(4^3=64\\) 格，Notebook 可以完整列出來。</p>\n"
+    },
+    {
+      "id": "one-sign-breaks-an-algorithm",
+      "title": "一個負號改錯，哪個答案先出問題",
+      "html": "\n<p>沿用開頭的 \\(A,B\\)，\\(h_7=-22\\)。正確的最後一格是：</p>\n\\[\\begin{aligned}c_{22}&=-2+65-35-(-22)=50.\\end{aligned}\\]\n<p>若把 \\(W\\) 的第七欄反號，使這裡變成 \\(+h_7\\)，得到 \\(-2+65-35-22=6\\)，差了 \\(-44\\)。其他三格仍可碰巧正確，因為 \\(h_7\\) 原本只參與第四個輸出。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/13-wrong-sign.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/13-wrong-sign.png\" alt=\"反轉 h7 的輸出係數後，指定輸入與一組基底輸入都能看見答案差值。\" width=\"1044\" height=\"1051\" loading=\"lazy\" decoding=\"async\"></a><figcaption>反轉 h7 的輸出係數後，指定輸入與一組基底輸入都能看見答案差值。</figcaption></figure>\n<p>在係數表上，改號的差值是 \\(2u_7\\otimes v_7\\otimes w_7\\) 的正或負號版本；它指出了哪些輸入配對會受到影響。</p>\n"
+    },
+    {
+      "id": "basis-input-finds-the-error",
+      "title": "用單一位置的輸入，把錯項照出來",
+      "html": "\n<p>如果只送 \\(A=0\\)，每個 \\(h_r\\) 都是零，改錯負號的方案也會輸出零。要找出差異，從差值陣列挑一個非零格 \\((i,j,k)\\)，再送 \\(a=e_i,b=e_j\\)，就能讓第 \\(k\\) 個輸出直接顯示那個錯誤係數。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/14-zero-input-witness.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/14-zero-input-witness.png\" alt=\"A=0 會讓錯誤公式也輸出零；挑出差值係數對應的基底輸入，就能看到錯誤。\" width=\"1044\" height=\"1051\" loading=\"lazy\" decoding=\"async\"></a><figcaption>A=0 會讓錯誤公式也輸出零；挑出差值係數對應的基底輸入，就能看到錯誤。</figcaption></figure>\n<p>這種單一位置的矩陣很好手算：每張矩陣只有一個 \\(1\\)，其他全零。Notebook 把找到的位置和兩個實際輸出一起列出。它使用的正確性條件仍是前面的完整係數等式。</p>\n"
+    },
+    {
+      "id": "residual-means-unfinished-coefficients",
+      "title": "把還沒湊好的係數留下來",
+      "html": "\n<p>搜尋時，令 \\(S_0=T\\)，每挑一組 \\((u_t,v_t,w_t)\\) 就更新：</p>\n\\[\\begin{gathered}\nS_t=S_{t-1}-u_t\\otimes v_t\\otimes w_t,\\\\\nS_R=T-\\sum_{t=1}^R u_t\\otimes v_t\\otimes w_t.\n\\end{gathered}\\]\n<p>\\(S_t\\) 是<strong>剩餘係數</strong>，包含尚未補上的正項，也可能包含先前多加而需要抵消的負項。當每格都變成零，這套乘法方案就完成了。</p>\n<p>給每一步 \\(-1\\) 分，完成一局總共走 \\(R\\) 步，未折扣的總分便是 \\(-R\\)。在所有已完成的方案中，步數越少，總分越高。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t1944000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t1944000.png\" alt=\"以較少中間乘積 R 完成矩陣乘法的目標。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>固定輸入與輸出尺寸後，搜尋的目標是讓完成矩陣乘法所用的中間乘積數 R 變小。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=1944s\" target=\"_blank\" rel=\"noopener\">原片 32:24</a></figcaption></figure>\n"
+    },
+    {
+      "id": "ordinary-path-is-straight",
+      "title": "八乘法的路徑：每次補一格",
+      "html": "\n<p>一般算法每步只選一個 \\(a_i b_j\\)，送到一個正確輸出，因此每次消去一個目標係數。非零格數從 \\(8\\) 依次降到 \\(0\\)。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/08-standard-path.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/08-standard-path.png\" alt=\"每步補上一個所需係數，八步後殘差歸零，累積步數回饋為 -8。\" width=\"1284\" height=\"645\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每步補上一個所需係數，八步後殘差歸零，累積步數回饋為 -8。</figcaption></figure>\n<p>圖裡的每一步都已用完整係數陣列計算。這條路徑很容易理解：八個需要的配對，逐一完成，總分 \\(-8\\)。</p>\n"
+    },
+    {
+      "id": "a-good-path-can-grow-first",
+      "title": "七乘法的第一步，反而留下更多格",
+      "html": "\n<p>Strassen 第一項同時把四個交叉項送到兩個輸出。它完成了一部分目標，也添了需要抵消的項。沿原課七個乘積的順序，剩餘係數的非零格數是：</p>\n\\[\\begin{gathered}8\\to12\\to12\\to12\\\\ \\to8\\to6\\to4\\to0.\\end{gathered}\\]\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/09-strassen-path.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/09-strassen-path.png\" alt=\"Strassen 中間的非零係數可以先增加，最後七步後全部抵消。\" width=\"1294\" height=\"645\" loading=\"lazy\" decoding=\"async\"></a><figcaption>Strassen 中間的非零係數可以先增加，最後七步後全部抵消。</figcaption></figure>\n<p>第一步從 \\(8\\) 增到 \\(12\\)，最後卻只花七步。若每次強制非零格數下降，這條已知的七步路徑會在第一步被排除。選動作時需要考慮後面幾步能怎樣配合。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/10-first-residual.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/10-first-residual.png\" alt=\"從目標 tensor 減掉 h1 的外積，四個輸出各自留下待補與待消的係數。\" width=\"1079\" height=\"905\" loading=\"lazy\" decoding=\"async\"></a><figcaption>從目標 tensor 減掉 h1 的外積，四個輸出各自留下待補與待消的係數。</figcaption></figure>\n<p>負係數正是「先多加、之後要扣回」的記錄；在第一個 \\(h_1\\) 後直接看四張剩餘表，就能找到這些位置。</p>\n"
+    },
+    {
+      "id": "turn-the-search-into-a-game",
+      "title": "這場遊戲的狀態、動作和分數",
+      "html": "\n<div class=\"table-scroll\" tabindex=\"0\" aria-label=\"乘法搜尋遊戲各項對應\"><table><thead><tr><th>遊戲元素</th><th>這裡對應的數學</th></tr></thead><tbody>\n<tr><td>狀態</td><td>尚未湊好的係數陣列 \\(S_t\\)</td></tr>\n<tr><td>動作</td><td>選三個向量 \\(u_t,v_t,w_t\\)</td></tr>\n<tr><td>狀態更新</td><td>扣掉它們的外積</td></tr>\n<tr><td>完成</td><td>剩餘係數全部為零</td></tr>\n<tr><td>基本分數</td><td>每一步 \\(-1\\)，完成後共 \\(-R\\)</td></tr>\n</tbody></table></div>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t2076000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t2076000.png\" alt=\"強化學習的 agent、環境、狀態、動作與回饋關係。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>agent 依目前狀態選擇動作，環境更新狀態並回傳回饋。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=2076s\" target=\"_blank\" rel=\"noopener\">原片 34:36</a></figcaption></figure>\n<p>原課用 agent 和環境互動的圖介紹 reinforcement learning。需要補觀念時，可接<a href=\"#/lesson/reinforcement-basics\">強化學習的狀態、行動與回饋</a>。在本題中，環境更新就是明確的代數運算，動作是否完成也有明確的零陣列條件。</p>\n"
+    },
+    {
+      "id": "reward-arrives-from-the-whole-plan",
+      "title": "短期多一點工作，可能換到較短的整局",
+      "html": "\n<p>原課用圍棋說明「這一步的價值和之後的走法有關」，再把概念接到乘法搜尋。剛才 \\(8\\to12\\) 的例子已經是同一件事：眼前的非零格變多，後面的共用乘積卻把總步數降下來。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t2196000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t2196000.png\" alt=\"圍棋局面與動作、回饋的強化學習示例。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原課用圍棋說明：一步的價值和後面的走法相連，乘法搜尋也需看完整方案。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=2196s\" target=\"_blank\" rel=\"noopener\">原片 36:36</a></figcaption></figure>\n<p>數學上可以把待尋方案寫成「用盡量少的外積湊出 \\(T\\)」。找到七項分解，便提供一個七次可完成的算法。若要證明不存在六項方案，還需要相應的下界證明；本篇的程式工作是重建與執行已找到的分解。</p>\n"
+    },
+    {
+      "id": "the-first-move-in-the-video",
+      "title": "原影片的第一步，先完成左上角一項",
+      "html": "\n<p>遊戲示範另外取 \\(h_1=a_{11}b_{11}\\)。三個向量是：</p>\n\\[\nu_1=v_1=w_1=(1,0,0,0)^T.\n\\]\n<p>因此這一步只把 \\(a_{11}b_{11}\\) 加到 \\(c_{11}\\)。以開頭數字代入，暫時輸出為 \\(\\begin{pmatrix}5&0\\\\0&0\\end{pmatrix}\\)。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t2406000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t2406000.png\" alt=\"u=v=w=(1,0,0,0) 的第一個搜尋動作。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>第一步只選 a₁₁、b₁₁，並把乘積送入 c₁₁；三個向量只有第一格為 1。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=2406s\" target=\"_blank\" rel=\"noopener\">原片 40:06</a></figcaption></figure>\n<p>三個向量皆只有第一個位置為 \\(1\\)，分別對應 \\(a_{11}\\)、\\(b_{11}\\) 與 \\(c_{11}\\)。看它們選到的矩陣位置，就能直接對回公式。</p>\n"
+    },
+    {
+      "id": "the-second-move-is-still-unfinished",
+      "title": "第二步送到別格，接著怎麼補",
+      "html": "\n<p>原課接著選 \\(u_2=e_1,v_2=e_2,w_2=e_3\\)。這會算出 \\(h_2=a_{11}b_{12}\\)，並把它加到 \\(c_{21}\\)。畫面確實把箭頭接在這一格。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t2478000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t2478000.png\" alt=\"第二動作的 w=(0,0,1,0) 將 a₁₁b₁₂ 加到 c₂₁。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原課第二步把 a₁₁b₁₂ 送入 c₂₁。此時仍是中間狀態，後面可用負係數扣回。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=2478s\" target=\"_blank\" rel=\"noopener\">原片 41:18</a></figcaption></figure>\n<p>但 \\(c_{21}\\) 的目標項是 \\(a_{21}b_{11}+a_{22}b_{21}\\)。這是一個尚未完成、含有多餘項的中間狀態；接下來的動作可以用負係數扣回。兩步後的實際輸出是：</p>\n\\[\nC_{\\text{兩步}}=\\begin{pmatrix}5&0\\\\6&0\\end{pmatrix}.\n\\]\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/11-wrong-route.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/11-wrong-route.png\" alt=\"第二步暫把 a11b12 加到 c21；圖中結果與完整矩陣乘法仍有差值。\" width=\"1235\" height=\"926\" loading=\"lazy\" decoding=\"async\"></a><figcaption>第二步暫把 a11b12 加到 c21；圖中結果與完整矩陣乘法仍有差值。</figcaption></figure>\n"
+    },
+    {
+      "id": "repair-the-route-in-ten-steps",
+      "title": "把這兩步接成一個完整的十步例子",
+      "html": "\n<p>第三步仍取 \\(u_3=e_1,v_3=e_2\\)，把 \\(w_3\\) 改成 \\(-e_3\\)。同一個值 \\(a_{11}b_{12}=6\\) 就會從 \\(c_{21}\\) 扣回。然後補入一般算法剩下的七個正確配對。</p>\n\\[\\begin{gathered}\nh=(5,6,6,14,6,16,15,28,18,32)^T,\\\\\nc_{11}=h_1+h_4=19,\\\\\nc_{12}=h_5+h_6=22,\\\\\nc_{21}=h_2-h_3+h_7+h_8=43,\\\\\nc_{22}=h_9+h_{10}=50.\n\\end{gathered}\\]\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/12-repaired-route.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/12-repaired-route.png\" alt=\"先減回錯送到 c21 的一項，再補齊標準項，十步後得到正確乘積。\" width=\"1235\" height=\"926\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先減回錯送到 c21 的一項，再補齊標準項，十步後得到正確乘積。</figcaption></figure>\n<p>這是根據原片兩個動作接出的具體十步方案。第 2、3 步互相抵消，刪去它們就回到八步。把多餘項實際寫出來，更容易看懂搜尋需要挑選整條路徑的原因。</p>\n"
+    },
+    {
+      "id": "how-many-actions-can-be-chosen",
+      "title": "連小矩陣的動作選擇也很多",
+      "html": "\n<p>先把每個係數限定在 \\(\\{-1,0,1\\}\\)。長度四的非零向量有 \\(3^4-1=80\\) 種，因此有：</p>\n\\[\n80^3=512000\n\\]\n<p>組有序非零三向量可以選。不同三元組可能產生相同外積，例如把兩個向量同時反號；這裡數的是原始選項。</p>\n<p>對 \\(m\\times n\\) 乘 \\(n\\times p\\)，若係數集合有 \\(s\\) 個元素且包含零，同樣數法得到：</p>\n\\[\\begin{gathered}\n(s^{mn}-1)(s^{np}-1)(s^{mp}-1).\n\\end{gathered}\\]\n<p>實數 \\(4\\times5\\) 乘 \\(5\\times5\\) 的三個向量長度為 \\(20,25,20\\)。取上述三種係數，原始選項約 \\(1.03\\times10^{31}\\) 組。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/30-action-choices.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/30-action-choices.png\" alt=\"二階例子每支向量有 80 個非零選擇，形成 512,000 組有序三元組。\" width=\"1177\" height=\"645\" loading=\"lazy\" decoding=\"async\"></a><figcaption>二階例子每支向量有 80 個非零選擇，形成 512,000 組有序三元組。</figcaption></figure>\n"
+    },
+    {
+      "id": "the-network-sees-remaining-work",
+      "title": "網路讀取剩餘狀態，再產生候選動作",
+      "html": "\n<p>原課的網路圖把目前與先前的 tensor 狀態送入共用的 torso，再接到產生動作的 policy 與評估後續局面的 value 部分。這和前面定義的「讀取剩餘係數、提出下一步」相互對應。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t2628000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t2628000.png\" alt=\"tensor 狀態、Torso、policy 與 value 的網路圖。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>目前與先前的 tensor 狀態進入網路，再由 policy 與 value 部分支援動作選擇。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=2628s\" target=\"_blank\" rel=\"noopener\">原片 43:48</a></figcaption></figure>\n<p>需要讀懂 policy/value 的角色時，可接<a href=\"#/lesson/actor-critic\">Actor-Critic</a>。這裡的圖用來理解搜尋流程；實際係數方案則由下面的官方檔案直接提供。</p>\n"
+    },
+    {
+      "id": "generate-coefficients-in-pieces",
+      "title": "三個長向量，分段產生",
+      "html": "\n<p>當向量變長，把所有三元組一次列成選單會非常大。原課接著畫出自回歸 decoder：它依已產生的部分，繼續產生後面的係數，逐步組成 \\(u,v,w\\)。影片說明是每次產生一小組數值。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t2778000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t2778000.png\" alt=\"逐步產生 u、v、w 係數的 decoder 示意。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>自回歸 decoder 依已產生的部分，逐步組成動作所需的係數向量。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=2778s\" target=\"_blank\" rel=\"noopener\">原片 46:18</a></figcaption></figure>\n<p>搜尋完成後，結果會固定成三張 \\(U,V,W\\)。對同尺寸的新矩陣，只要照這三張係數表計算線性組合、逐項乘積與輸出，就能執行找到的算法。接下來直接取官方發布的係數，把七十六次與四十七次方案跑出來。</p>\n"
+    },
+    {
+      "id": "published-results-two-fields",
+      "title": "2022 年的兩個結果，先把運算域寫在旁邊",
+      "html": "\n<p>原課結果表裡，\\(4\\times5\\) 乘 \\(5\\times5\\) 的實數算法用了 \\(76\\) 次乘法；一般逐格算法是 \\(100\\) 次，表中當時既有的較好方案是 \\(80\\) 次。另一個常被提到的數字 \\(47\\)，對應的是 \\(\\mathrm{GF}(2)\\) 上的四階乘法。</p>\n<div class=\"table-scroll\" tabindex=\"0\" aria-label=\"2022年原課的乘法次數與運算域\"><table><thead><tr><th>輸入尺寸</th><th>運算域</th><th>一般算法</th><th>比較方案</th><th>發布方案</th></tr></thead><tbody>\n<tr><td>\\(4\\times5,\\ 5\\times5\\)</td><td>實數</td><td>100</td><td>80</td><td>76</td></tr>\n<tr><td>\\(4\\times4,\\ 4\\times4\\)</td><td>模二</td><td>64</td><td>49</td><td>47</td></tr>\n</tbody></table></div>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t2868000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t2868000.png\" alt=\"2022 年小矩陣乘法結果表與不同運算域。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>2022 年結果表把實數與模二欄分開；實數 4×5 乘 5×5 的新方案為 76 次乘法。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=2868s\" target=\"_blank\" rel=\"noopener\">原片 47:48</a></figcaption></figure>\n<p>這張表記錄 2022 年論文與原課呈現的結果。下面使用官方資料，把兩套方案的每個係數與實際輸出都算出來。</p>\n"
+    },
+    {
+      "id": "published-coefficients-are-the-recipe",
+      "title": "官方檔案裡，保存的是可以直接執行的配方",
+      "html": "\n<p><a href=\"https://github.com/google-deepmind/alphatensor\" target=\"_blank\" rel=\"noopener\">Google DeepMind 官方 repository</a> 的 <code>algorithms/explore_factorizations.ipynb</code> 示範如何讀取係數。實數資料在 <code>factorizations_r.npz</code>，模二資料在 <code>factorizations_f2.npz</code>。</p>\n<p>本篇 Notebook 內已附上四套會用到的因素：二階 7 項、四階 49 項、\\(4\\times5\\times5\\) 的 76 項，以及模二四階 47 項。每一份都保留 \\(U,V,W\\)，可以選任一欄查看「左邊線性組合、右邊線性組合、輸出貢獻」。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t2898000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t2898000.png\" alt=\"76 個中間乘積與輸出組合的公式頁。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原課展示 76 個 h 及輸出組合，官方因素檔將這些線性組合存成可讀取的係數。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=2898s\" target=\"_blank\" rel=\"noopener\">原片 48:18</a></figcaption></figure>\n<p>例如 76 項方案的尺寸是 \\(U:20\\times76\\)、\\(V:25\\times76\\)、\\(W:20\\times76\\)。官方程式與資料的授權、來源與本文使用的輸出順序轉換，都列在下載 Notebook 的開頭。</p>\n"
+    },
+    {
+      "id": "official-output-is-transposed",
+      "title": "官方輸出向量，先排成轉置矩陣",
+      "html": "\n<p>原課把輸出排成 \\((c_{11},c_{12},c_{21},c_{22})\\)。官方因素的最後一個索引，卻沿著 \\(C^T\\) 的列優先順序排列。例如：</p>\n\\[\\begin{gathered}\nC=\\begin{pmatrix}19&22\\\\43&50\\end{pmatrix},\\\\\n\\text{原課順序}=(19,22,43,50),\\\\\n\\text{官方順序}=(19,43,22,50).\n\\end{gathered}\\]\n<p>一般 \\(m\\times p\\) 輸出的還原方式是：</p>\n<pre tabindex=\"0\" aria-label=\"Python程式碼\"><code>C = (W @ h).reshape(p, m).T</code></pre>\n<p>先排成 \\(p\\times m\\)，再轉置回 \\(m\\times p\\)。下圖用實際矩形例子，把直接排成 \\(m\\times p\\) 時的錯位和正確答案並列。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/23-output-transpose.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/23-output-transpose.png\" alt=\"官方資料先排列 C 的轉置；以 reshape(p,m).T 還原原本的 C。\" width=\"1044\" height=\"1051\" loading=\"lazy\" decoding=\"async\"></a><figcaption>官方資料先排列 C 的轉置；以 reshape(p,m).T 還原原本的 C。</figcaption></figure>\n"
+    },
+    {
+      "id": "run-seventy-six-products",
+      "title": "把七十六個乘積加成一張完整答案",
+      "html": "\n<p>取這兩張整數矩陣，沿官方係數做一般整數運算：</p>\n\\[\\begin{gathered}\nA=\\begin{pmatrix}\n-2&2&-2&0&0\\\\\n2&0&-1&-2&-1\\\\\n-1&2&2&-2&-1\\\\\n2&2&-2&-2&2\n\\end{pmatrix},\\\\\nB=\\begin{pmatrix}\n-1&-1&0&-2&0\\\\\n0&-2&-2&0&0\\\\\n-2&2&-2&-1&1\\\\\n1&-2&-1&-1&0\\\\\n1&-2&-1&0&1\n\\end{pmatrix}.\n\\end{gathered}\\]\n<p>計算 \\(U^Ta\\)、\\(V^Tb\\)，相同位置相乘形成 76 個 \\(h_r\\)，再做 \\(Wh\\) 並排回正確順序，得到：</p>\n\\[\nC=\\begin{pmatrix}\n6&-6&0&6&-2\\\\\n-3&2&5&-1&-2\\\\\n-6&7&-5&2&1\\\\\n2&-10&0&0&0\n\\end{pmatrix}.\n\\]\n<p>可以先核左上角：\\((-2)(-1)+2(0)+(-2)(-2)=6\\)。Notebook 同時保存全部 20 個答案與直接矩陣乘積。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/20-published-76.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/20-published-76.png\" alt=\"四乘五矩陣與五乘五矩陣，以官方 76 組係數得到完整四乘五輸出。\" width=\"1555\" height=\"593\" loading=\"lazy\" decoding=\"async\"></a><figcaption>四乘五矩陣與五乘五矩陣，以官方 76 組係數得到完整四乘五輸出。</figcaption></figure>\n"
+    },
+    {
+      "id": "inspect-one-published-term",
+      "title": "抽一欄出來，就看得懂七十六項中的一項",
+      "html": "\n<p>在官方 76 項資料的第一欄，左線性組合只取 \\(a_{32}\\)，右線性組合取 \\(b_{22}+b_{24}-b_{42}\\)，結果只加到 \\(c_{32}\\)：</p>\n\\[\nh_1=a_{32}(b_{22}+b_{24}-b_{42}).\n\\]\n<p>下圖另取一組種子 88 產生的小整數輸入，專門展示這一欄。這組的 \\(a_{32}=-2\\)、\\(b_{22}=-1\\)、\\(b_{24}=1\\)、\\(b_{42}=0\\)，所以本項為 \\((-2)(-1+1-0)=0\\)。其餘 75 項繼續完成答案。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/21-published-coefficients.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/21-published-coefficients.png\" alt=\"三張係數小表顯示第一個 h 怎麼讀 A、B，以及要把結果送到哪些位置。\" width=\"1225\" height=\"957\" loading=\"lazy\" decoding=\"async\"></a><figcaption>三張係數小表顯示第一個 h 怎麼讀 A、B，以及要把結果送到哪些位置。</figcaption></figure>\n<p>把這幾個輸入值改成 \\(a_{32}=2,b_{22}=3,b_{24}=5,b_{42}=1\\)，本項就成為 \\(14\\)。同一組係數表適用於所有輸入；乘積的值跟著輸入改變。</p>\n"
+    },
+    {
+      "id": "check-ten-thousand-coefficients",
+      "title": "一萬個係數，完整對回矩形乘法",
+      "html": "\n<p>對 \\(4\\times5\\) 乘 \\(5\\times5\\)，目標係數陣列尺寸是 \\(20\\times25\\times20\\)，共有 \\(10000\\) 格。一般算法需要的配對共有 \\(4\\cdot5\\cdot5=100\\) 個，這些位置為 \\(1\\)，其餘為 \\(0\\)。</p>\n<p>官方 76 項的外積加總，在全部一萬格都與目標相同：</p>\n\\[\n\\sum_{r=1}^{76}u_r\\otimes v_r\\otimes w_r=T.\n\\]\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/22-all-coefficients.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/22-all-coefficients.png\" alt=\"七十六項相加後，實數運算下全部 10,000 個 tensor 係數與目標一致。\" width=\"1485\" height=\"624\" loading=\"lazy\" decoding=\"async\"></a><figcaption>七十六項相加後，實數運算下全部 10,000 個 tensor 係數與目標一致。</figcaption></figure>\n<p>這份係數等式加上前面的雙線性展開，就證明方案對任意輸入值正確。Notebook 使用小整數把所有係數精確加完；數字矩陣的例子則顯示實際運算如何得到答案。</p>\n"
+    },
+    {
+      "id": "use-the-factors-on-blocks",
+      "title": "把每個數字換成小矩陣",
+      "html": "\n<p>同一套 76 項係數也可以作用在區塊上：把左矩陣分成 \\(4\\times5\\) 個區塊，右矩陣分成 \\(5\\times5\\) 個區塊，每個區塊取 \\(2\\times2\\)。整體尺寸就是 \\(8\\times10\\) 乘 \\(10\\times10\\)。</p>\n<p>每個 \\(h_r\\) 先把左側區塊加減、右側區塊加減，再做一次 \\(2\\times2\\) 區塊乘法。保留「左區塊乘右區塊」的順序，分配律讓相同係數證明繼續成立。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/24-76-blocks.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/24-76-blocks.png\" alt=\"同一份 76 組係數用在二階區塊，形成八乘十矩陣與十乘十矩陣的乘法。\" width=\"1044\" height=\"1051\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一份 76 組係數用在二階區塊，形成八乘十矩陣與十乘十矩陣的乘法。</figcaption></figure>\n<p>若底層每個二階乘法用一般算法，總共需要 \\(76\\cdot8=608\\) 個純量乘法。直接計算整張矩陣則是 \\(8\\cdot10\\cdot10=800\\) 個。圖中已實際算出整張區塊輸出與直接乘積。</p>\n"
+    },
+    {
+      "id": "repeat-a-rectangular-pattern",
+      "title": "矩形方案也可以一層層套用",
+      "html": "\n<p>每一層都按 \\(4\\times5\\) 與 \\(5\\times5\\) 的型態分塊，深度 \\(d\\) 時可處理：</p>\n\\[\\begin{gathered}\nA:\\ 4^d\\times5^d,\\qquad\nB:\\ 5^d\\times5^d,\\\\\n\\text{乘法次數}=76^d,\\\\\n\\text{一般算法次數}=100^d.\n\\end{gathered}\\]\n<p>例如 \\(d=2\\) 是 \\(16\\times25\\) 乘 \\(25\\times25\\)，乘法數 \\(76^2=5776\\)，一般算法為 \\(10000\\)。這個推導保留了矩形尺寸隨層數改變的方式。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t2988000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t2988000.png\" alt=\"原課比較以小矩陣方案組合較大尺寸的乘法次數。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>較小尺寸的乘法方案可透過分塊，組合成較大的矩陣乘法。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=2988s\" target=\"_blank\" rel=\"noopener\">原片 49:48</a></figcaption></figure>\n<p>原課在這段用較小方案拼成較大問題。實際拆分可以搭配不同尺寸的區塊；每個乘積都要確認內側尺寸相合，最後仍把各區塊加回指定輸出。</p>\n"
+    },
+    {
+      "id": "arithmetic-modulo-two",
+      "title": "模二運算：兩個一相加回到零",
+      "html": "\n<p>\\(\\mathrm{GF}(2)\\) 只有 \\(0,1\\) 兩個數，結果取除以二的餘數。加法相當於 XOR，乘法相當於 AND：</p>\n\\[\\begin{gathered}\n0+0=0,\\quad0+1=1,\\quad1+1=0,\\\\\n0\\cdot0=0,\\quad0\\cdot1=0,\\quad1\\cdot1=1.\n\\end{gathered}\\]\n<p>因為 \\(-1=1\\)，減去一項和加上一項效果相同。例如 \\(1-1=0\\)，\\(1+1=0\\)。矩陣乘法仍逐列乘逐欄，所有加法與乘法都遵守這套規則。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/25-modulo-two.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/25-modulo-two.png\" alt=\"一般乘積中的 2 取模二後變成 0；輸入、加法與輸出都照這個規則處理。\" width=\"1190\" height=\"915\" loading=\"lazy\" decoding=\"async\"></a><figcaption>一般乘積中的 2 取模二後變成 0；輸入、加法與輸出都照這個規則處理。</figcaption></figure>\n<p>也可以先用整數把各乘積和加總算完，再把結果取模二；模運算與加法、乘法相容，所以兩條路相同。</p>\n"
+    },
+    {
+      "id": "run-forty-seven-products",
+      "title": "四十七項方案，實際算一對二元矩陣",
+      "html": "\n<p>取：</p>\n\\[\\begin{gathered}\nA=\\begin{pmatrix}1&1&0&1\\\\0&1&1&0\\\\1&0&1&1\\\\0&0&1&1\\end{pmatrix},\\\\\nB=\\begin{pmatrix}1&0&1&1\\\\1&1&0&0\\\\0&1&1&0\\\\1&0&0&1\\end{pmatrix}.\n\\end{gathered}\\]\n<p>官方 47 項因素算出的模二答案是：</p>\n\\[\nC=\\begin{pmatrix}\n1&1&1&0\\\\1&0&1&0\\\\0&1&0&0\\\\1&1&1&1\n\\end{pmatrix}.\n\\]\n<p>例如左上角的整數和為 \\(1+1+0+1=3\\)，取模二得到 \\(1\\)。圖中並列輸入 A、B 與 47 項方案算出的模二答案。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/26-published-47.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/26-published-47.png\" alt=\"官方 GF(2) 分解將四階矩陣乘法寫成 47 個 h，輸出與直接模二乘法一致。\" width=\"1555\" height=\"593\" loading=\"lazy\" decoding=\"async\"></a><figcaption>官方 GF(2) 分解將四階矩陣乘法寫成 47 個 h，輸出與直接模二乘法一致。</figcaption></figure>\n"
+    },
+    {
+      "id": "the-field-is-visible-in-one-example",
+      "title": "只放一個一，就能看見運算域的作用",
+      "html": "\n<p>令 \\(A=B=E_{11}\\)，也就是四階矩陣只有左上角為 \\(1\\)。直接乘積仍是 \\(E_{11}\\)。把 47 項因素暫時按一般整數算，會得到：</p>\n\\[\nC_{\\mathbb Z}=\n\\begin{pmatrix}\n1&0&2&0\\\\\n0&0&0&0\\\\\n2&0&0&0\\\\\n0&0&0&0\n\\end{pmatrix}.\n\\]\n<p>兩個多出來的 \\(2\\) 在模二後變成 \\(0\\)，正好回到 \\(E_{11}\\)。運算域影響的就是這些抵消規則。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/27-field-witness.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/27-field-witness.png\" alt=\"A=B=E11 時，一般整數組合多出 c13=c31=2；取模二後得到正確 E11。\" width=\"1555\" height=\"1051\" loading=\"lazy\" decoding=\"async\"></a><figcaption>A=B=E11 時，一般整數組合多出 c13=c31=2；取模二後得到正確 E11。</figcaption></figure>\n<p>因此執行官方模二資料時，Notebook 的 <code>MODULAR=True</code> 會把結果取模二；改成 <code>False</code> 則保留上述整數結果，方便觀察差別。</p>\n"
+    },
+    {
+      "id": "all-binary-coefficients",
+      "title": "四千零九十六格，也按模二核對",
+      "html": "\n<p>四階乘法的係數陣列有 \\(16^3=4096\\) 格。47 個外積若先用一般整數相加，與目標共有 465 格不同；差值出現 \\(2,4,6,8\\)，皆為偶數。</p>\n<p>把全部係數取模二後，每格差值都為零：</p>\n\\[\n\\sum_{r=1}^{47}u_r\\otimes v_r\\otimes w_r\n\\equiv T\\pmod2.\n\\]\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/28-mod2-coefficients.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/28-mod2-coefficients.png\" alt=\"官方 47 次分解的 4,096 個係數，在模二後全部與目標相同。\" width=\"1265\" height=\"676\" loading=\"lazy\" decoding=\"async\"></a><figcaption>官方 47 次分解的 4,096 個係數，在模二後全部與目標相同。</figcaption></figure>\n<p>這次的完整係數證明在 \\(\\mathrm{GF}(2)\\) 中成立，直接涵蓋所有二元輸入矩陣。前一節的 \\(E_{11}\\) 例子，讓其中兩個偶數差值以實際輸出顯現出來。</p>\n"
+    },
+    {
+      "id": "forty-seven-at-many-levels",
+      "title": "把四十七乘法遞迴下去",
+      "html": "\n<p>對邊長 \\(n=4^d\\) 的模二方陣，每層分成四乘四個區塊，可得到：</p>\n\\[\\begin{gathered}\nM(n)=47M(n/4),\\qquad M(1)=1,\\\\\nM(n)=47^d=n^{\\log_4 47}.\n\\end{gathered}\\]\n<p>同樣尺寸下，一般算法是 \\(64^d\\)，兩層二階 Strassen 為 \\(49^d\\)。例如 \\(n=16\\) 時，三者分別是 \\(4096,2401,2209\\)。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/29-growth.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/29-growth.png\" alt=\"邊長每乘四，標準、兩層 Strassen 與 GF(2) 方案分別乘上 64、49、47。\" width=\"1239\" height=\"676\" loading=\"lazy\" decoding=\"async\"></a><figcaption>邊長每乘四，標準、兩層 Strassen 與 GF(2) 方案分別乘上 64、49、47。</figcaption></figure>\n<p>這裡比較的是純量乘法數。原課接下來把實際執行時間也放進目標，讓加減、資料移動與硬體的運作方式共同影響選擇。</p>\n"
+    },
+    {
+      "id": "runtime-enters-the-reward",
+      "title": "把實際耗時加進搜尋目標",
+      "html": "\n<p>令一個完成方案用了 \\(R\\) 次乘法，在選定硬體上量到時間 \\(T_{\\mathrm{run}}\\)。原課把分數改成：</p>\n\\[\nG=-R-\\lambda T_{\\mathrm{run}}.\n\\]\n<p>\\(\\lambda\\) 控制時間的重要程度，也配合所用時間單位。下面用三個教學用數字看它怎樣改變排序：乘法數 \\(76,80,100\\)，時間 \\(1.4,1.0,1.2\\)。</p>\n\\[\\begin{gathered}\n\\lambda=0:\\quad G=(-76,-80,-100),\\\\\n\\lambda=10:\\quad G=(-90,-90,-112),\\\\\n\\lambda=20:\\quad G=(-104,-100,-124).\n\\end{gathered}\\]\n<p>第一列偏好 76 次方案；最後一列偏好 80 次但較快的方案。這三個時間是用來算分數的可改範例。</p>\n<figure><a href=\"assets/diagrams/alphatensor-matrix-multiplication-2022/31-runtime-reward.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/alphatensor-matrix-multiplication-2022/31-runtime-reward.png\" alt=\"教學示例以 -R-20T 計分，綠色標出本組步數與時間下的最佳回饋。\" width=\"1238\" height=\"666\" loading=\"lazy\" decoding=\"async\"></a><figcaption>教學示例以 -R-20T 計分，綠色標出本組步數與時間下的最佳回饋。</figcaption></figure>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t3102000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t3102000.png\" alt=\"納入硬體執行時間的回饋公式 −R−λT。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把硬體實際量到的耗時 T 放入分數 −R−λT，讓搜尋同時考慮乘法數與時間。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=3102s\" target=\"_blank\" rel=\"noopener\">原片 51:42</a></figcaption></figure>\n"
+    },
+    {
+      "id": "one-level-on-the-hardware",
+      "title": "原課的硬體實驗，只拆一層",
+      "html": "\n<p>原片接著處理較大的方陣：先分成 \\(4\\times4\\) 個大區塊，用搜尋出的公式組合區塊乘法；底層區塊交給原有的高效乘法。這個實驗<strong>只拆一層</strong>，沒有繼續遞迴。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t3192000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t3192000.png\" alt=\"大方陣按四乘四區塊拆分的硬體實驗安排。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>硬體實驗把大矩陣分成 4×4 個區塊，只拆一層，再使用底層乘法。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=3192s\" target=\"_blank\" rel=\"noopener\">原片 53:12</a></figcaption></figure>\n<p>例如 \\(20480\\times20480\\) 的矩陣，四等分後每個區塊為 \\(5120\\times5120\\)。此時演算法影響的是這些大區塊如何組合、搬動與相乘。先前的遞迴次數公式與這裡的單層安排，分別描述兩種實際採用方式。</p>\n"
+    },
+    {
+      "id": "historical-hardware-results",
+      "title": "讀 2022 年的圖，把硬體與尺寸一起讀",
+      "html": "\n<p>原投影片第 37 頁使用 NVIDIA V100 GPU 與 TPU v2。以下取其中兩個矩陣邊長，保留原圖標示的加速百分比：</p>\n<div class=\"table-scroll\" tabindex=\"0\" aria-label=\"2022年原課硬體量測數據\"><table><thead><tr><th>硬體</th><th>邊長</th><th>AlphaTensor</th><th>Strassen</th></tr></thead><tbody>\n<tr><td>V100</td><td>8192</td><td>8.5%</td><td>4.3%</td></tr>\n<tr><td>V100</td><td>20480</td><td>23.9%</td><td>21.3%</td></tr>\n<tr><td>TPU v2</td><td>8192</td><td>10.3%</td><td>6.6%</td></tr>\n<tr><td>TPU v2</td><td>20480</td><td>13.9%</td><td>8.4%</td></tr>\n</tbody></table></div>\n<p>同頁還把兩種硬體上找到的方案互換。在 GPU 上，為 GPU 搜尋的方案是 8.5%，為 TPU 搜尋的方案是 4.4%；在 TPU 上，為 TPU 搜尋的方案是 10.3%，為 GPU 搜尋的方案是 2.8%。</p>\n<figure><a href=\"assets/frames/alphatensor-matrix-multiplication-2022/t3306000.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/alphatensor-matrix-multiplication-2022/t3306000.png\" alt=\"V100 與 TPU v2 的加速結果，以及兩種硬體方案互換比較。\" width=\"1280\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>2022 年 V100 與 TPU v2 的圖，將各自搜尋的方案互換執行，顯示硬體選擇會改變加速幅度。 <a href=\"https://www.youtube.com/watch?v=KPcA8QCTm5U&amp;t=3306s\" target=\"_blank\" rel=\"noopener\">原片 55:06</a></figcaption></figure>\n<p>這正好對上新目標的用途：用預計執行的硬體量 \\(T_{\\mathrm{run}}\\)，讓搜尋偏好那個環境裡較省時間的方案。本文 Notebook 展示乘法與分數計算，這張歷史圖則保留原課的硬體量測。</p>\n"
+    },
+    {
+      "id": "one-agent-and-many-dimensions",
+      "title": "同一個 agent，怎麼接不同尺寸",
+      "html": "\n<p>最後問答提到：訓練把多種矩陣尺寸放在一起，較小的問題可以補零，放入預先規劃的輸入與輸出長度。三個係數向量的長度分別是 \\(mn,np,mp\\)，所以尺寸越大，動作本身也越長。</p>\n<p>例如 \\(4\\times5\\) 乘 \\(5\\times5\\) 需要長度 \\(20,25,20\\)；若直接改成六階方陣，三個長度皆為 \\(36\\)。要直接輸出這些向量，模型的動作表示就得支援該長度。對更大的矩陣，原課採用前面已經推過的分塊組合。</p>\n<p>因此有兩個清楚的使用入口：固定一套係數表執行對應尺寸；或把輸入分成符合那套尺寸的小區塊，再把輸出接回來。Notebook 的「官方係數」與「區塊乘法」兩格分別示範這兩條路。</p>\n"
+    },
+    {
+      "id": "a-small-runnable-function",
+      "title": "把原課七乘法寫成一個小函式",
+      "html": "\n<p>這段可直接貼到 Python 或 Notebook，輸入兩張二階整數矩陣。它按原課順序列出七個乘積，因此每個數字都能回到前面手算。</p>\n<pre tabindex=\"0\" aria-label=\"Python程式碼\"><code>import numpy as np\n\ndef seven_products(A, B):\n    a, b, c, d = np.asarray(A, dtype=np.int64).ravel()\n    e, f, g, h = np.asarray(B, dtype=np.int64).ravel()\n    products = np.array([\n        (a + d) * (e + h),\n        d * (g - e),\n        (a + b) * h,\n        (b - d) * (g + h),\n        a * (f - h),\n        (c + d) * e,\n        (a - c) * (e + f),\n    ], dtype=np.int64)\n    h1, h2, h3, h4, h5, h6, h7 = products\n    C = np.array([\n        [h1 + h2 - h3 + h4, h5 + h3],\n        [h6 + h2, h5 + h1 - h6 - h7],\n    ])\n    return C, products\n\nC, products = seven_products([[1, 2], [3, 4]],\n                             [[5, 6], [7, 8]])\nprint(products.tolist())\nprint(C.tolist())\n</code></pre>\n<p>輸出依序為 <code>[65, 8, 24, -30, -2, 35, -22]</code> 與 <code>[[19, 22], [43, 50]]</code>。這裡用小整數保留精確結果；下載 Notebook 的可改範圍也按這些教學尺寸安排。</p>\n"
+    },
+    {
+      "id": "apply-a-published-factorization",
+      "title": "換成官方因素，計算結構完全相同",
+      "html": "\n<p>下面接受官方檔案的 \\(U,V,W\\)，最後依它的轉置約定排回答案。讀者可以在下載 Notebook 的官方因素實驗格取得這三張矩陣，再呼叫本函式。</p>\n<pre tabindex=\"0\" aria-label=\"Python程式碼\"><code>import numpy as np\n\ndef apply_official_factors(U, V, W, A, B, modular=False):\n    A = np.asarray(A)\n    B = np.asarray(B)\n    m, _ = A.shape\n    _, p = B.shape\n    left = np.asarray(U, dtype=np.int64).T @ A.ravel()\n    right = np.asarray(V, dtype=np.int64).T @ B.ravel()\n    products = left * right\n    C = (np.asarray(W, dtype=np.int64) @ products).reshape(p, m).T\n    if modular:\n        C = C % 2\n    return C, products\n</code></pre>\n<p>實數 76 項使用 <code>modular=False</code>；模二 47 項使用 <code>True</code>。函式回傳整張結果和所有中間乘積，可選某一項追到它的輸入係數與輸出位置。</p>\n"
+    },
+    {
+      "id": "notebook-experiments",
+      "title": "在 Notebook 裡沿著自己的問題往下試",
+      "html": "\n<p><a href=\"notebooks/alphatensor-matrix-multiplication-2022.ipynb\" download>下載已執行的 AlphaTensor Notebook</a>。第一格帶入運算函式與四份官方因素，後面的參數格可各自修改後重跑。</p>\n<ul><li>想把七乘法算熟：改二階 \\(A,B\\)，查看七個乘積與四個輸出貢獻。</li>\n<li>想追錯號：選 \\(W\\) 的某一欄反號，再看數字輸出、係數差與單一位置的見證輸入。</li>\n<li>想看搜尋路徑：切換一般八步與 Strassen 七步，改要顯示的步數，觀察剩餘係數。</li>\n<li>想執行發布方案：選實數 76 項或模二 47 項，再抽一個乘積看它如何形成。</li>\n<li>想看大矩陣的用法：改區塊大小或遞迴停止尺寸，對照乘法與加法數。</li>\n<li>想理解時間目標：改三組時間與 \\(\\lambda\\)，算出偏好的方案何時改變。</li></ul>\n<p>後面的練習先從四個輸出手算開始，再走到完整係數證明、兩種運算域與搜尋分數。每題都附推導，讀完解答可以直接用對應參數格重現。</p>\n"
+    },
+    {
+      "id": "practice-1",
+      "title": "練習 1–6：七個乘積與四個輸出",
+      "html": "<h3 id=\"practice-01\">1. 換一組數字，把七個乘積全部算完</h3><p>令 \\(A=\\begin{pmatrix}2&-1\\\\3&0\\end{pmatrix}\\)、\\(B=\\begin{pmatrix}1&4\\\\-2&5\\end{pmatrix}\\)。按原課 \\(h_1,\\ldots,h_7\\) 求 \\(AB\\)，再用一般乘法核對。</p><details><summary>展開解答</summary>\n<p>七個乘積依序為：</p>\n\\[\\begin{aligned}\nh_1&=(2+0)(1+5)=12,\\\\\nh_2&=0(-2-1)=0,\\\\\nh_3&=(2-1)5=5,\\\\\nh_4&=(-1-0)(-2+5)=-3,\\\\\nh_5&=2(4-5)=-2,\\\\\nh_6&=(3+0)1=3,\\\\\nh_7&=(2-3)(1+4)=-5.\n\\end{aligned}\\]\n<p>四個輸出為 \\(12+0-5-3=4\\)、\\(-2+5=3\\)、\\(3+0=3\\)、\\(-2+12-3+5=12\\)，所以：</p>\n\\[\nAB=\\begin{pmatrix}4&3\\\\3&12\\end{pmatrix}.\n\\]\n<p>一般乘法也給 \\(2(1)+(-1)(-2)=4\\)、\\(2(4)+(-1)5=3\\)、\\(3(1)+0(-2)=3\\)、\\(3(4)+0(5)=12\\)。</p></details><h3 id=\"practice-02\">2. 數清矩形矩陣的基本運算</h3><p>\\(3\\times4\\) 矩陣乘 \\(4\\times2\\) 矩陣，結果尺寸為何？一般逐格算法需要幾次純量乘法與加法？</p><details><summary>展開解答</summary><p>結果是 \\(3\\times2\\)，共6個答案。每個答案含4個乘積，用3次加法把它們加起來。因此乘法 \\(3\\cdot2\\cdot4=24\\) 次，加法 \\(3\\cdot2\\cdot3=18\\) 次。一般式分別是 \\(mnp\\) 與 \\(mp(n-1)\\)。</p></details><h3 id=\"practice-03\">3. 把左上角的交叉項逐一抵消</h3><p>以符號展開證明 \\(h_1+h_2-h_3+h_4=a_{11}b_{11}+a_{12}b_{21}\\)。</p><details><summary>展開解答</summary>\n<p>四項展開為：</p>\n\\[\\begin{aligned}\nh_1&=a_{11}b_{11}+a_{11}b_{22}\\\\\n&\\quad+a_{22}b_{11}+a_{22}b_{22},\\\\\nh_2&=a_{22}b_{21}-a_{22}b_{11},\\\\\n-h_3&=-a_{11}b_{22}-a_{12}b_{22},\\\\\nh_4&=a_{12}b_{21}+a_{12}b_{22}\\\\\n&\\quad-a_{22}b_{21}-a_{22}b_{22}.\n\\end{aligned}\\]\n<p>\\(a_{11}b_{22},a_{22}b_{11},a_{22}b_{22},a_{22}b_{21},a_{12}b_{22}\\) 都各有一正一負。留下 \\(a_{11}b_{11}+a_{12}b_{21}\\)，即 \\(c_{11}\\)。</p></details><h3 id=\"practice-04\">4. 最後一格為何要減去第七項</h3><p>沿 \\(h_7=(a_{11}-a_{21})(b_{11}+b_{12})\\)，證明 \\(c_{22}=h_5+h_1-h_6-h_7\\)。</p><details><summary>展開解答</summary>\n\\[\\begin{aligned}\nh_5+h_1-h_6-h_7\n&=a_{11}b_{12}-a_{11}b_{22}\\\\\n&\\quad+a_{11}b_{11}+a_{11}b_{22}\\\\\n&\\quad+a_{22}b_{11}+a_{22}b_{22}\\\\\n&\\quad-a_{21}b_{11}-a_{22}b_{11}\\\\\n&\\quad-a_{11}b_{11}-a_{11}b_{12}\\\\\n&\\quad+a_{21}b_{11}+a_{21}b_{12}\\\\\n&=a_{21}b_{12}+a_{22}b_{22}.\n\\end{aligned}\\]\n<p>最後一行正是第二列乘第二欄。若重新定義第七項為它的相反數，最後的組合符號也要跟著反轉。</p></details><h3 id=\"practice-05\">5. 用數字定位一個錯號</h3><p>沿第1題的輸入，將最後公式改成 \\(h_5+h_1-h_6+h_7\\)，會得到多少？與正確答案差多少？</p><details><summary>展開解答</summary><p>改錯後為 \\(-2+12-3-5=2\\)，正確答案是12，因此差值 \\(2-12=-10\\)。一般差值就是 \\(2h_7\\)；本題 \\(2(-5)=-10\\)。其他三個輸出沒有用到第七項，所以保持原值。</p></details><h3 id=\"practice-06\">6. 從四個輸出讀出係數矩陣</h3><p>寫出原七乘法的 \\(W\\)，並說明第一欄和第二欄的作用。</p><details><summary>展開解答</summary>\n\\[\nW=\\begin{pmatrix}\n1&1&-1&1&0&0&0\\\\\n0&0&1&0&1&0&0\\\\\n0&1&0&0&0&1&0\\\\\n1&0&0&0&1&-1&-1\n\\end{pmatrix}.\n\\]\n<p>第一欄 \\((1,0,0,1)^T\\) 把 \\(h_1\\) 加進 \\(c_{11},c_{22}\\)。第二欄 \\((1,0,1,0)^T\\) 把 \\(h_2\\) 加進 \\(c_{11},c_{21}\\)。各列則告訴我們形成一個輸出所需的所有乘積權重。</p></details>"
+    },
+    {
+      "id": "practice-2",
+      "title": "練習 7–12：運算成本與遞迴",
+      "html": "<h3 id=\"practice-07\">7. 把第四項寫成三個向量</h3><p>採本文列優先順序，寫出 \\(h_4=(a_{12}-a_{22})(b_{21}+b_{22})\\) 的 \\(u_4,v_4,w_4\\)。</p><details><summary>展開解答</summary>\n\\[\\begin{gathered}\nu_4=(0,1,0,-1)^T,\\\\\nv_4=(0,0,1,1)^T,\\\\\nw_4=(1,0,0,0)^T.\n\\end{gathered}\\]\n<p>第一個向量取 \\(a_{12}-a_{22}\\)，第二個取 \\(b_{21}+b_{22}\\)，第三個把乘積只加進 \\(c_{11}\\)。因此此步對 \\(c_{11}\\) 的四個交叉係數為 \\(+a_{12}b_{21}+a_{12}b_{22}-a_{22}b_{21}-a_{22}b_{22}\\)。</p></details><h3 id=\"practice-08\">8. 兩個向量一起反號</h3><p>把單一步驟 \\((u,v,w)\\) 改成 \\((-u,v,-w)\\)，對輸出有何影響？若三個向量全部反號呢？</p><details><summary>展開解答</summary><p>前者的每格係數為 \\((-u_i)v_j(-w_k)=u_i v_j w_k\\)，所以同一個動作完全保留。若三個向量都反號，係數為 \\((-1)^3u_i v_j w_k=-u_i v_j w_k\\)，整個動作變成相反的貢獻。這也說明原始三元組數量包含可產生相同外積的不同表示。</p></details><h3 id=\"practice-09\">9. 七乘法用了多少加減</h3><p>逐項數出原課七乘法的輸入加減與輸出加減，再和一般二階乘法比較。</p><details><summary>展開解答</summary><p>\\(h_1\\) 需要兩次輸入加法；\\(h_2,h_3,h_5,h_6\\) 各一次；\\(h_4,h_7\\) 各兩次。因此輸入加減數 \\(2+1+1+2+1+1+2=10\\)。輸出 \\(c_{11},c_{22}\\) 各加四項，需要3次；\\(c_{12},c_{21}\\) 各加兩項，需要1次，共8次。合計7次乘法、18次加減。一般算法是8次乘法、4次加法：少一次乘法，多14次加減。</p></details><h3 id=\"practice-10\">10. 乘法要貴到什麼程度才划算</h3><p>一次乘法成本 \\(\\mu\\)，一次加減成本 \\(\\alpha\\)，兩者皆正。求二階七乘法較省成本的條件，並算 \\((\\mu,\\alpha)=(5,1),(20,1)\\) 兩例。</p><details><summary>展開解答</summary>\n<p>比較 \\(7\\mu+18\\alpha\\) 與 \\(8\\mu+4\\alpha\\)：</p>\n\\[\n7\\mu+18\\alpha\\lt8\\mu+4\\alpha\n\\iff \\mu\\gt14\\alpha.\n\\]\n<p>第一例一般算法 \\(8(5)+4=44\\)，七乘法 \\(7(5)+18=53\\)。第二例一般算法164，七乘法158。這個模型把運算成本寫成可代入的數字；Notebook 可以直接調兩個權重。</p></details><h3 id=\"practice-11\">11. 算到八階的遞迴次數</h3><p>對 \\(8\\times8\\) 方陣一路使用 Strassen 到純量，求乘法與加法數；再和一般算法比較。</p><details><summary>展開解答</summary><p>\\(8=2^3\\)，乘法 \\(7^3=343\\)。加法數由遞迴 \\(A(n)=7A(n/2)+18(n/2)^2\\)、\\(A(1)=0\\) 得：</p>\\[\nA(8)=6(7^3-4^3)=6(343-64)=1674.\n\\]\n<p>一般算法乘法 \\(8^3=512\\)，加法 \\(8^2(8-1)=448\\)。所以乘法少169次，加法多1226次。若取 \\(\\mu=10,\\alpha=1\\)，總成本為 \\(3430+1674=5104\\)，一般算法為 \\(5120+448=5568\\)。</p></details><h3 id=\"practice-12\">12. 三階矩陣補零後的成本</h3><p>兩個三階方陣補零成四階，再一路做 Strassen。輸出要取哪裡？乘法數和直接三階乘法各多少？</p><details><summary>展開解答</summary><p>在原矩陣右邊及下方補零，四階結果左上 \\(3\\times3\\) 就是原答案，其他邊界為零。完整四階 Strassen 需要 \\(7^2=49\\) 次乘法；直接三階算法需要 \\(3^3=27\\) 次。補零讓尺寸符合遞迴切分，這個小例子則增加了純量乘法數。可把補零與底層停止尺寸一起考慮。</p></details>"
+    },
+    {
+      "id": "practice-3",
+      "title": "練習 13–18：雙線性、係數表與完整證明",
+      "html": "<h3 id=\"practice-13\">13. 區塊乘法保留左右次序</h3><p>令 \\(X=E_{12}\\)、\\(Y=E_{21}\\)，皆為二階矩陣。求 \\(XY,YX\\)，並說明 Strassen 分塊推導使用的是什麼運算性質。</p><details><summary>展開解答</summary>\n\\[\\begin{gathered}\nX=\\begin{pmatrix}0&1\\\\0&0\\end{pmatrix},\\qquad\nY=\\begin{pmatrix}0&0\\\\1&0\\end{pmatrix},\\\\\nXY=\\begin{pmatrix}1&0\\\\0&0\\end{pmatrix},\\qquad\nYX=\\begin{pmatrix}0&0\\\\0&1\\end{pmatrix}.\n\\end{gathered}\\]\n<p>兩個結果不同。分塊推導使用分配律，將 \\((X_1+X_2)(Y_1+Y_2)\\) 展開為四個保持左先右後的乘積，再抵消同順序的項。整個過程不把 \\(X_iY_j\\) 改成 \\(Y_jX_i\\)。</p></details><h3 id=\"practice-14\">14. 兩邊同時相加會多出哪些項</h3><p>取 \\(A_1=B_1=I_2,A_2=E_{12},B_2=E_{21}\\)。求 \\((A_1+A_2)(B_1+B_2)\\)，並列出四項分解。</p><details><summary>展開解答</summary>\n<p>四項分別為 \\(A_1B_1=I_2\\)、\\(A_1B_2=E_{21}\\)、\\(A_2B_1=E_{12}\\)、\\(A_2B_2=E_{11}\\)，因此：</p>\n\\[\\begin{aligned}&(A_1+A_2)(B_1+B_2)\\\\ &=I_2+E_{21}+E_{12}+E_{11}\\\\ &=\\begin{pmatrix}2&1\\\\1&1\\end{pmatrix}.\\end{aligned}\\]\n<p>若只加 \\(A_1B_1+A_2B_2\\)，結果為 \\(\\operatorname{diag}(2,1)\\)，少了兩個交叉項 \\(E_{12},E_{21}\\)。這也直接呈現「分別對兩個輸入線性」的意思。</p></details><h3 id=\"practice-15\">15. 把三個樣本排成一個 batch</h3><p>令 \\(W=\\begin{pmatrix}1&2&-1\\\\0&1&3\\end{pmatrix}\\)、\\(X=\\begin{pmatrix}1&0&2\\\\2&1&-1\\\\0&3&1\\end{pmatrix}\\)，偏差 \\(b=(1,-2)^T\\)。求每欄加同一個 \\(b\\) 後的 \\(Y\\)。</p><details><summary>展開解答</summary>\n<p>先算三個輸入欄：</p>\n\\[\\begin{gathered}\nWx_1=(5,2)^T,\\quad Wx_2=(-1,10)^T,\\\\\nWx_3=(-1,2)^T.\n\\end{gathered}\\]\n<p>每欄加上 \\(b\\)，得到 \\((6,0)^T,(0,8)^T,(0,0)^T\\)，所以：</p>\n\\[\nY=WX+b\\mathbf1^T\n =\\begin{pmatrix}6&0&0\\\\0&8&0\\end{pmatrix}.\n\\]\n<p>\\(\\mathbf1\\) 是長度三的全一向量，讓偏差被複製到三欄。樣本排成欄後，矩陣乘法一次表達了三個獨立輸出的計算。</p></details><h3 id=\"practice-16\">16. 列出完整的二階目標張量</h3><p>採 \\(a,b,c\\) 的列優先順序，列出二階矩陣乘法的目標 \\(T\\) 所有非零索引。索引從1開始。</p><details><summary>展開解答</summary>\n<p>四個輸出分別給兩個配對：</p>\n\\[\\begin{gathered}\nc_{11}:\\ (1,1,1),(2,3,1),\\\\\nc_{12}:\\ (1,2,2),(2,4,2),\\\\\nc_{21}:\\ (3,1,3),(4,3,3),\\\\\nc_{22}:\\ (3,2,4),(4,4,4).\n\\end{gathered}\\]\n<p>這八格皆為1，其他56格為0。第一索引選 \\(a\\)，第二索引選 \\(b\\)，第三索引選輸出 \\(c\\)，所以總尺寸為 \\(4\\times4\\times4\\)。</p></details><h3 id=\"practice-17\">17. 第一個外積為何讓非零格增加</h3><p>對原 \\(h_1\\)，三個向量皆為 \\((1,0,0,1)^T\\)。從目標 \\(T\\) 扣掉這個外積後，非零格數是多少？請用重疊格數推導。</p><details><summary>展開解答</summary><p>三個向量各有兩個非零位置，外積共有 \\(2^3=8\\) 個1。其中只有兩格與目標的1重疊：\\((1,1,1)\\) 與 \\((4,4,4)\\)，扣掉後變成0。目標另外6格保持1，外積另外6格原本是0、扣掉後變成−1。因此剩餘非零格為 \\(6+6=12\\)，係數絕對值總和也是12。第一步從8格增到12格，後續六項會把它們抵消。</p></details><h3 id=\"practice-18\">18. 完整係數等式的兩個方向</h3><p>證明 \\(T=\\sum_r u_r\\otimes v_r\\otimes w_r\\) 等價於 \\(Wh=\\operatorname{vec}(AB)\\) 對所有輸入成立，其中 \\(h_r=(u_r^Ta)(v_r^Tb)\\)，\\(\\operatorname{vec}\\) 沿本篇列優先順序展開。</p><details><summary>展開解答</summary>\n<p>先證充分：第 \\(k\\) 個輸出為：</p>\n\\[\\begin{aligned}\n\\sum_r w_{kr}h_r\n&=\\sum_i\\sum_j\n  \\Bigl(\\sum_r u_{ir}v_{jr}w_{kr}\\Bigr)a_i b_j\\\\\n&=\\sum_i\\sum_j T_{ijk}a_i b_j.\n\\end{aligned}\\]\n<p>這就是直接矩陣乘法。再證必要：若所有輸入都正確，固定 \\(i,j\\)，取 \\(a=e_i,b=e_j\\)。第 \\(k\\) 個輸出便給 \\(\\sum_r u_{ir}v_{jr}w_{kr}=T_{ijk}\\)。對全部 \\(i,j,k\\) 皆成立，就得到整個張量相等。兩個方向都只用有限和與單一位置的基底輸入。</p></details>"
+    },
+    {
+      "id": "practice-4",
+      "title": "練習 19–24：錯路由、動作與發布因素",
+      "html": "<h3 id=\"practice-19\">19. 從錯號找一組最短見證</h3><p>把原 Strassen 的 \\(h_7\\) 在最後輸出中的負號改成正號。取 \\(A=B=E_{11}\\)，求正確輸出與錯誤方案輸出。</p><details><summary>展開解答</summary><p>直接乘積是 \\(E_{11}\\)。此時 \\(h_1=1,h_2=0,h_3=0,h_4=0,h_5=0,h_6=0,h_7=1\\)。原公式的 \\(c_{22}=0+1-0-1=0\\)，錯號後變成2。因此兩張輸出是：</p>\\[\nC=\\begin{pmatrix}1&0\\\\0&0\\end{pmatrix},\\qquad\nC_{\\text{錯}}=\\begin{pmatrix}1&0\\\\0&2\\end{pmatrix}.\n\\]\n<p>這一對單一位置輸入直接讀到差值係數 \\(2\\)。若改送零矩陣，兩張答案都為零，便看不到這個差異。</p></details><h3 id=\"practice-20\">20. 原課兩個動作留下什麼</h3><p>第一動作 \\(u=v=w=e_1\\)，第二動作 \\(u=e_1,v=e_2,w=e_3\\)。用開頭 \\(A=\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix},B=\\begin{pmatrix}5&6\\\\7&8\\end{pmatrix}\\) 求兩步輸出，並寫出尚待補齊的四個輸出式。</p><details><summary>展開解答</summary>\n<p>兩項乘積為5、6，分別送到 \\(c_{11},c_{21}\\)，故暫時輸出為 \\(\\begin{pmatrix}5&0\\\\6&0\\end{pmatrix}\\)。從正確符號式扣掉已做部分，剩餘：</p>\n\\[\\begin{aligned}\ns_{11}&=a_{12}b_{21},\\\\\ns_{12}&=a_{11}b_{12}+a_{12}b_{22},\\\\\ns_{21}&=a_{21}b_{11}+a_{22}b_{21}-a_{11}b_{12},\\\\\ns_{22}&=a_{21}b_{12}+a_{22}b_{22}.\n\\end{aligned}\\]\n<p>數字分別為14、22、37、50，和暫時輸出相加即正確 \\(AB\\)。第三式的負項記錄了第二動作放入的多餘項。</p></details><h3 id=\"practice-21\">21. 補成十步，再刪掉多餘兩步</h3><p>接第20題，第三動作仍取 \\(u=e_1,v=e_2\\)，但 \\(w=-e_3\\)，後面補一般算法剩下七項。列出十個乘積與最終輸出，並指出可刪去的步驟。</p><details><summary>展開解答</summary>\n<p>十個乘積依序為 \\((5,6,6,14,6,16,15,28,18,32)\\)。第三個值仍為6，但輸出權重為負。四個答案：</p>\n\\[\\begin{aligned}\nc_{11}&=5+14=19,\\\\\nc_{12}&=6+16=22,\\\\\nc_{21}&=6-6+15+28=43,\\\\\nc_{22}&=18+32=50.\n\\end{aligned}\\]\n<p>第2、3步的外積互相相反，整組刪去，所有輸入下的結果都不變，剩下一般八乘法。基本總分則由−10提高成−8。</p></details><h3 id=\"practice-22\">22. 係數集合變小，原始動作有多少</h3><p>二階乘法三個向量皆長度4，排除零向量。係數分別取自 \\(\\{-1,0,1\\}\\) 與 \\(\\{0,1\\}\\) 時，各有多少組有序三元組？</p><details><summary>展開解答</summary><p>三值情況，每個向量有 \\(3^4-1=80\\) 種，三元組共 \\(80^3=512000\\)。二值情況，每個向量有 \\(2^4-1=15\\) 種，共 \\(15^3=3375\\)。這裡直接數係數選項，沒有把產生相同外積的不同表示合併。</p></details><h3 id=\"practice-23\">23. 七十六項方案需要多大的係數表</h3><p>對 \\(4\\times5\\) 乘 \\(5\\times5\\)，使用76項。求 \\(U,V,W\\) 與目標係數陣列的尺寸、目標非零格數。</p><details><summary>展開解答</summary><p>左輸入有20格，右輸入25格，輸出20格。因此 \\(U\\) 是 \\(20\\times76\\)、\\(V\\) 是 \\(25\\times76\\)、\\(W\\) 是 \\(20\\times76\\)。目標張量尺寸 \\(20\\times25\\times20\\)，共10000格。每個輸出含5個配對，共 \\(20\\cdot5=100\\) 個1，其餘9900格為0。</p></details><h3 id=\"practice-24\">24. 讀官方因素的一欄</h3><p>官方76項資料的第一項為 \\(a_{32}(b_{22}+b_{24}-b_{42})\\)，只送入 \\(c_{32}\\)。若 \\(a_{32}=2,b_{22}=3,b_{24}=5,b_{42}=1\\)，求該項對整張輸出的貢獻。它展開後有哪些交叉項？</p><details><summary>展開解答</summary><p>右組合為 \\(3+5-1=7\\)，乘積為 \\(2\\cdot7=14\\)。輸出貢獻是 \\(4\\times5\\) 矩陣，只有第3列第2欄為14，其餘為0。展開後是 \\(a_{32}b_{22}+a_{32}b_{24}-a_{32}b_{42}\\)。其中的額外配對會與其他75項一起抵消，整張係數表加總後才是完整矩形乘法。</p></details>"
+    },
+    {
+      "id": "practice-5",
+      "title": "練習 25–30：輸出順序、分塊與模二",
+      "html": "<h3 id=\"practice-25\">25. 把官方的輸出向量排回來</h3><p>某官方因素產生 \\(Wh=(19,43,22,50)^T\\)，採 \\(C^T\\) 的列優先順序。求正確 \\(C\\)，並寫出一般 \\(m\\times p\\) 輸出的 Python 還原式。</p><details><summary>展開解答</summary><p>先排成 \\(\\begin{pmatrix}19&43\\\\22&50\\end{pmatrix}=C^T\\)，再轉置得：</p>\\[\nC=\\begin{pmatrix}19&22\\\\43&50\\end{pmatrix}.\n\\]\n<p>一般式為 <code>(W @ h).reshape(p, m).T</code>。若直接排成 \\(m\\times p\\)，同一串數字會被放到不同位置。讀資料時，輸出展開順序是算法的一部分。</p></details><h3 id=\"practice-26\">26. 手算七十六項例子的第三列第二欄</h3><p>沿正文官方76項實例，\\(A\\) 第三列為 \\((-1,2,2,-2,-1)\\)，\\(B\\) 第二欄為 \\((-1,-2,2,-2,-2)^T\\)。求 \\(c_{32}\\)，並說明如何用它對照官方因素輸出。</p><details><summary>展開解答</summary><p>逐項相乘得到 \\(1,-4,4,4,2\\)，相加為 \\(1-4+4+4+2=7\\)。官方因素的完整輸出中，第三列第二欄也應為7。這個直接內積給出一個容易手算的位置；完整係數等式則同時涵蓋其他19個輸出。</p></details><h3 id=\"practice-27\">27. 兩階區塊組成的七十六乘法</h3><p>每個小區塊為 \\(2\\times2\\)，套用 \\(4\\times5\\) 乘 \\(5\\times5\\) 的76項方案。求整體輸入/輸出尺寸、底層一般算法的純量乘法數，以及直接算法次數。</p><details><summary>展開解答</summary><p>左矩陣 \\(8\\times10\\)，右矩陣 \\(10\\times10\\)，輸出 \\(8\\times10\\)。76個區塊乘法各用8個純量乘法，所以總數608。直接整張乘法需要 \\(8\\cdot10\\cdot10=800\\) 次，少192次。前後區塊線性組合的加減要另外計入所選成本模型。</p></details><h3 id=\"practice-28\">28. 矩形遞迴做兩層</h3><p>每層都用 \\(4\\times5\\times5\\) 的76項型態，第二層結束到純量。求矩陣尺寸與乘法次數，並與直接算法比較。</p><details><summary>展開解答</summary><p>兩層的左尺寸是 \\(4^2\\times5^2=16\\times25\\)，右尺寸 \\(25\\times25\\)，輸出 \\(16\\times25\\)。乘法 \\(76^2=5776\\)，直接算法 \\(16\\cdot25\\cdot25=10000\\)。這個矩形家族每層三個尺寸依 \\(4,5,5\\) 倍增，不能把它寫成三個相同的方陣邊長。</p></details><h3 id=\"practice-29\">29. 手算一個模二平方</h3><p>在 \\(\\mathrm{GF}(2)\\) 中計算 \\(A^2\\)，其中 \\(A=\\begin{pmatrix}1&1\\\\1&0\\end{pmatrix}\\)。同時列出一般整數乘積。</p><details><summary>展開解答</summary>\n\\[\\begin{gathered}\nA^2_{\\mathbb Z}=\n\\begin{pmatrix}2&1\\\\1&1\\end{pmatrix},\\\\\nA^2_{\\mathrm{GF}(2)}=\n\\begin{pmatrix}0&1\\\\1&1\\end{pmatrix}.\n\\end{gathered}\\]\n<p>只有左上格需要把 \\(1+1=2\\) 取模二變0。其他三格都是1。逐步模二和最後一起取模二相同，因為模運算保留加法與乘法。</p></details><h3 id=\"practice-30\">30. 為什麼四十七項要標出模二</h3><p>令四階 \\(A=B=E_{11}\\)。官方47項因素在一般整數下多出 \\(c_{13}=c_{31}=2\\)。寫出整數結果、模二結果，並說明正確性等式使用哪個運算域。</p><details><summary>展開解答</summary>\n\\[\\begin{gathered}\nC_{\\mathbb Z}=\n\\begin{pmatrix}1&0&2&0\\\\0&0&0&0\\\\2&0&0&0\\\\0&0&0&0\\end{pmatrix},\\\\\nC_{\\mathrm{GF}(2)}=E_{11}.\n\\end{gathered}\\]\n<p>兩個2取模二都為0。這套因素滿足 \\(\\sum_r u_r\\otimes v_r\\otimes w_r=T\\) 於 \\(\\mathrm{GF}(2)\\)，一般整數中對應的是兩邊係數相差偶數。採用該運算域後，所有輸入上的抵消規則才與因素相合。</p></details>"
+    },
+    {
+      "id": "practice-6",
+      "title": "練習 31–36：完整係數、時間目標與程式",
+      "html": "<h3 id=\"practice-31\">31. 從全部偶數差值推出正確性</h3><p>某二元因素方案的4096個整數係數差，全部屬於 \\(\\{0,2,4,6,8\\}\\)。證明它在模二下對所有輸入正確。</p><details><summary>展開解答</summary><p>每個差值取模二皆為0，所以重建係數陣列與目標在 \\(\\mathrm{GF}(2)\\) 逐格相等。對任意二元 \\(a,b\\)，第 \\(k\\) 個輸出差為 \\(\\sum_{i,j}\\Delta T_{ijk}a_i b_j\\)，每項係數 \\(\\Delta T_{ijk}=0\\)，總和為0。這對所有 \\(k\\) 皆成立，故輸出矩陣完全相同。</p></details><h3 id=\"practice-32\">32. 六十四階模二矩陣的三種乘法數</h3><p>對 \\(64\\times64\\) 模二矩陣，一般算法、以四階49項遞迴、以四階47項遞迴到純量，各需幾次乘法？</p><details><summary>展開解答</summary><p>\\(64=4^3\\)。一般算法 \\(64^3=262144\\) 次，49項方案 \\(49^3=117649\\) 次，47項方案 \\(47^3=103823\\) 次。最後兩者相差13826次。47項的遞迴式為 \\(M(n)=47M(n/4)\\)，基底 \\(M(1)=1\\)，所以 \\(M(n)=n^{\\log_4 47}\\)。</p></details><h3 id=\"practice-33\">33. 時間權重在哪裡改變勝負</h3><p>方案甲用76次乘法、時間1.4；方案乙用80次、時間1.0。分數 \\(G=-R-\\lambda T\\)，其中 \\(\\lambda\\ge0\\)。求兩者平手時的 \\(\\lambda\\)，並判斷兩側誰較好。</p><details><summary>展開解答</summary>\n\\[\\begin{aligned}\n-76-1.4\\lambda&=-80-\\lambda\\\\\n0.4\\lambda&=4\\\\\n\\lambda&=10.\n\\end{aligned}\\]\n<p>當 \\(0\\le\\lambda\\lt10\\)，甲分數較高；當 \\(\\lambda\\gt10\\)，乙分數較高。以 \\(\\lambda=20\\) 代入，甲−104、乙−100，所以乙較好。這裡的時間是題目給定的示例數值。</p></details><h3 id=\"practice-34\">34. 找到七十六項，數學上已經知道什麼</h3><p>若已精確驗得一個目標張量有76項外積分解，對最少所需項數 \\(R_{\\min}\\) 可得什麼結論？還要什麼結果才可寫 \\(R_{\\min}=76\\)？</p><details><summary>展開解答</summary><p>已構造出76項方案，所以 \\(R_{\\min}\\le76\\)。若另證明所有少於76項的分解都不存在，也就是 \\(R_{\\min}\\ge76\\)，兩個不等式合起來才得到相等。本文從官方資料重建的是具體上界與可執行算法；若題目另給下界，就能接著判定是否最少。</p></details><h3 id=\"practice-35\">35. 大矩陣分一層與向量長度</h3><p>一個 \\(20480\\times20480\\) 矩陣按 \\(4\\times4\\) 等分，每個區塊尺寸為何？另比較 \\(4\\times5\\) 乘 \\(5\\times5\\) 與六階乘法所需 \\(u,v,w\\) 長度。</p><details><summary>展開解答</summary><p>每個區塊為 \\(5120\\times5120\\)。只做一層時，係數方案組合這些大區塊，底層區塊沿既有乘法計算。矩形問題需要長度 \\(20,25,20\\)，六階問題需要 \\(36,36,36\\)。直接產生六階方案時，動作表示需支援長度36；以分塊使用現有方案時，則維持原係數向量長度，把各位置換成區塊。</p></details><h3 id=\"practice-36\">36. 寫出完整係數比較，執行一次錯號</h3><p>寫一個函式建立矩陣乘法的目標係數，與 \\(U,V,W\\) 外積和比較；支援原課與官方兩種輸出順序，以及選擇模二。用原七項因素執行，再把第七個輸出欄反號。</p><details><summary>展開解答</summary>\n<p>目標索引來自 \\(a_{ij}b_{jk}\\) 送到 \\(c_{ik}\\)。原課輸出索引為 \\(ip+k\\)，官方轉置索引為 \\(km+i\\)，以下 Python 索引皆從0開始。</p>\n<pre tabindex=\"0\" aria-label=\"Python程式碼\"><code>import numpy as np\n\ndef coefficient_difference(U, V, W, m, n, p,\n                           transposed=False, modulus=None):\n    U = np.asarray(U, dtype=np.int64)\n    V = np.asarray(V, dtype=np.int64)\n    W = np.asarray(W, dtype=np.int64)\n    target = np.zeros((m*n, n*p, m*p), dtype=np.int64)\n    for i in range(m):\n        for j in range(n):\n            for k in range(p):\n                out = k*m+i if transposed else i*p+k\n                target[i*n+j, j*p+k, out] = 1\n    rebuilt = np.einsum(&quot;ir,jr,kr-&gt;ijk&quot;, U, V, W)\n    difference = rebuilt - target\n    if modulus is not None:\n        difference %= modulus\n    return difference\n\nU = np.array([[1,0,1,0,1,0,1],\n              [0,0,1,1,0,0,0],\n              [0,0,0,0,0,1,-1],\n              [1,1,0,-1,0,1,0]])\nV = np.array([[1,-1,0,0,0,1,1],\n              [0,0,0,0,1,0,1],\n              [0,1,0,1,0,0,0],\n              [1,0,1,1,-1,0,0]])\nW = np.array([[1,1,-1,1,0,0,0],\n              [0,0,1,0,1,0,0],\n              [0,1,0,0,0,1,0],\n              [1,0,0,0,1,-1,-1]])\ndifference = coefficient_difference(U, V, W, 2, 2, 2)\nprint(difference.shape, np.count_nonzero(difference))\nW_wrong = W.copy()\nW_wrong[:, 6] *= -1\nwrong = coefficient_difference(U, V, W_wrong, 2, 2, 2)\nprint(np.argwhere(wrong != 0).tolist())\n</code></pre>\n<p>第一行輸出 <code>(4, 4, 4) 0</code>，表示64個係數差皆為零。錯號後的非零索引為 <code>[[0,0,3],[0,1,3],[2,0,3],[2,1,3]]</code>，全部出現在第四個輸出。它們正是 \\(2(a_{11}-a_{21})(b_{11}+b_{12})\\) 的係數位置。</p>\n<p>改讀官方因素時用 <code>transposed=True</code>；模二因素再加 <code>modulus=2</code>。判定條件始終是完整係數差為零，和第18題的證明直接對應。</p></details>"
+    }
+  ],
+  "exercises": [
+    {
+      "number": 1,
+      "question": "\\(m\\times n\\) 乘 \\(n\\times p\\)，一般逐格算法的純量乘法數是？",
+      "options": [
+        "\\(m+n+p\\)",
+        "\\(mp(n-1)\\)",
+        "\\(mnp\\)",
+        "\\(m^2p^2\\)"
+      ],
+      "answer": 2,
+      "explanation": "共有 \\(mp\\) 個輸出，每個輸出含 \\(n\\) 個乘積，相乘得 \\(mnp\\)。"
+    },
+    {
+      "number": 2,
+      "question": "沿原課 \\(h_7=(a_{11}-a_{21})(b_{11}+b_{12})\\)，最後一格應怎麼組合？",
+      "options": [
+        "\\(h_5+h_1-h_6-h_7\\)",
+        "\\(h_5+h_1-h_6+h_7\\)",
+        "\\(h_1+h_2-h_3+h_4\\)",
+        "\\(h_6+h_2\\)"
+      ],
+      "answer": 0,
+      "explanation": "依此 \\(h_7\\) 定義，減去它才會消掉多餘的 \\(a_{11}b_{11},a_{11}b_{12}\\) 等項，留下 \\(a_{21}b_{12}+a_{22}b_{22}\\)。"
+    },
+    {
+      "number": 3,
+      "question": "原課七乘法的輸入與輸出加減總數是？",
+      "options": [
+        "7",
+        "8",
+        "10",
+        "18"
+      ],
+      "answer": 3,
+      "explanation": "輸入線性組合10次加減，四個輸出組合8次，共18。"
+    },
+    {
+      "number": 4,
+      "question": "一次乘法成本 \\(\\mu\\)，一次加減成本 \\(\\alpha\\)，皆正。原二階七乘法成本較低的條件是？",
+      "options": [
+        "\\(\\mu\\gt\\alpha\\)",
+        "\\(\\mu\\gt14\\alpha\\)",
+        "\\(\\mu\\lt14\\alpha\\)",
+        "\\(\\mu=7\\alpha\\)"
+      ],
+      "answer": 1,
+      "explanation": "比較 \\(7\\mu+18\\alpha\\lt8\\mu+4\\alpha\\)，移項即得 \\(\\mu\\gt14\\alpha\\)。"
+    },
+    {
+      "number": 5,
+      "question": "四階方陣一路使用二階七乘法到純量，需要幾次乘法？",
+      "options": [
+        "16",
+        "56",
+        "49",
+        "64"
+      ],
+      "answer": 2,
+      "explanation": "兩層各分成七個子問題，總數 \\(7^2=49\\)。"
+    },
+    {
+      "number": 6,
+      "question": "Strassen 公式能用在矩陣區塊上的主要代數原因是？",
+      "options": [
+        "所有區塊都可以交換相乘",
+        "分配律成立，並保留左區塊乘右區塊的次序",
+        "所有區塊必須可逆",
+        "每個區塊都要是對角矩陣"
+      ],
+      "answer": 1,
+      "explanation": "展開後相同順序的區塊乘積相互抵消，整個推導使用分配律，不需要把左右乘法次序互換。"
+    },
+    {
+      "number": 7,
+      "question": "固定 \\(B\\) 時，哪個等式對所有相容矩陣成立？",
+      "options": [
+        "\\((A_1+A_2)B=A_1B+A_2B\\)",
+        "\\((A_1+A_2)B=A_1B^2+A_2\\)",
+        "\\((A_1+A_2)(B_1+B_2)=A_1B_1+A_2B_2\\)",
+        "\\(AB=BA\\)"
+      ],
+      "answer": 0,
+      "explanation": "矩陣乘法對每個輸入分別線性。若兩側都相加，要展開成四項。"
+    },
+    {
+      "number": 8,
+      "question": "對 \\(m\\times n\\) 乘 \\(n\\times p\\) 的 \\(R\\) 項方案，\\(U\\) 的尺寸是？",
+      "options": [
+        "\\(m\\times n\\)",
+        "\\(R\\times np\\)",
+        "\\(mp\\times R\\)",
+        "\\(mn\\times R\\)"
+      ],
+      "answer": 3,
+      "explanation": "\\(a\\) 長度為 \\(mn\\)，每一欄 \\(u_r\\) 用來形成 \\(u_r^Ta\\)，共有 \\(R\\) 欄。"
+    },
+    {
+      "number": 9,
+      "question": "第 \\(r\\) 個乘積對第 \\(k\\) 個輸出的 \\(a_i b_j\\) 係數是？",
+      "options": [
+        "\\(u_{ir}+v_{jr}+w_{kr}\\)",
+        "\\(u_{ir}v_{jr}w_{kr}\\)",
+        "\\(u_{ir}v_{jr}\\) 永遠就足夠",
+        "\\(w_{kr}^2\\)"
+      ],
+      "answer": 1,
+      "explanation": "將 \\(w_{kr}(u_r^Ta)(v_r^Tb)\\) 展開，即得到三個係數的乘積。"
+    },
+    {
+      "number": 10,
+      "question": "完整的雙線性算法正確性條件是？",
+      "options": [
+        "只在零輸入時輸出零",
+        "只要總乘法數比較少",
+        "每個中間乘積都非負",
+        "\\(T=\\sum_r u_r\\otimes v_r\\otimes w_r\\)"
+      ],
+      "answer": 3,
+      "explanation": "這個等式逐一對齊所有 \\(a_i b_j\\) 的輸出係數；固定 \\(a=e_i,b=e_j\\) 也能證明它是必要條件。"
+    },
+    {
+      "number": 11,
+      "question": "若完整係數差在 \\((i,j,k)\\) 有非零值，如何讓實際輸出看見它？",
+      "options": [
+        "只送全零輸入",
+        "把所有係數換成絕對值",
+        "取 \\(a=e_i,b=e_j\\)，看第 \\(k\\) 個輸出",
+        "只比較乘法次數"
+      ],
+      "answer": 2,
+      "explanation": "單一位置輸入讓其他 \\(a_{i'}b_{j'}\\) 皆為零，直接讀出該差值係數。"
+    },
+    {
+      "number": 12,
+      "question": "原 Strassen 第一項後，剩餘係數的非零格數從8變成多少？",
+      "options": [
+        "12",
+        "0",
+        "7",
+        "16"
+      ],
+      "answer": 0,
+      "explanation": "第一個外積有8格，其中2格消掉目標的1，另6格產生−1；目標剩6格，合計12。"
+    },
+    {
+      "number": 13,
+      "question": "每步回饋−1，完整方案共用 \\(R\\) 步，未折扣總回饋是？",
+      "options": [
+        "\\(R\\)",
+        "\\(-1/R\\)",
+        "\\(0\\)",
+        "\\(-R\\)"
+      ],
+      "answer": 3,
+      "explanation": "把 \\(R\\) 次的−1直接相加即得−R；完成方案中，步數較少者分數較高。"
+    },
+    {
+      "number": 14,
+      "question": "原課遊戲第二步 \\(u=e_1,v=e_2,w=e_3\\)，會把什麼送到哪裡？",
+      "options": [
+        "\\(a_{11}b_{11}\\) 送到 \\(c_{11}\\)",
+        "\\(a_{12}b_{21}\\) 送到 \\(c_{12}\\)",
+        "\\(a_{11}b_{12}\\) 送到 \\(c_{21}\\)",
+        "\\(a_{21}b_{12}\\) 送到 \\(c_{22}\\)"
+      ],
+      "answer": 2,
+      "explanation": "前兩個向量選出 \\(a\\) 第一格與 \\(b\\) 第二格，第三個向量選輸出第三格 \\(c_{21}\\)。"
+    },
+    {
+      "number": 15,
+      "question": "要抵消前一題的動作，可選哪組向量？",
+      "options": [
+        "\\((-e_1,e_2,-e_3)\\)",
+        "\\((e_1,e_2,-e_3)\\)",
+        "\\((e_1,-e_2,-e_3)\\)",
+        "\\((e_1,e_2,e_3)\\)"
+      ],
+      "answer": 1,
+      "explanation": "只反轉一個向量使外積反號。若兩個向量同時反號，原動作反而保持。"
+    },
+    {
+      "number": 16,
+      "question": "長度4、係數來自 \\(\\{-1,0,1\\}\\) 且非零的向量有幾個？",
+      "options": [
+        "80",
+        "16",
+        "64",
+        "81"
+      ],
+      "answer": 0,
+      "explanation": "共有 \\(3^4=81\\) 組係數，扣掉全零向量剩80。"
+    },
+    {
+      "number": 17,
+      "question": "2022年原課的76次方案對應哪個問題？",
+      "options": [
+        "所有實數四階矩陣只需47次",
+        "模二二階矩陣76次",
+        "實數 \\(4\\times5\\) 乘 \\(5\\times5\\)",
+        "任意尺寸矩陣固定76次"
+      ],
+      "answer": 2,
+      "explanation": "原表的 \\((4,5,5)\\) 實數欄列76；比較值80是當時較好的既有方案，逐格算法是100。"
+    },
+    {
+      "number": 18,
+      "question": "官方因素將輸出排成 \\(C^T\\) 的列優先順序。如何還原 \\(m\\times p\\) 的 \\(C\\)？",
+      "options": [
+        "<code>(W @ h).reshape(m, p)</code>",
+        "<code>(W @ h).reshape(m*p, 1)</code>",
+        "<code>W.T @ h</code>",
+        "<code>(W @ h).reshape(p, m).T</code>"
+      ],
+      "answer": 3,
+      "explanation": "先排成 \\(p\\times m\\) 的轉置矩陣，再轉置回原輸出。"
+    },
+    {
+      "number": 19,
+      "question": "模二中 \\(1+1\\) 等於多少？",
+      "options": [
+        "0",
+        "1",
+        "2",
+        "−2"
+      ],
+      "answer": 0,
+      "explanation": "把整數和2取除以2的餘數，得到0。"
+    },
+    {
+      "number": 20,
+      "question": "官方四階47項因素滿足的係數等式在哪個運算域？",
+      "options": [
+        "一般實數直接運算",
+        "\\(\\mathrm{GF}(2)\\)",
+        "任何運算都不用指定",
+        "只有正整數"
+      ],
+      "answer": 1,
+      "explanation": "其一般整數係數差有偶數項，取模二後全部消掉，係數等式在 \\(\\mathrm{GF}(2)\\) 成立。"
+    },
+    {
+      "number": 21,
+      "question": "以47項四階方案遞迴，邊長16的模二方陣需要幾次純量乘法？",
+      "options": [
+        "47",
+        "2401",
+        "4096",
+        "2209"
+      ],
+      "answer": 3,
+      "explanation": "\\(16=4^2\\)，因此 \\(47^2=2209\\)。"
+    },
+    {
+      "number": 22,
+      "question": "分數 \\(G=-R-\\lambda T\\) 中，增加非負 \\(\\lambda\\) 會加重哪個因素？",
+      "options": [
+        "輸出矩陣的欄數",
+        "實際執行時間",
+        "輸入的最大元素",
+        "演算法名稱"
+      ],
+      "answer": 1,
+      "explanation": "時間的懲罰是 \\(-\\lambda T\\)，較大的 \\(\\lambda\\) 讓同樣時間差對分數產生較大影響。"
+    },
+    {
+      "number": 23,
+      "question": "原課2022年的大型矩陣硬體實驗採哪種切分？",
+      "options": [
+        "按4×4區塊只拆一層，底層使用既有乘法",
+        "一路遞迴拆到純量",
+        "每個矩陣都縮成4×4像素",
+        "每個元素各啟動一個搜尋agent"
+      ],
+      "answer": 0,
+      "explanation": "原片明確說明沒有繼續遞迴；硬體量測是在單層大區塊安排下取得。"
+    },
+    {
+      "number": 24,
+      "question": "已找到並精確證明一個 \\(R\\) 項分解，對最少項數 \\(R_{\\min}\\) 可得什麼？",
+      "options": [
+        "\\(R_{\\min}=R\\) 必然成立",
+        "\\(R_{\\min}\\gt R\\)",
+        "\\(R_{\\min}\\le R\\)",
+        "\\(R_{\\min}=0\\)"
+      ],
+      "answer": 2,
+      "explanation": "具體分解提供一個可行上界；若另有相同數值的下界，才能合併成最小值等式。"
+    }
+  ]
+}

@@ -1,0 +1,622 @@
+{
+  "id": "speech-generation",
+  "title": "讓模型開口：從語音接龍到邊說邊想",
+  "topic": "語音與語言",
+  "summary": "從語音接龍追到第一段真正播放：比較多層 token 排列、文字語音對齊與 STITCH，親手算推理緩衝，再看插話、附和與時間評估。",
+  "level": "中階",
+  "minutes": 130,
+  "prerequisites": [
+    "speech-representation"
+  ],
+  "routes": [
+    "speech",
+    "local-llm",
+    "coding-agent",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "ml2025-speech",
+      "title": "2025 春・語言模型如何學會說話",
+      "url": "https://www.youtube.com/watch?v=gkAyqoQkOSk",
+      "year": 2025,
+      "kind": "video",
+      "pdf": "sources/pdf/ml2025-speech.pdf",
+      "read": "本次完整閱讀 72 頁 PDF 與 2,350 則創作者繁中字幕（00:00–1:31:18），逐張核對採用的 1080p 原片畫面。官方課程項目 ml2025-spring-t01-r015。"
+    },
+    {
+      "id": "genai-ml2025-speechllm",
+      "title": "2025 秋・語音語言模型發展史",
+      "url": "https://www.youtube.com/watch?v=CbIPjrOj2Tc",
+      "year": 2025,
+      "kind": "video",
+      "pdf": "sources/pdf/genai-ml2025-speechllm.pdf",
+      "read": "本次補充閱讀 PDF 第 74–128 頁、字幕第 3098–4458 則（1:41:59–2:29:01）：TASTE、偏好學習、STITCH、full-duplex 與時間評估。官方課程項目 genai-ml2025-fall-t01-r016。"
+    },
+    {
+      "id": "speech-taste-v2",
+      "title": "TASTE: Text-Aligned Speech Tokenization and Embedding for Spoken Language Modeling（v2）",
+      "url": "https://arxiv.org/abs/2504.07053v2",
+      "year": 2025,
+      "kind": "paper",
+      "pdf": "sources/papers/speech-taste-2504.07053v2.pdf",
+      "read": "閱讀第 1–7、15 頁，核對深層 K／淺層 V、4 層 512 碼字 RVQ、CosyVoice unit decoder、平行輸出與文字 tokenizer 映射。"
+    },
+    {
+      "id": "speech-stitch-v1",
+      "title": "STITCH: Simultaneous Thinking and Talking with Chunked Reasoning for Spoken Language Models（v1）",
+      "url": "https://arxiv.org/abs/2507.15375v1",
+      "year": 2025,
+      "kind": "paper",
+      "pdf": "sources/papers/speech-stitch-2507.15375v1.pdf",
+      "read": "閱讀第 1–10、19 頁；核對 R／S 順序、139／39 首段計數、A100 預算、Table 1a 的回答文字正確率、Table 6 的音訊逐字稿評分、動態推理與外部模型實驗。"
+    },
+    {
+      "id": "genai-ml2025-speech-live",
+      "title": "2025 秋第 10 講直播：語音語言模型與 HW10",
+      "url": "https://www.youtube.com/watch?v=E01xaKppKj0",
+      "year": 2025,
+      "kind": "video",
+      "read": "完整閱讀 453 段原 ASR（00:00–3:43:28.690）、158 段局部重轉與 35 段 medium 問答重轉，並看完全片 56 張分段候選幀。語音表示與發展史對回相關篇；本篇新補 2:14:04 起的提示重建與接龍播放流程，採用 2:14:08 原幀及 28 秒課堂音訊。"
+    },
+    {
+      "id": "speech-landscape-survey-2025-v1",
+      "title": "On The Landscape of Spoken Language Models: A Comprehensive Survey（2025 v1）",
+      "url": "https://arxiv.org/abs/2504.08528v1",
+      "year": 2025,
+      "kind": "paper",
+      "pdf": "sources/papers/speech-landscape-survey-2504.08528v1.pdf",
+      "read": "完整閱讀第1–25頁正文與第38–40頁附錄表格／時間線；逐張查看第2、4、6、10、12、15、20、38、39、40頁。書目第25–37頁供引用查找，未當成其他原論文已讀。課程原Extra採2025年4月11日v1。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "response",
+      "title": "一段回應要走完三個時間點",
+      "html": "<p>你說：「我今天好累，明天的報告還沒做完。」一個常見流程是先做語音辨識，把文字交給語言模型，再把回答送進語音合成。若模型直接讀語音表示，就能把停頓、語氣與聲音事件一起納入輸入。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-000469.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-000469.jpg\" width=\"1920\" height=\"1080\" alt=\"語音先轉成 token，語言模型接龍後再解碼成聲音\" loading=\"lazy\"></a><figcaption>沿著三段追查：tokenizer 整理輸入，LM 決定接下來的序列，detokenizer 產生可播放的波形。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=469s\">春季 07:49</a>，原片畫面）</figcaption></figure><p>讀一個語音模型時，可以先標出三個時間：<strong>第一批 token 產生、第一段音訊備妥、聲音真正開始播放</strong>。這三個點之間還有解碼、封裝、排程與裝置緩衝。要理解「開口快不快」，沿著這條時間線看最直接。</p>\n<p>這篇從語音接龍出發，逐步比較 token 排列、文字與語音對齊、STITCH 的邊說邊算，以及被打斷後的互動。表示與 codec 的六秒實跑放在<a href=\"#/lesson/speech-representation\">前一篇</a>，可以隨時回去直接聽原音與還原。</p>"
+    },
+    {
+      "id": "survey-three-families",
+      "title": "都叫語音 LM，先看它最後吐出什麼",
+      "html": "<p>把同一段「明天早上會下雨嗎？」送進三個模型，輸出可能是接下去的聲音、文字加聲音，或只有一段文字回答。2025 年這篇綜述依模型處理的資料，把語音 LM 分成三族。先看下面三列，就能決定後面該追哪條資料路徑。</p>\n<div class=\"table-wrap\"><table><thead><tr><th>家族</th><th>模型在預測什麼</th><th>讀例子時看哪裡</th></tr></thead><tbody>\n<tr><td>Pure Speech LM<br>純語音 LM</td><td>語音序列的分布 \\(p(s)\\)；給定聲音前綴後，接出後面的聲音</td><td>GSLM、AudioLM、TWIST：追語音單位、接龍順序與波形解碼器</td></tr>\n<tr><td>Speech+Text LM<br>語音＋文字 LM</td><td>文字與語音的聯合分布 \\(p(t,s)\\)</td><td>Moshi、SpiRit-LM：追文字與聲音如何對齊、交錯或平行預測</td></tr>\n<tr><td>Speech-aware Text LM<br>能讀語音的文字 LM</td><td>給定語音與文字指令後的文字回答 \\(p(t_{\\mathrm{out}}\\mid s,t_{\\mathrm{in}})\\)</td><td>SALMONN、Qwen-Audio：追語音編碼器、adapter 與回答文字</td></tr>\n</tbody></table></div>\n<p>表中的 \\(s\\) 表示語音序列，\\(t\\) 表示文字序列。前兩列先描述預訓練的建模目標；若接著學對話或指令，就會加入「在指定輸入下，產生合適輸出」的後訓練資料。例如純語音模型也能用語音問答配對來調整。</p>\n<figure><a href=\"assets/slides/speech-survey-v1/architecture.webp\"><img src=\"assets/slides/speech-survey-v1/architecture.webp\" width=\"1300\" height=\"820\" alt=\"綜述圖1：聲音經encoder與adapter進入sequence model，文字與語音沿不同輸出路徑離開\" loading=\"lazy\"></a><figcaption>先順著箭頭讀：聲音進 encoder，再由 adapter 接到序列模型；要輸出聲音時，右上方還要把表示解碼成波形。三族共享部分積木，啟用的輸入、輸出支線不同。（綜述第 4 頁，圖 1）</figcaption></figure>\n<p><strong>純語音模型也可以借用文字模型的初始權重。</strong>TWIST 就放在第一族：它從文字模型出發，接著用語音單位訓練。分類看的是這個階段學的序列和輸出形式；初始化則回答「參數從哪裡來」。在 <a href=\"#/lesson/speech-generation?section=text-initialization\">文字模型初始化</a>那一節，可以繼續追新增的輸入嵌入與輸出 head。</p>\n<p>實作時先做一個很小的檢查：模型輸出若已經是「明天會下雨」的文字，後面接一個 TTS 就能形成會說話的應用；若模型直接預測語音索引，就往 codec／vocoder 的解碼路徑看。這能快速決定你要除錯的是回答內容、文字轉語音，還是語音 token 本身。</p>\n<p>來源：<a href=\"https://arxiv.org/abs/2504.08528v1\">綜述第 2–6、17–19 頁與表 3</a>。</p>"
+    },
+    {
+      "id": "next-token-training",
+      "title": "語音接龍仍然在預測下一個位置",
+      "html": "<p>假設輸出已排列成一串離散代號 \\(q_1,\\ldots,q_L\\)，語音語言模型學的是：</p>\n<p>\\[\\begin{aligned}p_\\theta(q_{1:L}\\mid c)&=\\prod_{i=1}^{L}p_\\theta(q_i\\mid c,q_{&lt;i}),\\\\ \\mathcal L&=-\\sum_i\\log p_\\theta(q_i\\mid c,q_{&lt;i}).\\end{aligned}\\]</p>\n<p>\\(c\\) 可以是前面一段聲音、文字提示或對話歷史。訓練時使用資料裡真正的前文來預測下一個代號，也就是 teacher forcing；實際生成時則接上模型剛產生的代號。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-000512.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-000512.jpg\" width=\"1920\" height=\"1080\" alt=\"語音模型先用大量聲音預訓練，再由人工標註資料做 SFT\" loading=\"lazy\"></a><figcaption>下一個語音 token 的預測，提供預訓練訊號；後續 SFT 再教模型依指令與對話角色回應。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=512s\">春季 08:32</a>，原片畫面）</figcaption></figure><p>用自訂的小數字感受一下 loss：正確代號的機率若是 0.6，這一步 loss 為 \\(-\\ln0.6\\approx0.511\\)；若只給 0.1，loss 約 2.303。訓練會推動模型增加資料中正確後續的機率。不同排列方式會改變每一步可看到的前文，這是後面幾種架構的共同起點。</p>"
+    },
+    {
+      "id": "tts-conditioning",
+      "title": "念指定文字時，內容已經在條件裡",
+      "html": "<p>Text-to-Speech（TTS）的任務，是給定文字後產生對應的聲音。例如輸入「大家好」，模型主要要決定發音、韻律、語速與音色。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-002735.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-002735.jpg\" width=\"1920\" height=\"1080\" alt=\"BreezyVoice 示範把指定文字轉成聲音\" loading=\"lazy\"></a><figcaption>文字先決定要念什麼，語音模型再產生相應的說法。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=2735s\">春季 45:35</a>，原片畫面）</figcaption></figure><p>若再提供一小段 voice prompt，就能讓模型依照參考聲音的特徵生成。這時條件裡同時有「要說的文字」和「參考怎麼說的聲音」。課堂接著用另一段語音作參考，示範聲音條件的作用。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-002810.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-002810.jpg\" width=\"1920\" height=\"1080\" alt=\"文字與 voice prompt 一起作為語音合成條件\" loading=\"lazy\"></a><figcaption>比較兩個輸入：文字提供內容，參考音訊提供聲音條件。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=2810s\">春季 46:50</a>，原片畫面）</figcaption></figure><p>語音 continuation 則只給一段前文聲音，讓模型自己決定後面說什麼；對話模型再增加了「回應對方」的任務。把條件寫清楚，才容易知道某段示範成功完成了哪個工作。</p>"
+    },
+    {
+      "id": "speech-continuation-failure",
+      "title": "聲音接得下去，內容也可能越走越散",
+      "html": "<p>春季課堂展示直接用語音預訓練模型接龍的結果。有些輸出保留了像人在說話的節奏，轉成文字後，句子卻出現重複、跳接或難以連貫的詞組。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-002950.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-002950.jpg\" width=\"1920\" height=\"1080\" alt=\"課堂語音接龍示範中，紅字標出接續內容的不連貫\" loading=\"lazy\"></a><figcaption>輸出波形之外，再讀一次接續文字，就能看到內容上的失敗。這是課堂示範的結果。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=2950s\">春季 49:10</a>，原片畫面）</figcaption></figure><p>這和訓練訊號很有關係。語音 token 同時裝著發音、音色、時長與內容，模型得花容量處理許多聲學細節。若資料裡完整的知識與推理內容不夠，單靠接續聲音的任務容易先學會局部的語音規律。</p>\n<p>一個實用的測試表可以同時留下原音、輸出音、逐字稿與前後文。遇到「聲音自然但回答離題」，就回到內容評估；遇到「文字正確但字念錯」，則往語音輸出與解碼追。</p>"
+    },
+    {
+      "id": "text-data-budget",
+      "title": "一百萬小時聲音，換算後有多少文字內容？",
+      "html": "<p>課堂用一個粗估來說明資料量：假設每分鐘語音相當於 100 個文字 tokens，那麼一百萬小時會對應：</p>\n<p>\\[\\begin{aligned}N&=10^6\\times60\\times100\\\\&=6\\times10^9\\ \\text{tokens}.\\end{aligned}\\]</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-003025.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-003025.jpg\" width=\"1920\" height=\"1080\" alt=\"把一百萬小時語音按每分鐘一百個文字 token 換算成六十億文字 token\" loading=\"lazy\"></a><figcaption>這個換算使用課堂假設的說話量，讓聲音與文字資料放到同一個內容尺度上比較。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=3025s\">春季 50:25</a>，原片畫面）</figcaption></figure><p>同一張投影片拿 15 兆文字 tokens 作比較。沿用每分鐘 100 tokens 的假設，這相當於約 28.5 萬年連續說話。錄音時數很大，裡面可用的語言內容量仍可能和大型文字語料差一大段。</p>\n<p>這裡的文字 token 估算和 codec 的索引位元率各有用途：前者估內容量，後者算表示與傳輸成本。每分鐘的說話速度、語言與文字 tokenizer 一換，換算結果也會跟著改變。</p>"
+    },
+    {
+      "id": "why-text-helps",
+      "title": "課堂的 scaling 圖，告訴我們可以借用文字能力",
+      "html": "<p>老師引用一項比較文字 LM 與 speech LM 語言表現的研究。圖中橫軸是訓練算力 FLOPs，縱軸分別是 BLIMP、Topic Cloze 與 Story Cloze 的表現；在這項研究的設定下，文字模型的成績隨算力增加得較快。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-003160.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-003160.jpg\" width=\"1920\" height=\"1080\" alt=\"文字與語音模型在三種語言任務中隨訓練算力變化的比較\" loading=\"lazy\"></a><figcaption>黑色方塊為文字 LM、綠色點為 speech LM；三張圖各自有任務與擬合曲線。課堂以這項研究說明文字能力值得引入語音模型。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=3160s\">春季 52:40</a>，原片畫面）</figcaption></figure><p>這給了兩個可執行的方向：初始化時使用已學過大量文字的參數；訓練與生成時加入文字，讓內容有一條較直接的表達方式。接下來的 hybrid generation 同時採用這兩個想法。</p>"
+    },
+    {
+      "id": "text-initialization",
+      "title": "從文字模型出發，再加入語音輸入與輸出",
+      "html": "<p>文字模型已經學過語法、知識與長距離依賴。語音模型可以從它的參數初始化，再加入語音的嵌入、輸出 head 與訓練資料，逐步學會處理新的代號。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-003367.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-003367.jpg\" width=\"1920\" height=\"1080\" alt=\"文字 LM 初始化 spoken LLM，輸出同時包含文字與語音代號\" loading=\"lazy\"></a><figcaption>上排保留要說的文字，下排描述相應的聲音。模型能沿用文字中的語言結構，再學兩種序列如何接合。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=3367s\">春季 56:07</a>，原片畫面）</figcaption></figure><p>實作時會遇到三個接點：輸入語音如何進入 backbone、輸出文字與語音怎麼排列、loss 算在哪些位置。TASTE 使用相同數量的文字與語音位置；其他模型則用交錯區塊、空白或時長對齊。</p>"
+    },
+    {
+      "id": "token-order",
+      "title": "先跑完整排粗層，第一段聲音要等多久？",
+      "html": "<p>假設一段聲音每個時間位置都有三層 token。最直觀的順序，是先生成整段第一層，再生成整段第二層，接著第三層。細層因此能利用整段粗層的內容。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-001796.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-001796.jpg\" width=\"1920\" height=\"1080\" alt=\"先生成完整粗層，再接續完整細層的 layerwise 順序\" loading=\"lazy\"></a><figcaption>同色的一整排先完成，下一種顏色才開始。完整粗層提供較長的條件，但局部聲音所需的細層會比較晚到。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=1796s\">春季 29:56</a>，原片畫面）</figcaption></figure><p>若 decoder 要收到同一時間位置的三層資料才開始還原，第一個位置也得等到第三層走到它。等多久取決於整段長度、每一步耗時，以及 decoder 實際需要多少前後文。</p>\n<p>所以「總共產生多少 token」與「第一段何時能播」要分別追。兩種排列總工作量可能接近，第一個可用結果出現的時間卻相差很多。</p>"
+    },
+    {
+      "id": "coarse-fine-models",
+      "title": "粗層依序生成，細層也能用另一個模型補",
+      "html": "<p>課堂用 VALL-E 類型的設計說明另一種分工：先用 autoregressive 模型產生粗層，再由 non-autoregressive 模型根據已有資訊補細層。後段可以在時間位置上平行計算。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-001876.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-001876.jpg\" width=\"1920\" height=\"1080\" alt=\"粗層由 autoregressive LM 生成，細層由另一個 non-autoregressive LM 補齊\" loading=\"lazy\"></a><figcaption>把時間上的接龍和聲學細節的補全交給不同模型。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=1876s\">春季 31:16</a>，原片畫面）</figcaption></figure><p>平行補細節能減少逐時間步的等待，條件資料何時備妥仍會決定何時開始。如果細層模型讀取整段粗層，它就要等那一段先生成完；若目標是即時回話，可以再把條件與解碼都改成分段。</p>\n<p>評估這種架構時，記錄粗層完成、細層完成與第一段波形完成三個時間點，就能看出等待主要落在哪一段。</p>"
+    },
+    {
+      "id": "time-interleaving",
+      "title": "同樣十二個索引，第一幀可以從第九步提早到第三步",
+      "html": "<p>換成按時間排列：先產生時間 1 的三層，再做時間 2 的三層。只要第一小段的條件湊齊，支援分段的 decoder 就有機會開始工作。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-001960.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-001960.jpg\" width=\"1920\" height=\"1080\" alt=\"同一時間位置的各層 token 交錯排列，逐段交給解碼器\" loading=\"lazy\"></a><figcaption>粉、藍、黃先湊齊時間 1，再往時間 2 前進。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=1960s\">春季 32:40</a>，原片畫面）</figcaption></figure><p>下面是講義自訂的排程例子：4 個時間位置、每個位置 3 層，每產生一個索引花 10 ms；decoder 需要同一位置的全部三層。先跑整層時，時間 1 的最後一層在第 \\(4+4+1=9\\) 步才到；按時間交錯則在第 3 步到。</p><figure><a href=\"assets/experiments/speech-codec/generation-order.png\"><img src=\"assets/experiments/speech-codec/generation-order.png\" width=\"1780\" height=\"460\" alt=\"layer-first 與 time-first 各十二步的教學排程\" loading=\"lazy\"></a><figcaption>自訂計算：第一個完整位置分別在 90 ms 與 30 ms 備妥；兩種順序總共都是 12 個索引步驟。</figcaption></figure><p>這裡算的是資訊湊齊時間。實際首段音訊還要接上 decoder 的運算與所需前後文；把這些時間加到同一張時間線，才能得到第一次播放的時刻。</p>"
+    },
+    {
+      "id": "parallel-layers",
+      "title": "同一步多個 head，會遇到同幀依賴",
+      "html": "<p>如果大模型每個時間位置只算一次，再讓多個輸出 head 同時預測各層，沿時間的昂貴計算就能縮短。例如每秒 50 幀、8 層，展平是每秒 400 個索引；每幀一個大模型步驟則是每秒 50 步。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-002220.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-002220.jpg\" width=\"1920\" height=\"1080\" alt=\"同一個主模型輸出多個層的代號\" loading=\"lazy\"></a><figcaption>每個 head 可以使用共同的歷史表示。細層若需要同幀剛產生的粗層，還要安排取得這個條件的方式。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=2220s\">春季 37:00</a>，原片畫面）</figcaption></figure><p>把同幀各層完全平行預測時，常見的分解近似是 \\(\\prod_q p(k_{t,q}\\mid h_t)\\)。相較之下，逐層生成可以使用 \\(p(k_{t,q}\\mid h_t,k_{t,&lt;q})\\)，把這一幀已產生的粗層也放進條件。</p>\n<p>要保留這種依賴，可以延後細層，或用一個較小的 depth 模型在同一幀內依序算。下一節先看延後的做法。</p>"
+    },
+    {
+      "id": "acoustic-delay",
+      "title": "Acoustic delay：讓細層晚一步，讀到對應的粗層",
+      "html": "<p>把第一層當作粗層，第二、三層依序延後一、兩個主模型步驟。用 \\(k_{t,q}\\) 表示時間 \\(t\\) 的第 \\(q\\) 層，最前面幾步可以排成：</p><div class=\"table-wrap\"><table><thead><tr><th>主模型步驟</th><th>粗層 q=1</th><th>細層 q=2</th><th>更細層 q=3</th></tr></thead><tbody><tr><td>1</td><td>k₁,₁</td><td>—</td><td>—</td></tr><tr><td>2</td><td>k₂,₁</td><td>k₁,₂</td><td>—</td></tr><tr><td>3</td><td>k₃,₁</td><td>k₂,₂</td><td>k₁,₃</td></tr><tr><td>4</td><td>k₄,₁</td><td>k₃,₂</td><td>k₂,₃</td></tr></tbody></table></div><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-002255.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-002255.jpg\" width=\"1920\" height=\"1080\" alt=\"三層 acoustic delay 沿著斜線把同一時間的資訊排到不同步\" loading=\"lazy\"></a><figcaption>時間 1 的粗層先產生，第二層在下一步讀到它，第三層再晚一步。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=2255s\">春季 37:35</a>，原片畫面）</figcaption></figure><p>在這個三層例子，時間 1 的所有層在步驟 3 湊齊；穩定後每個步驟都能完成下一個時間位置。這是流水線的起跑成本與持續輸出節奏。序列結尾也要把最後幾個細層補完。</p>\n<p>延遲要配合因果遮罩與訓練排列。檢查一個細層的條件時，直接看它對應的粗層是否已在前面的主模型步驟出現，就能追清楚依賴。</p>"
+    },
+    {
+      "id": "temporal-depth",
+      "title": "Temporal 管時間，depth 管同一幀的層次",
+      "html": "<p>另一種分工是讓 temporal Transformer 沿時間更新歷史表示，再由 depth Transformer 在目前位置生成各層。depth 模型每吐出一層，就能把它交給同幀的下一層。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-002305.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-002305.jpg\" width=\"1920\" height=\"1080\" alt=\"下方 temporal Transformer 沿時間前進，上方 depth Transformer 生成各層\" loading=\"lazy\"></a><figcaption>大模型處理時間上的上下文，小模型處理同一時間位置內的代號組合。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=2305s\">春季 38:25</a>，原片畫面）</figcaption></figure><p>在表示篇六秒、75 Hz、8 層的例子裡，資料總共有 450 個時間位置、3,600 個索引。採這種分工時，temporal 的時間軸長度是 450，depth 仍要處理每個位置的 8 層。節省多少運算，要看兩個模型的大小、快取與實作。</p>\n<p>Acoustic delay 和 temporal/depth 也可以組合。前者改每層何時到達，後者改由哪個計算模組產生；把兩張時間線疊起來看，就能讀懂較複雜的架構。</p>"
+    },
+    {
+      "id": "text-speech",
+      "title": "文字與語音也要排順序：一句、一個字，或一個區塊",
+      "html": "<p>加入文字後，除了 RVQ 的層次順序，還多了一個選擇：文字和語音怎麼交錯。先生成完整文字，再生成整段聲音，模型可以先安排完整內容；切成較小區塊交錯，則能提早提供第一段語音。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-003523.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-003523.jpg\" width=\"1920\" height=\"1080\" alt=\"整句文字後接語音，和逐字交錯文字語音的比較\" loading=\"lazy\"></a><figcaption>看第一次出現黃色語音位置之前，前面有多少文字要先生成。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=3523s\">春季 58:43</a>，原片畫面）</figcaption></figure><div class=\"table-wrap\"><table><thead><tr><th>安排</th><th>第一段語音的前置條件</th><th>資料需要什麼</th></tr></thead><tbody><tr><td>句子級</td><td>先產生該句文字</td><td>整句文字與音訊配對</td></tr><tr><td>單字級</td><td>先到該單字及其相關聲音位置</td><td>較細的文字／語音對齊</td></tr><tr><td>區塊級</td><td>先完成一小組文字與語音 token</td><td>固定或可變的 chunk 規則</td></tr></tbody></table></div><p>把 chunk 切小，可以減少等第一段的工作量；同時，模型較早做出的內容決定會更快被說出口。實際選擇要一起看首次播放、後續斷流、句意連貫與發音品質。</p>"
+    },
+    {
+      "id": "aligning-two-streams",
+      "title": "文字較短、聲音較長，空白位置怎麼派上用場？",
+      "html": "<p>文字三個位置，聲音可能有幾十個位置。如果每個主模型步驟同時輸出一個文字與一個語音代號，兩邊就需要一套對齊規則。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-003587.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-003587.jpg\" width=\"1920\" height=\"1080\" alt=\"同一個模型位置同時預測文字與語音，兩條序列長度卻不同\" loading=\"lazy\"></a><figcaption>文字位置與固定時間的聲音位置有不同節奏，對齊方法會決定每一步的目標。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=3587s\">春季 59:47</a>，原片畫面）</figcaption></figure><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-003770.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-003770.jpg\" width=\"1920\" height=\"1080\" alt=\"Mini-Omni、LLaMA-Omni 與 Moshi 使用不同空白與展開規則\" loading=\"lazy\"></a><figcaption>上排文字結束後補空白；中排使用固定展開配合 CTC；下排讓文字間的空白長度跟著語音時間變動。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=3770s\">春季 1:02:50</a>，原片畫面）</figcaption></figure><p>課堂把三種思路放在一起：Mini-Omni 可在文字結束後繼續輸出文字空白；LLaMA-Omni 把文字位置固定展開，再用 CTC 處理語音輸出的對齊；Moshi 的文字空白分布跟發音持續時間有關，像在學一個 duration model。</p>\n<p>這些空白是序列規則的一部分。模型在文字 head 輸出空白的同時，語音 head 可以繼續產生聲音代號。檢查資料時，把兩排位置攤開，會比只看兩條序列的總長度更清楚。</p>"
+    },
+    {
+      "id": "taste-joint-prediction",
+      "title": "TASTE 的下一步，同時預測一個文字與四個語音索引",
+      "html": "<p>TASTE 先讓文字與語音表示等長，因此離散版本的 LM 可以在每個位置使用一個文字 head 加四個 RVQ head。它們一起讀取前面的文字與語音歷史，預測下一個位置。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-004440.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-004440.jpg\" width=\"1920\" height=\"1080\" alt=\"TASTE 以對齊的文字與語音表示做下一位置預測\" loading=\"lazy\"></a><figcaption>春季課堂這個設定從 Llama 3.2 1B 初始化，並以英文 Emilia 語音資料訓練。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=4440s\">春季 1:14:00</a>，原片畫面）</figcaption></figure><p>令 \\(H_i=(v_{&lt;i},q_{&lt;i})\\)，離散版本的目標為：</p>\n<p>\\[\\begin{aligned}\\ell_i&=-\\log p_{\\mathrm{text}}(v_i\\mid H_i)\\\\&\\quad-\\sum_{r=1}^{4}\\log p_r(q_i^{(r)}\\mid H_i),\\\\ \\mathcal L&=\\frac1N\\sum_{i=1}^{N}\\ell_i.\\end{aligned}\\]</p>\n<p>同一步的五個 head 都從歷史出發；產生的文字與四個索引一起交給語音 decoder。量化向量由四個碼字相加，對齊位置數維持和文字相同。公式與同時取樣的做法見 <a href=\"sources/papers/speech-taste-2504.07053v2.pdf#page=5\">TASTE v2，第 5 頁</a>。</p>\n<p>資料量也依版本記錄：春季投影片提到約四萬小時英文 Emilia；TASTE v2 列出約四萬小時 Emilia 加約六百小時 LibriTTS。秋季後段另展示不同規模的中文與其他語音示範。本篇數學配置以已列明的 v2 為準。</p>"
+    },
+    {
+      "id": "continuation-demo",
+      "title": "有文字支援後，接龍也要留意重複與跑題",
+      "html": "<p>春季課堂後面的預訓練示範，接在「I'll take the armchair」後面，產生在角落坐下、試著不睡著的延續；另一個預約服務的開頭，接成對結果滿意、願意推薦給朋友的話。這些例子展示了內容上較連貫的接續。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-004565.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-004565.jpg\" width=\"1920\" height=\"1080\" alt=\"TASTE 相關預訓練語音模型的幾段 continuation 示範\" loading=\"lazy\"></a><figcaption>圖中的前三個文字接續可對照前文。原片後續也有反覆重複句子的失敗例。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=4565s\">春季 1:16:05</a>，原片畫面）</figcaption></figure><p>同一段課堂展示還包含「I'm not … wrong」附近的反覆重複。評估 continuation 時，可以記錄連貫性、重複比例與何時開始偏離；挑幾句成功範例之外，也把失敗輸出保留下來，才能知道下一階段資料要補什麼。</p>\n<p>如果目標是對話助理，接下來要給它「某個人問了什麼、助理應該怎麼答」的訓練資料。這會把接續文本的能力接到明確的回應任務。</p>"
+    },
+    {
+      "id": "live-reconstructed-prompt",
+      "title": "連提示聲音都變了？先聽 token 重建的前半段",
+      "html": "<p>中文直播示範裡，老師放入短句，讓模型用聲音接下去。聽到結果時，連原本輸入的那句話都變了音色，有些背景音也消失了。原因在播放流程：這個 demo 把<strong>提示 tokens 和新產生的 tokens 接成一串，再一起解碼成聲音</strong>。</p><figure><a href=\"assets/frames/E01xaKppKj0/frame-008048.webp\"><img src=\"assets/frames/E01xaKppKj0/frame-008048.webp\" width=\"1280\" height=\"720\" alt=\"中文語音接龍示範，短句旁分別放有音訊播放圖示\" loading=\"lazy\"></a><figcaption>中文短句與迷因被拿來做語音接龍。播放結果包含重新解碼的提示前綴。（<a href=\"https://www.youtube.com/watch?v=E01xaKppKj0&amp;t=8044s\">直播 2:14:04</a>，原片畫面）</figcaption></figure><table><thead><tr><th scope=\"col\">聽到的部分</th><th scope=\"col\">它走過的路</th><th scope=\"col\">適合觀察什麼</th></tr></thead><tbody><tr><th scope=\"row\">原始提示</th><td>錄好的輸入聲音</td><td>原本的聲線、語調與背景音</td></tr><tr><th scope=\"row\">重建的提示前綴</th><td>輸入聲音 → tokenizer → 提示 tokens → decoder</td><td>token 表示保留了哪些聲音資訊</td></tr><tr><th scope=\"row\">新接出的後半段</th><td>提示 tokens → 語言模型產生新 tokens → decoder</td><td>接續內容、聲音連貫性與重複</td></tr></tbody></table><p>可以把流程記成這三步：</p><pre><code>prompt_tokens = encode(prompt_audio)\nnew_tokens = generate(prompt_tokens)\nheard_audio = decode(concat(prompt_tokens, new_tokens))</code></pre><p>模型接龍時新產生的是 <code>new_tokens</code>。前綴來自輸入，卻也通過 tokenizer 與 decoder，所以播放出來會帶著重建的特性。課堂在這裡指出：背景音樂消失，是輸入轉成 token 再還原時，這段資訊沒有被保留下來。</p><p>自己做 demo 時，保留三段音訊就很好查：<strong>原始提示、只解碼提示 tokens 的重建、完整接龍</strong>。先比較前兩段的音色與背景音，再聽完整接龍新增了什麼。要研究接續內容，可以從提示結束的位置開始讀轉錄；要研究聲音保真度，就把原音和重建並排聽。</p><figure><figcaption>聽這段播放流程的課堂說明，28 秒。</figcaption><audio controls preload=\"none\" aria-label=\"老師說明提示 tokens 與生成 tokens 一起解碼，28 秒\"><source src=\"assets/audio/speech-live2025/prefix-reconstruction.mp3\" type=\"audio/mpeg\">下載<a href=\"assets/audio/speech-live2025/prefix-reconstruction.mp3\">課堂短音訊</a>。</audio></figure>"
+    },
+    {
+      "id": "synthetic-dialogue",
+      "title": "把文字對話轉成聲音，取得 SFT 訓練對",
+      "html": "<p>真實多人語音對話的整理成本很高：要知道誰在說話、何時換人、回答對應哪個問題。課堂介紹的可行做法，是先準備文字對話，再用 TTS 轉成聲音，建立輸入問題與輸出回答的配對。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-004955.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-004955.jpg\" width=\"1920\" height=\"1080\" alt=\"文字 LLM 產生對話後經過 TTS，形成語音對話訓練資料\" loading=\"lazy\"></a><figcaption>下方是一條合成資料流程，上方則把預訓練語音模型接到 SFT。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=4955s\">春季 1:22:35</a>，原片畫面）</figcaption></figure><p>實作時，可以保存角色、文字、音訊、分段邊界與音色條件。若要讓模型回應咳嗽、笑聲或背景事件，就加入對應聲音與合適回應的例子；若要學插話，則讓資料包含重疊時間與停止、繼續的目標。</p>\n<p>文字 SFT 的 assistant loss mask、資料清理與訓練迴圈，可接著看<a href=\"#/lesson/finetuning-workshop\">HW7 微調實作</a>。語音版本同樣要確認目標究竟落在誰的哪些位置，尤其是在文字與聲音交錯時。</p>\n<p>想看「只用描述音訊訓練，測試卻改問具體工作」的實例，可以接到 <a href=\"#/lesson/finetuning-forgetting?section=caption-training-transfer\">DeSTA2 的跨任務結果</a>；那裡保留訓練資料、凍結範圍與各任務成績。</p>"
+    },
+    {
+      "id": "preference-feedback",
+      "title": "讓偏好學習對準內容：同一個開頭，挑較好的續句",
+      "html": "<p>課堂展示一條以 AI feedback 建立偏好配對的路徑：給相同 speech prompt 生成多個 continuation，還原成波形，再用 ASR 轉成文字，交給評分模型判斷內容品質，選出 chosen 與 rejected。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-005202.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-005202.jpg\" width=\"1920\" height=\"1080\" alt=\"多個語音續句經過 ASR 與 LLM 評分後，建立 DPO 偏好資料\" loading=\"lazy\"></a><figcaption>中間分數可能被濾掉；品質較高與較低的候選形成偏好對，再更新語音模型。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=5202s\">春季 1:26:42</a>，原片畫面）</figcaption></figure><p>例如前文在談預約服務，候選 A 接續描述使用經驗，候選 B 開始反覆念相同句子；這是一組可用來改善內容連貫性的比較。DPO 讓 chosen 相對於 rejected 的機率比提高，並透過 reference model 定義相對改變。</p>\n<p>若偏好目標包含情緒、音色或語速，評分資料也要看見這些聲音特徵。可以保留同樣文字、不同說法的候選，使用音訊評分器或聆聽標註建立對應的偏好。</p>"
+    },
+    {
+      "id": "paralinguistic-feedback",
+      "title": "同樣一句話，訓練回饋也能評說法",
+      "html": "<p>秋季課堂進一步把內容相同、語氣不同的聲音放進偏好學習。假設使用者說「事情終於結束了」，一種語氣是興奮，另一種是明顯低落；回應所用的情緒與措辭就可能不同。</p><figure><a href=\"assets/frames/CbIPjrOj2Tc/frame-007480.jpg\"><img src=\"assets/frames/CbIPjrOj2Tc/frame-007480.jpg\" width=\"1920\" height=\"1080\" alt=\"語音回饋模型利用內容與說話風格，評估候選回應\" loading=\"lazy\"></a><figcaption>右側上方用相同內容、不同情緒作例子；左側把候選回應交給 reward model，再用回饋調整模型。（<a href=\"https://www.youtube.com/watch?v=CbIPjrOj2Tc&amp;t=7480s\">秋季 2:04:40</a>，原片畫面）</figcaption></figure><p>要做這種資料，可以先固定字詞，讓聲音條件成為主要變因，再請標註者評回應是否合適。若把內容、說法、背景一次全換掉，就很難追查模型到底學到了哪一項。</p>\n<p>這一節採用課堂的訓練構想。前篇實跑的 EnCodec 則提供編解碼結果；兩者之間還要接上語音 LM、任務資料與回饋訓練，才能實際比較回應行為。</p>"
+    },
+    {
+      "id": "three-token-streams",
+      "title": "邊說邊想之前，先把三種 token 認清楚",
+      "html": "<p>STITCH 的序列裡有三種內容。推理 tokens 是模型用來計算的中間文字；回答文字 tokens 是準備說給使用者聽的字；語音 tokens 則用來合成這段回答的聲音。</p><div class=\"table-wrap\"><table><thead><tr><th>記號</th><th>內容</th><th>後續去向</th></tr></thead><tbody><tr><td>Rᵢ</td><td>第 i 段未朗讀的推理文字</td><td>留在模型上下文，支援後續回答</td></tr><tr><td>Tᵢ</td><td>第 i 段要說的回答文字</td><td>與相應語音配對</td></tr><tr><td>Sᵢ</td><td>第 i 段聲音代號</td><td>送到 speech decoder 並播放</td></tr></tbody></table></div><figure><a href=\"assets/frames/CbIPjrOj2Tc/frame-007950.jpg\"><img src=\"assets/frames/CbIPjrOj2Tc/frame-007950.jpg\" width=\"1920\" height=\"1080\" alt=\"先完成整段推理再說話，和播放同時繼續計算的兩種時間安排\" loading=\"lazy\"></a><figcaption>綠色是推理，圓形是語音輸出。播放音訊的牆鐘時間，提供了繼續計算的空間。（<a href=\"https://www.youtube.com/watch?v=CbIPjrOj2Tc&amp;t=7950s\">秋季 2:12:30</a>，原片畫面）</figcaption></figure><p>接下來看到「39 tokens」時，它是 13 個回答文字 tokens 加 26 個語音 tokens；另外的 100 個 reasoning tokens 才是中間計算。每段語音播放約兩秒，是研究設定下的時長。</p>"
+    },
+    {
+      "id": "thinking-buffer",
+      "title": "兩秒播放時間，怎麼容納一百個推理 tokens？",
+      "html": "<p>STITCH v1 使用 GLM-4-Voice 的區塊安排：每段 13 個回答文字 tokens，加 26 個語音 tokens，共 39 個生成位置。論文報告在 A100 80 GB 與 vLLM 設定下，約每秒生成 80 tokens；26 個語音 tokens 解碼後約可播放兩秒。</p><figure><a href=\"assets/frames/CbIPjrOj2Tc/frame-008125.jpg\"><img src=\"assets/frames/CbIPjrOj2Tc/frame-008125.jpg\" width=\"1920\" height=\"1080\" alt=\"39 個文字加語音 tokens 約花半秒，播放約兩秒，空檔可安排推理\" loading=\"lazy\"></a><figcaption>課堂把下一段生成畫在播放時間之內；100 個推理 tokens 插在兩段回答之間。（<a href=\"https://www.youtube.com/watch?v=CbIPjrOj2Tc&amp;t=8125s\">秋季 2:15:25</a>，原片畫面）</figcaption></figure><p>照論文的簡化 token 預算算：</p>\n<p>\\[\\begin{aligned}80\\times2&=160,\\\\ N_{\\mathrm{reason}}&\\le160-(13+26)\\\\&=121.\\end{aligned}\\]</p>\n<p>研究選每段 100 個推理 tokens，留下一點餘裕。139 個主要 tokens 以每秒 80 個計算約 1.7375 秒，能安排在兩秒播放時間內。這個估算使用論文的 token 計數與硬體速度，控制符號、prefill 與實際合成排程要放回完整時間線。</p>\n<p>論文允許 token 生成與音訊合成平行，並以合成時間小於一個播放區塊為條件。實際部署時量測最慢的必要路徑，就能判斷下一段是否趕得上。數值與條件見 <a href=\"sources/papers/speech-stitch-2507.15375v1.pdf#page=5\">STITCH v1，第 5 頁</a>。</p>"
+    },
+    {
+      "id": "stitch-r-and-s",
+      "title": "STITCH-R 與 STITCH-S，第一次開口等的東西不同",
+      "html": "<p><strong>STITCH-R</strong> 先想一小段，再產生文字與聲音：\\(R_1,T_1,S_1,R_2,T_2,S_2,\\ldots\\)。<strong>STITCH-S</strong> 先產生第一段回答，再補上中間推理：\\(T_1,S_1,R_1,T_2,S_2,R_2,\\ldots\\)。</p><figure><a href=\"assets/frames/CbIPjrOj2Tc/frame-008180.jpg\"><img src=\"assets/frames/CbIPjrOj2Tc/frame-008180.jpg\" width=\"1920\" height=\"1080\" alt=\"完整推理後說話，以及先送出第一段語音再插入推理的安排\" loading=\"lazy\"></a><figcaption>課堂此處下排示意的是 speaking-first 的節奏。論文另有 reasoning-first 版本。（<a href=\"https://www.youtube.com/watch?v=CbIPjrOj2Tc&amp;t=8180s\">秋季 2:16:20</a>，原片畫面）</figcaption></figure><div class=\"table-wrap\"><table><thead><tr><th>方式</th><th>第一段 speech tokens 備妥前的主要生成數</th><th>第一段內容的條件</th></tr></thead><tbody><tr><td>完整推理後說話 TBS</td><td>N_full + 13 + 26</td><td>已完成整段推理</td></tr><tr><td>STITCH-R</td><td>100 + 13 + 26 = 139</td><td>已完成第一段推理</td></tr><tr><td>STITCH-S</td><td>13 + 26 = 39</td><td>先依輸入與已有上下文開口</td></tr></tbody></table></div><p>表格計算到可開始合成第一段音訊的位置；真正播放還要加上該次 prefill、音訊合成與播放路徑。STITCH-S 可以較早開始說，後面的內容再利用後續推理；STITCH-R 則在第一段開口前多留一小段計算。</p>\n<p>因此比較延遲時，要把版本名稱一起寫下來。完整的序列與首段 token 計數見 <a href=\"sources/papers/speech-stitch-2507.15375v1.pdf#page=5\">STITCH v1，第 5 頁</a>、<a href=\"sources/papers/speech-stitch-2507.15375v1.pdf#page=8\">STITCH v1，第 8 頁</a>。</p>"
+    },
+    {
+      "id": "buffer-budget",
+      "title": "換成慢一點的裝置，預算要跟著縮",
+      "html": "<p>現在換成講義自訂的排程例子。假設目前有 \\(B=2\\) 秒可播放音訊，下一段的生成與解碼沿序列路徑需要 \\(C\\) 秒，另外固定花 \\(M=0.1\\) 秒做這輪排程。留給中間推理的時間為：</p>\n<p>\\[R_{\\mathrm{time}}^{\\max}=\\max(0,B-C-M).\\]</p><div class=\"table-wrap\"><table><thead><tr><th>下一段工作 C</th><th>排程 M</th><th>可用推理時間</th><th>這個例子的結果</th></tr></thead><tbody><tr><td>0.5 s</td><td>0.1 s</td><td>1.4 s</td><td>可在兩秒內接上</td></tr><tr><td>1.4 s</td><td>0.1 s</td><td>0.5 s</td><td>縮短推理才能接上</td></tr><tr><td>2.2 s</td><td>0.1 s</td><td>0 s</td><td>下一段在 2.3 s 才備妥，空等 0.3 s</td></tr></tbody></table></div><figure><a href=\"assets/experiments/speech-codec/buffer-budget.png\"><img src=\"assets/experiments/speech-codec/buffer-budget.png\" width=\"1630\" height=\"580\" alt=\"兩秒播放緩衝下，快、慢與斷流三種教學排程\" loading=\"lazy\"></a><figcaption>自訂的串行計算例子，排程實際佔用 0.1 秒。紅線是現有音訊播完的時刻；最下面的例子保留了 0.3 秒斷流結果。</figcaption></figure><p>這種算法適合已知同一路徑依序執行的情況。系統若把某些工作平行執行，就改用實際關鍵路徑的耗時。緩衝長度會隨播放持續下降，排程器每次決定下一段推理量時，都要使用當下剩餘的秒數。</p>"
+    },
+    {
+      "id": "stitch-training",
+      "title": "訓練資料也要學會這個交錯節奏",
+      "html": "<p>原本的訓練樣本可能是「輸入 → 一整段推理 → 回答文字與聲音」。STITCH 把推理切成固定長度的小段，再和回答區塊重新排列，使用標準 next-token cross-entropy 微調。</p><figure><a href=\"assets/frames/CbIPjrOj2Tc/frame-008270.jpg\"><img src=\"assets/frames/CbIPjrOj2Tc/frame-008270.jpg\" width=\"1920\" height=\"1080\" alt=\"完整推理切成 R1、R2、R3，再和 S1、S2、S3 交錯作訓練目標\" loading=\"lazy\"></a><figcaption>課堂圖以 speaking-first 順序展示重排。每個 S 區塊在論文的細部表示中包含回答文字與語音。（<a href=\"https://www.youtube.com/watch?v=CbIPjrOj2Tc&amp;t=8270s\">秋季 2:17:50</a>，原片畫面）</figcaption></figure><p>論文使用 <code>[SOPR]</code>、<code>[EOPR]</code> 標示一段推理的開始與結束，完整推理結束再加 <code>[EOR]</code>。模型因此學會何時切到計算、何時回到對使用者說話的內容。</p>\n<p>訓練時每段推理設定為 100 tokens。STITCH-R 的資料排列是 \\(R_1,T_1,S_1,\\ldots\\)；STITCH-S 是 \\(T_1,S_1,R_1,\\ldots\\)。原論文還會移除推理區塊數比回答文字區塊數多的樣本，讓重排符合使用的節奏。做法見 <a href=\"sources/papers/speech-stitch-2507.15375v1.pdf#page=5\">STITCH v1，第 5 頁</a>、<a href=\"sources/papers/speech-stitch-2507.15375v1.pdf#page=7\">STITCH v1，第 7 頁</a>。</p>"
+    },
+    {
+      "id": "stitch-results",
+      "title": "平均少掉約一個百分點，困難題的差距要另外看",
+      "html": "<p>下面是 STITCH v1 的論文結果，使用同一個 GLM-4-Voice 基礎模型，評估五個數學資料集：AddSub、MultiArith、SinglEq、SVAMP、GSM8K。主表根據模型產生的<strong>回答文字 tokens</strong>評估正確率，來源為 <a href=\"sources/papers/speech-stitch-2507.15375v1.pdf#page=8\">Table 1a</a>。</p><div class=\"table-wrap\"><table><thead><tr><th>設定</th><th>五資料集平均</th><th>GSM8K</th><th>主要生成方式</th></tr></thead><tbody><tr><td>原始 GLM-4-Voice</td><td>53.08%</td><td>29.00%</td><td>直接回答</td></tr><tr><td>微調但無推理</td><td>62.98%</td><td>35.73%</td><td>直接回答</td></tr><tr><td>TBS</td><td>79.12%</td><td>64.94%</td><td>完整推理後回答</td></tr><tr><td>STITCH-R</td><td>78.70%</td><td>58.70%</td><td>先一段推理，再交錯</td></tr><tr><td>STITCH-S</td><td>78.04%</td><td>56.72%</td><td>先一段回答，再交錯</td></tr></tbody></table></div><figure><a href=\"assets/frames/CbIPjrOj2Tc/frame-008325.jpg\"><img src=\"assets/frames/CbIPjrOj2Tc/frame-008325.jpg\" width=\"1920\" height=\"1080\" alt=\"課堂比較 GLM-4-Voice、無推理微調、TBS、STITCH-R 與 STITCH-S 的平均正確率\" loading=\"lazy\"></a><figcaption>這五根長條對應論文的五個數學資料集平均。（<a href=\"https://www.youtube.com/watch?v=CbIPjrOj2Tc&amp;t=8325s\">秋季 2:18:45</a>，原片畫面）</figcaption></figure><p>STITCH-S 相對「微調但無推理」提高 \\(78.04-62.98=15.06\\) 個百分點；相對 TBS 少 1.08 個百分點。若只看 GSM8K，則是 \\(56.72-64.94=-8.22\\) 個百分點，差距更明顯。</p>\n<p>附錄的 <a href=\"sources/papers/speech-stitch-2507.15375v1.pdf#page=19\">Table 6（第 19 頁）</a> 再把實際合成音訊交給 Whisper-large-v3 轉成逐字稿後評分：STITCH-S 平均為 <strong>71.70%</strong>，比回答文字的 78.04% 低 <strong>6.34 個百分點</strong>。這條路徑同時受到語音生成與 ASR 辨識的影響。部署時保留回答文字、實際音訊與音訊逐字稿，才容易定位差異出現在哪一段。</p>"
+    },
+    {
+      "id": "dynamic-reasoning",
+      "title": "裝置變慢時，可以在推論階段縮短推理區塊",
+      "html": "<p>STITCH 訓練時每段推理固定 100 tokens，推論時可以提早插入 <code>[EOPR]</code>，讓模型切回回答文字與聲音。論文測試了 60、70、80、90、100 tokens，並分別評估 R 與 S 版本。</p><figure><a href=\"assets/frames/CbIPjrOj2Tc/frame-008448.jpg\"><img src=\"assets/frames/CbIPjrOj2Tc/frame-008448.jpg\" width=\"1920\" height=\"1080\" alt=\"STITCH-S 不同推理區塊長度對五個數學任務正確率的影響\" loading=\"lazy\"></a><figcaption>這張對應論文 Figure 3b：多數任務隨區塊長度增加而改善，SVAMP 曲線在中間達到較高點後略降。（<a href=\"https://www.youtube.com/watch?v=CbIPjrOj2Tc&amp;t=8448s\">秋季 2:20:48</a>，原片畫面）</figcaption></figure><p>這裡能調的是每一段容許的推理長度。模型仍持續以相同排列接續後面的回答與計算；整段總推理量也受到何時輸出 <code>[EOR]</code> 影響。</p>\n<p>做即時系統時，可以把目前可播放秒數、最近生成速度與目標任務的正確率曲線放在一起：緩衝充足就多留推理，緩衝接近耗盡就縮短。60–100 的實驗範圍與截斷方式見 <a href=\"sources/papers/speech-stitch-2507.15375v1.pdf#page=9\">STITCH v1，第 9 頁</a>、<a href=\"sources/papers/speech-stitch-2507.15375v1.pdf#page=10\">STITCH v1，第 10 頁</a>。</p>"
+    },
+    {
+      "id": "external-reasoner",
+      "title": "也能把另一個文字模型的計算接進來",
+      "html": "<p>STITCH v1 還做了一個替換實驗：先用 ASR 取得輸入文字，交給另一個文字模型產生推理，切成區塊後依序餵給 STITCH-R，再由它產生語音回答。</p><figure><a href=\"assets/frames/CbIPjrOj2Tc/frame-008580.jpg\"><img src=\"assets/frames/CbIPjrOj2Tc/frame-008580.jpg\" width=\"1920\" height=\"1080\" alt=\"STITCH-R 使用不同外部文字模型的推理後，平均數學正確率改變\" loading=\"lazy\"></a><figcaption>這組測試中，GLM-4-9B-Chat 與較大的 Llama 模型提供的推理讓曲線上升；Llama-3.2-1B 的曲線低於原 STITCH-R。（<a href=\"https://www.youtube.com/watch?v=CbIPjrOj2Tc&amp;t=8580s\">秋季 2:23:00</a>，原片畫面）</figcaption></figure><p>這個替換很有資訊：如果改掉推理來源，回答表現也跟著變，就能觀察回答如何使用那些計算內容。實驗設定與 Figure 3c 見 <a href=\"sources/papers/speech-stitch-2507.15375v1.pdf#page=10\">STITCH v1，第 10 頁</a>。</p>\n<p>工程上也要把外部模型何時備妥算進時間線。若需要先等完整外部推理才產生第一段聲音，等待就會移到新的前置步驟；若能逐段供應，則記錄每個推理區塊是否在被需要前抵達。</p>"
+    },
+    {
+      "id": "full-duplex",
+      "title": "說話的同時，還要繼續聽",
+      "html": "<p>使用者可能在助理說到一半時補充：「等等，我是說下週。」也可能只是說「嗯哼」表示正在聽。full-duplex 系統會同時接收輸入與發出聲音，並根據重疊內容決定繼續、停下或修改回答。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-005278.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-005278.jpg\" width=\"1920\" height=\"1080\" alt=\"回合制文字對話與有時間重疊的語音對話\" loading=\"lazy\"></a><figcaption>下方兩個人的聲音會重疊。系統需要沿著持續流動的時間處理互動。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=5278s\">春季 1:27:58</a>，原片畫面）</figcaption></figure><p>這會把「聽懂新字詞」和「控制正在播放的舊回答」接在一起。只更新模型上下文，喇叭裡已排隊的聲音仍可能繼續；所以插話處理也會碰到播放器的佇列、生成取消與新的回答條件。</p>\n<p>設計評估時，可以固定同一個任務，在不同時刻插入更正、附和或環境對話，觀察模型怎麼調整。成功條件要包含最後完成的任務與中間的時間行為。</p>\n<p>在模型裡實作「邊聽邊說」，綜述整理了兩種主要接法：</p>\n<div class=\"table-wrap\"><table><thead><tr><th>接法</th><th>同一條時間線怎麼排</th><th>要追的狀態</th></tr></thead><tbody>\n<tr><td>雙通道</td><td>使用者與助理各有一條持續前進的序列；沒有發聲時也有靜音位置</td><td>現在聽到什麼、自己已說到哪裡</td></tr>\n<tr><td>分時交錯</td><td>在一條序列中輪流放使用者片段與助理片段；可以固定分塊，或用 speak／listen token 切換</td><td>何時再讀輸入、何時繼續輸出</td></tr>\n</tbody></table></div>\n<figure><a href=\"assets/slides/speech-survey-v1/duplex.webp\"><img src=\"assets/slides/speech-survey-v1/duplex.webp\" width=\"1330\" height=\"1120\" alt=\"綜述圖5：雙通道、固定區塊交錯、由speak和listen token控制切換的語音對話序列\" loading=\"lazy\"></a><figcaption>實線框是有聲片段，虛線框是靜音；先找使用者的紅色格，再追助理藍色格如何接續。固定分塊與可學切換，會讓新輸入被處理的時機不同。（綜述第 20 頁，圖 5）</figcaption></figure>\n<p>舉一個排程例子：使用者開始說「等等」時，系統要再過 200 毫秒才處理下一批輸入，該批計算花 80 毫秒。這次停止決策最早在 280 毫秒後形成。接著還要把播放器裡排隊的舊聲音停掉，才會真的安靜。實際量測時，就把「收到插話、產生停止決策、最後一個舊聲音播完」三個事件分別記時。</p>\n<p>來源：<a href=\"https://arxiv.org/abs/2504.08528v1\">綜述第 19–21 頁</a>；時間數字為教學設定。</p>"
+    },
+    {
+      "id": "interruptions-and-backchannels",
+      "title": "「等等」與「嗯哼」，通常需要不同反應",
+      "html": "<div class=\"table-wrap\"><table><thead><tr><th>聽到的互動</th><th>希望觀察的行為</th><th>可以量什麼</th></tr></thead><tbody><tr><td>使用者短暫停頓後繼續</td><td>助理留出合適的發言空間</td><td>過早接話率、等待時間</td></tr><tr><td>使用者說「嗯哼」</td><td>助理可維持原本回答的連貫</td><td>附和後是否誤停、內容是否中斷</td></tr><tr><td>使用者說「等等，改成下週」</td><td>停止舊回答，納入新條件</td><td>停止延遲、更新後內容正確率</td></tr><tr><td>使用者轉身和別人說話</td><td>依情境判斷是否需要介入</td><td>誤觸發次數、恢復對話方式</td></tr></tbody></table></div><figure><a href=\"assets/frames/CbIPjrOj2Tc/frame-008860.jpg\"><img src=\"assets/frames/CbIPjrOj2Tc/frame-008860.jpg\" width=\"1920\" height=\"1080\" alt=\"FullDuplex-Bench 與相關測試將停頓、附和、插話與任務完成放入時間線\" loading=\"lazy\"></a><figcaption>右側使用 examiner、orchestrator 與模型形成持續互動；可以同時觀察輪替、遵循指令與任務目標。（<a href=\"https://www.youtube.com/watch?v=CbIPjrOj2Tc&amp;t=8860s\">秋季 2:27:40</a>，原片畫面）</figcaption></figure><p>例如訂位任務中，使用者把星期五改成星期六。可以從更正語句開始量到助理停止說舊日期，再檢查最後確認的日期。這樣能把「停止夠快」與「更新得對」分別看清楚。</p>"
+    },
+    {
+      "id": "survey-likelihood-pairs",
+      "title": "讓模型選哪一句比較合理，分數怎麼算？",
+      "html": "<p>有些測試會先準備兩段錄音：一段符合要測的規則，另一段只改掉關鍵處。把兩段都交給同一個語音 LM，計算它給各段的機率，再看它是否選中合理的那段。這種測試直接讀模型的序列分數，適合追查預訓練後學到哪些規律。</p>\n<div class=\"table-wrap\"><table><thead><tr><th>測試</th><th>一對錄音主要差在哪裡</th><th>想觀察的能力</th></tr></thead><tbody>\n<tr><td>sWUGGY</td><td>真實單字與發音相近的非單字，例如 brick／blick</td><td>字詞規律</td></tr>\n<tr><td>sBLIMP</td><td>語法正確與錯誤的句子，例如 She is ready／She are ready</td><td>句法規律</td></tr>\n<tr><td>口語版 StoryCloze</td><td>同一段故事後接不同結尾</td><td>語意與故事連貫</td></tr>\n<tr><td>ProsAudit</td><td>把停頓放在自然或不自然的位置</td><td>語調與韻律</td></tr>\n<tr><td>SALMon</td><td>語者、情緒或背景聲是否連貫，以及是否符合說話內容</td><td>聲學條件的一致性與對應關係</td></tr>\n</tbody></table></div>\n<p>表中的句子用來說明測試概念；以下算例也使用自訂機率。假設兩個候選都被編成三個 token，且表中的機率已包含前綴條件：</p>\n<div class=\"table-wrap\"><table><thead><tr><th>候選</th><th>第 1 步</th><th>第 2 步</th><th>第 3 步</th><th>整段乘積</th></tr></thead><tbody>\n<tr><td>合理 A</td><td>0.6</td><td>0.5</td><td>0.8</td><td>0.24</td></tr>\n<tr><td>錯誤 B</td><td>0.5</td><td>0.4</td><td>0.6</td><td>0.12</td></tr>\n</tbody></table></div>\n<p>模型這次選 A，因為 \\(0.24>0.12\\)。長序列的乘積會很小，程式通常改成加總 log 機率：</p>\n<div class=\"math-block\">\\[\n\\begin{aligned}\n\\ell(A)&=\\log0.6+\\log0.5+\\log0.8\\\\\n&=\\log0.24\\approx-1.4271,\\\\\n\\ell(B)&=\\log0.12\\approx-2.1203.\n\\end{aligned}\n\\]</div>\n<p>比較方向一樣：−1.4271 較大，所以仍選 A。兩者差約 0.6931，也就是 \\(\\log 2\\)：這組模型分數把 A 評為 B 的兩倍機率。用四組候選做同樣的比較，若答對三組，成對正確率就是 \\(3/4=75\\%\\)。<a href=\"experiments/speech_survey2025_examples.py\">同一支算例</a>會列出四組判斷與 log 分數。</p>\n<p>讀真正的 benchmark 時，確認候選如何配對、長度如何處理、是否正規化，以及平手怎麼計分；上面刻意用相同三個 token，讓乘積計算清楚可見。比較不同語音 tokenizer 的模型時，通常回到各模型在同一組語音配對上的答對率；各自的 token 粒度與詞表不同，原始 token perplexity 的刻度也會跟著變。</p>\n<p>到了能回話的系統，測試還要包含實際生成：回答是否切題、說出的字是否正確、聲音是否自然、打斷後多久停下。下一節的五組紀錄，正好把這些觀察接起來。</p>\n<p>來源：<a href=\"https://arxiv.org/abs/2504.08528v1\">綜述第 21–23 頁</a>。</p>"
+    },
+    {
+      "id": "conversation-evaluation",
+      "title": "留下五組結果，錯誤會比較容易定位",
+      "html": "<p>語音助理的失敗有好幾種樣子。下面這五組資料，可以跟著同一個問題一起保存，讓下一次修改有明確方向。</p><div class=\"table-wrap\"><table><thead><tr><th>面向</th><th>可保存的資料</th><th>出錯時往哪裡追</th></tr></thead><tbody><tr><td>回答內容</td><td>模型回答文字、事實或任務標準答案</td><td>理解、檢索、推理與 SFT 資料</td></tr><tr><td>發音內容</td><td>實際音訊的逐字稿、數字與專有名詞</td><td>文字／語音對齊與 decoder</td></tr><tr><td>聲音表現</td><td>音訊、聆聽評分、聲音品質模型分數</td><td>codec、生成方式與聲學條件</td></tr><tr><td>語氣與互動</td><td>相同字詞不同情緒的測試、回應標註</td><td>聲音理解與偏好資料</td></tr><tr><td>時間行為</td><td>首段音訊、斷流、插話與停止事件</td><td>排程、緩衝與串流架構</td></tr></tbody></table></div><figure><a href=\"assets/frames/CbIPjrOj2Tc/frame-006810.jpg\"><img src=\"assets/frames/CbIPjrOj2Tc/frame-006810.jpg\" width=\"1920\" height=\"1080\" alt=\"內容連貫性、音訊品質與人工合理性評估分開進行\" loading=\"lazy\"></a><figcaption>秋季課堂用 ASR 加 GPT-4o 看接續內容、UTMOS 看音訊品質，再加入人工評估。（<a href=\"https://www.youtube.com/watch?v=CbIPjrOj2Tc&amp;t=6810s\">秋季 1:53:30</a>，原片畫面）</figcaption></figure><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-005395.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-005395.jpg\" width=\"1920\" height=\"1080\" alt=\"語音模型評估涵蓋聽覺理解、知識推理與對話能力\" loading=\"lazy\"></a><figcaption>春季課堂把不同能力分成對應任務，讓每種結果都有可追查的來源。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=5395s\">春季 1:29:55</a>，原片畫面）</figcaption></figure><p>數字念錯時，先比較模型的回答文字與音訊逐字稿；回答文字已錯，就往內容生成查，文字正確而發音錯，再查語音輸出。若整句內容都對，但講到一半經常停頓，就回到播放緩衝與每段耗時。</p>"
+    },
+    {
+      "id": "physical-time",
+      "title": "「等十秒」要用時鐘驗，節拍也要先定義",
+      "html": "<p>秋季課堂最後問了一個很直接的問題：語音模型知道十秒有多長嗎？要求它等待、跟節拍數數，或在使用者說出特定口令時同時發聲，都需要把答案放回真實時間。</p><figure><a href=\"assets/frames/CbIPjrOj2Tc/frame-008908.jpg\"><img src=\"assets/frames/CbIPjrOj2Tc/frame-008908.jpg\" width=\"1920\" height=\"1080\" alt=\"時間、節拍與同時發聲三類語音時間任務\" loading=\"lazy\"></a><figcaption>例子包含先安靜十秒、以 60 BPM 數數，以及在指定口令出現時發聲。（<a href=\"https://www.youtube.com/watch?v=CbIPjrOj2Tc&amp;t=8908s\">秋季 2:28:28</a>，原片畫面）</figcaption></figure><p>測「安靜十秒」時，可以定義起點為使用者指令結束，終點為助理第一個可聽見的聲音；用兩條音訊時間線計算差值。文字裡寫了幾個等待詞，對這個測試沒有計時作用。</p>\n<p>60 BPM 表示每拍一秒。如果 1 在 \\(t=0\\) 開始念，10 的起始時刻是 \\(t=9\\)；若任務要求先等一拍才念 1，10 就在 \\(t=10\\) 開始。把起點與事件定清楚，測試結果才會反映同一個任務。</p>"
+    },
+    {
+      "id": "scheduler-example",
+      "title": "一個可跑的小排程函式，把秒數換成推理 token 預算",
+      "html": "<p>下面取自本篇的數值程式。它讀入目前可播放秒數、下一段必要工作與排程時間，再用假設的生成速度換成 token 上限。這裡把每段上限設為 100。</p>\n<pre><code>import math\n\ndef reasoning_tokens(buffer_s, next_audio_s, scheduling_s, rate):\n    available_s = max(0.0, buffer_s - next_audio_s - scheduling_s)\n    return min(100, math.floor(available_s * rate))\n\nprint(reasoning_tokens(2.0, 0.5, 0.1, 80))  # 100\nprint(reasoning_tokens(2.0, 1.4, 0.1, 80))  # 40\nprint(reasoning_tokens(2.0, 2.2, 0.1, 80))  # 0</code></pre>\n<p>第一個例子原始預算是 112 tokens，套用上限後選 100；第二個只容納 40；第三個已經趕不上目前的播放，先處理斷流。完整程式另外保存每個例子的秒數與超時量。</p>\n<p>若算出 40，可以增加可播放緩衝、縮短下一段工作，或用 40-token 設定重測目標任務。論文的動態長度圖涵蓋 60–100 tokens；這個函式負責把明列的時間輸入換成預算。</p>"
+    },
+    {
+      "id": "reproduce-generation",
+      "title": "重跑算例，或只回看片中需要聽的片段",
+      "html": "<p>生成順序與緩衝圖使用講義自訂的輸入，保留了 0.3 秒斷流的例子。STITCH 表格則逐項取自 v1 論文，程式重新計算平均與百分點差距；數字的來源都寫在結果檔。</p>\n<pre><code>python experiments\\speech_teaching_calculations.py\n.\\.venv\\Scripts\\python.exe experiments\\plot_speech_codec.py</code></pre>\n<p>可直接開啟 <a href=\"experiments/speech_teaching_calculations.py\">計算程式</a>、<a href=\"experiments/output/speech-codec/teaching-calculations.json\">算例結果</a>與<a href=\"experiments/output/speech-codec/results.json\">六秒 codec 實測</a>。前篇播放器提供原音與 1.5／3／6 kbps 還原，方便對照聲音與位元率。</p>\n<p>想回到影片聽差異時，可以直接跳到：<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=2810s\">春季 46:50</a> 的 voice prompt、<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=4305s\">春季 1:11:45</a> 的發音表示交換、<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=4565s\">春季 1:16:05</a> 附近的語音接龍示範。其餘主要機制、公式、順序與結果已沿著本篇圖文展開。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "播放緩衝區還剩 1.8 秒，下一段語音生成與解碼要花 0.6 秒，另保留 0.2 秒給排程波動。這輪可用於中間推理的時間上限是多少？",
+      "options": [
+        "1.0 秒",
+        "1.2 秒",
+        "2.6 秒"
+      ],
+      "answer": 0,
+      "explanation": "可用時間為1.8−0.6−0.2=1.0秒。若超過這個預算，下一段音訊可能趕不上播放。實際系統可依最近的生成速度和緩衝長度動態調整推理量。"
+    },
+    {
+      "question": "語音模型生成了很長的一整排粗層 token，細層還沒開始。使用者一直聽不到聲音。最直接可以檢查的設計是？",
+      "options": [
+        "將音訊音量提高",
+        "改用能提早湊齊局部資訊的 token 排列，並檢查解碼器的串流支援",
+        "單純增加最終音訊長度"
+      ],
+      "answer": 1,
+      "explanation": "若解碼器需要同一時間區間的多層資訊，先完成整句粗層會延後首次可播放時間。可以改成按時間交錯、採分層模型或延遲流水線，再確認解碼器收到局部資料時真的能開始輸出。"
+    },
+    {
+      "question": "從輸出到使用者聽見，哪個時間順序最合理？",
+      "options": [
+        "token 備妥 → 音訊備妥 → 開始播放",
+        "開始播放 → token 備妥 → 音訊備妥",
+        "音訊備妥 → token 備妥 → 開始播放"
+      ],
+      "answer": 0,
+      "explanation": "token 還要經過 decoder 與播放路徑；標出這三個時間，可以定位等待出在哪裡。"
+    },
+    {
+      "question": "teacher forcing 訓練下一個語音 token 時，前文使用什麼？",
+      "options": [
+        "同一步還沒產生的未來 token",
+        "資料中真正的前文 token",
+        "只使用完全隨機的索引"
+      ],
+      "answer": 1,
+      "explanation": "訓練以正確前文預測下一個目標；生成時才接上模型自己產生的前文。"
+    },
+    {
+      "question": "某一步正確代號的機率是 0.1，負對數 loss 約為多少？",
+      "options": [
+        "0.1",
+        "0.511",
+        "2.303"
+      ],
+      "answer": 2,
+      "explanation": "使用自然對數時 −ln(0.1) 約 2.3026；0.511 是 −ln(0.6)。"
+    },
+    {
+      "question": "TTS 額外給 voice prompt 時，兩種條件分別提供什麼？",
+      "options": [
+        "文字給內容，參考聲音給聲學條件",
+        "文字給取樣率，參考聲音給檔名",
+        "兩個條件都只決定音量"
+      ],
+      "answer": 0,
+      "explanation": "指定文字決定要念哪些內容，參考音訊可提供音色與說話方式等條件。"
+    },
+    {
+      "question": "依每分鐘 100 個文字 tokens 的假設，一百萬小時語音約對應多少文字 tokens？",
+      "options": [
+        "六百萬",
+        "六十億",
+        "六十兆"
+      ],
+      "answer": 1,
+      "explanation": "1,000,000×60×100＝6,000,000,000。"
+    },
+    {
+      "question": "4 個時間位置、3 層，先跑完整層時，第一個位置在哪一步拿到第三層？",
+      "options": [
+        "第 3 步",
+        "第 6 步",
+        "第 9 步"
+      ],
+      "answer": 2,
+      "explanation": "前兩層各四步，第三層第一個位置在 4＋4＋1＝9。"
+    },
+    {
+      "question": "同樣 4 個時間位置、3 層，按時間交錯時第一個完整位置在哪一步備妥？",
+      "options": [
+        "第 3 步",
+        "第 9 步",
+        "第 12 步"
+      ],
+      "answer": 0,
+      "explanation": "時間 1 的三層連續產生，所以第三步湊齊。"
+    },
+    {
+      "question": "完全平行的多 head 輸出，若共用 hₜ，細層可直接使用哪個條件？",
+      "options": [
+        "同一步剛抽出的粗層，一定已在 hₜ 內",
+        "hₜ 中已備妥的歷史資訊",
+        "所有未來時間的真實粗層"
+      ],
+      "answer": 1,
+      "explanation": "同一步平行抽樣時，新粗層還沒回到共同歷史。要使用它，可以改逐層生成或設計延遲。"
+    },
+    {
+      "question": "三層 acoustic delay 的第 3 步，在本篇表格中輸出哪些位置？",
+      "options": [
+        "時間 3 的全部三層",
+        "時間 1 的全部三層",
+        "k₃,₁、k₂,₂、k₁,₃"
+      ],
+      "answer": 2,
+      "explanation": "粗層走到時間 3，第二層延後一步，第三層延後兩步。"
+    },
+    {
+      "question": "temporal/depth 分工下，六秒、75 Hz、8 層的時間位置與索引總數是多少？",
+      "options": [
+        "450 個時間位置、3,600 個索引",
+        "3,600 個時間位置、450 個索引",
+        "450 個時間位置、450 個索引"
+      ],
+      "answer": 0,
+      "explanation": "時間軸有 75×6＝450 個位置，每位置仍有八層索引。"
+    },
+    {
+      "question": "文字 head 輸出空白時，語音 head 可以做什麼？",
+      "options": [
+        "必須同時輸出完全靜音",
+        "依對齊規則繼續輸出語音代號",
+        "把取樣率設為零"
+      ],
+      "answer": 1,
+      "explanation": "文字空白是序列對齊的一部分，聲音串流可以繼續前進。"
+    },
+    {
+      "question": "TASTE v2 離散 LM 在同一步的預測方式是什麼？",
+      "options": [
+        "先把整句文字生成完，再生成所有聲音",
+        "只預測一個 512-way head",
+        "一個文字 head 與四個 RVQ head 根據共同歷史預測下一位置"
+      ],
+      "answer": 2,
+      "explanation": "論文的離散版本使用多 head，下一個文字與各層語音代號同時預測。"
+    },
+    {
+      "question": "語音 continuation 容易反覆念相同句子，最貼近問題的訓練回饋是什麼？",
+      "options": [
+        "相同 prompt 下比較連貫續句與重複續句的偏好",
+        "提高播放音量",
+        "只修改 WAV 標頭"
+      ],
+      "answer": 0,
+      "explanation": "回饋要看見內容上的重複與連貫性，才能把偏好目標對準這個問題。"
+    },
+    {
+      "question": "STITCH 中的 39 tokens 由什麼組成？",
+      "options": [
+        "39 個未朗讀推理 tokens",
+        "13 個回答文字 tokens 加 26 個語音 tokens",
+        "39 個音訊取樣點"
+      ],
+      "answer": 1,
+      "explanation": "這是 GLM-4-Voice 的文字／語音區塊配置，另外的推理 tokens 插在區塊之間。"
+    },
+    {
+      "question": "以 80 tokens/s、兩秒播放、每段回答共 39 tokens，簡化預算最多容納多少推理 tokens？",
+      "options": [
+        "39",
+        "100",
+        "121"
+      ],
+      "answer": 2,
+      "explanation": "80×2−39＝121。論文實際選擇每段 100。"
+    },
+    {
+      "question": "STITCH-S 的第一段主要生成順序是哪一個？",
+      "options": [
+        "T₁、S₁、R₁",
+        "R₁、T₁、S₁",
+        "完整 R、所有 T、所有 S"
+      ],
+      "answer": 0,
+      "explanation": "S 表示 speaking first，先產生第一段回答文字與聲音，再接推理。"
+    },
+    {
+      "question": "STITCH-R 第一段先用 100 個推理 tokens，再生成 13＋26 個回答 tokens，共有多少主要生成位置？",
+      "options": [
+        "39",
+        "139",
+        "160"
+      ],
+      "answer": 1,
+      "explanation": "100＋13＋26＝139；完整首段播放還要考慮 prefill、控制符號、合成與播放路徑。"
+    },
+    {
+      "question": "本篇自訂排程：可播放 2 秒、下一段工作 1.4 秒、排程 0.1 秒。可留多少推理時間？",
+      "options": [
+        "1.4 秒",
+        "0.6 秒",
+        "0.5 秒"
+      ],
+      "answer": 2,
+      "explanation": "2−1.4−0.1＝0.5 秒。"
+    },
+    {
+      "question": "若下一段工作 2.2 秒，加上實際排程 0.1 秒，而緩衝只有 2 秒，這個算例空等多久？",
+      "options": [
+        "0.3 秒",
+        "0.1 秒",
+        "0 秒"
+      ],
+      "answer": 0,
+      "explanation": "下一段在 2.3 秒備妥，原有聲音 2 秒播完，差 0.3 秒。"
+    },
+    {
+      "question": "STITCH v1 主表的數學正確率，主要根據哪個輸出評估？",
+      "options": [
+        "本專案 EnCodec 還原波形",
+        "模型產生的回答文字 tokens",
+        "推理 tokens 的平均長度"
+      ],
+      "answer": 1,
+      "explanation": "主表使用回答文字 tokens；實際合成音訊轉成逐字稿的評估放在論文附錄。"
+    },
+    {
+      "question": "STITCH-S 平均 78.04%，無推理微調 62.98%，差距是多少？",
+      "options": [
+        "1.08 個百分點",
+        "15.06% 的相對提升",
+        "15.06 個百分點"
+      ],
+      "answer": 2,
+      "explanation": "78.04−62.98＝15.06 個百分點。相對百分比會再除以基準值。"
+    },
+    {
+      "question": "GSM8K 上 TBS 64.94%、STITCH-S 56.72%，S 相對 TBS 低多少？",
+      "options": [
+        "8.22 個百分點",
+        "1.08 個百分點",
+        "15.06 個百分點"
+      ],
+      "answer": 0,
+      "explanation": "64.94−56.72＝8.22；五資料集平均的差距才是 1.08。"
+    },
+    {
+      "question": "STITCH 推論時要提早結束一段推理，論文採取什麼方式？",
+      "options": [
+        "改音訊取樣率",
+        "在指定長度後加入 [EOPR]",
+        "移除所有回答文字"
+      ],
+      "answer": 1,
+      "explanation": "[EOPR] 標示 partial reasoning 結束，模型接著切回文字與語音。"
+    },
+    {
+      "question": "原論文外部推理模型的替換實驗，接在哪個版本？",
+      "options": [
+        "只有 TBS",
+        "只在 STITCH-S",
+        "STITCH-R"
+      ],
+      "answer": 2,
+      "explanation": "外部推理切成小段後餵給 STITCH-R，Figure 3c 比較不同推理來源。"
+    },
+    {
+      "question": "使用者說「等等，改成下週」時，哪兩個結果最值得一起量？",
+      "options": [
+        "停止舊回答的延遲，以及最後日期是否更新",
+        "最大音量與模型檔案大小",
+        "單純計算說了幾個字"
+      ],
+      "answer": 0,
+      "explanation": "互動包含時間反應與新條件的正確使用，兩者可沿同一條時間線記錄。"
+    },
+    {
+      "question": "60 BPM，數字 1 在 t＝0 開始，數字 10 的起始時間是多少？",
+      "options": [
+        "10 秒",
+        "9 秒",
+        "60 秒"
+      ],
+      "answer": 1,
+      "explanation": "十個數字起點之間有九個間隔，每個間隔一秒。"
+    },
+    {
+      "question": "語音接龍的播放器把提示 tokens 和新 tokens 一起解碼。你發現開頭那句提示的背景音消失，第一個適合比較的結果是？",
+      "options": [
+        "原始提示與只解碼提示 tokens 的重建",
+        "只把新生成 tokens 的數量加倍",
+        "把播放器音量調到最大"
+      ],
+      "answer": 0,
+      "explanation": "先比較原始聲音與提示重建，能看出 tokenizer／decoder 保留了哪些資訊。之後再從提示結束處看新生成的接續內容。"
+    },
+    {
+      "question": "在本節的 heard_audio = decode(concat(prompt_tokens, new_tokens)) 流程裡，語言模型新生成的是哪一部分？",
+      "options": [
+        "原始錄音檔的每個取樣點",
+        "new_tokens，也就是接在提示後面的 tokens",
+        "整段 heard_audio 中的提示 tokens 都重新抽樣了一次"
+      ],
+      "answer": 1,
+      "explanation": "提示 tokens 由原始音訊編碼而來，模型以它們為條件產生後面的 tokens。最後兩部分一起經 decoder，於是播放出的前綴也帶有重建特性。"
+    },
+    {
+      "question": "模型直接讀語音特徵，最後產生一段文字回答；依本篇綜述的分類，這個介面屬於哪一族？",
+      "options": [
+        "Pure Speech LM",
+        "Speech-aware Text LM",
+        "只要輸入聲音，一律屬於 Speech+Text LM"
+      ],
+      "answer": 1,
+      "explanation": "輸出是文字，條件是語音加文字指令，對應 speech-aware text LM。若應用再接 TTS，繼續沿額外的文字轉語音流程看。"
+    },
+    {
+      "question": "TWIST 用文字 LM 的參數初始化，接著對語音單位做預訓練。為什麼綜述仍把它列在純語音 LM？",
+      "options": [
+        "初始化權重會被全部清空",
+        "分類看這個階段建模的序列與輸出；初始化另說明參數來源",
+        "所有從文字模型開始的系統都被歸成純語音"
+      ],
+      "answer": 1,
+      "explanation": "借用文字權重和學習語音序列可同時成立。TWIST 在這裡對語音單位做接龍，因此列在 pure speech LM。"
+    },
+    {
+      "question": "三步條件機率 A 為 0.6、0.5、0.8，B 為 0.5、0.4、0.6；改用 log 機率加總後，模型選哪一段？",
+      "options": [
+        "A，log 0.24 大於 log 0.12",
+        "B，−2.1203 的絕對值較大",
+        "兩者變成同分"
+      ],
+      "answer": 0,
+      "explanation": "log 是遞增函數；−1.4271 比 −2.1203 大。加總 log 機率保留原本乘積的排序。"
+    },
+    {
+      "question": "四組語音配對中有三組把合理候選評得較高，這個算例的成對正確率是多少？",
+      "options": [
+        "25%",
+        "75%",
+        "由每個候選的 token 數決定"
+      ],
+      "answer": 1,
+      "explanation": "此處按每組配對是否選對計分，所以是 3÷4＝75%。"
+    },
+    {
+      "question": "系統在收到插話後 200 毫秒處理下一批輸入，再花 80 毫秒形成停止決策。應記下哪三個事件來找真正停聲的延遲？",
+      "options": [
+        "收到插話、停止決策、舊聲音播放結束",
+        "只記模型總 token 數",
+        "只記整場對話的平均字數"
+      ],
+      "answer": 0,
+      "explanation": "這三個時間能拆開輸入排程、模型計算和播放器佇列。算例中決策時間為 280 毫秒，實際停聲還要看佇列何時停止。"
+    }
+  ],
+  "related": [
+    "speech-representation",
+    "flow-matching",
+    "agent-tool-loop",
+    "evaluation-agent",
+    "spoken-language-model-workshop",
+    "teaching-monster-workshop"
+  ],
+  "updated": "2026-11-12",
+  "order": 64
+}

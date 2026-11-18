@@ -1,0 +1,797 @@
+{
+  "id": "spatial-transformer-2017",
+  "title": "Spatial Transformer：讓網路自己決定到哪裡取樣",
+  "topic": "模型與架構",
+  "summary": "從原課的3×3格子出發，手算輸出座標如何映回輸入、四個像素如何插值、梯度如何回到六個變換參數，再跑一個完整的定位網路與分類器。接著讀懂門牌與鳥類辨識的原始實驗。",
+  "level": "進階",
+  "minutes": 120,
+  "prerequisites": [
+    "cnn",
+    "backpropagation"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "keywords": [
+    "Spatial Transformer",
+    "STN",
+    "Affine",
+    "Bilinear Interpolation",
+    "Grid Sample",
+    "Localisation",
+    "CNN",
+    "2017",
+    "2022"
+  ],
+  "sources": [
+    {
+      "id": "SoCywZ1hZak",
+      "title": "Spatial Transformer Layer",
+      "year": 2017,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=SoCywZ1hZak",
+      "transcript": "sources/transcripts/SoCywZ1hZak.asr.json",
+      "read": "完整67段本機ASR，0.66–1975.53秒；原片1975.530522秒，34候選原幀逐張閱讀；採用畫面已按原秒數重抽為 960×720。2017-03-20上傳，2022課表再次引用。"
+    },
+    {
+      "id": "mlds2017-special-structure-v6",
+      "title": "Special Structure (v6)：Spatial Transformer Layer",
+      "year": 2017,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2017/Lecture/Special%20Structure%20(v6).pdf",
+      "pdf": "sources/pdf/mlds2017-special-structure-v6.pdf",
+      "read": "41頁文字全文；此片對應p1–14，p15–41其他架構作銜接閱讀。"
+    },
+    {
+      "id": "stn-jaderberg2015-v3",
+      "title": "Spatial Transformer Networks",
+      "year": 2015,
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1506.02025",
+      "pdf": "sources/papers/stn-jaderberg2015-v3.pdf",
+      "read": "v3，15頁全文含附錄；核§3.2–3.3、Table1–3、A.4–A.6的變換、插值、初始化與鳥類設定。"
+    },
+    {
+      "id": "pytorch-grid-sample-2-15",
+      "title": "PyTorch 2.15：grid_sample",
+      "year": 2026,
+      "kind": "documentation",
+      "url": "https://docs.pytorch.org/docs/2.15/generated/torch.nn.functional.grid_sample.html",
+      "read": "API本文、shape、x/y順序、padding_mode與align_corners參數；本機PyTorch2.15.0+cpu實跑。"
+    },
+    {
+      "id": "pytorch-affine-grid-2-15",
+      "title": "PyTorch 2.15：affine_grid",
+      "year": 2026,
+      "kind": "documentation",
+      "url": "https://docs.pytorch.org/docs/2.15/generated/torch.nn.functional.affine_grid.html",
+      "read": "API本文、theta/size/grid形狀、align_corners配對。"
+    },
+    {
+      "id": "pytorch-stn-tutorial",
+      "title": "PyTorch：Spatial Transformer Networks Tutorial",
+      "year": 2024,
+      "kind": "documentation",
+      "url": "https://docs.pytorch.org/tutorials/intermediate/spatial_transformer_tutorial.html",
+      "read": "網路結構、identity初始化、定位網路到grid/sampler與分類loss訓練程式；本篇用另寫的3×3小算例。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "choose-where-to-look",
+      "title": "先把圖片放到好辨認的位置",
+      "html": "<p><strong>Spatial Transformer 讓網路自己決定：這張圖片要從哪裡取樣、放大多少、怎麼轉，再交給後面的模型。</strong>定位的規則也跟著任務 loss 一起學。</p><p>例如數字偏在角落、門牌歪斜、鳥的頭只占畫面一小塊。模型可以先挑出有用的區域，再把它變成固定大小的輸出。這篇會從原課的 3×3 格子一路算到反向傳播，最後真的更新一個定位網路。</p><figure><a href=\"assets/frames/SoCywZ1hZak/frame-000270.webp\"><img alt=\"圖片先經過可學習的空間變換，再送入辨識網路\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-000270.webp\" width=\"960\"/></a><figcaption>左邊的影像先被重新取樣，右邊才做分類。整條路使用分類答案來訓練，定位模組會從同一個loss收到回饋。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=270s\">原片 4:30</a>。</figcaption></figure>"
+    },
+    {
+      "id": "classification-teaches-location",
+      "title": "標籤只寫「是什麼」，梯度也能教它「看哪裡」",
+      "html": "<p>假設一張圖的答案是 5。定位網路先輸出變換參數，把圖片重新取樣；分類器依新圖片猜答案，再用 cross-entropy 算 loss。反向傳播會穿過分類器、取樣器、座標變換，最後回到定位網路。</p><p>因此每張圖可以得到自己的變換參數，而定位網路的權重由所有訓練圖片共同學。原論文的數字分類與鳥類分類都使用類別標籤來學這條路；鳥的頭部框並沒有另外當作訓練目標。</p><p>要先熟悉卷積或鏈式法則，可以接讀<a href=\"#/lesson/cnn\">CNN</a>與<a href=\"#/lesson/backpropagation\">反向傳播</a>。下面會把這一層自己的導數完整算出來。</p>"
+    },
+    {
+      "id": "shift-as-a-layer",
+      "title": "移動圖片，也可以看成一層加權和",
+      "html": "<p>用 \\(U_{r,c}\\) 表示輸入第 r 列、第 c 欄。若要讓圖案往下移一格，輸出第 2 列就讀輸入第 1 列，例如 \\(V_{2,1}=U_{1,1}\\)。如果把輸入九個數攤成向量，這個動作就是一個矩陣乘法：該讀的格子給權重 1，其餘給 0。</p><figure><a href=\"assets/frames/SoCywZ1hZak/frame-000343.webp\"><img alt=\"3×3圖片向下平移一格的格子對應\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-000343.webp\" width=\"960\"/></a><figcaption>先盯著同一個內容看：輸入上排的顏色，出現在輸出的下一排。這可以用固定的0與1連線完成。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=343s\">原片 5:43</a>。</figcaption></figure><figure><a href=\"assets/frames/SoCywZ1hZak/frame-000490.webp\"><img alt=\"向下平移可寫成上一層像素的加權和\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-000490.webp\" width=\"960\"/></a><figcaption>每個輸出位置都從上一層選值。當取樣位置落在小數座標，權重會從0或1變成幾個鄰點的連續比例。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=490s\">原片 8:10</a>。</figcaption></figure>"
+    },
+    {
+      "id": "weights-from-input",
+      "title": "讓另一個網路決定這些取樣位置",
+      "html": "<p>固定的移動只會對每張圖做同一件事。現在加一個 localization network，讀入圖片 U，輸出這張圖的變換 \\(\\theta\\)：</p>\\[\\theta=f_{\\mathrm{loc}}(U;\\phi).\\]<p>\\(\\phi\\) 是訓練時共同更新的網路權重；\\(\\theta\\) 是這張圖跑過網路後得到的數字。換一張 U，輸出的 \\(\\theta\\) 就可以跟著改變。</p><figure><a href=\"assets/frames/SoCywZ1hZak/frame-000595.webp\"><img alt=\"額外神經網路依輸入決定空間變換\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-000595.webp\" width=\"960\"/></a><figcaption>下方的小網路讀取圖片，再控制上方的轉換。實作時通常先預測少量幾何參數，再由它們產生每個輸出格子的取樣位置。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=595s\">原片 9:55</a>。</figcaption></figure>"
+    },
+    {
+      "id": "six-affine-numbers",
+      "title": "六個數字可以一起描述平移、縮放與旋轉",
+      "html": "<p>二維 affine transformation 可寫成</p>\\[\\begin{bmatrix}x'\\\\y'\\end{bmatrix}=\\begin{bmatrix}a&amp;b\\\\c&amp;d\\end{bmatrix}\\begin{bmatrix}x\\\\y\\end{bmatrix}+\\begin{bmatrix}e\\\\f\\end{bmatrix}.\\]<p>四個矩陣係數負責線性變換，最後兩個數負責平移。對角線控制各軸縮放，非對角線讓兩個座標混合，因此可表達旋轉、剪切等形變。</p><figure><a href=\"assets/frames/SoCywZ1hZak/frame-000731.webp\"><img alt=\"一般點座標的縮小和平移示範\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-000731.webp\" width=\"960\"/></a><figcaption>原課這一段先講一般幾何：把點的座標乘1/2再加位移。下一段開始建立取樣器時，會把公式的方向指定為「輸出位置讀輸入哪裡」。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=731s\">原片 12:11</a>。</figcaption></figure><figure><a href=\"assets/frames/SoCywZ1hZak/frame-000775.webp\"><img alt=\"以cos與sin係數表示平面旋轉\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-000775.webp\" width=\"960\"/></a><figcaption>這張是在一般 x/y 平面的旋轉示範。程式使用影像座標時，y會向下增加；後面會把實際的座標順序和正方向明寫出來。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=775s\">原片 12:55</a>。</figcaption></figure>"
+    },
+    {
+      "id": "output-asks-input",
+      "title": "先選一個輸出格子，再問它要讀哪裡",
+      "html": "<p>取樣器逐格建立輸出。每走到一個輸出位置，就用變換矩陣算出要回到輸入圖片的哪裡讀值。因此本文固定使用</p>\\[\\text{輸出位置}\\xrightarrow{\\ \\theta\\ }\\text{輸入取樣位置}.\\]<p>這個方向很有用：每個輸出格子都有一個明確的讀取來源。原課在下面的圖把右側寫成 layer l 的 index，左側寫成 layer l−1 的 index。</p><figure><a href=\"assets/frames/SoCywZ1hZak/frame-000884.webp\"><img alt=\"公式左側是輸入層的取樣位置，右側是輸出層的位置\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-000884.webp\" width=\"960\"/></a><figcaption>右邊的 x、y屬於要填值的輸出格；算出左邊的x′、y′後，再回輸入圖片取樣。之後的縮放和平移，都按這個方向解讀。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=884s\">原片 14:44</a>。</figcaption></figure>"
+    },
+    {
+      "id": "row-column-convention",
+      "title": "原課用列、欄當座標，先照它的格子算",
+      "html": "<p>原課的三乘三例子，把第一個 index 當列、第二個當欄，且從 1 開始。為了讀得更清楚，以下改寫成 \\(r,c\\)：</p>\\[\\begin{bmatrix}r_s\\\\c_s\\end{bmatrix}=\\Theta_{rc}\\begin{bmatrix}r_t\\\\c_t\\\\1\\end{bmatrix}.\\]<p>下標 t 是輸出要填的格子，s 是輸入取樣位置。等轉到 PyTorch 時，再把它改成「先水平 x、再垂直 y」的正規化座標。</p>"
+    },
+    {
+      "id": "integer-example",
+      "title": "整數座標：中央格直接讀左上角",
+      "html": "<p>先用原課的整數範例：</p>\\[\\Theta_{rc}=\\begin{bmatrix}0&amp;1&amp;-1\\\\1&amp;0&amp;-1\\end{bmatrix}.\\]<p>輸出 \\((r_t,c_t)=(2,2)\\) 會得到輸入 \\((1,1)\\)；輸出 \\((2,3)\\) 則得到輸入 \\((2,1)\\)。這兩格都剛好落在像素中心，直接讀值就好。</p><figure><a href=\"assets/frames/SoCywZ1hZak/frame-000969.webp\"><img alt=\"輸出第2列第2欄讀輸入第1列第1欄\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-000969.webp\" width=\"960\"/></a><figcaption>代入(2,2)：r_s=2−1=1，c_s=2−1=1。紅箭頭把左上角的輸入值送到輸出中央。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=969s\">原片 16:09</a>。</figcaption></figure><figure><a href=\"assets/frames/SoCywZ1hZak/frame-001005.webp\"><img alt=\"輸出第2列第3欄讀輸入第2列第1欄\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-001005.webp\" width=\"960\"/></a><figcaption>代入(2,3)：r_s=3−1=2，c_s=2−1=1。第二條紅箭頭從輸入左中格連到輸出右中格；列、欄順序可直接用這支箭頭核對。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=1005s\">原片 16:45</a>。</figcaption></figure>"
+    },
+    {
+      "id": "fractional-example",
+      "title": "參數變成小數，取樣位置也會落在格子之間",
+      "html": "<p>現在換成原課的下一組數字：</p>\\[\\Theta_{rc}=\\begin{bmatrix}0&amp;0.5&amp;0.6\\\\1&amp;0&amp;0.4\\end{bmatrix}.\\]<p>輸出中央格 \\(q=(2,2,1)^\\mathsf T\\) 對應</p>\\[\\Theta_{rc}q=\\begin{bmatrix}1.6\\\\2.4\\end{bmatrix}.\\]<p>輸入只有整數列、欄的像素值。接下來要用附近的值，決定這個小數位置應該讀到多少。</p><figure><a href=\"assets/frames/SoCywZ1hZak/frame-001068.webp\"><img alt=\"輸出中央格對應輸入第1.6列、第2.4欄\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-001068.webp\" width=\"960\"/></a><figcaption>矩陣乘法只做兩筆加總：0×2+0.5×2+0.6=1.6；1×2+0×2+0.4=2.4。幾何參數的微小變動，會讓這個小數座標連續移動。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=1068s\">原片 17:48</a>。</figcaption></figure>"
+    },
+    {
+      "id": "nearest-flat",
+      "title": "如果直接四捨五入，參數在一小段範圍內怎麼動都讀同一格",
+      "html": "<p>把 \\((1.6,2.4)\\) 四捨五入成 \\((2,2)\\)，得到 nearest-neighbor sampling。只要座標仍待在同一個最近鄰區塊，輸出就完全不變，對座標的導數是 0；跨過區塊邊界時，選到的像素才會跳換。</p><p>要讓分類 loss 告訴定位網路「往哪個方向移一點比較好」，可以改用附近像素的連續加權和。</p><figure><a href=\"assets/frames/SoCywZ1hZak/frame-001220.webp\"><img alt=\"最近鄰選點在同一區塊內形成零梯度平臺\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-001220.webp\" width=\"960\"/></a><figcaption>圖中的綠色值一直來自輸入中央格。原片寫Gradient is always zero；具體讀法是：同一最近鄰區塊內導數為0，切換像素的邊界有跳躍。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=1220s\">原片 20:20</a>。</figcaption></figure>"
+    },
+    {
+      "id": "four-neighbors",
+      "title": "第1.6列、第2.4欄，剛好夾在四個像素中間",
+      "html": "<p>四個鄰點是 \\(U_{1,2},U_{1,3},U_{2,2},U_{2,3}\\)。列方向距離上排 0.6、下排 0.4；欄方向距離左欄 0.4、右欄 0.6。越靠近某個鄰點，它拿到的比例越大。</p><figure><a href=\"assets/frames/SoCywZ1hZak/frame-001299.webp\"><img alt=\"取樣位置由第1、2列與第2、3欄四個鄰點包住\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-001299.webp\" width=\"960\"/></a><figcaption>把座標先拆成兩個一維問題：在上下兩排之間分配比例，再在左右兩欄之間分配比例。兩個比例相乘，就是該鄰點的權重。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=1299s\">原片 21:39</a>。</figcaption></figure>"
+    },
+    {
+      "id": "bilinear-weights",
+      "title": "四個權重：0.24、0.16、0.36、0.24",
+      "html": "<p>令 \\(a=r_s-1=0.6\\)、\\(b=c_s-2=0.4\\)。雙線性插值就是</p>\\[\\begin{aligned}V={}&amp;(1-a)(1-b)U_{1,2}\\\\&amp;+(1-a)bU_{1,3}\\\\&amp;+a(1-b)U_{2,2}\\\\&amp;+abU_{2,3}.\\end{aligned}\\]<div aria-label=\"小數位置(1.6,2.4)的四個比例\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><caption>小數位置(1.6,2.4)的四個比例</caption><thead><tr><th scope=\"col\">鄰點</th><th scope=\"col\">列比例×欄比例</th><th scope=\"col\">權重</th></tr></thead><tbody><tr><th scope=\"row\">U₁,₂</th><td>0.4×0.6</td><td>0.24</td></tr><tr><th scope=\"row\">U₁,₃</th><td>0.4×0.4</td><td>0.16</td></tr><tr><th scope=\"row\">U₂,₂</th><td>0.6×0.6</td><td>0.36</td></tr><tr><th scope=\"row\">U₂,₃</th><td>0.6×0.4</td><td>0.24</td></tr></tbody></table></div><figure><a href=\"assets/frames/SoCywZ1hZak/frame-001442.webp\"><img alt=\"完整雙線性插值公式與四個鄰點的距離\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-001442.webp\" width=\"960\"/></a><figcaption>四個係數加起來是1。每個係數都隨小數座標改變，因此分類loss能透過係數的變化，把梯度傳回座標。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=1442s\">原片 24:02</a>。</figcaption></figure>"
+    },
+    {
+      "id": "put-values-in",
+      "title": "補上九個像素值，中央輸出就是3.84",
+      "html": "<p>以下是本講義的跟做資料，沿用原課座標與矩陣，另外給每格一個明確數值：</p>\\[U=\\begin{bmatrix}1&amp;2&amp;0\\\\0&amp;4&amp;8\\\\2&amp;1&amp;3\\end{bmatrix}.\\]<p>四個鄰點的值依序是 2、0、4、8，所以</p>\\[\\begin{aligned}V&amp;=0.24(2)+0.16(0)\\\\&amp;\\quad+0.36(4)+0.24(8)\\\\&amp;=3.84.\\end{aligned}\\]<figure><a href=\"assets/figures/spatial-transformer-2017/bilinear-four-neighbors.webp\"><img alt=\"3×3輸入與四個鄰點的權重、數值及乘積\" decoding=\"async\" height=\"690\" loading=\"lazy\" src=\"assets/figures/spatial-transformer-2017/bilinear-four-neighbors.webp\" width=\"1500\"/></a><figcaption>左圖紅點位在第1.6列、第2.4欄；右圖每一格列出權重、像素值與兩者乘積。四筆貢獻為0.48、0、1.44、1.92，加起來3.84。</figcaption></figure>"
+    },
+    {
+      "id": "coordinate-gradient",
+      "title": "往下一點、往右一點，輸出分別怎麼變？",
+      "html": "<p>在這四格之間，對列座標求導：</p>\\[\\begin{aligned}\\frac{\\partial V}{\\partial r_s}&amp;=(1-b)(U_{2,2}-U_{1,2})\\\\&amp;\\quad+b(U_{2,3}-U_{1,3})\\\\&amp;=0.6(4-2)+0.4(8-0)=4.4.\\end{aligned}\\]<p>對欄座標求導：</p>\\[\\begin{aligned}\\frac{\\partial V}{\\partial c_s}&amp;=(1-a)(U_{1,3}-U_{1,2})\\\\&amp;\\quad+a(U_{2,3}-U_{2,2})\\\\&amp;=0.4(0-2)+0.6(8-4)=1.6.\\end{aligned}\\]<p>所以在目前位置附近，往下移一點的輸出增幅較大；往右移一點也會增加輸出。這個方向資訊正是定位網路需要的回饋。</p>"
+    },
+    {
+      "id": "nearest-versus-bilinear",
+      "title": "把座標當橫軸，就看得出梯度差別",
+      "html": "<p>固定列座標為1.6，讓欄座標連續滑動。Nearest會停在平臺後跳到下一個值；bilinear在相鄰像素之間形成斜線，座標小幅移動時就能讀到輸出變化。</p><figure><a href=\"assets/figures/spatial-transformer-2017/nearest-versus-bilinear.webp\"><img alt=\"最近鄰輸出是階梯，雙線性插值在像素間有斜率\" decoding=\"async\" height=\"705\" loading=\"lazy\" src=\"assets/figures/spatial-transformer-2017/nearest-versus-bilinear.webp\" width=\"1350\"/></a><figcaption>在c=2.4，雙線性輸出是3.84，局部斜率為1.6。穿過像素中心時，左右斜率可能不同；程式的反向傳播在這些接點採用其實作定義的導數。</figcaption></figure>"
+    },
+    {
+      "id": "input-gradient",
+      "title": "輸入圖片也收到梯度，比例正好是那四個權重",
+      "html": "<p>對某個固定的輸入像素求導時，其他像素都保持不動。因此</p>\\[\\frac{\\partial V}{\\partial U_{1,2}}=0.24,\\quad\\frac{\\partial V}{\\partial U_{1,3}}=0.16,\\]\\[\\frac{\\partial V}{\\partial U_{2,2}}=0.36,\\quad\\frac{\\partial V}{\\partial U_{2,3}}=0.24.\\]<p>這樣STN就可以放在特徵圖中間：一條梯度路線回到前面的特徵，另一條回到定位網路。原文<a href=\"sources/papers/stn-jaderberg2015-v3.pdf#page=5\">第5頁Eq.6</a>在固定 \\(U_{n,m}\\) 的偏導右邊多印了求和；由Eq.5直接對這一格求導，留下的就是該格的單項權重。</p>"
+    },
+    {
+      "id": "six-gradients",
+      "title": "把座標導數傳回六個參數",
+      "html": "<p>中央輸出格的座標向量是 \\(q=(2,2,1)^\\mathsf T\\)。矩陣第一列控制 \\(r_s\\)，第二列控制 \\(c_s\\)；每一列對自己的三個參數求導，得到的都是 q。</p>\\[\\begin{aligned}\\nabla_{\\Theta_{rc}}V&amp;=\\begin{bmatrix}\\partial V/\\partial r_s\\\\\\partial V/\\partial c_s\\end{bmatrix}q^\\mathsf T\\\\&amp;=\\begin{bmatrix}4.4\\\\1.6\\end{bmatrix}\\begin{bmatrix}2&amp;2&amp;1\\end{bmatrix}\\\\&amp;=\\begin{bmatrix}8.8&amp;8.8&amp;4.4\\\\3.2&amp;3.2&amp;1.6\\end{bmatrix}.\\end{aligned}\\]<p>一個像素對六個參數的影響就這樣出來了。整張輸出都有loss時，把各位置、各通道的貢獻相加，再繼續傳回 \\(\\theta=f_{\\mathrm{loc}}(U;\\phi)\\)。</p>"
+    },
+    {
+      "id": "one-pixel-update",
+      "title": "真的更新一次：讓3.84靠近4",
+      "html": "<p>先單獨練這一個輸出格，目標設成4，loss取 \\(L=\\tfrac12(V-4)^2\\)。目前 \\(V-4=-0.16\\)，所以</p>\\[\\nabla_{\\Theta_{rc}}L=\\begin{bmatrix}-1.408&amp;-1.408&amp;-0.704\\\\-0.512&amp;-0.512&amp;-0.256\\end{bmatrix}.\\]<p>用 \\(\\eta=0.005\\) 做一步梯度下降，新的矩陣是</p>\\[\\Theta'_{rc}=\\begin{bmatrix}0.00704&amp;0.50704&amp;0.60352\\\\1.00256&amp;0.00256&amp;0.40128\\end{bmatrix}.\\]<p>中央格的來源移到 \\((1.63168,2.41152)\\)，插值變成 \\(4.0000137216\\)。loss從0.0128下降到約 \\(9.4141\\times10^{-11}\\)。</p><p>完整程式用手算、PyTorch autograd與六個參數的中央有限差分各算一次。手算與autograd一致；有限差分的最大差約 \\(5.61\\times10^{-11}\\)。</p>"
+    },
+    {
+      "id": "two-branches",
+      "title": "標準STN：定位、格點、取樣",
+      "html": "<p>回到原論文的圖，三個部分正好對應剛才做過的事：</p><div aria-label=\"STN的三個部分\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><caption>STN的三個部分</caption><thead><tr><th scope=\"col\">部分</th><th scope=\"col\">輸入</th><th scope=\"col\">輸出</th></tr></thead><tbody><tr><th scope=\"row\">Localization network</th><td>圖片或特徵U</td><td>每張圖的變換參數θ</td></tr><tr><th scope=\"row\">Grid generator</th><td>θ與規則的輸出格點</td><td>每個輸出格要讀的輸入座標</td></tr><tr><th scope=\"row\">Sampler</th><td>U與取樣座標</td><td>重取樣後的V</td></tr></tbody></table></div><figure><a href=\"assets/frames/SoCywZ1hZak/frame-001480.webp\"><img alt=\"定位網路產生theta，grid generator產生座標，sampler從U取得V\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-001480.webp\" width=\"960\"/></a><figcaption>U走兩條路：一條送進定位網路決定座標，另一條把像素值送進sampler。把這兩條路接回來，V就同時依賴圖片內容與定位參數。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=1480s\">原片 24:40</a>。</figcaption></figure>"
+    },
+    {
+      "id": "channels-share-grid",
+      "title": "RGB三個通道，要讀同一個位置",
+      "html": "<p>同一個輸出位置的各通道共用取樣座標與插值權重。這樣紅、綠、藍三個值會一起移動，特徵圖的各通道也保有相同空間對應。</p><p>在跟做資料中，第一通道取 U，第二通道取 \\(2U+1\\)。同樣讀 \\((1.6,2.4)\\)，兩個輸出分別是3.84與8.68；第二個剛好等於 \\(2(3.84)+1\\)，因為四個權重和為1。這個結果來自同一張取樣grid。</p>"
+    },
+    {
+      "id": "pytorch-coordinates",
+      "title": "PyTorch的順序：先欄x，再列y",
+      "html": "<p>PyTorch把圖片張量排成 \\((N,C,H,W)\\)，取樣grid最後一軸的兩個值依序是<strong>水平x、垂直y</strong>。x往右增加，y往下增加。本文先設定兩個函式都用 <code>align_corners=True</code>，讓−1與1對到角落像素的中心。</p><p>對1起算的列、欄：</p>\\[\\begin{aligned}x&amp;=\\frac{2(c-1)}{W-1}-1,\\\\y&amp;=\\frac{2(r-1)}{H-1}-1.\\end{aligned}\\]<p>這張3×3輸入，公式縮成 \\(x=c-2,\\ y=r-2\\)。所以 \\((r,c)=(1.6,2.4)\\) 要交給grid的值是 \\((x,y)=(0.4,-0.4)\\)。</p><p>函式與參數來源：<a href=\"https://docs.pytorch.org/docs/2.15/generated/torch.nn.functional.grid_sample.html\">PyTorch grid_sample</a>。</p>"
+    },
+    {
+      "id": "normalized-matrix",
+      "title": "把整個原課矩陣也換成正規化座標",
+      "html": "<p>同樣是3×3輸入與3×3輸出。原課矩陣給</p>\\[\\begin{aligned}r_s&amp;=0.5c_t+0.6,\\\\c_s&amp;=r_t+0.4.\\end{aligned}\\]<p>代入 \\(c_t=x_t+2,\\ r_t=y_t+2\\)，再把來源轉成 \\(x_s=c_s-2,\\ y_s=r_s-2\\)：</p>\\[\\begin{aligned}x_s&amp;=y_t+0.4,\\\\y_s&amp;=0.5x_t-0.4.\\end{aligned}\\]<p>因此PyTorch使用的矩陣是</p>\\[\\Theta_{xy}=\\begin{bmatrix}0&amp;1&amp;0.4\\\\0.5&amp;0&amp;-0.4\\end{bmatrix}.\\]<p>原本的 \\(\\Theta_{rc}\\) 與這個 \\(\\Theta_{xy}\\) 描述同一個取樣動作；座標的順序、原點與尺度已經換過。</p>"
+    },
+    {
+      "id": "two-api-calls",
+      "title": "兩個函式，把矩陣變成整張輸出",
+      "html": "<pre aria-label=\"使用affine_grid與grid_sample的PyTorch範例\" role=\"region\" tabindex=\"0\"><code class=\"language-python\">import torch\nimport torch.nn.functional as F\n\nU = torch.tensor([\n    [1., 2., 0.],\n    [0., 4., 8.],\n    [2., 1., 3.]\n], dtype=torch.float64).reshape(1, 1, 3, 3)\n\ntheta = torch.tensor([\n    [[0., 1., 0.4], [0.5, 0., -0.4]]\n], dtype=torch.float64)\n\ngrid = F.affine_grid(\n    theta, size=(1, 1, 3, 3), align_corners=True)\nV = F.grid_sample(\n    U, grid, mode=\"bilinear\",\n    padding_mode=\"zeros\", align_corners=True)\nprint(V[0, 0])</code></pre><div aria-label=\"此例的張量形狀\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><caption>此例的張量形狀</caption><thead><tr><th scope=\"col\">張量</th><th scope=\"col\">形狀</th><th scope=\"col\">最後幾軸的意思</th></tr></thead><tbody><tr><th scope=\"row\">U</th><td>1×1×3×3</td><td>批次、通道、列、欄</td></tr><tr><th scope=\"row\">theta</th><td>1×2×3</td><td>一張圖的2×3矩陣</td></tr><tr><th scope=\"row\">grid</th><td>1×3×3×2</td><td>每個輸出格存一對(x,y)</td></tr><tr><th scope=\"row\">V</th><td>1×1×3×3</td><td>重取樣後的圖片</td></tr></tbody></table></div><p><a href=\"https://docs.pytorch.org/docs/2.15/generated/torch.nn.functional.affine_grid.html\">affine_grid</a>的size指定輸出大小。輸入與輸出可以有不同的H、W；這裡先都用3，方便逐格核對。</p>"
+    },
+    {
+      "id": "nine-output-values",
+      "title": "九個輸出格，全部都能手算對上",
+      "html": "\\[V=\\begin{bmatrix}1.42&amp;1.52&amp;1.60\\\\1.64&amp;3.84&amp;5.22\\\\0.48&amp;2.88&amp;4.50\\end{bmatrix}.\\]<p>中央的3.84已經算過。其他格也用相同矩陣找來源，再取鄰點加權。程式另用逐格的手寫雙線性加總算九次，與PyTorch的九個值逐項相同。</p><figure><a href=\"assets/figures/spatial-transformer-2017/full-grid-values.webp\"><img alt=\"原輸入、PyTorch九格輸出與手算九格輸出\" decoding=\"async\" height=\"630\" loading=\"lazy\" src=\"assets/figures/spatial-transformer-2017/full-grid-values.webp\" width=\"1650\"/></a><figcaption>右邊兩張每個數字都相同。最後一排的來源欄座標超出3，使用外側補0後仍會保留邊界像素的一部分貢獻；下一節把這件事拆開看。</figcaption></figure>"
+    },
+    {
+      "id": "padding-has-weights",
+      "title": "超出圖片一點，雙線性插值會怎麼算？",
+      "html": "<p>取正規化位置 \\((x,y)=(1.4,0)\\)，在本例對應 \\((r,c)=(2,3.4)\\)。它位在右邊界外0.4格，但仍有0.6的權重落在最後一欄。</p><div aria-label=\"同一個越界取樣點，三種padding的實跑結果\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><caption>同一個越界取樣點，三種padding的實跑結果</caption><thead><tr><th scope=\"col\">padding_mode</th><th scope=\"col\">取樣解讀</th><th scope=\"col\">結果</th></tr></thead><tbody><tr><th scope=\"row\">zeros</th><td>0.6×U₂,₃＋0.4×0</td><td>4.8</td></tr><tr><th scope=\"row\">border</th><td>把座標停在最後一欄</td><td>8</td></tr><tr><th scope=\"row\">reflection</th><td>映回c=2.6，再在4與8之間插值</td><td>6.4</td></tr></tbody></table></div><p>這也說明了邊界外的值為何有時還不是0：雙線性的鄰點權重仍可能碰到圖片裡面。當整個取樣支撐都移出圖片，zeros模式才會完全讀到0。</p>"
+    },
+    {
+      "id": "align-corners",
+      "title": "align_corners改的是−1與1落在哪裡",
+      "html": "<p>在本文的True設定，−1與1落在角落像素中心。False設定則落在整張圖片的外緣；第c欄像素中心的正規化位置改成</p>\\[x=\\frac{2(c-\\tfrac12)}{W}-1.\\]<p>同一個3×3 U，用zeros padding直接讀 \\((-1,-1)\\) 與 \\((1,1)\\)：</p><div aria-label=\"固定grid端點，改變align_corners\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><caption>固定grid端點，改變align_corners</caption><thead><tr><th scope=\"col\">設定</th><th scope=\"col\">左上取樣</th><th scope=\"col\">右下取樣</th></tr></thead><tbody><tr><th scope=\"row\">True</th><td>1</td><td>3</td></tr><tr><th scope=\"row\">False</th><td>0.25</td><td>0.75</td></tr></tbody></table></div><p>False的角落取樣各有四分之一權重落在角落像素，其餘落在補0區。實作時讓 <code>affine_grid</code> 和 <code>grid_sample</code> 使用同一個設定，生成格點與讀值才使用同一套座標定義。</p>"
+    },
+    {
+      "id": "inverse-warp-direction",
+      "title": "取樣往右移，畫面裡的物件會往左走",
+      "html": "<p>假設 \\(x_s=x_t+t_x\\)。某個物件原本在輸入 \\(x_s=p\\)，要找到它，就需要輸出位置 \\(x_t=p-t_x\\)。因此 \\(t_x\\) 增加，物件在輸出裡往左移。</p><p>同樣地，\\(x_s=0.5x_t,\\ y_s=0.5y_t\\) 讓整張輸出去讀輸入中央的一小區，因此內容看起來被放大；係數2讓輸出去讀更大的來源區間，內容看起來縮小。</p><figure><a href=\"assets/figures/spatial-transformer-2017/inverse-warp-direction.webp\"><img alt=\"相同圖形經過恆等、取樣向右、中央放大及縮小\" decoding=\"async\" height=\"540\" loading=\"lazy\" src=\"assets/figures/spatial-transformer-2017/inverse-warp-direction.webp\" width=\"1800\"/></a><figcaption>四張共用同一個輸入與像素範圍。第二張取樣x加0.4，內容向左；第三張讀中央半寬、半高範圍，內容放大；第四張讀兩倍範圍，內容縮小。這些都是輸出映回輸入的結果。</figcaption></figure>"
+    },
+    {
+      "id": "initial-transform",
+      "title": "開始訓練時，先讓網路看見完整圖片",
+      "html": "<p>原論文的數字實驗把定位網路最後一層的權重初始化為0，bias設成恆等變換：</p>\\[\\theta_{\\mathrm{id}}=(1,0,0,0,1,0).\\]<p>這樣第一輪每張圖都沿原位置取樣，之後分類loss再逐步調整位置。當使用zeros padding時，取樣區放在圖片內容上，也讓附近像素能提供座標梯度。</p><p>下面的3×3算例把起點設成接近恆等的 \\((0.8,0,0.12,0,0.8,-0.08)\\)，讓格點落在像素之間，方便觀察雙線性導數。設定全部列在程式裡。原始初始化見<a href=\"sources/papers/stn-jaderberg2015-v3.pdf#page=14\">論文A.4、A.5</a>。</p>"
+    },
+    {
+      "id": "eighty-parameters",
+      "title": "做一個80參數的完整STN分類器",
+      "html": "<p>把剛才的U除以8，得到第一張小圖；左右翻轉後當第二張小圖，類別分別設成0、1。定位網路用最簡單的線性層，九個輸入產生六個變換參數；取樣後仍是九個數，再用線性分類器輸出兩個logit。</p><div aria-label=\"跟做模型的全部可訓練參數\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><caption>跟做模型的全部可訓練參數</caption><thead><tr><th scope=\"col\">部分</th><th scope=\"col\">結構</th><th scope=\"col\">參數數</th></tr></thead><tbody><tr><th scope=\"row\">定位網路</th><td>9→6</td><td>9×6＋6＝60</td></tr><tr><th scope=\"row\">Grid generator與bilinear sampler</th><td>依θ產生座標與插值</td><td>0</td></tr><tr><th scope=\"row\">分類器</th><td>9→2</td><td>9×2＋2＝20</td></tr><tr><th scope=\"row\">總計</th><td>兩張圖共用同一組模型權重</td><td>80</td></tr></tbody></table></div><p>定位層輸出的六個數，依序排成2×3矩陣。取樣器使用這個矩陣；它的加權規則由座標決定，所以這裡沒有額外獨立的可訓練權重。</p>"
+    },
+    {
+      "id": "tiny-model-code",
+      "title": "模型forward裡，定位結果直接送進取樣",
+      "html": "<pre aria-label=\"小型STN分類器的PyTorch結構\" role=\"region\" tabindex=\"0\"><code class=\"language-python\">class TinySTN(torch.nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.localizer = torch.nn.Linear(9, 6)\n        self.classifier = torch.nn.Linear(9, 2)\n\n    def forward(self, x):\n        theta = self.localizer(x.flatten(1))\n        theta = theta.reshape(-1, 2, 3)\n        grid = F.affine_grid(\n            theta, x.shape, align_corners=True)\n        crop = F.grid_sample(\n            x, grid, align_corners=True,\n            mode=\"bilinear\", padding_mode=\"zeros\")\n        logits = self.classifier(crop.flatten(1))\n        return logits, theta, crop</code></pre><p>完整跟做檔把dtype與每個初始權重都列好。整段訓練照一般分類器執行：算cross-entropy、清梯度、backward、更新模型參數。中間的theta保留在計算圖裡，梯度就會沿著它回傳。</p>"
+    },
+    {
+      "id": "shared-weights-per-image",
+      "title": "共同的權重，怎麼產生每張圖不同的變換？",
+      "html": "<p>把定位網路寫成 \\(\\theta_i=Ax_i+b\\)。這裡A是6×9，b有六個數，兩張圖片共用它們。反向傳播時：</p>\\[\\begin{aligned}\\nabla_A L&amp;=\\sum_i(\\nabla_{\\theta_i}L)x_i^\\mathsf T,\\\\\\nabla_b L&amp;=\\sum_i\\nabla_{\\theta_i}L.\\end{aligned}\\]<p>本例loss是兩張圖cross-entropy的平均，因此每張 \\(\\nabla_{\\theta_i}L\\) 已經含了批次平均的係數。</p><p>以水平平移那個bias為例，兩張圖的貢獻分別是0.07619628與0.07649474，加總0.15269103。學習率0.1的一步更新，把這個bias從0.12改為0.10473090；A也同時更新，所以每張圖最後的水平平移還會包含自己的 \\(Ax_i\\)。</p>"
+    },
+    {
+      "id": "classification-one-step",
+      "title": "更新一步，兩張圖已經開始選不同的位置",
+      "html": "<p>初始A全為0，所以兩張圖都得到同一個矩陣 \\(\\bigl[\\begin{smallmatrix}0.8&amp;0&amp;0.12\\\\0&amp;0.8&amp;-0.08\\end{smallmatrix}\\bigr]\\)。做一次平均cross-entropy的梯度下降後：</p><div aria-label=\"完整80參數模型，一次更新的實跑結果\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><caption>完整80參數模型，一次更新的實跑結果</caption><thead><tr><th scope=\"col\">觀察量</th><th scope=\"col\">更新前</th><th scope=\"col\">更新後</th></tr></thead><tbody><tr><th scope=\"row\">平均cross-entropy</th><td>0.76641137</td><td>0.73669268</td></tr><tr><th scope=\"row\">第一張水平平移t_x</th><td>0.12</td><td>0.08900002</td></tr><tr><th scope=\"row\">第二張水平平移t_x</th><td>0.12</td><td>0.08896925</td></tr><tr><th scope=\"row\">第一張垂直平移t_y</th><td>−0.08</td><td>−0.08772458</td></tr><tr><th scope=\"row\">第二張垂直平移t_y</th><td>−0.08</td><td>−0.08402309</td></tr></tbody></table></div><figure><a href=\"assets/figures/spatial-transformer-2017/one-end-to-end-step.webp\"><img alt=\"兩張圖的原輸入與一次分類更新前後的取樣輸出\" decoding=\"async\" height=\"930\" loading=\"lazy\" src=\"assets/figures/spatial-transformer-2017/one-end-to-end-step.webp\" width=\"1350\"/></a><figcaption>第一列是真實類別0，第二列是真實類別1。兩張圖送進共同定位網路；更新後，矩陣各自依輸入變化。全部六個theta導數、定位層與分類層的梯度都保存在實算結果。</figcaption></figure>"
+    },
+    {
+      "id": "learn-a-translation",
+      "title": "再看一個能把位移學回來的小實驗",
+      "html": "<p>這次任務改成圖片對齊：用兩個平滑亮斑做一張31×31輸入，再用已知取樣位移 \\((t_x,t_y)=(0.24,-0.18)\\) 產生目標圖。只讓這兩個平移參數可訓練，從(0,0)開始，最小化所有像素的平均平方誤差。</p><p>Adam學習率0.035，執行120步後：</p><div aria-label=\"平移對齊的實跑結果\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><caption>平移對齊的實跑結果</caption><thead><tr><th scope=\"col\">量</th><th scope=\"col\">結果</th></tr></thead><tbody><tr><th scope=\"row\">已知目標位移</th><td>(0.24,−0.18)</td></tr><tr><th scope=\"row\">學到的取樣位移</th><td>(0.24024624,−0.18000300)</td></tr><tr><th scope=\"row\">初始像素MSE</th><td>0.02749404</td></tr><tr><th scope=\"row\">最後像素MSE</th><td>約3.8532×10⁻⁸</td></tr></tbody></table></div><figure><a href=\"assets/figures/spatial-transformer-2017/translation-learning.webp\"><img alt=\"輸入、已知位移產生的目標、學到的結果與MSE下降曲線\" decoding=\"async\" height=\"555\" loading=\"lazy\" src=\"assets/figures/spatial-transformer-2017/translation-learning.webp\" width=\"1875\"/></a><figcaption>左三張讓你直接比較位置；右圖記錄每一步的像素MSE。這個實驗直接優化兩個位移數字，用來觀察取樣梯度如何移動圖片；上一個實驗則由定位網路依圖片產生完整矩陣。</figcaption></figure>"
+    },
+    {
+      "id": "sequential-parallel",
+      "title": "一張圖可以經過多次整理，也可以同時看好幾塊",
+      "html": "<p>STN可以放在輸入前，也可以放進中間特徵圖。串接時，後一個STN會讀到前面處理後的特徵；並聯時，多個STN可以各自取不同區域，再把結果拼起來。</p><figure><a href=\"assets/frames/SoCywZ1hZak/frame-001527.webp\"><img alt=\"STN在卷積網路中同時展示串接與並聯位置\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-001527.webp\" width=\"960\"/></a><figcaption>ST1先處理輸入；conv1之後分成ST2a、ST2b兩路；更後面還有ST3。橘色菱形代表完整的定位、grid與sampler模組。圖是在示範組合方式，下面會看實際實驗用了哪一種。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=1527s\">原片 25:27</a>。</figcaption></figure>"
+    },
+    {
+      "id": "cluttered-digits",
+      "title": "有雜訊的數字：把可辨認的區域拉出來",
+      "html": "<p>原課先展示Translated Cluttered MNIST。數字被放到較大的黑色背景，旁邊還有其他筆畫碎片。STN預測取樣框，再把框內內容整理成後面分類器要讀的大小。</p><figure><a href=\"assets/frames/SoCywZ1hZak/frame-001613.webp\"><img alt=\"雜亂背景中的MNIST輸入、預測取樣框與整理後數字\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-001613.webp\" width=\"960\"/></a><figcaption>每組從左到右是原輸入、網路選到的框、重取樣輸出與類別。左側接全連接分類器，右側接CNN。框的位置和形狀透過數字分類loss學出來。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=1613s\">原片 26:53</a>。</figcaption></figure>"
+    },
+    {
+      "id": "rotation-and-tps",
+      "title": "旋轉與更彎曲的形變，差在grid怎麼產生",
+      "html": "<p>這篇手算的是六參數affine。原論文也比較投影變換與thin-plate spline（TPS）：定位網路預測的參數形式改變，grid generator的座標公式跟著改，後面仍可用雙線性取樣。</p><figure><a href=\"assets/frames/SoCywZ1hZak/frame-001645.webp\"><img alt=\"旋轉MNIST的affine與thin-plate-spline整理結果\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-001645.webp\" width=\"960\"/></a><figcaption>左邊的四邊形來自affine變換，右邊的彎曲格網來自TPS。看中間格網就能讀到兩種變換的自由度差異；最後仍把取樣結果送去分類。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=1645s\">原片 27:25</a>。</figcaption></figure><div aria-label=\"原論文Table1的部分MNIST錯誤率（%）\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><caption>原論文Table1的部分MNIST錯誤率（%）</caption><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">旋轉R</th><th scope=\"col\">旋轉＋平移＋縮放RTS</th></tr></thead><tbody><tr><th scope=\"row\">FCN</th><td>2.1</td><td>5.2</td></tr><tr><th scope=\"row\">CNN</th><td>1.2</td><td>0.8</td></tr><tr><th scope=\"row\">ST-CNN affine</th><td>0.7</td><td>0.5</td></tr><tr><th scope=\"row\">ST-CNN TPS</th><td>0.7</td><td>0.5</td></tr></tbody></table></div><p>這組比較把每個實驗的總參數規模調到約400k，含定位網路，使用相同訓練設定。來源：<a href=\"sources/papers/stn-jaderberg2015-v3.pdf#page=6\">Table1</a>與<a href=\"sources/papers/stn-jaderberg2015-v3.pdf#page=14\">A.4</a>。數字是原論文實驗讀數；跟做本使用前面的3×3資料與平移圖。</p>"
+    },
+    {
+      "id": "house-numbers",
+      "title": "一張門牌讀出整串數字",
+      "html": "<p>SVHN的這個任務輸出整串門牌，例如260。多層STN可以逐步整理特徵，使後面的分類器讀到更適合辨識的位置。</p><figure><a href=\"assets/frames/SoCywZ1hZak/frame-001684.webp\"><img alt=\"SVHN門牌辨識的串接STN、輸出數字與局部變換\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-001684.webp\" width=\"960\"/></a><figcaption>上方一路穿過ST與conv，最後讀出2、6、0。下方框把四個STN預測的affine變換合成，再投回輸入圖片，呈現整條路選到的區域；網路中後三個STN實際處理的是中間特徵圖。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=1684s\">原片 28:04</a>。</figcaption></figure>"
+    },
+    {
+      "id": "five-softmax-heads",
+      "title": "55個輸出，拆成五組來讀",
+      "html": "<p>原論文最多讀五個數字位置。每一個位置有11種答案：數字0到9，加上一個null。最後一層因此是<strong>五個各11類的softmax</strong>，合計55個logit。</p><p>門牌260可表示成 \\((2,6,0,\\mathrm{null},\\mathrm{null})\\)。每組各自做類別正規化，訓練時把各位置的分類誤差接到同一個模型。整串只要有一個位置錯，sequence error就記為錯一筆。</p><p>這個輸出設定可在<a href=\"sources/papers/stn-jaderberg2015-v3.pdf#page=7\">§4.2</a>與<a href=\"sources/papers/stn-jaderberg2015-v3.pdf#page=14\">A.5的five parallel fc[11]</a>核對。</p>"
+    },
+    {
+      "id": "svhn-results",
+      "title": "門牌表格的3.6，是整串辨識錯誤率",
+      "html": "<div aria-label=\"原論文Table2：SVHN sequence error（%）\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><caption>原論文Table2：SVHN sequence error（%）</caption><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">64×64輸入</th><th scope=\"col\">128×128輸入</th></tr></thead><tbody><tr><th scope=\"row\">CNN（作者基準）</th><td>4.0</td><td>5.6</td></tr><tr><th scope=\"row\">Maxout CNN</th><td>4.0</td><td>—</td></tr><tr><th scope=\"row\">DRAM*</th><td>3.9</td><td>4.5</td></tr><tr><th scope=\"row\">ST-CNN Single</th><td>3.7</td><td>3.9</td></tr><tr><th scope=\"row\">ST-CNN Multi</th><td>3.6</td><td>3.9</td></tr></tbody></table></div><p>64與128使用不同的裁切範圍，128設定採較寬鬆的crop，包含更多門牌周圍背景。Single在第一個卷積層前放一個STN；Multi在前四個卷積層之前各放一個。原論文的DRAM*讀數使用Monte Carlo平均的集成設定。這裡的每個數字都對應整串門牌錯誤率，完整來源在<a href=\"sources/papers/stn-jaderberg2015-v3.pdf#page=7\">Table2</a>。</p>"
+    },
+    {
+      "id": "two-bird-crops",
+      "title": "鳥類辨識：讓兩個視窗各找有用的部位",
+      "html": "<p>有些鳥的差異藏在頭部顏色，有些藏在身體或翅膀。原論文用多個STN從同一張圖片取不同區域，各自送進Inception，再把特徵拼接，判斷200種鳥。</p><figure><a href=\"assets/frames/SoCywZ1hZak/frame-001901.webp\"><img alt=\"同一張鳥圖產生兩個取樣視窗，分別取特徵後判斷200類\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/SoCywZ1hZak/frame-001901.webp\" width=\"960\"/></a><figcaption>上方是兩個crop的模型；下方紅框與綠框常分別落在頭、身體。原片右上角用四參數的對角矩陣示範獨立縮放與平移；原論文鳥類實驗的精確設定放在下一節。 <a href=\"https://www.youtube.com/watch?v=SoCywZ1hZak&amp;t=1901s\">原片 31:41</a>。</figcaption></figure>"
+    },
+    {
+      "id": "bird-exact-setting",
+      "title": "實際鳥類實驗：寬高各取一半，每個視窗只學兩個位置",
+      "html": "<p>原論文A.6把每個crop的寬、高固定為原圖的50%，每個視窗只預測位置 \\((x,y)\\)。因此N個視窗的定位網路最後輸出2N個數字；N=2時，是四個位置數字。</p><p>每個crop重新取樣為224×224，再由自己的Inception分支產生1,024維特徵。兩個crop拼成2,048維，四個crop拼成4,096維，最後接200類softmax。</p><p>原片用四參數矩陣 \\(\\bigl[\\begin{smallmatrix}a&amp;0&amp;e\\\\0&amp;d&amp;f\\end{smallmatrix}\\bigr]\\) 說明可學習寬高與平移的一般形式。A.6的主要實驗固定a、d對應的crop大小，保留位置可學；文末另提到學位置加尺度、完整affine也試過，結果相近。來源：<a href=\"sources/papers/stn-jaderberg2015-v3.pdf#page=15\">附錄A.6與Figure6</a>。</p>"
+    },
+    {
+      "id": "bird-resolution",
+      "title": "輸入448，裁完仍交給224的分類分支",
+      "html": "<p>固定取半寬、半高，224輸入對應原圖約112×112的區域，再取樣成224×224；448輸入則對應約224×224的區域，再輸出224×224。較高解析度讓小部位保留更多來源細節。</p><p>定位網路在448設定前先做2倍縮小，仍讀224大小的圖；真正取樣時回到原本448圖片。每個分類分支兩種設定都讀224×224。</p><div aria-label=\"原論文Table3：CUB-200-2011鳥類準確率（%）\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><caption>原論文Table3：CUB-200-2011鳥類準確率（%）</caption><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">輸入尺寸</th><th scope=\"col\">Accuracy</th></tr></thead><tbody><tr><th scope=\"row\">CNN（作者基準）</th><td>224</td><td>82.3</td></tr><tr><th scope=\"row\">2×ST-CNN</th><td>224</td><td>83.1</td></tr><tr><th scope=\"row\">2×ST-CNN</th><td>448</td><td>83.9</td></tr><tr><th scope=\"row\">4×ST-CNN</th><td>448</td><td>84.1</td></tr></tbody></table></div><p>這組實驗約6k訓練圖、5.8k測試圖、200類，訓練用圖片類別標籤。主要表格是<a href=\"sources/papers/stn-jaderberg2015-v3.pdf#page=8\">原論文Table3</a>，輸入縮小與crop設定見A.6。</p>"
+    },
+    {
+      "id": "run-stn",
+      "title": "開啟跟做本，從一格一路跑到完整更新",
+      "html": "<p><a href=\"experiments/spatial_transformer_2017_follow_along.ipynb\">逐格跟做Notebook</a>保留手算、autograd、六參數有限差分、九格輸出、完整分類更新和平移學習的實際輸出。完整程式是<a href=\"experiments/spatial_transformer_2017.py\">spatial_transformer_2017.py</a>；數值與每一步軌跡在<a href=\"experiments/output/spatial-transformer-2017/results.json\">實算結果</a>。</p><pre aria-label=\"在Windows執行Spatial Transformer算例\" role=\"region\" tabindex=\"0\"><code class=\"language-powershell\">.\\.qa\\torch-env\\Scripts\\python.exe experiments\\spatial_transformer_2017.py</code></pre><p>先改U的右中格8，預測3.84會增加多少；再改theta的平移量，看內容向哪邊走。接著把padding_mode從zeros換成border，核對越界那格。這幾個改動都能從本篇公式直接算出方向與數值。</p>"
+    },
+    {
+      "id": "stn-video-map",
+      "title": "回影片找哪一段",
+      "html": "<div aria-label=\"全片閱讀地圖\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><caption>全片閱讀地圖</caption><thead><tr><th scope=\"col\">時間</th><th scope=\"col\">內容</th></tr></thead><tbody><tr><th scope=\"row\">0:00–5:09</th><td>圖片位置、縮放與端到端定位</td></tr><tr><th scope=\"row\">5:09–10:23</th><td>把空間變換看成一層加權和</td></tr><tr><th scope=\"row\">10:23–13:26</th><td>一般affine幾何</td></tr><tr><th scope=\"row\">13:26–17:00</th><td>輸出映回輸入、整數格子</td></tr><tr><th scope=\"row\">17:00–21:05</th><td>小數座標與nearest平臺</td></tr><tr><th scope=\"row\">21:05–23:22</th><td>四鄰點雙線性插值</td></tr><tr><th scope=\"row\">23:22–25:57</th><td>定位、grid、sampler及串接／並聯</td></tr><tr><th scope=\"row\">25:57–27:48</th><td>雜訊與旋轉MNIST</td></tr><tr><th scope=\"row\">27:48–30:33</th><td>SVHN門牌辨識</td></tr><tr><th scope=\"row\">30:33–32:56</th><td>鳥類多視窗辨識</td></tr></tbody></table></div><p>從這裡接回<a href=\"#/lesson/cnn\">CNN</a>，可以把STN放在輸入或特徵圖前，追它如何改變後面卷積所讀到的內容。想再看模組組合為何能省計算，可接<a href=\"#/lesson/why-deep-composition-2022\">深度的用處</a>。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "本文取樣器的theta，把哪一端的座標映到哪一端？",
+      "options": [
+        "輸入每個像素只能往同一個輸出格丟",
+        "輸出位置映到輸入取樣位置",
+        "類別編號映到學習率",
+        "batch index映到channel index"
+      ],
+      "answer": 1,
+      "explanation": "逐一建立輸出格子，先用theta找回輸入該讀的位置，再插值填入輸出。"
+    },
+    {
+      "question": "二維一般affine矩陣加平移，共有幾個數？",
+      "options": [
+        "2",
+        "4",
+        "9",
+        "6"
+      ],
+      "answer": 3,
+      "explanation": "2×2線性部分有4個數，加上2個平移數，共6。"
+    },
+    {
+      "question": "原課整數矩陣[[0,1,−1],[1,0,−1]]，輸出(r,c)=(2,3)讀哪個輸入位置？",
+      "options": [
+        "(2,1)",
+        "(1,2)",
+        "(2,3)",
+        "(3,2)"
+      ],
+      "answer": 0,
+      "explanation": "r_s=3−1=2，c_s=2−1=1；第一個座標是列。"
+    },
+    {
+      "question": "原課小數矩陣[[0,.5,.6],[1,0,.4]]，輸出中央(2,2)對應哪裡？",
+      "options": [
+        "(2.4,1.6)",
+        "(1,1)",
+        "(1.6,2.4)",
+        "(2.6,1.4)"
+      ],
+      "answer": 2,
+      "explanation": "第一列0×2+.5×2+.6=1.6；第二列1×2+0×2+.4=2.4。"
+    },
+    {
+      "question": "取樣位置(1.6,2.4)的四個鄰點是？",
+      "options": [
+        "U₁,₁、U₁,₂、U₂,₁、U₂,₂",
+        "整張圖片全部等權重",
+        "U₁,₂、U₁,₃、U₂,₂、U₂,₃",
+        "只有U₂,₂"
+      ],
+      "answer": 2,
+      "explanation": "列落在1與2之間，欄落在2與3之間，所以是這四格。"
+    },
+    {
+      "question": "同一取樣位置，U₁,₂的雙線性權重是多少？",
+      "options": [
+        "0.24",
+        "0.36",
+        "0.16",
+        "0.6"
+      ],
+      "answer": 0,
+      "explanation": "上排比例1−.6=.4，左欄比例1−.4=.6，相乘.24。"
+    },
+    {
+      "question": "同一取樣位置，U₂,₂的權重是多少？",
+      "options": [
+        "0.24",
+        "0.16",
+        "0.4",
+        "0.36"
+      ],
+      "answer": 3,
+      "explanation": "下排比例.6，左欄比例.6，相乘.36。"
+    },
+    {
+      "question": "四個鄰點都在圖片內，雙線性權重0.24、0.16、0.36、0.24加總多少？",
+      "options": [
+        "0.5",
+        "1",
+        "1.6",
+        "2.4"
+      ],
+      "answer": 1,
+      "explanation": "兩軸比例各自和為1，乘開的四項也和為1。"
+    },
+    {
+      "question": "四鄰點值為2、0、4、8，按本文權重插值，輸出多少？",
+      "options": [
+        "3.84",
+        "4",
+        "3.5",
+        "4.8"
+      ],
+      "answer": 0,
+      "explanation": ".24×2+.16×0+.36×4+.24×8=.48+0+1.44+1.92=3.84。"
+    },
+    {
+      "question": "如果只把U₂,₃由8改為10，保持座標不變，新的插值值是多少？",
+      "options": [
+        "4.32",
+        "3.84",
+        "5.84",
+        "4.20"
+      ],
+      "answer": 0,
+      "explanation": "該格權重.24，增加2使輸出增加.48，故3.84+.48=4.32。"
+    },
+    {
+      "question": "Nearest把(1.6,2.4)四捨五入後，本文U會讀到多少？",
+      "options": [
+        "3.84",
+        "2",
+        "4",
+        "8"
+      ],
+      "answer": 2,
+      "explanation": "四捨五入到第2列第2欄，U₂,₂=4。"
+    },
+    {
+      "question": "最近鄰取樣在同一個選點區塊裡，對座標的導數是多少？",
+      "options": [
+        "1",
+        "取樣值本身",
+        "四個鄰點值的總和",
+        "0"
+      ],
+      "answer": 3,
+      "explanation": "區塊內讀到同一個像素，輸出保持常數，因此導數為0；選點邊界會有跳躍。"
+    },
+    {
+      "question": "本文取樣點對列座標r_s的導數是多少？",
+      "options": [
+        "1.6",
+        "4.4",
+        "3.84",
+        "0.6"
+      ],
+      "answer": 1,
+      "explanation": ".6×(4−2)+.4×(8−0)=1.2+3.2=4.4。"
+    },
+    {
+      "question": "本文取樣點對欄座標c_s的導數是多少？",
+      "options": [
+        "4.4",
+        "2.4",
+        "1.6",
+        "0.4"
+      ],
+      "answer": 2,
+      "explanation": ".4×(0−2)+.6×(8−4)=−.8+2.4=1.6。"
+    },
+    {
+      "question": "固定欄座標2.4，把列座標1.6增加0.01，仍在同一個四格區間內，輸出增加多少？",
+      "options": [
+        "0.016",
+        "0.01",
+        "0.44",
+        "0.044"
+      ],
+      "answer": 3,
+      "explanation": "固定另一軸時，雙線性式對該軸是線性的；增量4.4×.01=.044。"
+    },
+    {
+      "question": "對固定輸入像素U₁,₂求V的偏導，答案是？",
+      "options": [
+        "該像素的權重0.24",
+        "四個權重總和1",
+        "所有像素值的總和",
+        "0"
+      ],
+      "answer": 0,
+      "explanation": "把其他輸入值固定，只剩U₁,₂那一項的係數，等於.24。"
+    },
+    {
+      "question": "中央輸出q=(2,2,1)，V對theta第一列第一個參數的導數是多少？",
+      "options": [
+        "4.4",
+        "8.8",
+        "1.6",
+        "3.2"
+      ],
+      "answer": 1,
+      "explanation": "該參數對r_s的導數是2，乘上∂V/∂r_s=4.4，得到8.8。"
+    },
+    {
+      "question": "目標4，L=1/2(V−4)²，V=3.84時，∂L/∂V是多少？",
+      "options": [
+        "0.16",
+        "−0.32",
+        "0.0128",
+        "−0.16"
+      ],
+      "answer": 3,
+      "explanation": "平方loss的導數是V−4=−.16。"
+    },
+    {
+      "question": "前題loss對theta第一列第一個參數的梯度是多少？",
+      "options": [
+        "1.408",
+        "−0.704",
+        "−1.408",
+        "−0.512"
+      ],
+      "answer": 2,
+      "explanation": "鏈式法則：−.16×8.8=−1.408。"
+    },
+    {
+      "question": "學習率0.005，theta第一列第一個參數原為0，更新後是多少？",
+      "options": [
+        "0.00704",
+        "−0.00704",
+        "0.704",
+        "0.005"
+      ],
+      "answer": 0,
+      "explanation": "梯度下降0−.005×(−1.408)=.00704。"
+    },
+    {
+      "question": "本文單像素更新後，新的輸入取樣位置約是多少？",
+      "options": [
+        "(2,2)",
+        "(1.6,2.4)",
+        "(1.63168,2.41152)",
+        "(0.00704,0.50704)"
+      ],
+      "answer": 2,
+      "explanation": "用更新後2×3矩陣乘q=(2,2,1)，得到這兩個座標。"
+    },
+    {
+      "question": "標準STN的三個部分依序是？",
+      "options": [
+        "grid generator、定位網路、sampler",
+        "定位網路、grid generator、sampler",
+        "定位網路、sampler、grid generator",
+        "定位網路、argmax、sampler"
+      ],
+      "answer": 1,
+      "explanation": "定位網路預測theta，grid generator找每格來源，sampler按來源插值。"
+    },
+    {
+      "question": "同一張RGB圖，三個通道的取樣grid如何處理？",
+      "options": [
+        "每個通道必須隨機平移",
+        "共用相同座標與空間權重",
+        "只移動紅色通道",
+        "將三個通道合成一個類別"
+      ],
+      "answer": 1,
+      "explanation": "共同grid讓對應的空間內容一起移動，保持通道間的位置關係。"
+    },
+    {
+      "question": "第二通道=2U+1。在本文內部取樣點，兩通道輸出是多少？",
+      "options": [
+        "3.84與7.68",
+        "4與9",
+        "1與2",
+        "3.84與8.68"
+      ],
+      "answer": 3,
+      "explanation": "因權重和為1，第二通道插值=2×3.84+1=8.68。"
+    },
+    {
+      "question": "PyTorch grid最後一軸的兩個值，順序是？",
+      "options": [
+        "水平x、垂直y",
+        "列r、欄c",
+        "通道c、批次n",
+        "高度H、寬度W"
+      ],
+      "answer": 0,
+      "explanation": "grid用x指水平欄方向、y指垂直列方向；影像y向下增加。"
+    },
+    {
+      "question": "3×3、align_corners=True，原課(r,c)=(1.6,2.4)轉成grid(x,y)為何？",
+      "options": [
+        "(−0.4,0.4)",
+        "(1.6,2.4)",
+        "(0.4,−0.4)",
+        "(2.4,1.6)"
+      ],
+      "answer": 2,
+      "explanation": "x=c−2=.4；y=r−2=−.4。"
+    },
+    {
+      "question": "原課小數矩陣轉成本文PyTorch正規化xy座標後，矩陣是？",
+      "options": [
+        "[[0,.5,.6],[1,0,.4]]",
+        "[[1,0,0],[0,1,0]]",
+        "[[0,1,−1],[1,0,−1]]",
+        "[[0,1,.4],[.5,0,−.4]]"
+      ],
+      "answer": 3,
+      "explanation": "把r_t=y_t+2、c_t=x_t+2代入，再扣掉來源原點2，得到x_s=y_t+.4與y_s=.5x_t−.4。"
+    },
+    {
+      "question": "一張圖、三通道、輸出高4寬5，affine_grid產生的grid形狀是？",
+      "options": [
+        "1×4×5×2",
+        "1×3×4×5",
+        "1×2×3",
+        "3×4×5×2"
+      ],
+      "answer": 0,
+      "explanation": "每張圖每個輸出位置存一對x、y；grid不需要另列通道軸。"
+    },
+    {
+      "question": "本例完整3×3輸出，中央值是多少？",
+      "options": [
+        "4.8",
+        "1.42",
+        "5.22",
+        "3.84"
+      ],
+      "answer": 3,
+      "explanation": "中央的來源就是已手算的(1.6,2.4)。"
+    },
+    {
+      "question": "正規化取樣(1.4,0)、zeros padding，在本文U讀到多少？",
+      "options": [
+        "0",
+        "4.8",
+        "8",
+        "6.4"
+      ],
+      "answer": 1,
+      "explanation": "對應第2列第3.4欄，.6權重讀最後一格8，.4讀外側0，得到4.8。"
+    },
+    {
+      "question": "同一個越界點改成border padding，結果是多少？",
+      "options": [
+        "4.8",
+        "6.4",
+        "8",
+        "0"
+      ],
+      "answer": 2,
+      "explanation": "border把越界座標停在邊界，所以讀U₂,₃=8。"
+    },
+    {
+      "question": "3×3的左上grid(-1,-1)，align_corners=False且zeros padding，輸出多少？",
+      "options": [
+        "0.25",
+        "1",
+        "0",
+        "0.5"
+      ],
+      "answer": 0,
+      "explanation": "取樣在左上外緣，只有四分之一權重落在U₁,₁=1，其餘落在補0區。"
+    },
+    {
+      "question": "使用affine_grid產生grid後，grid_sample的align_corners怎麼設？",
+      "options": [
+        "必須永遠一真一假",
+        "兩者採用相同設定",
+        "依類別標籤任意切換",
+        "grid_sample沒有這個參數"
+      ],
+      "answer": 1,
+      "explanation": "產生格點與讀取像素時使用同一個座標定義。"
+    },
+    {
+      "question": "x_s=x_t+0.4時，原本輸入x_s=0的物件在輸出哪裡？",
+      "options": [
+        "x_t=−0.4",
+        "x_t=0.4",
+        "x_t=0",
+        "x_t=1.4"
+      ],
+      "answer": 0,
+      "explanation": "解0=x_t+.4，得到−.4，所以畫面裡的內容向左移。"
+    },
+    {
+      "question": "x_s=.5x_t、y_s=.5y_t，輸出圖中的中央物件看起來如何？",
+      "options": [
+        "縮成一半",
+        "保持所有位置完全相同",
+        "只改變顏色",
+        "放大"
+      ],
+      "answer": 3,
+      "explanation": "整張輸出用來讀輸入中央半寬半高的區域，因此該區域被放大到完整輸出。"
+    },
+    {
+      "question": "原論文數字實驗的定位網路最後一層，identity初始化bias依六個值排成什麼？",
+      "options": [
+        "(0,0,0,0,0,0)",
+        "(1,1,1,1,1,1)",
+        "(1,0,0,0,1,0)",
+        "(0,1,0,1,0,0)"
+      ],
+      "answer": 2,
+      "explanation": "排成[[1,0,0],[0,1,0]]，來源座標等於輸出座標。"
+    },
+    {
+      "question": "本文定位網路9→6的線性層，含bias共有幾個參數？",
+      "options": [
+        "54",
+        "15",
+        "60",
+        "80"
+      ],
+      "answer": 2,
+      "explanation": "9×6個權重加6個bias，共60。"
+    },
+    {
+      "question": "本文完整TinySTN，定位60、分類20，grid與sampler另有幾個獨立可訓練參數？",
+      "options": [
+        "6",
+        "0",
+        "9",
+        "60"
+      ],
+      "answer": 1,
+      "explanation": "這裡的grid與sampler是由theta決定的固定計算規則；theta由定位網路輸出。"
+    },
+    {
+      "question": "兩張圖的水平平移theta梯度是0.07619628與0.07649474，共同bias梯度約多少？",
+      "options": [
+        "0.07634551",
+        "0.00029846",
+        "0",
+        "0.15269103"
+      ],
+      "answer": 3,
+      "explanation": "共同bias影響兩張圖，對已含批次平均係數的theta梯度加總即可。"
+    },
+    {
+      "question": "同一個定位網路在更新後，為什麼能對兩張圖產生不同theta？",
+      "options": [
+        "theta_i=Ax_i+b，輸入x_i不同",
+        "每張圖使用完全不同的模型檔",
+        "sampler會任意新增類別",
+        "只有batch index決定theta"
+      ],
+      "answer": 0,
+      "explanation": "A、b共同學習；不同圖片向量經過共同A，便能得到不同輸出。"
+    },
+    {
+      "question": "SVHN這個模型的55個logit，怎麼正規化？",
+      "options": [
+        "分成五組，每組11類softmax",
+        "全部55個做一次softmax",
+        "五組各10類，另外五個丟掉",
+        "只對第一個數字做softmax"
+      ],
+      "answer": 0,
+      "explanation": "五個數字位置各有0到9與null，共11類，總計55個logit。"
+    },
+    {
+      "question": "本文SVHN表格的3.6%是什麼指標？",
+      "options": [
+        "單一像素的MSE",
+        "每個字元平均錯誤率",
+        "整串門牌的sequence error",
+        "鳥類accuracy"
+      ],
+      "answer": 2,
+      "explanation": "整串只要有一個位置辨識錯，就計為該樣本錯誤。"
+    },
+    {
+      "question": "鳥類A.6主要實驗有N=4個crop時，定位網路輸出幾個位置數字？",
+      "options": [
+        "4",
+        "8",
+        "16",
+        "24"
+      ],
+      "answer": 1,
+      "explanation": "每個crop固定半寬半高，只預測x、y兩個位置；2N=8。"
+    },
+    {
+      "question": "鳥類模型兩個crop各產生1024維特徵，拼接後幾維？",
+      "options": [
+        "1024",
+        "200",
+        "224",
+        "2048"
+      ],
+      "answer": 3,
+      "explanation": "兩個分支的特徵沿維度拼接，1024+1024=2048，再交給200類分類器。"
+    }
+  ],
+  "related": [
+    "cnn",
+    "backpropagation",
+    "why-deep-composition-2022",
+    "highway-grid-lstm-2017"
+  ],
+  "updated": "2026-11-13",
+  "order": 7.5
+}

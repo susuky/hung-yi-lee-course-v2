@@ -1,0 +1,527 @@
+{
+  "id": "speech-representation",
+  "title": "把聲音變成 token：保留什麼，壓縮什麼",
+  "topic": "語音與語言",
+  "summary": "把六秒原音實際壓成 1.5／3／6 kbps 索引，再直接播放還原。沿著波形、幀、RVQ、位元率與 TASTE 對齊，算清楚聲音表示留下了什麼。",
+  "level": "中階",
+  "minutes": 116,
+  "prerequisites": [],
+  "routes": [
+    "speech",
+    "local-llm",
+    "train-small-model",
+    "foundations"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "ml2025-speech",
+      "title": "2025 春・語言模型如何學會說話",
+      "url": "https://www.youtube.com/watch?v=gkAyqoQkOSk",
+      "year": 2025,
+      "kind": "video",
+      "pdf": "sources/pdf/ml2025-speech.pdf",
+      "read": "本次完整閱讀 72 頁 PDF 與 2,350 則創作者繁中字幕（00:00–1:31:18），逐張核對採用的 1080p 原片畫面。官方課程項目 ml2025-spring-t01-r015。"
+    },
+    {
+      "id": "genai-ml2025-speechllm",
+      "title": "2025 秋・語音語言模型發展史",
+      "url": "https://www.youtube.com/watch?v=CbIPjrOj2Tc",
+      "year": 2025,
+      "kind": "video",
+      "pdf": "sources/pdf/genai-ml2025-speechllm.pdf",
+      "read": "本次補充閱讀 PDF 第 74–128 頁、字幕第 3098–4458 則（1:41:59–2:29:01）：TASTE、偏好學習、STITCH、full-duplex 與時間評估。官方課程項目 genai-ml2025-fall-t01-r016。"
+    },
+    {
+      "id": "speech-taste-v2",
+      "title": "TASTE: Text-Aligned Speech Tokenization and Embedding for Spoken Language Modeling（v2）",
+      "url": "https://arxiv.org/abs/2504.07053v2",
+      "year": 2025,
+      "kind": "paper",
+      "pdf": "sources/papers/speech-taste-2504.07053v2.pdf",
+      "read": "閱讀第 1–7、15 頁，核對深層 K／淺層 V、4 層 512 碼字 RVQ、CosyVoice unit decoder、平行輸出與文字 tokenizer 映射。"
+    },
+    {
+      "id": "facebook-encodec24k",
+      "title": "facebook/encodec_24khz：模型與設定",
+      "url": "https://huggingface.co/facebook/encodec_24khz",
+      "year": 2022,
+      "kind": "code",
+      "read": "查閱官方 model card 與下載的模型設定；本次以固定權重實跑 24 kHz 單聲道六秒錄音的 1.5／3／6 kbps 編解碼。"
+    },
+    {
+      "id": "transformers-encodec-4-57-3",
+      "title": "Transformers 4.57.3・EncodecModel",
+      "url": "https://huggingface.co/docs/transformers/v4.57.3/en/model_doc/encodec",
+      "year": 2025,
+      "kind": "code",
+      "read": "查閱 encode／decode 的輸入、codes、audio_scales 與 padding 介面，對照本次實際呼叫與張量形狀。"
+    },
+    {
+      "id": "speech-landscape-survey-2025-v1",
+      "title": "On The Landscape of Spoken Language Models: A Comprehensive Survey（2025 v1）",
+      "url": "https://arxiv.org/abs/2504.08528v1",
+      "year": 2025,
+      "kind": "paper",
+      "pdf": "sources/papers/speech-landscape-survey-2504.08528v1.pdf",
+      "read": "完整閱讀第1–25頁正文與第38–40頁附錄表格／時間線；逐張查看第2、4、6、10、12、15、20、38、39、40頁。書目第25–37頁供引用查找，未當成其他原論文已讀。課程原Extra採2025年4月11日v1。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "what-to-preserve",
+      "title": "同一句「你好」，聲音裡還有什麼？",
+      "html": "<p>一個人輕快地說「你好」，另一個人拖長尾音、像在確認你有沒有聽見。寫成逐字稿都是兩個字；回應時，你很可能會換一種語氣。聲音同時帶著字詞、音色、情緒、停頓與周圍環境。語音表示的工作，就是把這些訊息整理成模型用得上的形式。</p>\n<p>先想一個實際目標：做會接話的助理。字詞要保留，否則容易答錯問題；停頓和語調也有用，因為它們會影響何時接話、怎麼回。若目標改成搜尋錄音中的關鍵字，就可以把更多容量用在發音內容上。<strong>要保留什麼，從模型最後要做的事情決定。</strong></p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-000093.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-000093.jpg\" width=\"1920\" height=\"1080\" alt=\"課堂列出語音中的內容、語者、情緒與背景訊息\" loading=\"lazy\"></a><figcaption>同一段聲音可以支撐不同任務。讀 token 設計時，把你關心的資訊逐一列出來，後面才有可比較的測試。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=93s\">春季 01:33</a>，原片畫面）</figcaption></figure><p>本篇會把一段六秒錄音實際編成離散索引，再還原成聲音。你會看到原音、三種位元率的結果、真的輸出過的索引，以及每一筆大小怎麼算。接著再看 TASTE 如何讓語音表示沿著文字位置排列。</p>"
+    },
+    {
+      "id": "same-words",
+      "title": "逐字稿相同，回應為什麼可能不同？",
+      "html": "<p>老師用「你實在是真的好棒喔」示範語氣的作用。這句話可以是稱讚，也可以帶著反諷。若系統只收到字串，這兩次輸入就會變得一樣；直接讀取語音特徵的模型，則有機會利用音高、節奏和重音。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-000682.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-000682.jpg\" width=\"1920\" height=\"1080\" alt=\"語音辨識把帶有不同語氣的聲音轉成文字後交給文字模型\" loading=\"lazy\"></a><figcaption>圖中的 ASR 先抽出字詞。想研究反諷或情緒回應，可以準備內容相同、語氣不同的成對錄音，觀察後續回應是否跟著改變。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=682s\">春季 11:22</a>，原片畫面）</figcaption></figure><p>這也給了一個很好用的評估方式：固定句子，改變說法。若兩段錄音的逐字稿一樣，而助理在其中一段需要安慰、另一段適合祝賀，就能直接檢查模型是否使用了聲音裡的線索。資料設計在這裡比一個籠統的「語音能力分數」更有幫助。</p>"
+    },
+    {
+      "id": "pcm-samples",
+      "title": "取樣點、位元與 token，先算同一秒",
+      "html": "<p>聲音進電腦後，常以一連串振幅數值儲存。16 kHz 單聲道表示每秒 16,000 個取樣點；16-bit PCM 表示每個取樣點用 16 個位元記錄。兩個數字分別控制時間密度與數值精細度。</p>\n<p>\\[\\begin{aligned}B&=16{,}000\\ \\text{samples/s}\\\\&\\quad{}\\times16\\ \\text{bits/sample}\\\\&=256{,}000\\ \\text{bits/s}.\\end{aligned}\\]</p>\n<p>這是 256 kbps、每秒 32,000 bytes 的 PCM 資料。五分鐘有 \\(16{,}000\\times300=4{,}800{,}000\\) 個取樣點。若讓語言模型每一步只預測一個取樣值，序列很快就會拉長。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-000829.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-000829.jpg\" width=\"1920\" height=\"1080\" alt=\"每個原始波形取樣點都當成 token 時，一分鐘會產生大量步數\" loading=\"lazy\"></a><figcaption>課堂用 8 kHz 算出每分鐘 480,000 個取樣點。這裡數的是每個取樣一個位置的設計；後面會把許多取樣壓成一個較慢更新的表示。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=829s\">春季 13:49</a>，原片畫面）</figcaption></figure><p>把取樣率降一半，序列會變短，也改變能表示的聲音頻率範圍。神經音訊編碼器走的是另一條路：保留固定輸入取樣率，學會把一小段波形壓成少量有用的向量與索引。</p>"
+    },
+    {
+      "id": "samples-to-frames",
+      "title": "20 毫秒一幀，究竟是哪個間隔？",
+      "html": "<p>假設語音編碼器每前進 20 ms 就輸出一個向量，一秒便有 \\(1/0.02=50\\) 個位置。16 kHz 的波形在這 20 ms 內有 320 個取樣點，編碼器把密集波形換成了更新較慢的表示。</p>\n<p>這裡的 20 ms 是<strong>相鄰輸出位置的間距</strong>。一個向量實際參考多長的前後文，要看卷積感受野與 attention 範圍；模型可能利用比 20 ms 更長的聲音。分清楚這兩個時間尺度，讀架構圖就比較容易。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-001110.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-001110.jpg\" width=\"1920\" height=\"1080\" alt=\"自監督語音編碼器把波形轉為每 20 毫秒更新的特徵向量\" loading=\"lazy\"></a><figcaption>下方是波形，上方是一排連續向量。課堂在這裡介紹 HuBERT 等自監督表示，再把向量量化成離散代號。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=1110s\">春季 18:30</a>，原片畫面）</figcaption></figure><p>本篇實跑的 EnCodec 設定使用 24 kHz 輸入與 320 個取樣的 hop，因此是 \\(24{,}000/320=75\\) 幀／秒，每幀間隔約 13.33 ms。看到「語音 token」時，先找出它自己的幀率。</p>"
+    },
+    {
+      "id": "ssl-and-codec",
+      "title": "兩條起點：先學特徵，或一起學壓縮與還原",
+      "html": "<p>第一條路線先訓練<strong>自監督語音編碼器</strong>。它從大量語音學出每個時間位置的特徵，再把特徵分群，群組編號就能當離散 token。這類表示常有很強的發音內容資訊。</p>\n<p>第二條路線把 encoder 與 decoder 接起來，輸入聲音後再重建聲音，透過重建目標一起訓練。這就是 <strong>neural codec</strong>。中間的表示要讓 decoder 找回所需的聲學細節。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-001378.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-001378.jpg\" width=\"1920\" height=\"1080\" alt=\"神經 codec 讓 encoder、離散表示和 decoder 一起學習重建聲音\" loading=\"lazy\"></a><figcaption>沿著箭頭走一次：輸入波形經過 encoder 變成 token，再經 decoder 還原。重建目標會影響哪些資訊值得佔用碼本容量。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=1378s\">春季 22:58</a>，原片畫面）</figcaption></figure><p>同一個系統也能結合兩條路：重建聲音的同時，用自監督特徵當老師，引導其中一部分 token 學發音內容。後面看到的 RVQ 多層結構，正好提供了安排不同訊息的空間。</p>"
+    },
+    {
+      "id": "quantization",
+      "title": "把向量換成代號：先找最近的碼字",
+      "html": "<p>碼本可以想成一張向量表。encoder 輸出 \\(z\\) 後，量化器比較它和各碼字 \\(e_0,\\ldots,e_{K-1}\\) 的距離，選出最近的那一個：</p>\n<p>\\[k=\\arg\\min_j\\|z-e_j\\|_2^2,\\qquad \\hat z=e_k.\\]</p>\n<p>儲存的是索引 \\(k\\)，解碼時再查表取回 \\(e_k\\)。例如代號 77 會取出碼本中索引為 77 的向量；代號本身的大小沒有音高或音量的順序。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-001225.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-001225.jpg\" width=\"1920\" height=\"1080\" alt=\"連續語音特徵量化成 3、2、2、2、77、3、3、2\" loading=\"lazy\"></a><figcaption>相鄰位置可以選到同一個碼字。這串代號保留了順序，後續還能做去重與合併。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=1225s\">春季 20:25</a>，原片畫面）</figcaption></figure><p>如果碼本只有 1,024 個選項，每個索引以固定長度寫入需要 10 bits。向量本身可能有數百維；收發兩端共享同一個碼本後，每個位置只要傳代號即可。</p>"
+    },
+    {
+      "id": "dedup-bpe",
+      "title": "重複代號合併後，時長要放在哪裡？",
+      "html": "<p>課堂的例子從 <code>[3,2,2,2,77,3,3,2]</code> 開始。把相鄰重複合併，就得到 <code>[3,2,77,3,2]</code>；再替常見的組合 <code>[3,2]</code> 建立新代號 5，序列變成 <code>[5,77,5]</code>。後一步類似文字 tokenizer 使用的 BPE 合併。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-001292.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-001292.jpg\" width=\"1920\" height=\"1080\" alt=\"語音代號依序經過相鄰去重與 BPE 合併\" loading=\"lazy\"></a><figcaption>8 個原始位置先縮成 5 個，再合併成 3 個。代號 5 展開後是 3、2，因此 BPE 的合併表需要一起保留。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=1292s\">春季 21:32</a>，原片畫面）</figcaption></figure><p>去重會拿掉原本的持續時間：<code>[2]</code> 與 <code>[2,2,2]</code> 都剩下一個 2。若還原語速很重要，可以另存 run length，例如 <code>[(3,1),(2,3),(77,1),(3,2),(2,1)]</code>；或讓後續模型重新預測時長。</p>\n<p>縮短 LM 序列時，也順便問一句：被省略的訊息，交給誰補？這能直接追到 decoder 的條件、時長模型與訓練資料。</p>"
+    },
+    {
+      "id": "semantic-acoustic",
+      "title": "semantic token 會保留什麼，得看它怎麼學",
+      "html": "<p>文獻常把自監督特徵量化出的代號叫作 <em>semantic token</em>，把重建聲音用的 codec 代號叫作 <em>acoustic token</em>。前者常和音素、發音內容有關，後者常保留更多音色與波形細節；兩邊都有重疊。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-001595.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-001595.jpg\" width=\"1920\" height=\"1080\" alt=\"課堂將 semantic 與 acoustic token 放在連續變化的設計範圍內\" loading=\"lazy\"></a><figcaption>從訓練目標與實測任務理解名稱：語音辨識看內容，語者辨識看音色，情緒任務看說話方式。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=1595s\">春季 26:35</a>，原片畫面）</figcaption></figure><p>想知道一組 token 裡有什麼，可以做很具體的試驗：固定 decoder，把其中一層換成另一個人的同句錄音；或固定 token，訓練一個小分類器辨識語者。哪個訊息會跟著交換、哪個任務能讀出來，就提供哪一種證據。</p>\n<p>課堂提醒 semantic 在這個脈絡裡常偏向語音內容與發音單位。當研究目標是問答或推理，還要直接測模型如何使用這些 token 完成問題。</p>"
+    },
+    {
+      "id": "rvq",
+      "title": "RVQ：下一層專門補上一層留下的差額",
+      "html": "<p>單層碼本選出最近的向量後，還會剩下一點誤差。Residual Vector Quantization（RVQ）把這個殘差送給下一層碼本，讓它繼續補。令 \\(r_0=z\\)，第 \\(q\\) 層做：</p>\n<p>\\[\\begin{aligned}k_q&=\\arg\\min_k\\|r_{q-1}-e_{q,k}\\|_2^2,\\\\r_q&=r_{q-1}-e_{q,k_q},\\\\\\hat z&=\\sum_{q=1}^{Q}e_{q,k_q}.\\end{aligned}\\]</p>\n<p>每層都有自己的碼本 \\(e_{q,\\cdot}\\)。傳出去的是 \\(Q\\) 個索引；decoder 查出 \\(Q\\) 個向量，再相加。索引和向量的角色分清楚，這個式子就很好讀。想追碼本如何學習與 straight-through 梯度，可接著看<a href=\"#/lesson/autoencoder-anomaly\">Autoencoder 講義的向量量化與 VQ 梯度算例</a>。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-001696.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-001696.jpg\" width=\"1920\" height=\"1080\" alt=\"多層 RVQ 將同一時間位置表示成多個代號，第一層可接受語音特徵老師的引導\" loading=\"lazy\"></a><figcaption>同一欄是同一個時間位置，往下是更多殘差層。圖中虛線另外加入自監督語音特徵作為訓練訊號。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=1696s\">春季 28:16</a>，原片畫面）</figcaption></figure><p>增加層數，表示容量與要傳送的索引數一起增加。對可變位元率 codec，可以只使用前幾層；本篇實驗正是用同一套權重比較 2、4、8 層。</p>"
+    },
+    {
+      "id": "rvq-by-hand",
+      "title": "用 2.7 算完三層，看到代號與數值各做什麼",
+      "html": "<p>這是一個講義自訂的一維例子。目標 \\(z=2.7\\)，三層碼本依序是 \\([0,2,4]\\)、\\([-0.5,0,0.5]\\)、\\([-0.2,0,0.2]\\)。每次選距離目前殘差最近的值。</p><div class=\"table-wrap\"><table><thead><tr><th>層</th><th>進來的殘差</th><th>選到的索引（從 0 起算）</th><th>查出的碼字</th><th>累加重建</th><th>留下的殘差</th></tr></thead><tbody><tr><td>1</td><td>2.7</td><td>1</td><td>2.0</td><td>2.0</td><td>0.7</td></tr><tr><td>2</td><td>0.7</td><td>2</td><td>0.5</td><td>2.5</td><td>0.2</td></tr><tr><td>3</td><td>0.2</td><td>2</td><td>0.2</td><td>2.7</td><td>0</td></tr></tbody></table></div><p>第一層比較的平方距離為 \\(7.29,0.49,1.69\\)，所以選 2。第二層對殘差 0.7 比較後選 0.5；第三層補上最後的 0.2。儲存結果是 <code>[1,2,2]</code>，查表相加才得到 2.7。</p>\n<p>這三個小碼本各有 3 個選項，若採固定長度索引，每層需要 \\(\\lceil\\log_2 3\\rceil=2\\) bits，合計 6 bits。真實 EnCodec 碼本有 1,024 個選項，因此每層是 10 bits。完整算式已放在可重跑的 <a href=\"experiments/speech_codec_examples.py\">實驗程式</a>。</p>"
+    },
+    {
+      "id": "token-budget",
+      "title": "三個數字分開算：幀、索引、主模型步數",
+      "html": "<p>設音訊長度為 \\(T\\) 秒，幀率為 \\(f\\)，每幀 \\(Q\\) 層，碼本大小為 \\(K\\)。當時間剛好對齊完整幀，總幀數是 \\(Tf\\)，索引數是 \\(TfQ\\)。固定長度索引的位元率為：</p>\n<p>\\[R=fQ\\lceil\\log_2K\\rceil\\quad\\text{bits/s}.\\]</p>\n<p>沿用原本的練習：50 Hz、8 層、每層 1,024 個碼字，得到 \\(50\\times8\\times10=4{,}000\\) bits/s，也就是 4 kbps。兩秒有 100 幀、800 個索引、8,000 bits，約 1,000 bytes。</p>\n<div data-lab=\"speech-token\"></div><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-002074.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-002074.jpg\" width=\"1920\" height=\"1080\" alt=\"以 12.5 Hz、8 層、300 秒算出 30,000 個語音索引\" loading=\"lazy\"></a><figcaption>這組課堂設定共有 3,750 個時間位置，每個位置 8 個索引。全部攤平時是 30,000 個序列元素。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=2074s\">春季 34:34</a>，原片畫面）</figcaption></figure><p>LM 的排列決定它要走幾步。若一個步驟預測一個索引，步數會跟總索引數走；若大模型每個時間位置算一次，再由多個 head 或小模型處理各層，大模型沿時間前進的步數就可能接近幀數。生成篇會把這個差異畫成實際順序。</p>"
+    },
+    {
+      "id": "survey-adapter-shapes",
+      "title": "500 個聲音位置，怎麼接到文字模型？",
+      "html": "<p>假設十秒錄音每秒產生 50 個特徵向量，每個向量有 768 個數字；文字模型希望每個輸入位置是 4,096 維。現在有兩個可調的量：<strong>一共放幾個位置、每個位置有幾個數字</strong>。下面用自訂尺寸把兩者分開算。</p>\n<div class=\"table-wrap\"><table><thead><tr><th>經過哪一步</th><th>形狀</th><th>改變的是什麼</th></tr></thead><tbody>\n<tr><td>語音 encoder</td><td>500 × 768</td><td>10 秒 × 每秒 50 個位置</td></tr>\n<tr><td>每 5 個位置合併一次</td><td>100 × 768</td><td>時間方向縮短為五分之一</td></tr>\n<tr><td>線性投影到 LM 維度</td><td>100 × 4,096</td><td>每個位置的寬度改成 4,096</td></tr>\n</tbody></table></div>\n<p>直接把 500 × 768 投影成 500 × 4,096，也能對上文字模型的寬度；文字模型接收到的聲音位置仍是 500 個。若前面先做合併，送入的則是 100 個。用哪一種壓縮，要回到任務看：合併後還要保留多少細短發音、停頓與聲音事件？</p>\n<p>把尺寸縮到可以手算。四個輸入位置依序是 \\((1,0),(3,2),(0,2),(2,4)\\)。相鄰兩個取平均，得到 \\((2,1)\\) 與 \\((1,3)\\)。接著乘上下面的投影矩陣：</p>\n<div class=\"math-block\">\\[\nW=\\begin{bmatrix}1&0&1\\\\0&1&-1\\end{bmatrix},\n\\qquad\n\\bar H=\\begin{bmatrix}2&1\\\\1&3\\end{bmatrix}.\n\\]</div>\n<div class=\"math-block\">\\[\nY=\\bar H W\n=\\begin{bmatrix}2&1&1\\\\1&3&-2\\end{bmatrix}.\n\\]</div>\n<p>最後是兩個位置、每個三維。第一個輸出的第三格是 \\(2-1=1\\)，第二個則是 \\(1-3=-2\\)。平均池化讓位置數從 4 變 2，矩陣乘法讓寬度從 2 變 3。這組數字已放進<a href=\"experiments/speech_survey2025_examples.py\">可執行算例</a>，<a href=\"sources/notes/speech-survey2025-examples-results.json\">結果檔</a>也保留每一步的陣列。</p>\n<p>若輸入已經是離散語音編號，另一條路是替這些編號準備 embedding。假設新增 1,024 個語音編號，每個查表得到 4,096 維向量，新增的輸入表就有 \\(1024\\times4096=4{,}194{,}304\\) 個參數。送入 100 個編號，查完仍是 100 個位置；新增詞表列數改變的是能表達哪些編號。若輸出也要預測這批編號，輸出 head 同樣需要對應的機率位置；輸入與輸出是否共用權重，再看模型設定。</p>\n<p>綜述也整理了 Q-Former：用一組可學習的 query 讀取整段語音特徵，取出固定數量的向量；window-level 版本則分視窗處理。可以接著看 <a href=\"#/lesson/finetuning-forgetting?section=speech-caption-target\">DeSTA2 的 64 個 query</a>，以及它如何固定語音 encoder 和文字模型、只訓練中間的 adapter。Mini-Omni 則同時有輸入 MLP 與輸出詞表擴充，讀模型圖時要分別追輸入與輸出。</p>\n<p>來源：<a href=\"https://arxiv.org/abs/2504.08528v1\">綜述第 8–10、16、38 頁</a>。上面的矩陣、壓縮倍率與維度都是教學設定。</p>"
+    },
+    {
+      "id": "codec-run",
+      "title": "實跑一次：六秒錄音進 EnCodec，會吐出什麼？",
+      "html": "<p>這次取春季原片 <a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=425s\">07:05–07:11</a>，內容在講文字 token 接龍。先轉成 24 kHz、單聲道、16-bit PCM，得到 144,000 個取樣點。模型使用已訓練好的 <a href=\"https://huggingface.co/facebook/encodec_24khz\">facebook/encodec_24khz</a>，載入後固定權重，做編碼與解碼。</p>\n<p>模型的 hop 是 \\(8\\times5\\times4\\times2=320\\) samples，因此這六秒輸出 450 個時間位置。設定 1.5、3、6 kbps 時，實際得到的 RVQ 層數分別是 2、4、8。</p><div class=\"table-wrap\"><table><thead><tr><th>設定</th><th>實際 codes 張量形狀</th><th>讀法</th></tr></thead><tbody><tr><td>1.5 kbps</td><td>[1, 1, 2, 450]</td><td>1 個 chunk、batch 1、2 層、450 幀</td></tr><tr><td>3 kbps</td><td>[1, 1, 4, 450]</td><td>4 層各自有 450 個索引</td></tr><tr><td>6 kbps</td><td>[1, 1, 8, 450]</td><td>8 層各自有 450 個索引</td></tr></tbody></table></div><p>這一步完成的是把原音編碼後再還原。下一篇的語音 LM，則會學習在給定前文時產生新的索引。把編碼、預測與解碼三段接起來，就能追蹤一次回答的來源。</p>"
+    },
+    {
+      "id": "listen-to-codec",
+      "title": "直接比較原音與三種還原",
+      "html": "<p>四份音訊長度都是六秒，播放器從同一個起點開始。可以先聽字詞是否清楚，再比較子音、停頓、尾音和背景細節。這些檔案保留實際輸出，後面的誤差表也使用同一段資料。</p><p><strong>原音・24 kHz 單聲道 PCM</strong> · <a href=\"assets/audio/speech-codec/source-24k-mono.wav\">WAV</a></p><audio controls preload=\"metadata\" style=\"width:100%\" aria-label=\"原音・24 kHz 單聲道 PCM\"><source src=\"assets/audio/speech-codec/source-24k-mono.wav\" type=\"audio/wav\"><a href=\"assets/audio/speech-codec/source-24k-mono.wav\">播放 原音・24 kHz 單聲道 PCM</a></audio><p><strong>1.5 kbps・2 層 RVQ 還原</strong> · <a href=\"assets/audio/speech-codec/reconstruction-1p5kbps.wav\">WAV</a></p><audio controls preload=\"metadata\" style=\"width:100%\" aria-label=\"1.5 kbps・2 層 RVQ 還原\"><source src=\"assets/audio/speech-codec/reconstruction-1p5kbps.wav\" type=\"audio/wav\"><a href=\"assets/audio/speech-codec/reconstruction-1p5kbps.wav\">播放 1.5 kbps・2 層 RVQ 還原</a></audio><p><strong>3 kbps・4 層 RVQ 還原</strong> · <a href=\"assets/audio/speech-codec/reconstruction-3p0kbps.wav\">WAV</a></p><audio controls preload=\"metadata\" style=\"width:100%\" aria-label=\"3 kbps・4 層 RVQ 還原\"><source src=\"assets/audio/speech-codec/reconstruction-3p0kbps.wav\" type=\"audio/wav\"><a href=\"assets/audio/speech-codec/reconstruction-3p0kbps.wav\">播放 3 kbps・4 層 RVQ 還原</a></audio><p><strong>6 kbps・8 層 RVQ 還原</strong> · <a href=\"assets/audio/speech-codec/reconstruction-6p0kbps.wav\">WAV</a></p><audio controls preload=\"metadata\" style=\"width:100%\" aria-label=\"6 kbps・8 層 RVQ 還原\"><source src=\"assets/audio/speech-codec/reconstruction-6p0kbps.wav\" type=\"audio/wav\"><a href=\"assets/audio/speech-codec/reconstruction-6p0kbps.wav\">播放 6 kbps・8 層 RVQ 還原</a></audio><p>位元率標在中間的索引表示上。播放器使用的是解碼後的 PCM WAV，讓瀏覽器可以直接播放；下一節會把兩種資料大小一起列出來。</p>"
+    },
+    {
+      "id": "actual-code-indices",
+      "title": "真的輸出過的 token：一欄八個，沿時間往右走",
+      "html": "<figure><a href=\"assets/experiments/speech-codec/code-indices.png\"><img src=\"assets/experiments/speech-codec/code-indices.png\" width=\"1780\" height=\"670\" alt=\"6 kbps 編碼的前 16 個時間位置，每欄有 8 層 RVQ 索引\" loading=\"lazy\"></a><figcaption>本次實跑結果。橫軸是 450 幀中的前 16 幀，縱軸是從 0 起算的 8 個碼本；每個數字都是該碼本的索引。</figcaption></figure><p>第一個時間位置的八個索引是 <code>[428,830,221,113,8,817,40,894]</code>。解碼時各自去八個碼本取出向量，再加總成這個時間位置的量化表示。沿著同一列往右讀，看到的是同一碼本在不同時間的選擇。</p>\n<p>第 0 層在幾個相鄰位置都選了 291，其他層卻持續改變。粗層相同時，細層仍能補上變動的細節。這張表也解釋了為什麼一個「語音位置」常會對應一組 token。</p>\n<p>這裡使用中性的列底色，數字是分類代號。若要比較兩個碼字的相似度，可以查它們對應向量的距離，或比較解碼後的聲音。</p>"
+    },
+    {
+      "id": "bytes-on-disk",
+      "title": "1,125 bytes 怎麼算？再看看 WAV 為什麼大得多",
+      "html": "<p>這段音訊有 450 幀，每個索引 10 bits。1.5 kbps 使用 2 層，所以 \\(450\\times2\\times10=9{,}000\\) bits，除以 8 得到 1,125 bytes。程式把實際索引照這個規則打包，得到下表中的二進位檔。</p><div class=\"table-wrap\"><table><thead><tr><th>索引位元率</th><th>RVQ 層數</th><th>索引總數</th><th>10-bit 打包檔</th><th>相對 288,000 bytes PCM</th></tr></thead><tbody><tr><td>1.5 kbps</td><td>2</td><td>900</td><td><a href=\"experiments/output/speech-codec/codes-1p5kbps-10bit.bin\">1,125 bytes</a></td><td>256 : 1</td></tr><tr><td>3 kbps</td><td>4</td><td>1,800</td><td><a href=\"experiments/output/speech-codec/codes-3p0kbps-10bit.bin\">2,250 bytes</a></td><td>128 : 1</td></tr><tr><td>6 kbps</td><td>8</td><td>3,600</td><td><a href=\"experiments/output/speech-codec/codes-6p0kbps-10bit.bin\">4,500 bytes</a></td><td>64 : 1</td></tr></tbody></table></div><p>原始 PCM 的資料量是 \\(24{,}000\\times6\\times16/8=288{,}000\\) bytes；本次原音 WAV 加上標頭後是 288,078 bytes，三份還原 WAV 各是 288,044 bytes。解碼重新產生了 144,000 個振幅值，因此播放檔回到 PCM 的大小。</p>\n<p>這三個 <code>.bin</code> 採講義自訂的固定 10-bit 打包：順序為 chunk、batch、碼本、時間，索引的高位元先寫。形狀記在 <a href=\"experiments/output/speech-codec/results.json\">results.json</a>，接收端另有共享的模型權重與碼本。若製作可獨立攜帶的壓縮檔，還要放入取樣率、形狀等封裝資訊。</p>"
+    },
+    {
+      "id": "waveform-observations",
+      "title": "還原保留了停頓，局部波形留下哪些差異？",
+      "html": "<figure><a href=\"assets/experiments/speech-codec/waveforms.png\"><img src=\"assets/experiments/speech-codec/waveforms.png\" width=\"1630\" height=\"880\" alt=\"原音與 1.5、3、6 kbps 還原的六秒波形\" loading=\"lazy\"></a><figcaption>本次實跑結果，四列使用相同時間軸與振幅尺度。約 0.4、1.1、2.7、4.0 秒附近的低能量間隔，在三份還原中都能找到。</figcaption></figure><p>先看整段：主要發聲區與停頓位置相近。再看每一團波形的外緣，還原後的振幅和局部尖峰有所改變。這些差異在短時間放大圖裡更清楚。</p><figure><a href=\"assets/experiments/speech-codec/waveform-detail.png\"><img src=\"assets/experiments/speech-codec/waveform-detail.png\" width=\"1630\" height=\"550\" alt=\"原音及三種還原在 2.000 至 2.025 秒的逐點波形比較\" loading=\"lazy\"></a><figcaption>同一個 25 ms 視窗，直接按相同取樣位置疊圖。6 kbps 在多處較貼近原音，四條線的局部波峰與振盪仍有差異。</figcaption></figure><p>這是一個有損重建結果。想追查哪種聲音改變得多，可以把誤差大的時間區間切出來，連同播放器一起比較；想測發音內容，可以再對原音與還原跑相同的 ASR，逐段核對字詞。</p>"
+    },
+    {
+      "id": "measured-error",
+      "title": "誤差下降了多少？把公式和實測放一起",
+      "html": "<p>令原音振幅為 \\(x_n\\)，還原為 \\(\\hat x_n\\)，\\(N=144{,}000\\)。本次直接比較相同取樣位置，使用儲存 WAV 前的浮點值：</p>\n<p>\\[\\begin{aligned}\\mathrm{MSE}&=\\frac1N\\sum_n(x_n-\\hat x_n)^2,\\\\\\mathrm{SNR}&=10\\log_{10}\\frac{\\sum_nx_n^2}{\\sum_n(x_n-\\hat x_n)^2}.\\end{aligned}\\]</p><div class=\"table-wrap\"><table><thead><tr><th>設定</th><th>MSE</th><th>波形 SNR</th><th>這次改變的容量</th></tr></thead><tbody><tr><td>1.5 kbps</td><td>0.0016455852</td><td>1.7099 dB</td><td>2 層</td></tr><tr><td>3 kbps</td><td>0.0011748429</td><td>3.1733 dB</td><td>4 層</td></tr><tr><td>6 kbps</td><td>0.0006251967</td><td>5.9129 dB</td><td>8 層</td></tr></tbody></table></div><figure><a href=\"assets/experiments/speech-codec/rate-error.png\"><img src=\"assets/experiments/speech-codec/rate-error.png\" width=\"1328\" height=\"563\" alt=\"同一段六秒錄音的索引位元率、波形 MSE 與 SNR\" loading=\"lazy\"></a><figcaption>本次實跑結果：增加 RVQ 層數後，逐點 MSE 下降，SNR 上升。三個點共用原音、模型權重與取樣位置。</figcaption></figure><p>這裡衡量的是波形數值的重建誤差；振幅、相位或微小時間偏移都會影響結果。若要比較聽感，使用上面的四份音訊安排相同條件的聆聽；若要比較內容保留，記錄辨識錯字。每個目標都有對應的觀察量。</p>\n<p>此次三份輸出轉成 16-bit PCM 時都沒有振幅截斷；解碼後的最大絕對振幅約為 0.300、0.407、0.379。誤差來自這段編解碼的輸出差異，完整數值保存在實驗結果檔。</p>"
+    },
+    {
+      "id": "evaluate-representations",
+      "title": "測 token 的兩條路：還原再測，或直接拿去用",
+      "html": "<p>Codec-SUPERB 的思路是把音訊編碼、解碼，再用各種語音任務測重建結果。這樣容易回答：「經過壓縮之後，原本的辨識、語者或情緒訊息還剩多少？」</p>\n<p>DASB 則關心離散表示直接交給下游模型後的表現。兩種路線會讓瓶頸顯現在不同地方：前者包含重建器的能力，後者直接看 token 對任務是否好用。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-001040.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-001040.jpg\" width=\"1920\" height=\"1080\" alt=\"Codec-SUPERB 經過解碼再評估，DASB 直接評估離散表示的下游用途\" loading=\"lazy\"></a><figcaption>比較兩條箭頭：有沒有先還原波形，會改變測到的系統範圍。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=1040s\">春季 17:20</a>，原片畫面）</figcaption></figure><p>假設 codec 還原後的音色很像原語者，字詞錯誤卻增加。可以對原音與還原使用同一個辨識器，再人工核對變差的發音。若原音就辨識錯，要先看辨識器；若錯誤在重建後增加，再調整內容監督、幀率、碼本層數或 decoder。</p>"
+    },
+    {
+      "id": "continuous-average",
+      "title": "連續預測為什麼會把兩個合理答案平均掉？",
+      "html": "<p>課堂用兩種可能的下一段聲音，說明直接做平方誤差回歸時會發生什麼。假設某個簡化特徵下一步有一半機率是 \\(-1\\)，另一半是 \\(+1\\)。模型只能輸出一個固定數 \\(a\\)，期望平方誤差為：</p>\n<p>\\[\\tfrac12(a+1)^2+\\tfrac12(a-1)^2=a^2+1.\\]</p>\n<p>最小值出現在 \\(a=0\\)，loss 是 1。輸出任一端點的期望 loss 則是 2。平均值很會降低這個目標，但 0 在這個自訂資料分布裡從未當過正確答案。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-002490.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-002490.jpg\" width=\"1920\" height=\"1080\" alt=\"相同前文可以接出兩個不同的連續語音特徵\" loading=\"lazy\"></a><figcaption>下一步有多個合理方向時，訓練目標要能表示這種多樣性。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=2490s\">春季 41:30</a>，原片畫面）</figcaption></figure><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-002650.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-002650.jpg\" width=\"1920\" height=\"1080\" alt=\"連續回歸把不同合理結果拉向中間的示意\" loading=\"lazy\"></a><figcaption>圖中的平均落在兩種結果之間。對多峰分布使用單一平方誤差預測，會出現這種折衷。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=2650s\">春季 44:10</a>，原片畫面）</figcaption></figure><p>放到聲音裡，不同相位、發音或語調可能對應不同結果；逐點平均容易減弱某些結構。這也解釋了為什麼表示形式和生成目標要一起設計。</p>"
+    },
+    {
+      "id": "discrete-and-continuous",
+      "title": "離散 token 學機率；連續表示也有自己的生成方法",
+      "html": "<p>把上一節兩個可能結果分成代號 A、B，就可以用 softmax 學 \\(p(A)=p(B)=0.5\\)。生成時抽到 A 或 B，再交給 decoder 還原，分布能保留兩種選擇。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-002555.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-002555.jpg\" width=\"1920\" height=\"1080\" alt=\"兩種可能的連續聲音特徵改成離散代號，再預測各自機率\" loading=\"lazy\"></a><figcaption>分類輸出替每一個代號分配機率，取樣時選擇其中一個。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=2555s\">春季 42:35</a>，原片畫面）</figcaption></figure><p>連續表示也可以直接生成。課堂提到的路線包括為連續輸出設計分布，以及 diffusion、flow matching 這類逐步生成方法。它們會用隨機變數與生成程序處理多種可能結果。</p>\n<p>選擇時可以把三項成本一起列出來：序列長度、每一步輸出的工作量、還原品質。離散 token 方便接入 next-token prediction；連續方法則要看它使用的目標、取樣步數與解碼方式。想接著讀生成過程，可看<a href=\"#/lesson/flow-matching\">flow matching 講義</a>。</p>"
+    },
+    {
+      "id": "variable-duration",
+      "title": "四個文字位置，可能說成 70 個聲音位置",
+      "html": "<p>下面是講義自訂的對齊例子。四個文字 token A、B、C、D，依序說了 0.16、0.54、0.20、0.50 秒。若聲音表示每秒 50 幀，就分別佔 8、27、10、25 幀，總共 1.4 秒、70 幀。</p><figure><a href=\"assets/experiments/speech-codec/variable-alignment.png\"><img src=\"assets/experiments/speech-codec/variable-alignment.png\" width=\"1630\" height=\"490\" alt=\"四個文字 token 對齊 70 個固定間隔語音幀的教學例\" loading=\"lazy\"></a><figcaption>上排每格是一個文字位置，下排每格是 20 ms。B 說得最久，占 27 幀；這是為了算時間而設定的範例。</figcaption></figure><p>同一句文字可以慢慢念，也可以快速念，所以文字 token 數和固定幀率的語音長度通常不同。若希望兩條序列一起產生，模型就要處理這個長度關係。</p>\n<p>可以讓模型預測時長、插入空白，或把固定幀聚合成長短可變的表示。TASTE 採取最後這個方向：用文字位置決定要抽出多少個語音表示。</p>"
+    },
+    {
+      "id": "text-aligned",
+      "title": "TASTE：用文字位置決定語音表示的長度",
+      "html": "<p>如果文字已經告訴 decoder 要說哪些字，語音表示就可以花更多容量描述怎麼說：快慢、重音、音色與韻律。TASTE 把這個想法放進 tokenizer，讓文字有 \\(N\\) 個位置時，聚合出的語音表示也有 \\(N\\) 個位置。</p><figure><a href=\"assets/frames/CbIPjrOj2Tc/frame-006235.jpg\"><img src=\"assets/frames/CbIPjrOj2Tc/frame-006235.jpg\" width=\"1920\" height=\"1080\" alt=\"TASTE 讓語音表示跟文字位置等長，每個位置對應可變的發音時間\" loading=\"lazy\"></a><figcaption>左邊按固定 20 ms 切；右邊依文字抽取表示，how、are、you 的發音長度可以不同。（<a href=\"https://www.youtube.com/watch?v=CbIPjrOj2Tc&amp;t=6235s\">秋季 1:43:55</a>，原片畫面）</figcaption></figure><p>「一對一」說的是<strong>文字位置與語音表示位置</strong>。每個語音位置內可以再放多層 RVQ 索引；論文 v2 的離散設定使用四層。接下來沿著 encoder、attention、RVQ、decoder 走一遍，就能看出長度在哪裡被固定。</p>"
+    },
+    {
+      "id": "taste-attention",
+      "title": "文字當 query，去聲音裡找出這個字的說法",
+      "html": "<p>TASTE 先經 Whisper 的前處理把音訊轉成 log-Mel 特徵，再交給凍結的 Whisper encoder，取得不同深度的表示。aggregator 的第一層使用文字 token 的嵌入作 query；Whisper 最後一層的特徵作 key，較淺層的特徵作 value。深層 key 提供與文字對齊的線索，淺層 value 保留有利於重建聲音的資訊。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-004062.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-004062.jpg\" width=\"1920\" height=\"1080\" alt=\"文字 query 對語音 encoder 的 key/value 做 attention 聚合\" loading=\"lazy\"></a><figcaption>query 有幾個位置，attention 輸出就有幾個位置。後續 aggregator 層再把前一層輸出當作新的 query。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=4062s\">春季 1:07:42</a>，原片畫面）</figcaption></figure><p>以單一 attention head 的符號寫：</p>\n<p>\\[A=\\operatorname{softmax}\\!\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right),\\qquad Z=AV.\\]</p>\n<p>若有 4 個文字位置、70 個語音位置，\\(A\\) 的形狀就是 \\(4\\times70\\)。每一列把不同時間的聲音特徵加權聚合，輸出留下 4 個語音表示。這是軟性的加權對齊，聲音特徵可以參與多個文字位置的聚合。機制與 K／V 的取法見 <a href=\"sources/papers/speech-taste-2504.07053v2.pdf#page=4\">TASTE v2，第 4 頁</a>。</p>"
+    },
+    {
+      "id": "attention-by-hand",
+      "title": "一列 attention，算到輸出數值",
+      "html": "<p>用一個講義自訂的小例子看加權怎麼發生。假設某個文字 query 對三個語音位置算出的分數已經包含縮放，分別是 \\(\\ln2,\\ln6,\\ln2\\)。softmax 先取指數，得到 \\(2,6,2\\)，再除以總和 10：</p>\n<p>\\[A_i=[0.2,0.6,0.2].\\]</p>\n<p>若三個 value 暫時只用一維數值表示，分別是 \\(1,3,8\\)，聚合結果就是：</p>\n<p>\\[z_i=0.2\\times1+0.6\\times3+0.2\\times8=3.6.\\]</p>\n<p>真實模型對整個向量做同樣的加權和，並使用多個 head 與多層 aggregator。這個例子只留下三個時間位置和一維數值，方便追算每一步；計算已收入 <a href=\"experiments/output/speech-codec/teaching-calculations.json\">教學算例結果</a>。</p>"
+    },
+    {
+      "id": "taste-four-codebooks",
+      "title": "一個對齊位置，實際放四個 RVQ 索引",
+      "html": "<p>TASTE v2 的設定使用 4 層 RVQ，每個碼本 512 個碼字，量化表示維度為 256。對齊後的每個位置先取得向量，再用四層逐次補殘差。</p>\n<p>\\[\\begin{aligned}512&=2^9,\\\\4\\times9&=36\\ \\text{bits／對齊位置}.\\end{aligned}\\]</p><div class=\"table-wrap\"><table><thead><tr><th>物件</th><th>有 6 個文字位置時</th><th>作用</th></tr></thead><tbody><tr><td>文字 token</td><td>6 個</td><td>提供要說的內容</td></tr><tr><td>對齊後語音向量</td><td>6 個向量</td><td>描述各文字位置的聲學資訊</td></tr><tr><td>四層 RVQ 索引</td><td>6 × 4 = 24 個</td><td>查碼本並加總成量化向量</td></tr><tr><td>固定長度語音索引資料</td><td>24 × 9 = 216 bits</td><td>此處計算語音索引，文字與封裝另計</td></tr></tbody></table></div><p>所以兩份論文即使都寫「每秒幾個 speech tokens」，也要讀它數的是位置、展開索引，還是 LM 的序列元素。TASTE 的 36 bits／位置要換算成每秒位元率，還需要知道每秒出現多少個對齊位置。配置見 <a href=\"sources/papers/speech-taste-2504.07053v2.pdf#page=6\">TASTE v2，第 6 頁</a>。</p>"
+    },
+    {
+      "id": "tokenizer-mapping",
+      "title": "ASR 和文字 LM 切字不同，要怎麼接上？",
+      "html": "<p>Whisper 的文字 tokenizer 和後面文字 LM 的 tokenizer，可能把同一個單字切成不同數量的 subwords。TASTE v2 的附錄處理了這個接線問題：先按單字把 ASR token 與其語音表示分組，在單字內取平均，再把平均表示複製給該單字的各個 LM subword。</p>\n<p>用一維數值示範：某個單字在 ASR 端分成三份，語音表示是 \\([1,3,5]\\)，平均為 3；LM 端把同一個字分成兩份，就使用 \\([3,3]\\)。真實表示是向量，平均逐維計算。</p>\n<p>這樣接好後，LM 的每個文字位置都有對應的語音表示。論文也在 tokenizer 訓練時使用單字內平均，讓前後使用方式接近。完整做法見 <a href=\"sources/papers/speech-taste-2504.07053v2.pdf#page=15\">TASTE v2，附錄 A.2（第 15 頁）</a>。</p>"
+    },
+    {
+      "id": "taste-decoder",
+      "title": "還原聲音的下一站：先預測語音 unit",
+      "html": "<p>課堂圖把右半邊畫成 detokenizer。往論文實作再走一層，decoder 先接收文字與量化語音表示，另加入全局 speaker embedding，交給 autoregressive unit decoder 預測語音 unit；接著以 unit-to-speech 模組產生聲音。</p><figure><a href=\"assets/frames/CbIPjrOj2Tc/frame-006532.jpg\"><img src=\"assets/frames/CbIPjrOj2Tc/frame-006532.jpg\" width=\"1920\" height=\"1080\" alt=\"TASTE 的文字與語音表示共同送進 detokenizer，重建原音\" loading=\"lazy\"></a><figcaption>課堂用一個大方塊呈現還原流程。論文將它展開為 unit decoder 與 unit-to-speech vocoder。（<a href=\"https://www.youtube.com/watch?v=CbIPjrOj2Tc&amp;t=6532s\">秋季 1:48:52</a>，原片畫面）</figcaption></figure><p>v2 使用 CosyVoice 的語音 units；後段包括 flow 與 HiFi-GAN vocoder。訓練 tokenizer 與 unit decoder 時，主要重建目標是對原音抽出的目標 unit 做 next-unit cross-entropy，並搭配 RVQ 的量化訓練。Whisper 與後段 vocoder 固定。</p>\n<p>\\[\\mathcal L_{\\mathrm{unit}}=-\\frac1{T'}\\sum_{t=1}^{T'}\\log p_\\theta(y_t^{*}\\mid \\hat Z,v,y_{&lt;t}^{*}).\\]</p>\n<p>這裡 \\(v\\) 是文字，\\(\\hat Z\\) 是量化後的對齊表示，\\(y^*\\) 是原音抽出的目標 units。loss 能教 decoder 從這兩種條件找回原音的 unit 序列。架構與目標見 <a href=\"sources/papers/speech-taste-2504.07053v2.pdf#page=4\">TASTE v2，第 4 頁</a>、<a href=\"sources/papers/speech-taste-2504.07053v2.pdf#page=5\">TASTE v2，第 5 頁</a>；CosyVoice 配置見 <a href=\"sources/papers/speech-taste-2504.07053v2.pdf#page=6\">TASTE v2，第 6 頁</a>。</p>"
+    },
+    {
+      "id": "pronunciation-control",
+      "title": "交換部分表示，觀察速度怎麼跟著走",
+      "html": "<p>當 decoder 同時拿到文字與語音表示，就能做一個直觀實驗：固定要說的文字，交換某些位置的語音表示，觀察發音時間或說法是否改變。</p><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-004210.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-004210.jpg\" width=\"1920\" height=\"1080\" alt=\"文字指定內容，對齊語音表示提供如何發音的資訊\" loading=\"lazy\"></a><figcaption>同一條還原路徑同時讀取文字與聲學條件，讓兩邊可以分別控制。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=4210s\">春季 1:10:10</a>，原片畫面）</figcaption></figure><figure><a href=\"assets/frames/gkAyqoQkOSk/frame-004305.jpg\"><img src=\"assets/frames/gkAyqoQkOSk/frame-004305.jpg\" width=\"1920\" height=\"1080\" alt=\"課堂交換兩段語音中的部分對齊表示\" loading=\"lazy\"></a><figcaption>藍色與紅色標示交換片段。老師在這段示範中比較交換前後的發音快慢；想聽差異可從時間連結直接回到原片。（<a href=\"https://www.youtube.com/watch?v=gkAyqoQkOSk&amp;t=4305s\">春季 1:11:45</a>，原片畫面）</figcaption></figure><p>春季課堂用不同片段展示 token 交換；TASTE v2 第 7 頁另有同逐字稿的編輯實驗。讀結果時，記下固定的是文字、語者條件還是其餘位置，就能追到哪個改動造成哪種聲音變化。</p>\n<p>若某段聲音交換後時長改變，這支持該表示攜帶了發音時間相關訊息。若字詞跟著改變，則要回看文字條件、表示內容與 decoder 的耦合。實驗可以逐項固定條件，把影響縮小到一個可理解的地方。</p>"
+    },
+    {
+      "id": "representation-debug",
+      "title": "從失敗現象找下一個要查的位置",
+      "html": "<div class=\"table-wrap\"><table><thead><tr><th>觀察到的情況</th><th>先比較什麼</th><th>可嘗試的改動</th></tr></thead><tbody><tr><td>重建後特定字詞容易辨識錯</td><td>原音與還原的同段逐字稿、發音</td><td>內容監督、碼本配置、幀率</td></tr><tr><td>聲音內容對，但語速或停頓改很多</td><td>每個字的時長與停頓位置</td><td>保留 run length、時長模型、對齊表示</td></tr><tr><td>重建音色改變</td><td>固定文字後比較語者表示與各 RVQ 層</td><td>speaker condition、碼本層數、decoder</td></tr><tr><td>音訊越長，LM 越慢</td><td>時間幀數、展開索引數、大模型實際步數</td><td>改排列、平行 head、temporal/depth 分工</td></tr><tr><td>短句可還原，分段播放接縫明顯</td><td>chunk 邊界附近的波形與 decoder 上下文</td><td>串流狀態、重疊視窗、相同邊界條件</td></tr></tbody></table></div><p>本篇六秒實驗已經提供可比較的起點：相同原音、相同權重、相同取樣位置，只改 RVQ 層數。下一個實驗可以固定 3 kbps，再換成含長停頓、快語速或背景聲的片段，看看哪種內容的誤差和發音保留變化最大。</p>"
+    },
+    {
+      "id": "reproduce-codec",
+      "title": "在這個專案重跑：輸入、程式、結果都放好了",
+      "html": "<p>專案中的實際執行環境是 CPU、2 threads、PyTorch 2.15.0+cpu、Transformers 4.57.3。模型權重已放在 <code>.qa/models/encodec_24khz</code>，六秒原音取自已下載的春季原片。</p>\n<pre><code>.\\.qa\\torch-env\\Scripts\\python.exe experiments\\speech_codec_examples.py\n.\\.venv\\Scripts\\python.exe experiments\\plot_speech_codec.py\npython experiments\\speech_teaching_calculations.py</code></pre>\n<p>第一行會重新切出原音並編解碼三次，寫入 WAV、浮點波形與 codes；第二行用這些結果製圖並將索引打包；第三行重算本篇與生成篇的純數值例子。</p><div class=\"table-wrap\"><table><thead><tr><th>檔案</th><th>內容</th></tr></thead><tbody><tr><td><a href=\"experiments/speech_codec_examples.py\">speech_codec_examples.py</a></td><td>凍結模型推論、MSE／SNR、RVQ 與 token 預算</td></tr><tr><td><a href=\"experiments/plot_speech_codec.py\">plot_speech_codec.py</a></td><td>7 張圖與實際索引的 10-bit 打包</td></tr><tr><td><a href=\"experiments/speech_teaching_calculations.py\">speech_teaching_calculations.py</a></td><td>attention、平方誤差、STITCH 預算與排程計算</td></tr><tr><td><a href=\"experiments/output/speech-codec/results.json\">results.json</a></td><td>本次模型設定、張量形狀、完整量測</td></tr><tr><td><a href=\"experiments/output/speech-codec/arrays.npz\">arrays.npz</a></td><td>原音、三份解碼浮點波形、實際 codes</td></tr></tbody></table></div><p>模型載入與程式啟動時間另外佔用牆鐘時間；結果檔中的 encode／decode 秒數量的是函式呼叫本身。下一篇會沿著「token 備妥 → 音訊備妥 → 真正播放」的時間線，處理語音生成的等待與緩衝。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "每秒 25 幀、每幀 4 個碼本索引、每個碼本 1,024 種選項，10 秒音訊的索引總數與固定長度索引位元率是多少？",
+      "options": [
+        "1,000 個索引，1 kbps",
+        "100 個索引，10 kbps",
+        "1,000 個索引，10 kbps"
+      ],
+      "answer": 0,
+      "explanation": "索引總數為25×4×10=1,000；每個索引10bits，所以每秒25×4×10=1,000bits，也就是1kbps。音訊長度會改變總大小，固定幀率與碼本數下的每秒位元率維持相同。"
+    },
+    {
+      "question": "一個 codec 重建的音色很像原始語者，但字詞辨識錯誤明顯增加。下一步怎麼找問題？",
+      "options": [
+        "只比較碼本數，越多就一定越好",
+        "同時檢查原音與重建音的逐字稿，定位哪些發音資訊在編解碼後流失",
+        "只要聽感自然就直接拿去訓練語音助理"
+      ],
+      "answer": 1,
+      "explanation": "將相同辨識器套用到原音與重建音，再人工核對出錯片段，可以查出內容資訊在哪裡變差。若重建內容已經偏離，接續生成模型會承接這個表示瓶頸；可以調整codec目標、幀率、內容監督或碼本配置後再比較。"
+    },
+    {
+      "question": "16 kHz、16-bit、單聲道 PCM 的一秒原始資料量是多少？",
+      "options": [
+        "16,000 bytes",
+        "32,000 bytes",
+        "256,000 bytes"
+      ],
+      "answer": 1,
+      "explanation": "16,000 個取樣點，每個 16 bits＝2 bytes，所以是 32,000 bytes；256,000 是 bits。"
+    },
+    {
+      "question": "語音編碼器每 20 ms 輸出一個向量，能直接算出哪個數字？",
+      "options": [
+        "每秒 50 個輸出位置",
+        "每個向量只參考 20 ms 聲音",
+        "每秒 20 個輸出位置"
+      ],
+      "answer": 0,
+      "explanation": "1÷0.02＝50。向量參考多長前後文，要再讀 encoder 的感受野與 attention 範圍。"
+    },
+    {
+      "question": "24 kHz 音訊、hop 320 samples，幀率是多少？",
+      "options": [
+        "50 Hz",
+        "320 Hz",
+        "75 Hz"
+      ],
+      "answer": 2,
+      "explanation": "24,000÷320＝75 個位置／秒，位置間距約 13.33 ms。"
+    },
+    {
+      "question": "碼本索引 961 與 428，如何比較它們表示的相似程度？",
+      "options": [
+        "961 比 428 更響亮",
+        "查出對應碼字向量，再比較距離或解碼結果",
+        "直接把兩個編號相減當音高差"
+      ],
+      "answer": 1,
+      "explanation": "索引是碼本的名稱。向量距離或受控的解碼比較，才會提供表示相似性的資訊。"
+    },
+    {
+      "question": "將 [3,2,2,2,77,3,3,2] 相鄰去重，結果是哪一串？",
+      "options": [
+        "[3,2,77]",
+        "[3,2,77,3,2]",
+        "[3,2,2,77,3,2]"
+      ],
+      "answer": 1,
+      "explanation": "只合併相鄰重複，因此保留先後次序，得到五個位置。"
+    },
+    {
+      "question": "若去重後還要還原原來的持續時間，可增加什麼資料？",
+      "options": [
+        "每個 run 的長度",
+        "只儲存最大索引",
+        "把代號按大小排序"
+      ],
+      "answer": 0,
+      "explanation": "run length 記錄每個代號連續出現幾次，能保留原先的時間長度。"
+    },
+    {
+      "question": "RVQ 的下一層通常量化哪個量？",
+      "options": [
+        "上一層索引的數值",
+        "目前重建向量的總長度",
+        "原向量減去已選碼字總和的殘差"
+      ],
+      "answer": 2,
+      "explanation": "第 q 層處理 r(q−1)，再選一個碼字補上，更新殘差。"
+    },
+    {
+      "question": "一維例子 z＝2.7，前兩層已選 2.0 與 0.5，第三層進來的殘差是多少？",
+      "options": [
+        "0.2",
+        "0.7",
+        "2.5"
+      ],
+      "answer": 0,
+      "explanation": "2.7−2.0−0.5＝0.2。2.5 是前兩層累加的重建值。"
+    },
+    {
+      "question": "每個碼本 3 個選項，固定長度索引每層要幾 bits？",
+      "options": [
+        "log₂3 bits，可直接寫非整數位元",
+        "2 bits",
+        "3 bits"
+      ],
+      "answer": 1,
+      "explanation": "固定長度位元串要用整數位數，ceil(log₂3)＝2；其中一個位元組合可不使用。"
+    },
+    {
+      "question": "12.5 Hz、8 層、300 秒，時間位置數與索引數分別是多少？",
+      "options": [
+        "30,000 與 3,750",
+        "3,750 與 3,750",
+        "3,750 與 30,000"
+      ],
+      "answer": 2,
+      "explanation": "時間位置 12.5×300＝3,750；每位置八層，所以索引 30,000。"
+    },
+    {
+      "question": "本次 6 秒 EnCodec 在 1.5 kbps 設定下，實際輸出多少索引？",
+      "options": [
+        "900",
+        "450",
+        "1,500"
+      ],
+      "answer": 0,
+      "explanation": "75 Hz×6 秒＝450 幀，每幀 2 層，合計 900 個索引。"
+    },
+    {
+      "question": "本次 3 kbps 索引資料使用 10-bit 打包，檔案大小是多少？",
+      "options": [
+        "18,000 bytes",
+        "2,250 bytes",
+        "288,044 bytes"
+      ],
+      "answer": 1,
+      "explanation": "450×4×10＝18,000 bits，再除以 8 得 2,250 bytes。288,044 bytes 是還原 WAV。"
+    },
+    {
+      "question": "三份還原 WAV 大小接近，位元率卻不同，原因是什麼？",
+      "options": [
+        "瀏覽器把三種位元率改成相同品質",
+        "每份都被補上模型權重",
+        "三份都已解碼成同長度、同取樣率與位元深度的 PCM"
+      ],
+      "answer": 2,
+      "explanation": "碼本索引的大小不同；解碼後重新生成相同數量的 16-bit PCM 取樣點，所以播放檔大小相近。"
+    },
+    {
+      "question": "本次從 2 層加到 8 層 RVQ，測得哪個變化？",
+      "options": [
+        "MSE 從約 0.001646 降到 0.000625",
+        "音訊長度從 6 秒變成 24 秒",
+        "450 個時間位置變成 1,800 個時間位置"
+      ],
+      "answer": 0,
+      "explanation": "時間位置仍是 450，索引數從 900 增至 3,600，逐點波形 MSE 在這段音訊下降。"
+    },
+    {
+      "question": "波形只產生微小的相位變化，哪一項量測可能明顯改變？",
+      "options": [
+        "音檔標示的取樣率",
+        "逐點波形平方誤差",
+        "碼本選項的總數"
+      ],
+      "answer": 1,
+      "explanation": "逐點誤差直接比較同一取樣位置的振幅，相位變化會改變這些差值。"
+    },
+    {
+      "question": "Codec-SUPERB 與 DASB 在課堂中怎麼區分評估路徑？",
+      "options": [
+        "前者測文字、後者只測圖像",
+        "前者只數模型參數",
+        "前者編解碼後測聲音，後者測離散表示的下游使用"
+      ],
+      "answer": 2,
+      "explanation": "有沒有先經過 waveform decoder，決定評估包含哪些模組與瓶頸。"
+    },
+    {
+      "question": "若 y 以相同機率為 −1 或 +1，單一數值預測的期望平方誤差在哪裡最小？",
+      "options": [
+        "a＝0",
+        "a＝−1",
+        "a＝+1"
+      ],
+      "answer": 0,
+      "explanation": "期望 loss＝a²+1，最小值在 a＝0。這個例子展示平方誤差回歸選平均值的原因。"
+    },
+    {
+      "question": "四個文字 token 對應 [8,27,10,25] 個 50 Hz 語音幀，總長度多少？",
+      "options": [
+        "70 秒",
+        "1.4 秒",
+        "0.8 秒"
+      ],
+      "answer": 1,
+      "explanation": "總幀數 70，每秒 50 幀，所以 70÷50＝1.4 秒。"
+    },
+    {
+      "question": "TASTE aggregator 第一層的 query、key、value 分別從哪裡來？",
+      "options": [
+        "語音淺層、文字、語音深層",
+        "三者都是文字索引",
+        "文字嵌入、Whisper 深層特徵、Whisper 淺層特徵"
+      ],
+      "answer": 2,
+      "explanation": "文字 query 決定輸出位置數，深層 key 提供對齊線索，淺層 value 提供重建所需的聲學特徵。"
+    },
+    {
+      "question": "4 個 query 對 70 個語音位置做 attention，權重矩陣形狀為何？",
+      "options": [
+        "4×70",
+        "70×70",
+        "4×4"
+      ],
+      "answer": 0,
+      "explanation": "每個 query 對 70 個 key 分配權重，共四列七十欄。"
+    },
+    {
+      "question": "attention 權重 [0.2,0.6,0.2]，values [1,3,8]，加權結果為何？",
+      "options": [
+        "4.0",
+        "3.6",
+        "12.0"
+      ],
+      "answer": 1,
+      "explanation": "0.2×1＋0.6×3＋0.2×8＝3.6。"
+    },
+    {
+      "question": "TASTE v2 有 6 個對齊位置，每位置 4 層、每碼本 512 選項。語音索引需要多少 bits？",
+      "options": [
+        "54 bits",
+        "144 bits",
+        "216 bits"
+      ],
+      "answer": 2,
+      "explanation": "6×4＝24 個索引；log₂512＝9，因此 24×9＝216 bits，文字與封裝另外計算。"
+    },
+    {
+      "question": "ASR 端同一單字的三個語音表示為 [1,3,5]，LM 端切成兩份。依附錄的平均再複製方法得到什麼？",
+      "options": [
+        "[3,3]",
+        "[1,5]",
+        "[1,3,5,1,3,5]"
+      ],
+      "answer": 0,
+      "explanation": "單字內平均是 3，再複製給兩個 LM subword。實際系統按向量各維做同樣操作。"
+    },
+    {
+      "question": "TASTE unit decoder 的主要重建訓練目標是什麼？",
+      "options": [
+        "逐點預測原始 PCM 的整數值",
+        "對原音抽出的目標語音 unit 做 next-unit cross-entropy",
+        "只比對文字 token 數量"
+      ],
+      "answer": 1,
+      "explanation": "unit decoder 以文字與量化表示為條件，預測原音的目標 units，之後交給 unit-to-speech 模組還原。"
+    },
+    {
+      "question": "500×768 的語音特徵先每5個位置合併，再投影到4096維，最後形狀為何？",
+      "options": [
+        "500×4096",
+        "100×4096",
+        "100×768"
+      ],
+      "answer": 1,
+      "explanation": "時間合併把位置數500變100，投影再把每個位置的寬度768變4096。"
+    },
+    {
+      "question": "算例先把相鄰位置平均成 (2,1) 與 (1,3)，再乘 W 的第三欄 (1,−1)。兩個輸出的第三格為何？",
+      "options": [
+        "1、−2",
+        "3、4",
+        "−1、2"
+      ],
+      "answer": 0,
+      "explanation": "第一格是2×1＋1×(−1)=1；第二格是1×1＋3×(−1)=−2。"
+    },
+    {
+      "question": "新增1024個語音編號，每個embedding有4096維；送入100個編號。輸入表新增參數量與這次的位置數各為何？",
+      "options": [
+        "4,194,304個參數、100個位置",
+        "1024個參數、4096個位置",
+        "4096個參數、1024個位置"
+      ],
+      "answer": 0,
+      "explanation": "新增表格大小是1024×4096。這次提供100個編號，查表後仍得到100個向量；詞表列數和本次序列長度各自計算。"
+    }
+  ],
+  "related": [
+    "speech-generation",
+    "flow-matching",
+    "evaluation-agent",
+    "spoken-language-model-workshop"
+  ],
+  "updated": "2026-11-12",
+  "order": 63
+}
