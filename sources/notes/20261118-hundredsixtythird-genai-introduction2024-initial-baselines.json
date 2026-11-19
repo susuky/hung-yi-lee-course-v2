@@ -1,0 +1,2223 @@
+{
+  "genai-principles-2025": {
+    "id": "genai-principles-2025",
+    "title": "生成式 AI 怎麼接出答案：從下一個 token 到可重跑的聊天模型",
+    "topic": "基礎與訓練",
+    "summary": "把「台灣最高的山是哪座？」拆成一次次下一個 token 的選擇，再沿著真實模型的分詞、機率、抽樣、聊天模板與對話紀錄，跑出一段完整回答。保留原課的影像與聲音例子，並附 CPU 可重跑的 SmolLM2 實測。",
+    "level": "入門",
+    "minutes": 115,
+    "prerequisites": [],
+    "routes": [
+      "foundations",
+      "local-llm"
+    ],
+    "status": "ready",
+    "sources": [
+      {
+        "id": "lecture-genai-principles-2025",
+        "title": "李宏毅：一堂課搞懂生成式人工智慧的原理（2025 秋第 1 講）",
+        "url": "https://www.youtube.com/watch?v=TigfpYPJk1s",
+        "year": 2025,
+        "kind": "video",
+        "pdf": "sources/pdf/genai-ml2025-llm.pdf",
+        "read": "完整創作者中文字幕 2,388 cues，00:00.033–01:45:14.141；官方投影片全 38 頁文字與頁面圖。原片動畫、程式與輸出另擷取並逐張對照。"
+      },
+      {
+        "id": "notebook-genai-principles-2025",
+        "title": "官方 Colab：認識語言模型的運作原理",
+        "url": "https://colab.research.google.com/drive/1EjiX46muxSMy0avtHPXiulVUhmu37Kyi?usp=sharing",
+        "year": 2025,
+        "kind": "code",
+        "read": "下載並讀完 68 cells 的文字與程式；閱讀生成、分詞與機率等保存輸出。套件安裝日誌與兩份長詞表僅讀起始部分。原 notebook 未在本次執行。"
+      },
+      {
+        "id": "smollm2-instruct-card",
+        "title": "Hugging Face：SmolLM2-135M-Instruct model card 與 tokenizer 設定",
+        "url": "https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct",
+        "year": 2024,
+        "kind": "code",
+        "read": "完整本機 README、config、generation_config、special_tokens_map、tokenizer_config；模型卡的 CPU 載入與聊天範例。"
+      },
+      {
+        "id": "hf-chat-4573",
+        "title": "Transformers 4.57.3：Chat templates",
+        "url": "https://huggingface.co/docs/transformers/v4.57.3/en/chat_templating",
+        "year": 2025,
+        "kind": "code",
+        "read": "訊息序列化、控制 token、add_generation_prompt、continue_final_message、重複特殊 token 與 pipeline 模板行為等相關段落。"
+      },
+      {
+        "id": "hf-generation-4573",
+        "title": "Transformers 4.57.3：Generation",
+        "url": "https://huggingface.co/docs/transformers/v4.57.3/en/main_classes/text_generation",
+        "year": 2025,
+        "kind": "code",
+        "read": "max_length、max_new_tokens、do_sample、temperature、top_k、top_p、eos_token_id 與 use_cache 的參數定義。"
+      },
+      {
+        "id": "live-genai-principles-2025",
+        "title": "李宏毅：2025 秋第一講完整直播與課堂提問",
+        "url": "https://www.youtube.com/watch?v=KdWbpl9-66k",
+        "year": 2025,
+        "kind": "video",
+        "read": "完整原片 3:31:26.269；faster-whisper small 本機轉寫 413 段全文閱讀，00:09.01–3:31:26.27。課程介紹、主講與 HW1 與各剪輯版逐段去重；新增平台／API、對話資訊與多次推論提問。22 張候選原幀全部檢視，其中採用 2:34:10 原尺寸畫面。"
+      },
+      {
+        "id": "context-live2-tail-token-qa",
+        "title": "2025 秋第2講直播：embedding維度與罕見語言token問答",
+        "url": "https://www.youtube.com/watch?v=jCxb9aezG-M",
+        "year": 2025,
+        "kind": "video",
+        "read": "片尾3:35:00–3:46:23.2555已用本機medium修復，26段全文通讀；embedding問題12931–13122秒，罕見語言token問題13241–13323秒。13020與13290秒原尺寸幀已逐張實看。完整直播閱讀另記root-live-jCxb9aezG-M-reading-20261112.json。"
+      },
+      {
+        "id": "live2-embedding-byte-experiment",
+        "title": "embedding容量與SmolLM2 byte編碼實算",
+        "url": "experiments/live2_embedding_and_bytes.py",
+        "year": 2026,
+        "kind": "code",
+        "read": "已在專案torch環境執行，完整輸出讀完。固定V=128256計算四種寬度的float16表格大小；使用本機SmolLM2-135M tokenizer對四個字串列出UTF-8、IDs、詞表片段、逐個／整串解碼。"
+      }
+    ],
+    "sections": [
+      {
+        "id": "one-next-token",
+        "title": "先看這一小步：模型收到問題，先選哪個 token？",
+        "html": "\n<p>輸入「臺灣最高的山是哪座？」後，畫面上出現「玉山」。我們平常會把這件事看成一次回答；這堂課把它拆開：先選「玉」，把「玉」接回輸入，再選「山」，最後選擇結束。整段回答就是這樣長出來的。</p>\n<p><strong>token 是模型處理序列時使用的單位。</strong>文字 token 可能是一個字、一個詞、含空白的詞片段，甚至是尚未湊成完整字元的位元組片段。這裡先沿用課堂的「玉／山」示意，後面會實際印出 tokenizer 把文字切成哪些 ID。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-000175.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-000175.webp\" alt=\"問題進入語言模型，第一個輸出是玉\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>看箭頭的右端：這一次計算先產生「玉」。答案還在生成中，後面兩個狀態要用新的輸入再算。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=175s\">原片 2:55</a>。</figcaption></figure>\n<p>把機器看到的輸入記成 \\(x\\)，目前已產生的 token 記成 \\(y_1,\\ldots,y_{t-1}\\)。第 \\(t\\) 步要計算的是：</p>\n<p>\\[P(y_t\\mid x,y_1,\\ldots,y_{t-1})\\]</p>\n<p>右邊的直線讀成「在這些內容已知時」。例如第二步已知問題和「玉」，它要估計接「山」、接其他字，或直接結束，各有多少機率。</p>"
+      },
+      {
+        "id": "append-and-stop",
+        "title": "把剛選到的內容接回去，下一步的問題就變了",
+        "html": "\n<p>先沿著原課的三個畫面走一次。每一列都是一次模型計算；較下面的列，比上一列多看見剛生成的內容。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-000235.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-000235.webp\" alt=\"第一步輸出玉，第二步輸入已包含玉\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>第一步的「玉」已接在原問題後面。第二次送進模型的內容因此變長，模型要接的是「……哪座？玉」後面的單位。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=235s\">原片 3:55</a>。</figcaption></figure>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-000258.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-000258.webp\" alt=\"第二步輸出山，第三步輸入已包含玉山\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>第二次選到「山」，輸入累積成「……哪座？玉山」。第三步根據這份完整前文，決定回答是否還要繼續。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=258s\">原片 4:18</a>。</figcaption></figure>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-000274.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-000274.webp\" alt=\"第三步輸出END，回答完成\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>第三次選到 END，這條生成路徑停下來。實際模型使用哪一個結束 token，要查看它的 tokenizer 與 generation 設定。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=274s\">原片 4:34</a>。</figcaption></figure>\n<p>這種「用已知前文預測下一個單位，再把結果加回前文」的生成方式，稱為<strong>自迴歸生成（autoregressive generation）</strong>。過程中模型參數維持固定；改變的是每一步收到的序列。</p>\n<pre><code>目前序列 = 原始輸入\n重複：\n    機率 = 模型(目前序列) 最後一個位置的預測\n    下一個 ID = 依生成規則選擇(機率)\n    目前序列 = 目前序列 + [下一個 ID]\n    若選到結束 ID，或已達新 token 上限：停止</code></pre>\n<p>這段流程後面會真的跑。先記住兩個停止原因：模型選到結束符號，以及程式用長度上限把生成截住。它們會留下不同的輸出。</p>"
+      },
+      {
+        "id": "distribution-and-path",
+        "title": "模型先給一張機率表，程式再選要走的分支",
+        "html": "\n<p>原課在「人工」後面列出「呼」「智」和其他候選。這張表描述的是<strong>下一步的條件機率</strong>；生成程式可以選最高機率，也可以按某個機率分布抽樣。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-000425.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-000425.webp\" alt=\"人工後面的候選包含呼與智，各有不同機率\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>課堂示意中，「智」的機率為 0.5，「呼」為 0.2。選出其中一個後，下一次的分布會依新的前文重新計算。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=425s\">原片 7:05</a>。</figcaption></figure>\n<p>因此，同一個問題可能走出「玉山」「是玉山」或「答案是玉山」等路徑。開頭不同，後面要接的內容也會不同；我們逐步選的是 token，而一個意思可以由多條文字路徑表達。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-000570.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-000570.webp\" alt=\"臺灣最高的山問題分出玉山、是玉山、答案是玉山與冰淇淋等路徑\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>原片同時畫出幾條合理回答與「冰淇淋」分支。文字接得下去時，也可能沿著內容錯誤的路徑繼續。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=570s\">原片 9:30</a>。</figcaption></figure>\n<p>要算一條完整路徑的機率，就把每一步在該前文下的條件機率相乘。假設我們另設一個手算例子：接「玉」為 0.5，在「玉」後接「山」為 0.8，在「玉山」後結束為 0.9，這條含結束符號的路徑機率就是 \\(0.5\\times0.8\\times0.9=0.36\\)。這三個數是本篇選的算例；真正模型的每一步數字會在後面的執行紀錄中列出。</p>"
+      },
+      {
+        "id": "conditions-change",
+        "title": "只多一句條件，下一步該偏向的答案就變了",
+        "html": "\n<p>「黃色的」後面常接名詞，靠的是語言使用的規律；「水的沸點是攝氏」後面要接多少，還牽涉世界知識。當前文再加上「在 0.5 大氣壓下」，原本熟悉的 100 就不再是合適答案。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-000737.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-000737.webp\" alt=\"語言知識與世界知識的對照，沸點題加入0.5大氣壓條件\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>看最下面那一列：新增的壓力條件改變了問題。模型要把這句條件放進下一個 token 的計算，而不是只延續最常出現的句型。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=737s\">原片 12:17</a>。</figcaption></figure>\n<p>這也說明了提示詞為什麼會影響回答：提示詞是模型這一次計算的條件。條件可以是問題、背景資料、前一輪對話、你要求的輸出格式，也可以是工具剛查到的內容。</p>\n<p>後面會遇到一個很直觀的對照：原課模型對「1+1=」偏向輸出 2；加上「在二進位中」後，偏向輸出 10。本篇的 SmolLM2-135M-Instruct 對同一個中文二進位前綴，實測仍偏向 2，我們會把兩份實際結果分開看，追到機率表和 token 切法。</p>"
+      },
+      {
+        "id": "parameters-and-training",
+        "title": "訓練改參數；生成時用參數算下一步",
+        "html": "\n<p>可以先把語言模型想成一個有很多可調參數的函數。簡單的 \\(f(x)=ax+b\\) 有兩個參數 \\(a,b\\)；語言模型的函數大得多，輸入是 token 序列，輸出是下一個 token 的分數。這些已學到的參數統稱為 \\(\\theta\\)。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-000870.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-000870.webp\" alt=\"用函數及參數理解大型語言模型\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>講者先用帶參數的函數建立直覺。先知道資料如何影響參數，就能理解為什麼同一個輸入交給不同模型會得到不同機率。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=870s\">原片 14:30</a>。</figcaption></figure>\n<p>原課把資料來源整理成三條線：</p>\n<div class=\"table-scroll\"><table><thead><tr><th>資料從哪裡來</th><th>學習時希望模型改變什麼</th></tr></thead><tbody><tr><td>大量現成文章</td><td>給一段前文，讓後續原文成為訓練目標，學到語言與內容規律。</td></tr><tr><td>人寫的問題與回答示範</td><td>讓模型在提問、指令與指定格式後，傾向接出合適的回答。</td></tr><tr><td>人對回答的偏好或回饋</td><td>依回答的評價調整模型，增加較受偏好的生成行為。</td></tr></tbody></table></div>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-001006.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-001006.webp\" alt=\"網路文章、人類示範與人類回饋三種學習資料\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>三條線的資料形態不同。先從文章學會接續，再用回答示範與偏好資料調整行為，是理解預訓練與對齊的起點。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=1006s\">原片 16:46</a>。</figcaption></figure>\n<p>你打入一段新提示時，這篇的生成程式會把它放進輸入，使用同一組權重重新計算；程式沒有執行參數更新。若你正在訓練，流程才會另外計算損失、梯度並更新參數。想往後看三條線各怎麼做，可以接 <a href=\"#/lesson/pretrain-alignment\">預訓練、示範與偏好對齊</a>。</p>"
+      },
+      {
+        "id": "one-loss-step",
+        "title": "親手推一次：把正確 token 的機率往上拉",
+        "html": "\n<p>先把大模型縮成四個候選，直接把四個分數當作可調參數。這是本篇自設的數值算例，輸入分數為 \\(z=[2,1,0,-1]\\)，訓練目標是第 1 個候選。分數還不是機率；用 softmax 把它們轉成總和為 1 的分布：</p>\n<p>\\[p_i=\\frac{e^{z_i}}{\\sum_j e^{z_j}}\\]</p>\n<div class=\"table-scroll\"><table><thead><tr><th>候選</th><th>分數 z</th><th>更新前機率 p</th><th>梯度 p − 目標</th></tr></thead><tbody><tr><td>第 1 個，正確目標</td><td>2</td><td>0.643914</td><td>−0.356086</td></tr><tr><td>第 2 個</td><td>1</td><td>0.236883</td><td>0.236883</td></tr><tr><td>第 3 個</td><td>0</td><td>0.087144</td><td>0.087144</td></tr><tr><td>第 4 個</td><td>−1</td><td>0.032059</td><td>0.032059</td></tr></tbody></table></div>\n<p>用負對數機率作為損失，\\(L=-\\log p_1=0.440190\\)。正確目標機率越低，損失越大。這個損失對各分數的梯度為 \\(\\partial L/\\partial z_i=p_i-\\mathbf{1}[i=1]\\)：正確候選的梯度為負，其他候選為正。</p>\n<p>學習率取 0.5，做一次 \\(z\\leftarrow z-0.5\\nabla_zL\\)：</p>\n<p>\\[\\begin{aligned}z'&=[2.178043,\\;0.881559,\\\\&\\qquad-0.043572,\\;-1.016029].\\end{aligned}\\]</p>\n<p>再次 softmax 後，正確候選的機率從 <strong>0.643914 升到 0.702775</strong>。正確分數往上、其餘往下，這就是這一步訓練的方向。</p>\n<p>在真正的神經網路裡，分數由參數 \\(\\theta\\) 計算而來；反向傳播會把上述梯度再傳回各層參數。這裡為了讓每個數字都能手算，直接更新四個分數。程式的 <code>toy_mechanics()</code> 已用實際張量運算保存損失、梯度與更新前後分布，見 <a href=\"experiments/output/morning-genaiprinciples2026/mechanics.json\">mechanics.json</a>。</p><figure><a href=\"assets/diagrams/morning-genaiprinciples2026/loss-step.png\"><img src=\"assets/diagrams/morning-genaiprinciples2026/loss-step.png\" alt=\"四候選做一次梯度更新，正確候選機率從0.6439增加至0.7028\" width=\"1760\" height=\"992\" loading=\"lazy\"></a><figcaption>從已保存的 PyTorch 算例繪圖。A 是本篇指定的正確目標；其餘三個分數也一起更新，因此四個機率仍加總為 1。</figcaption></figure>"
+      },
+      {
+        "id": "question-or-answer",
+        "title": "看到問句，模型也可能把問句繼續寫下去",
+        "html": "\n<p>假如模型的工作是接續文字，那「臺灣最高的山是哪座？」後面接「誰來告訴我呀？」也很自然。這種接法延續了發問者的語氣；我們想要的卻是另一個角色開始回答。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-001048.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-001048.webp\" alt=\"同一個問題後面可以接誰來告訴我呀，也可以接玉山\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這兩條分支都能形成文字。要讓模型接下來以回答者身分說話，需要把對話格式放進輸入。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=1048s\">原片 17:28</a>。</figcaption></figure>\n<p>原課先用白話格式示範：在問題前加「使用者問：」，後面加「AI 答：」。此時模型續寫的位置落在回答欄位，前文也告訴它上一段屬於誰。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-001149.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-001149.webp\" alt=\"使用者看到的單句問題，展開成使用者問與AI答的聊天模板\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>上面是使用者輸入的問題，下面是實際送入模型的文字結構。Chat template 就是把一串角色與訊息，轉成模型訓練時熟悉的格式。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=1149s\">原片 19:09</a>。</figcaption></figure>\n<p><strong>聊天模板（chat template）</strong>會處理角色名稱、訊息邊界、回合結束與下一個回答的開頭。實際模型往往使用專用 token；後面會把 SmolLM2 的完整模板印出來，再對照裸問句、自訂格式與官方格式各自生成了什麼。</p>"
+      },
+      {
+        "id": "history-is-input",
+        "title": "第二輪的「第二高的呢？」靠哪段前文接上話？",
+        "html": "\n<p>先問「臺灣最高的山是哪座？」，模型答「玉山」。接著只問「第二高的呢？」。這句話省略了地點與比較對象；下一次輸入若帶著前一輪問答，模型就能沿著「臺灣的山」這個主題續接。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-001271.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-001271.webp\" alt=\"兩輪對話被串接成同一份模型輸入，第二輪回答雪山\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>下方紅框包含第一個問題、先前回答，以及「第二高的呢？」。模型第二次收到的是這一整串對話。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=1271s\">原片 21:11</a>。</figcaption></figure>\n<p>在程式裡，通常先保存角色與內容：</p>\n<pre><code>messages = [\n    {\"role\": \"user\", \"content\": \"臺灣最高的山是哪座？\"},\n    {\"role\": \"assistant\", \"content\": \"玉山。\"},\n    {\"role\": \"user\", \"content\": \"第二高的呢？\"},\n]</code></pre>\n<p>再由聊天模板把這個列表轉成一條 token 序列。對話紀錄越長，這次輸入通常也越長；如果程式只傳最後一句，模型就只會看到最後一句及模板自動補入的內容。</p>\n<p>本篇的實驗用訂單編號 731 做對照，會列出有、無這段歷史時的完整輸入與實際答案。關於長對話要保留哪幾段，可以接著讀 <a href=\"#/lesson/context-selection\">上下文選擇</a>。</p>"
+      },
+      {
+        "id": "runtime-information",
+        "title": "今天幾號，要從這次輸入的哪裡知道？",
+        "html": "\n<p>「今天」會隨執行時間改變。若應用程式希望回答能用到當天日期，可以在每次請求時取得日期，放進模型會讀到的訊息裡。原課把這段內容放在 <strong>system prompt（系統訊息）</strong>：它和使用者問題一起成為模型的輸入。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-001640.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-001640.webp\" alt=\"系統訊息提供2025年9月12日與模型名字，使用者詢問日期\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>原片這一頁的日期是 2025 年 9 月 12 日。下載版 PDF 第 20 頁使用 9 月 6 日；兩者都在示範由輸入提供當日資訊。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=1640s\">原片 27:20</a>。</figcaption></figure>\n<p>例如這次請求可以包含 <code>system: 今天是 2030-05-17。</code>，以及 <code>user: 今天幾號？</code>。後面本機實驗就是使用這個刻意指定的測試日期，再檢查輸出是否引用它。</p>\n<p>系統訊息也常放角色與格式要求。讀一份聊天結果時，可以把輸入分成三個來源：應用程式加的系統內容、使用者這次輸入的內容，以及程式保留的先前對話。這樣就能追到一個日期、名字或訂單編號是哪一段提供的。</p>"
+      },
+      {
+        "id": "live-platform-api",
+        "title": "同一句話，網頁版與 API 為什麼答得不同？",
+        "html": "\n<p>直播有人問：直接在聊天網站上提問，和自己寫程式呼叫 API，為什麼可能得到不同回答？老師指出一個很容易漏看的輸入：<strong>應用程式加上的 system prompt</strong>。畫面上那句問題，是整份請求的一部分；平台還可能放入角色、格式要求、日期，以及它保存的對話。</p>\n<figure><a href=\"assets/frames/intro-course2025-KdWbpl9-66k/frame-009250.webp\"><img src=\"assets/frames/intro-course2025-KdWbpl9-66k/frame-009250.webp\" alt=\"第一講直播討論區提問：在聊天平台上使用與透過 API 使用，為何會產生差異\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>老師在等待程式生成時，回答平台與 API 的差別；回答重點是兩邊送入模型的 system prompt 可能不同。<a href=\"https://www.youtube.com/watch?v=KdWbpl9-66k&amp;t=9250s\">直播 2:34:10</a>。</figcaption></figure>\n<p>自己呼叫 API 時，可以明確指定自己傳入的 system 訊息。例如把同一個使用者問題「請介紹你自己」，分別接在「你是協助初學者的程式助教」與「你是只用一句話回答的旅遊助手」之後，模型接下去的內容就有理由改變。若要比較兩次生成，把模型版本、system、user、對話歷史與抽樣設定一起記下來，才找得到是哪個條件造成差異。</p>\n<p>這也連到休息時間的另一個問題：「聊得越久，模型好像越懂我？」老師的回答沿著同一條因果往回找：<strong>這次輸入是否帶入了之前談過的資訊？</strong>本篇的訂單編號實驗就是可直接觀察的例子：先把 731 放進歷史，再問編號，模型就能從新增的上下文接出答案。這段推論過程維持同一份模型參數；若要讓訓練資料改變參數，則會進入前面介紹的損失與梯度更新流程。<a href=\"https://www.youtube.com/watch?v=KdWbpl9-66k&amp;t=5364s\">直播 1:29:24</a>。</p>"
+      },
+      {
+        "id": "plausible-url",
+        "title": "一個像網址的字串，是怎麼被接出來的？",
+        "html": "\n<p>原課曾在關閉搜尋的 ChatGPT 4o 示範中，詢問「臺灣大專院校人工智慧學程聯盟」114 學年度上學期的課程與官網。模型接出 <code>https://ai-college.org/</code>，講者在當時的畫面直接標示這個網址不存在。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-001315.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-001315.webp\" alt=\"課堂範例產生ai-college.org網址，投影片標示當時該網址不存在\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這是課堂保存的 2025 年示範。問題要求一個官網，生成結果在語句與網址外形上都很完整，講者核對後指出網址有誤。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=1315s\">原片 21:55</a>。</figcaption></figure>\n<p>依照前面的流程，模型是在目前文字後面繼續選 token；當要求「官網網址」時，接出帶有 <code>https://</code> 的字串很符合格式。要讓回答能指向可查證的頁面，程式可以先搜尋、讀取候選官方頁，再把找到的網址與原文放進輸入；評估時檢查頁面是否存在、是否屬於題目指定的機構，以及頁面是否真的有這項資訊。</p>\n<p>這個例子也給了後面實驗一個觀察角度：模型自稱某個名字、補出職業背景或回答日期時，逐項找出輸入裡有沒有提供對應資訊。遇到新添的敘述，就回到它的來源核對。</p>"
+      },
+      {
+        "id": "pixels-and-waveforms",
+        "title": "把文字換成像素或聲音，也能沿著序列繼續生成",
+        "html": "\n<p>文字可以排成一列，影像可以按固定順序掃過像素，聲音則原本就沿時間排列。當資料有了順序，下一步要產生的單位也就明確了：下一個 token、下一個像素，或下一個波形取樣值。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-001742.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-001742.webp\" alt=\"文字序列之外，影像逐像素展開，聲音沿波形時間展開\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>看圖像中的像素掃描方向與聲音下方的取樣點。兩者都把整份輸出拆成有先後順序的小單位。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=1742s\">原片 29:02</a>。</figcaption></figure>\n<p>原課接著展示影像補完：給上半部或局部像素，模型繼續補後面的內容；也展示 WaveNet 沿波形產生聲音的示意。模型每一步的輸出範圍隨資料表示而變：文字看詞表，量化的像素或波形則看可選的數值。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-001778.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-001778.webp\" alt=\"2016課程的寶可夢補圖範例，以及Image GPT影像範例\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>左邊分別保留不同程度的像素作條件，再生成其餘部分；右邊是原課引用的 Image GPT 圖例。先固定已知內容與生成順序，就能把「補完」寫成逐步條件生成。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=1778s\">原片 29:38</a>。</figcaption></figure>\n<p>這個想法的第一個成本是步數。下面沿用課堂「每個像素一步、每個波形取樣一步」的計數，先看序列會有多長。</p>"
+      },
+      {
+        "id": "representation-budget",
+        "title": "從一百多萬個步驟，換成幾千個較大的單位",
+        "html": "\n<div class=\"table-scroll\"><table><thead><tr><th>資料與計數條件</th><th>逐個原始單位生成</th><th>改用課堂示意的壓縮單位</th></tr></thead><tbody><tr><td>1024 × 1024 圖，每像素一步</td><td>1024 × 1024 = 1,048,576 步</td><td>每 16 × 16 像素對應一個單位：64 × 64 = 4,096 個</td></tr><tr><td>60 秒聲音，每秒 22,000 個取樣</td><td>60 × 22,000 = 1,320,000 步</td><td>每 0.02 秒一個單位：60 ÷ 0.02 = 3,000 個</td></tr></tbody></table></div>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-001888.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-001888.webp\" alt=\"逐像素與逐取樣生成的序列很長\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>先數輸出單位：圖像有一百多萬像素，一分鐘聲音也有一百多萬取樣點。生成順序相同時，單位越細，接續步數越多。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=1888s\">原片 31:28</a>。</figcaption></figure>\n<p>課堂接著在原始資料和生成模型之間加入一組 <strong>encoder／decoder</strong>。Encoder 把圖或聲音轉成較短的表示；生成模型接續這些表示；decoder 再把生成結果還原成圖或聲音。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-001970.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-001970.webp\" alt=\"圖像與聲音先經encoder變成較短的單位，再經decoder還原\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這張完整流程圖已包含兩側的 encoder 與 decoder。16×16 像素和 0.02 秒是課堂用來說明單位大小的例子；圖中的草地、眼睛與聲音符號是示意。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=1970s\">原片 32:50</a>。</figcaption></figure>\n<p>上表的 3,000 是聲音的<strong>時間格數</strong>，並採每格一個單位來計數。若一個實際 codec 每個時間格輸出 8 個碼，總碼數就是 \\(3,000\\times8=24,000\\)。影像的 4,096 個單位也要再看表示法：它們可能是離散碼本索引，或連續向量。</p>\n<p>接下來若要自己把圖像壓成 token、學碼本並還原影像，可以讀 <a href=\"#/lesson/visual-tokenization\">視覺 token 與重建</a>；想追多個聲音碼如何表達同一小段聲音，可以讀 <a href=\"#/lesson/speech-generation\">語音生成</a>。</p>"
+      },
+      {
+        "id": "mixed-modal-conditions",
+        "title": "前文放圖像或聲音時，接龍的條件也跟著變",
+        "html": "\n<p>一張輸入照片，加上「改成某種風格」的文字，可以共同成為生成新圖像的條件。原課把輸入圖像先編碼，再讓模型產生輸出圖像的表示，最後用 decoder 還原新圖。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-002024.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-002024.webp\" alt=\"圖像表示與文字指令共同作為輸入，模型生成另一張圖的表示\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>沿箭頭讀：輸入圖像經 encoder 變成模型可處理的表示；文字指定希望的變化；生成的新表示再經 decoder 還原影像。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=2024s\">原片 33:44</a>。</figcaption></figure>\n<p>聲音對話也可以用相似的結構：先把輸入聲音編碼，模型接續回應的聲音單位，再解碼為波形。若任務需要文字轉錄，文字序列也可以成為中間或輸出表示，資料流由任務設計決定。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-002050.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-002050.webp\" alt=\"輸入聲音經編碼後成為條件，輸出聲音經解碼回波形\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>圖中前後兩組聲音符號分別屬於輸入與輸出。讀圖時，先分清已知條件和待生成的部分，再追各自經過哪個編碼器或解碼器。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=2050s\">原片 34:10</a>。</figcaption></figure>\n<p>token 的單位因表示法而變。課堂還把字母、詞、圖像、聲音與蛋白質序列放在一起：共同的起點是先決定資料怎麼表示、順序怎麼排，以及下一步可以選哪些單位。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-002246.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-002246.webp\" alt=\"文字、圖像、聲音與蛋白質都可用不同單位表示序列\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這張原片比下載版投影片多呈現蛋白質例子。每一列的單位定義不同，模型看到的序列長度與輸出空間也隨之改變。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=2246s\">原片 37:26</a>。</figcaption></figure>"
+      },
+      {
+        "id": "structured-output",
+        "title": "一個很大的輸出問題，拆成一串有條件的小選擇",
+        "html": "\n<p>假設要輸出一段有 \\(L\\) 個單位的內容。一次猜中整個序列很複雜；自迴歸做法先固定順序，讓第 1 步看輸入、第 2 步再多看第一個輸出，依此繼續：</p>\n<p>\\[\\begin{aligned}\nP(y_{1:L}\\mid x)&=\\prod_{t=1}^{L}p_t,\\\\\np_t&=P(y_t\\mid x,y_{&lt;t}).\n\\end{aligned}\\]</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-002440.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-002440.webp\" alt=\"生成整段結構化輸出，被拆成依序產生y1到後續單位\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>圖中的每一個輸出都加回後續計算的條件。前面選了不同內容，後面的機率分布就會跟著改變。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=2440s\">原片 40:40</a>。</figcaption></figure>\n<p>這裡的 \\(y_{&lt;t}\\) 代表前面已生成的 \\(t-1\\) 個單位。對離散 token 模型而言，每一步輸出的是有限詞表上的分布，和「從固定類別選一個」的分類問題相通。只是這裡會重複執行，而且輸入會隨已生成內容增長。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-002495.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-002495.webp\" alt=\"固定每步的候選集合後，生成可寫成逐步分類\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>原課把大範圍的生成問題，收斂到每一步如何選下一個類別。模型的架構負責算分數；外層生成流程負責接回輸出與決定何時停。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=2495s\">原片 41:35</a>。</figcaption></figure>\n<p>本篇後半就把這兩部分拆開實作。架構本身可以接著讀 <a href=\"#/lesson/transformer-generation\">Transformer 如何產生下一個 token</a>。影像的生成順序與平行策略則在 <a href=\"#/lesson/autoregressive-image-generation\">影像自迴歸生成</a> 接續；原課提到的擴散路線，可接 <a href=\"#/lesson/diffusion-objective\">擴散模型的訓練目標</a>。</p>"
+      },
+      {
+        "id": "local-models",
+        "title": "接下來用哪個模型，哪些結果可以直接重跑？",
+        "html": "\n<p>原課實作載入 <code>meta-llama/Llama-3.2-3B-Instruct</code>，最後再示範更換模型。Hugging Face 上的一個模型資料夾通常包含權重、模型設定、tokenizer 以及特殊 token／聊天模板設定；程式要把相配的部分一起載入。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-002633.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-002633.webp\" alt=\"課堂列出Gemma、Llama與Mistral等可載入模型家族\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這段把使用模型服務，轉成自己載入模型與 tokenizer 的程式流程。後面的實驗直接印出輸入、分數與輸出 ID。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=2633s\">原片 43:53</a>。</figcaption></figure>\n<p>本篇在專案現有 CPU 環境，實際跑了 <code>HuggingFaceTB/SmolLM2-135M</code> 與 <code>HuggingFaceTB/SmolLM2-135M-Instruct</code>。兩者各有 <strong>134,515,008 個參數</strong>，tokenizer 與模型詞表大小實測皆為 <strong>49,152</strong>。Base 是預訓練版；Instruct 是再用示範與偏好資料調整、用於指令與聊天的版本。模型卡說明這個系列以英文為主，因此主要問答使用英文；中文部分用來直接觀察分詞和二進位前綴的結果。</p>\n<div class=\"table-scroll\"><table><thead><tr><th>本次執行項目</th><th>實際設定</th></tr></thead><tbody><tr><td>環境</td><td>PyTorch 2.15.0+cpu、Transformers 4.57.3、tokenizers 0.22.2</td></tr><tr><td>推論</td><td>CPU、float32、2 threads；模型 eval 模式</td></tr><tr><td>生成範例</td><td>固定權重做推論；主要案例 greedy，另外保存三組 top-k 抽樣</td></tr><tr><td>時間</td><td>58.95 秒，包含兩個模型依序載入及全部推論；計時結束後另算四 logits 例子</td></tr><tr><td>本機輸出</td><td>results.json、greedy-trace.json、sampled-traces.json、mechanics.json</td></tr></tbody></table></div>\n<p>先載入 Instruct 版，就能沿著後面幾節逐步操作。路徑從專案根目錄起算：</p>\n<pre><code>import torch\nfrom transformers import AutoTokenizer, AutoModelForCausalLM\n\nmodel_dir = (\n    \"sources/models/\"\n    \"morning-genaiprinciples2026-smollm2-135m-instruct\"\n)\ntokenizer = AutoTokenizer.from_pretrained(\n    model_dir, local_files_only=True\n)\nmodel = AutoModelForCausalLM.from_pretrained(\n    model_dir, local_files_only=True, dtype=torch.float32\n).eval()</code></pre>\n<p>這些本機數字對應的是 SmolLM2。本篇引用原片 Llama 畫面時，會就近標出模型與提示；實際來源與載入方式可對照 <a href=\"https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct\">SmolLM2 官方模型卡</a>。</p>"
+      },
+      {
+        "id": "token-ids",
+        "title": "同一個英文詞，前面的空白也可能改變 token ID",
+        "html": "<p>Tokenizer 把文字轉成整數 ID。ID 是詞表內的索引，大小不表示語意強弱；也要和模型使用的詞表一起解讀。原課用 Llama tokenizer 展示：「大家好」切成兩個 ID，而 <code>hi</code>、<code>Hi</code>、<code>HI</code> 各有不同 ID。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-003860.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-003860.webp\" alt=\"Llama tokenizer示範大家好，以及hi、Hi、HI的不同ID\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這是原課的 Llama 結果；「大家好」為 [109429, 53901]。換成另一套 tokenizer，切法與編號都可能改變。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=3860s\">原片 64:20</a>。</figcaption></figure>\n<p>本篇 SmolLM2 的實際輸出如下。表格中的 <code>␠</code> 用來把空白顯示出來，程式裡仍是普通空白：</p>\n<div class=\"table-scroll\"><table><thead><tr><th>文字</th><th>SmolLM2 ID</th><th>逐個解碼的片段</th></tr></thead><tbody><tr><td>hi</td><td>[6004]</td><td>hi</td></tr><tr><td>Hi</td><td>[26843]</td><td>Hi</td></tr><tr><td>HI</td><td>[29724]</td><td>HI</td></tr><tr><td>good morning</td><td>[12018, 5738]</td><td>good／␠morning</td></tr><tr><td>i am good</td><td>[89, 744, 1123]</td><td>i／␠am／␠good</td></tr><tr><td>i amgood</td><td>[89, 744, 12018]</td><td>i／␠am／good</td></tr></tbody></table></div>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-003918.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-003918.webp\" alt=\"原課在good前加減空白，觀察詞片段與ID的改變\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>good 和前面有空白的 good，可以各自佔用詞表位置。注意模型吃進去的實際字元，包括大小寫、空白與換行。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=3918s\">原片 65:18</a>。</figcaption></figure>\n<pre><code>text = \"i am good\"\nids = tokenizer.encode(text, add_special_tokens=False)\nprint(ids)\nprint([tokenizer.decode([i]) for i in ids])\nprint(tokenizer.decode(ids))</code></pre>\n<p>原片還找到 Llama 的 ID 58040，解碼後是 128 個空白（<a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=3675s\">原片 1:01:15</a>）。這也說明 token 可以把一長段重複字元包成一個單位。下載版 notebook 的排序格目前用 <code>reverse=False</code>，會把短片段排前面；要依原片查看最長片段，該格排序要用 <code>reverse=True</code>。</p>\n<p>原課印出的 Llama <code>tokenizer.vocab_size</code> 為 128,000，畫面也用到 ID 128000 等特殊 token。實作時可以一起印 <code>tokenizer.vocab_size</code>、<code>len(tokenizer)</code> 與 <code>model.config.vocab_size</code>，直接看基礎詞表、加入特殊 token 後的數量，以及模型輸出維度。這次 SmolLM2 三者都是 49,152。</p>"
+      },
+      {
+        "id": "live-byte-tokenization",
+        "title": "整個詞沒在詞表裡，tokenizer 怎麼收進來？",
+        "html": "<p>直播有人問：模型沒學過某個罕見語言，tokenizer 怎麼先把那些文字送進去？可以從更小的單位開始。把字串寫成 UTF-8 bytes，再由 tokenizer 把常用片段合併成 tokens；一個完整的詞可以分成好幾個已有的片段。採用完整 byte 基底的詞表，最細可以回到 256 種 byte 值。</p>\n<figure><a href=\"assets/frames/jCxb9aezG-M/frame-013290.webp\"><img src=\"assets/frames/jCxb9aezG-M/frame-013290.webp\" width=\"1280\" height=\"720\" loading=\"lazy\" alt=\"課堂問答：罕見語言的字詞不在詞表中時，如何形成可輸入模型的tokens\"></a><figcaption>這個問題接回前面把文法書與字典放進上下文的例子。先把文字編成模型能接收的 ID，模型再讀上下文中的規則與範例。<a href=\"https://www.youtube.com/watch?v=jCxb9aezG-M&amp;t=13241s\">直播 3:40:41</a>。</figcaption></figure>\n<p>直接用本篇已保存的 SmolLM2-135M tokenizer 跑四個字串。它的前處理與解碼使用 ByteLevel，詞表有 49,152 個項目。下面是實際輸出：</p>\n<div class=\"table-scroll\"><table><thead><tr><th>輸入</th><th>Token IDs</th><th>完整解碼</th></tr></thead><tbody>\n<tr><td>你</td><td>[18645, 250]</td><td>你</td></tr>\n<tr><td>龘</td><td>[180, 139, 242]</td><td>龘</td></tr>\n<tr><td>Kalamang</td><td>[59, 20462, 604]</td><td>Kalamang</td></tr>\n<tr><td>Qazmiv</td><td>[65, 1437, 93, 380]</td><td>Qazmiv</td></tr>\n</tbody></table></div>\n<p><code>Qazmiv</code> 是這裡自訂的字串；這次被切為 <code>Q／az／m／iv</code>。<code>Kalamang</code> 則切成 <code>K／alam／ang</code>。這些切法與編號來自上面指定的 tokenizer，換一套詞表就按它的實際輸出重新讀。</p>\n<p>中文例子更能看出 byte 的作用。「你」是一個字元，UTF-8 表示是三個 bytes：十六進位的 <code>E4 BD A0</code>，也就是十進位的 <code>228, 189, 160</code>。這套 tokenizer 把它放進兩個 tokens：第一個涵蓋前兩個 bytes，第二個涵蓋最後一個 byte。</p>\n<pre><code>ids = tokenizer.encode(\"你\", add_special_tokens=False)\n# [18645, 250]\n\n[tokenizer.decode([i]) for i in ids]\n# [\"�\", \"�\"]\n\ntokenizer.decode(ids)\n# \"你\"</code></pre>\n<p>每個片段各自解碼時，UTF-8 字元還沒湊齊，所以畫面會出現替代字元 <code>�</code>。把整串 ID 一起交給 decoder，三個 bytes 接回來，原字就完整出現。讀模型逐步產生的 token 時，這個現象很實用：若當下只拿到半個字元，等後續片段接上，再看累積的完整解碼。</p>\n<p>接著才進入翻譯那一段：模型讀取文法書、字典、雙語範例與待翻句子，再預測回答。想比較它從上下文學到了多少，可以準備文法書例句以外的新句子，對照有無這些資料時的翻譯結果。想追 tokenizer，則沿<a href=\"experiments/live2_embedding_and_bytes.py\">同一支程式</a>查看 UTF-8 bytes、詞表片段、ID 與完整解碼。</p>\n<p><a href=\"sources/notes/live2-embedding-and-bytes-results.json\">完整結果檔</a>也列出每個字串的字元數、byte 數與 token 數。「你」在這三欄分別是 <strong>1、3、2</strong>。</p>"
+      },
+      {
+        "id": "byte-fragments",
+        "title": "中文和 emoji 的片段：整串解碼，才接得回原字",
+        "html": "<p>剛才逐個解碼英文片段很直觀，換成中文或 emoji，會遇到更細的單位。本機 tokenizer 把「大家好」編成 5 個 ID；其中某些 ID 只裝了一部分位元組。單獨解碼時，這部分尚未形成完整字元，會顯示替代字元 <code>�</code>。</p>\n<div class=\"table-scroll\"><table><thead><tr><th>原文字</th><th>實際 ID</th><th>逐 token 解碼後直接相接</th><th>一次解碼完整 ID</th></tr></thead><tbody><tr><td>大家好</td><td>[41479, 18310, 131, 48392, 138]</td><td>大����</td><td>大家好</td></tr><tr><td>🙂</td><td>[10813, 38887]</td><td>���</td><td>🙂</td></tr></tbody></table></div>\n<p>兩種操作的差別很具體：</p>\n<pre><code>ids = tokenizer.encode(\"大家好\", add_special_tokens=False)\n\n# 一次解碼完整序列：大家好\nprint(tokenizer.decode(ids))\n\n# 逐片段解碼，缺少完整字元的部分會變成 �\npieces = [tokenizer.decode([i]) for i in ids]\nbroken_text = \"\".join(pieces)\nprint(broken_text)\nprint(tokenizer.encode(broken_text, add_special_tokens=False))\n# [41479, 24211, 24211, 24211, 24211]</code></pre>\n<p>原始的後四個 ID 已變成四個替代字元的 ID 24211。因此本篇手寫生成迴圈<strong>把選到的整數 ID 直接附加到 ID 序列</strong>，在顯示結果時才解碼完整序列。原 notebook 的早期教學迴圈把單個 token 解成文字，再拼接文字重新編碼；改用 ID 接續，可以保留這裡實際遇到的字元片段。</p>\n<p>要查 token 的內部詞表拼法，可用 <code>tokenizer.convert_ids_to_tokens(ids)</code>；要顯示人讀的完整文字，則用 <code>tokenizer.decode(ids)</code>。本次的原始 ID、內部拼法、分開解碼、合併解碼與重新編碼結果都保存在 <code>results.json</code> 的 <code>tokenization</code>。</p>"
+      },
+      {
+        "id": "last-position-logits",
+        "title": "模型回傳一大張分數表，要取哪一列？",
+        "html": "\n<p>先送入最短的算式前綴 <code>1+1=</code>。本機 SmolLM2 tokenizer 把它編成 <code>[33, 27, 33, 45]</code>，所以這批輸入只有 1 個序列、4 個位置。</p>\n<pre><code>ids = tokenizer(\n    \"1+1=\", add_special_tokens=False, return_tensors=\"pt\"\n).input_ids\nwith torch.inference_mode():\n    logits = model(input_ids=ids, use_cache=False).logits\n\nprint(ids.tolist())   # [[33, 27, 33, 45]]\nprint(logits.shape)   # [1, 4, 49152]\nnext_logits = logits[0, -1]   # [49152]\nprobabilities = torch.softmax(next_logits.float(), dim=-1)\nvalues, indices = torch.topk(probabilities, k=5)\nfor token_id, probability in zip(indices.tolist(), values.tolist()):\n    print(token_id, repr(tokenizer.decode([token_id])), probability)</code></pre>\n<p><strong>logit</strong> 是 softmax 前的分數。輸出形狀 <code>[1, 4, 49152]</code> 依序表示批次大小、輸入位置數、詞表大小。每個位置都有一列「在這個位置後面接什麼」的分數；現在要接在整個 <code>1+1=</code> 後面，所以取最後一列 <code>[0, -1]</code>。</p>\n<div class=\"table-scroll\"><table><thead><tr><th>SmolLM2-135M-Instruct 的候選</th><th>原始機率</th><th>換成百分比</th></tr></thead><tbody><tr><td>1</td><td>0.196490</td><td>19.6490%</td></tr><tr><td>2</td><td>0.145057</td><td>14.5057%</td></tr><tr><td>3</td><td>0.083648</td><td>8.3648%</td></tr><tr><td>0</td><td>0.073460</td><td>7.3460%</td></tr><tr><td>4</td><td>0.070272</td><td>7.0272%</td></tr></tbody></table></div>\n<p>這次使用的是 <strong>Instruct 模型的裸文字前綴</strong>，沒有聊天模板。這一列分布把 1 排第一；後面會用官方模板，逐步追蹤巴黎問答。保留輸入格式，才能重現同一列數字。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-004255.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-004255.webp\" alt=\"原片Llama對1加1前綴的分布，把2排第一\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>原課使用 Llama-3.2-3B-Instruct；畫面中的 2 為 0.6574，3 為 0.1224。這份結果與本機 SmolLM2 的模型、tokenizer 均不同，各自保留實際輸入與機率。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=4255s\">原片 70:55</a>。</figcaption></figure>"
+      },
+      {
+        "id": "binary-and-sequence-score",
+        "title": "「10」是一個 token，還是兩個？機率算法跟著改",
+        "html": "<p>原課在前綴加入「在二進位中」，Llama 的最高機率候選變成 <code>10</code>。直接看原始畫面，ID 605 的 <code>10</code> 機率是 0.7012，ID 17 的 <code>2</code> 是 0.1341：</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-004306.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-004306.webp\" alt=\"二進位前綴下，Llama給10的機率0.7012，給2的機率0.1341\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>把小數乘 100：10 為 70.12%，2 為 13.41%。這裡依畫面上的數值換算；講解口述把後者說成 0.13%，和這一列數字有出入。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=4306s\">原片 71:46</a>。</figcaption></figure>\n<p>本機 SmolLM2 把字串 <code>10</code> 切成 <strong>[33, 32]</strong>，也就是先 <code>1</code>、再 <code>0</code>。要評分這條數字路徑，就先查接 1 的機率，把 1 的 ID 接進前文，再查接 0 的機率。</p>\n<p>例如 Instruct 版收到英文裸前綴 <code>In binary, 1+1=</code> 時：</p>\n<p>\\[\\begin{aligned}\nP(\\texttt{10}\\mid x)\n&=P(\\texttt{1}\\mid x)\\,P(\\texttt{0}\\mid x,\\texttt{1})\\\\\n&\\approx0.0183201\\times0.2887014\\\\\n&\\approx0.00528905.\n\\end{aligned}\\]</p>\n<p>第二步是<strong>指定候選前綴 1 後的評分</strong>。程式把候選 ID 接回輸入，再讀模型對下一個候選 ID 的機率；這個計算用來評估指定路徑。若要評估含結束符號的整個回答，接下來再乘上該結束步的條件機率。</p>\n<div class=\"table-scroll\"><table><thead><tr><th>本機模型／裸前綴</th><th>下一個 token 的第一名</th><th>數字 2 的路徑機率</th><th>數字 10 的路徑機率</th></tr></thead><tbody><tr><td>Instruct／In binary, 1+1=</td><td>2：0.836135</td><td>0.836135</td><td>0.00528905</td></tr><tr><td>Instruct／在二進位中，1+1=</td><td>2：0.916287</td><td>0.916287</td><td>0.000486645</td></tr><tr><td>Base／In binary, 1+1=</td><td>0：0.490520</td><td>0.336289</td><td>0.00998660</td></tr></tbody></table></div>\n<p>本機 Instruct 對中文二進位前綴，給錯誤的 2 約 91.63% 機率；base 在英文前綴則把 0 排第一。這份小實驗讓我們看到具體條件下的錯誤：哪個模型、哪種語言、是否使用模板，都已寫在表中。要判斷這道題是否答對，直接拿二進位的 \\(1+1=10\\) 核對；機率表則用來追模型實際偏向哪條生成路徑。</p>\n<p>完整結果在 <a href=\"experiments/output/morning-genaiprinciples2026/results.json\">results.json</a> 的 <code>distributions</code>：每筆保留前綴 ID、分數形狀、前十候選，以及兩個指定數字的逐步條件機率。</p>"
+      },
+      {
+        "id": "eight-real-steps",
+        "title": "把真正的八步攤開：The → capital → … → 結束",
+        "html": "<p>現在用 SmolLM2-135M-Instruct 的官方聊天模板提問：</p>\n<pre><code>What is the capital of France? Answer in one sentence.</code></pre>\n<p>模板展開後共有 42 個輸入 token，包含預設系統身分、使用者訊息與 assistant 開頭。逐步選最高機率候選，實際得到下面八步；<code>␠</code> 表示片段前的空白。</p>\n<div class=\"table-scroll\"><table><thead><tr><th>步驟</th><th>這步看見的 token 數</th><th>選到的 ID</th><th>解碼片段</th><th>原始模型機率</th></tr></thead><tbody><tr><td>1</td><td>42</td><td>504</td><td>The</td><td>0.707527</td></tr><tr><td>2</td><td>43</td><td>3575</td><td>␠capital</td><td>0.994691</td></tr><tr><td>3</td><td>44</td><td>282</td><td>␠of</td><td>0.987200</td></tr><tr><td>4</td><td>45</td><td>4649</td><td>␠France</td><td>0.998634</td></tr><tr><td>5</td><td>46</td><td>314</td><td>␠is</td><td>0.988918</td></tr><tr><td>6</td><td>47</td><td>7042</td><td>␠Paris</td><td>0.993109</td></tr><tr><td>7</td><td>48</td><td>30</td><td>.</td><td>0.749550</td></tr><tr><td>8</td><td>49</td><td>2</td><td>&lt;|im_end|&gt;</td><td>0.939249</td></tr></tbody></table></div>\n<p>第一步選到 ID 504，序列長度從 42 變成 43；第二步看見前文加上 <code>The</code>，選到 <code> capital</code>。直到第八步選到 ID 2，這次回答結束。把整串新增 ID 一起解碼並略去特殊 token，得到：</p>\n<pre><code>The capital of France is Paris.</code></pre>\n<p>手寫版本最重要的部分只有幾行：</p>\n<pre><code>messages = [{\n    \"role\": \"user\",\n    \"content\": \"What is the capital of France? Answer in one sentence.\"\n}]\nids = tokenizer.apply_chat_template(\n    messages, add_generation_prompt=True, return_tensors=\"pt\"\n)\ninput_length = ids.shape[1]\nfor _ in range(24):\n    with torch.inference_mode():\n        next_logits = model(input_ids=ids, use_cache=False).logits[0, -1]\n    next_id = torch.argmax(next_logits).reshape(1, 1)\n    ids = torch.cat([ids, next_id], dim=1)\n    if next_id.item() == tokenizer.eos_token_id:\n        break\nprint(tokenizer.decode(\n    ids[0, input_length:], skip_special_tokens=True\n))</code></pre>\n<p>本篇的逐步紀錄每次都重新計算完整前文，並在內建 <code>generate</code> 對照中設定 <code>use_cache=False</code>。手寫迴圈與內建生成的八個新增 ID <strong>完全相同</strong>，紀錄中的 <code>same_new_ids</code> 為 <code>true</code>。對照檔是 <a href=\"experiments/output/morning-genaiprinciples2026/greedy-trace.json\">greedy-trace.json</a>。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-004485.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-004485.webp\" alt=\"原片用迴圈逐次加入最高機率token，印出累積文字\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>原課把每一輪的新增內容印出來；本篇把相同的外層流程改成保留 ID，並額外保存每一步的前文長度與機率。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=4485s\">原片 74:45</a>。</figcaption></figure>\n<p>這種每步選最高分的規則叫 <strong>greedy decoding</strong>。表中的 0.707527 是模型給 The 的機率；在 greedy 規則下，當它排名第一，這一步就會確定選它。</p>"
+      },
+      {
+        "id": "three-sampling-paths",
+        "title": "同一份前文抽三次：句點後面，還可能繼續說話",
+        "html": "<p>Greedy 每一步選第一名。改成 <strong>top-k sampling</strong> 後，程式先保留機率最高的 \\(k\\) 個候選，把保留機率重新正規化到總和為 1，再依這個分布抽一個。這裡取 \\(k=3\\)，前文、模型與最多 24 個新 token 都固定，預先設定三個 seed：11011、11012、11013。</p>\n<div class=\"table-scroll\"><table><thead><tr><th>seed</th><th>新增 token 數</th><th>停止原因</th><th>實際輸出</th></tr></thead><tbody><tr><td>11011</td><td>24</td><td>達到長度上限</td><td>The capital of France is Paris. I'm here to help with your queries, and I'll provide accurate and helpful information</td></tr><tr><td>11012</td><td>24</td><td>達到長度上限</td><td>The capital of France is Paris, a city steeped in history and cultural significance that is home to iconic landmarks like the E</td></tr><tr><td>11013</td><td>8</td><td>選到結束 token</td><td>The capital of France is Paris.</td></tr></tbody></table></div>\n<p>三次都先生成 <code>The capital of France is Paris</code>。第七步的分布中，句點是 0.749550，逗號是 0.239337，結束 token 是 0.007929。保留這三個後，逗號的抽樣機率約 0.240102；seed 11012 就在這裡選到逗號，繼續描述巴黎，最後停在尚未寫完的 <code>E</code>。</p>\n<p>另外兩條路先選句點。第八步看到的前三名是：</p>\n<div class=\"table-scroll\"><table><thead><tr><th>候選</th><th>原始機率</th><th>保留前三名後的意義</th></tr></thead><tbody><tr><td>&lt;|im_end|&gt;</td><td>0.93924850</td><td>最有可能在這裡結束</td></tr><tr><td>␠It</td><td>0.01767220</td><td>可以開啟另一句</td></tr><tr><td>␠I</td><td>0.00605039</td><td>仍在前三名，抽中後會繼續自述</td></tr></tbody></table></div>\n<p>seed 11011 在第八步抽中 <code> I</code>。它在重新正規化後的機率為：</p>\n<p>\\[\\begin{aligned}\nZ&=0.93924850+0.01767220\\\\\n&\\quad+0.00605039\\\\\n&\\approx0.96297109,\\\\\nP_{\\mathrm{sample}}(\\texttt{ I})\n&=\\frac{0.00605039}{Z}\\\\\n&\\approx0.00628305.\n\\end{aligned}\\]</p>\n<p>所以這一次雖然結束符號機率很高，實際路徑仍接了 <code>I'm here...</code>；seed 11013 則抽到結束。三個既定 seed 的完整結果都在上表，逐步紀錄保存在 <a href=\"experiments/output/morning-genaiprinciples2026/sampled-traces.json\">sampled-traces.json</a>。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-004740.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-004740.webp\" alt=\"原片把下一步候選限制在top-k，再按機率抽樣\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>看程式的 top-k 參數與抽樣步驟。保留候選後，抽樣使用的是重新正規化的機率；本篇另存原始機率和實際抽樣機率，方便逐步對照。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=4740s\">原片 79:00</a>。</figcaption></figure>"
+      },
+      {
+        "id": "temperature-and-nucleus",
+        "title": "溫度改機率的集中程度，top-p 決定保留到哪裡",
+        "html": "<p>再拿前面的四個分數 \\(z=[2,1,0,-1]\\) 手算。對正溫度 \\(T\\)，把分數除以 \\(T\\)，再做 softmax：</p>\n<p>\\[p_i(T)=\\frac{\\exp(z_i/T)}{\\sum_j\\exp(z_j/T)}.\\]</p>\n<p>\\(T=0.5\\) 放大分數差距，第一名的機率升到約 0.865；\\(T=2\\) 縮小差距，第一名降到約 0.455。候選排序在這個例子裡相同，抽到各候選的比例改變了。</p>\n<p><strong>top-p（nucleus sampling）</strong>則先按機率排序，保留累積機率至少達到門檻的最小前綴集合，再對保留項目重新正規化。門檻設成 0.8：</p>\n<div class=\"table-scroll\"><table><thead><tr><th>溫度</th><th>套用溫度後，從大到小的機率</th><th>累積到至少 0.8，保留哪些</th></tr></thead><tbody><tr><td>0.5</td><td>0.865、0.117、0.016、0.002</td><td>A 一個就已超過門檻</td></tr><tr><td>1</td><td>0.644、0.237、0.087、0.032</td><td>A + B ≈ 0.881，保留兩個</td></tr><tr><td>2</td><td>0.455、0.276、0.167、0.102</td><td>A + B ≈ 0.731；再加 C ≈ 0.898，保留三個</td></tr></tbody></table></div>\n<figure><a href=\"assets/diagrams/morning-genaiprinciples2026/temperature-nucleus.png\"><img src=\"assets/diagrams/morning-genaiprinciples2026/temperature-nucleus.png\" alt=\"三個溫度的原始分布與top-p保留後分布\" width=\"1760\" height=\"1840\" loading=\"lazy\"></a><figcaption>同一組自設分數的實際計算。灰色是溫度作用後的機率；綠色是再套用 top-p=0.8 並重新正規化後，抽樣真正使用的分布。</figcaption></figure>\n<p>top-k 固定候選個數；top-p 的保留個數隨當下分布改變。例如上圖的 \\(T=0.5\\)，套用 top-p 後只剩 A，抽樣也會確定選 A。</p>\n<p>若改用 top-k=3，在原本 \\(T=1\\) 的分布中，前三項總機率為 0.967941，重新正規化後是 <code>[0.665241, 0.244728, 0.090031]</code>。這和 top-p=0.8 保留兩項的結果可以直接比較。</p>\n<p>在本篇核對的 <a href=\"https://huggingface.co/docs/transformers/v4.57.3/en/main_classes/text_generation\">Transformers 4.57.3</a> 介面中，抽樣要搭配 <code>do_sample=True</code>。若使用 <code>do_sample=False</code> 做這裡的 greedy 對照，程式按最高分選擇；調整抽樣溫度時，先把採樣開關一起列進設定。</p>"
+      },
+      {
+        "id": "length-and-end",
+        "title": "輸出停在完整句子，還是被長度上限切斷？",
+        "html": "<p>剛才 seed 11013 寫完巴黎那句後選到結束 token；另兩條路因為已產生 24 個新 token 而停下來。程式把停止原因一起保存，讀結果時就能知道該往哪裡查。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-004842.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-004842.webp\" alt=\"原課整理文字編碼、模型生成、解碼，以及長度與結束條件\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>生成函式把逐步迴圈包起來。觀察結果時，同時看輸入長度、允許生成多少新 token，以及最後是否選到結束 ID。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=4842s\">原片 80:42</a>。</figcaption></figure>\n<div class=\"table-scroll\"><table><thead><tr><th>設定或數值</th><th>在這次例子中怎麼讀</th></tr></thead><tbody><tr><td>max_new_tokens=24</td><td>最多新增 24 個 token；其中也可能包含結束 token。</td></tr><tr><td>max_length=50</td><td>限制輸入加輸出的總長度。42 個輸入 token 時，最多再放 8 個；34 個輸入 token 時，最多再放 16 個。</td></tr><tr><td>SmolLM2-Instruct 的 eos_token_id=2</td><td>本次以 &lt;|im_end|&gt; 結束回答；Base 的 eos_token_id 則為 0。</td></tr><tr><td>巴黎 greedy 的 8 個新 token</td><td>前 7 個解碼成句子，最後 1 個是結束 token；完整 ID 序列長度是 42 + 8 = 50。</td></tr></tbody></table></div>\n<p>如果你希望不同長度的問題都能生成最多 40 個新 token，可以直接設定 <code>max_new_tokens=40</code>。本篇把模型生成後的新增 ID、可見文字和停止原因都留在同一筆結果裡；像 <code>...like the E</code> 這種輸出，可以直接看到它是在上限處截斷。</p>\n<p>程式在單筆、沒有 padding 的生成中，把 <code>pad_token_id</code> 設為此模型的結束 ID，並明確傳入 <code>eos_token_id</code>。要換模型時，重新查看它的設定與輸出；原片教學中的「END」是概念上的結束標記，實際 ID 由模型與 tokenizer 決定。</p>"
+      },
+      {
+        "id": "real-chat-template",
+        "title": "裸問句、自訂格式、官方模板，實際送進去的內容長什麼樣？",
+        "html": "\n<p>回到同一句 <code>Who are you?</code>。這一節固定 SmolLM2-135M-Instruct、greedy、最多 40 個新 token，改變實際輸入。官方 tokenizer 在第一則訊息不是 system 時，會自動補入一段預設系統身分。以下就是這次的完整展開結果：</p>\n<pre><code>&lt;|im_start|&gt;system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face&lt;|im_end|&gt;\n&lt;|im_start|&gt;user\nWho are you?&lt;|im_end|&gt;\n&lt;|im_start|&gt;assistant\n</code></pre>\n<p>預設系統訊息已寫出 <strong>named SmolLM, trained by Hugging Face</strong>；末尾的 assistant 標記與換行，讓生成從回答內容開始。可以直接用這段程式查看自己的實際輸入：</p>\n<pre><code>messages = [{\"role\": \"user\", \"content\": \"Who are you?\"}]\nprint(tokenizer.apply_chat_template(\n    messages, tokenize=False, add_generation_prompt=True\n))</code></pre>\n<div class=\"table-scroll\"><table><thead><tr><th>輸入方式</th><th>輸入 token 數</th><th>實際結果與停止方式</th></tr></thead><tbody><tr><td>裸問句：Who are you?</td><td>4</td><td>直接選到 &lt;|im_end|&gt;；1 個新 token，可見文字為空。</td></tr><tr><td>自訂文字：User: Who are you? 然後換行 Assistant:</td><td>10</td><td>以旅行顧問身分自述，生成 40 個 token 後達上限。</td></tr><tr><td>上方官方模板</td><td>34</td><td>自稱 SmolLM，與輸入中預設 system 的名字一致；40 個 token 後達上限。</td></tr></tbody></table></div>\n<h3>自訂格式的實際輸出</h3>\n<pre><code> I'm a seasoned travel agent, and I've been helping people plan their dream trips for years. I've worked with many clients, from solo travelers to business travelers, and I've seen it all</code></pre>\n<h3>官方模板的實際輸出</h3>\n<pre><code>I am a helpful AI assistant named SmolLM, trained by Hugging Face. I am here to assist you in various aspects of life, from personal to professional. Whether you are looking for advice</code></pre>\n<p>兩段都在長度上限處停下，因此最後一句尚未完成。預訓練 Base 版收到同一裸問句，則反覆接出 <code>I am a man.</code>，同樣走到 40 個新 token 的上限。這些輸入與結果都保存在 <code>results.json</code>。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-005336.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-005336.webp\" alt=\"原課的Llama專用聊天標記，含系統內容、使用者訊息與assistant開頭\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>原片使用 Llama 的模板，這次顯示 Today Date 為 12 Sep 2025；下載版 notebook 保存的另一輪結果是 14 Sep 2025。模型家族的標記格式要跟各自 tokenizer 對上。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=5336s\">原片 88:56</a>。</figcaption></figure>\n<p>在 <a href=\"https://huggingface.co/docs/transformers/v4.57.3/en/chat_templating\">Transformers 4.57.3 的聊天模板介面</a>，<code>add_generation_prompt=True</code> 請模板加上開始新回覆所需的開頭。最直接的用法是讓 <code>apply_chat_template(..., return_tensors=\"pt\")</code> 一次產生 ID。若先取得模板字串再交給 tokenizer 編碼，使用 <code>add_special_tokens=False</code>，讓模板已包含的特殊 token 保持一份。</p>"
+      },
+      {
+        "id": "identity-in-the-input",
+        "title": "把名字寫進 system，模型接著還加了哪些內容？",
+        "html": "\n<p>原片中，Llama 曾回答自己是「GPT-3.5」；講者把名字寫進系統訊息後，再問一次。這給了一個可以直接操作的觀察：名字資訊在輸入中出現時，回答會怎麼變？</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-005398.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-005398.webp\" alt=\"原片載入Llama，生成回答卻自稱GPT-3.5\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>讀這個畫面時，分別找載入的模型與生成文字。下載版 notebook 保存的另一輪自介使用 Gigabot；本篇以這張原片所示的 GPT-3.5 為準。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=5398s\">原片 89:58</a>。</figcaption></figure>\n<p>本機試驗把 system 設成：</p>\n<pre><code>Your name is Cedar. Answer in one short sentence.</code></pre>\n<p>user 仍是 <code>Who are you?</code>。實際得到：</p>\n<pre><code>I am Cedar, a skilled and dedicated botanist, specializing in the fascinating world of plant biology. I've spent years studying the intricate relationships between plants, from the intricate networks of roots to the delicate balance</code></pre>\n<p>這次輸出用了指定名字 Cedar，接著添加植物學家身分與經驗，並在 40 個新 token 上限處停住。輸入提供了名字與一句話要求；植物學家背景是這次生成時新添的內容。</p>\n<div class=\"table-scroll\"><table><thead><tr><th>檢查項目</th><th>這次結果</th></tr></thead><tbody><tr><td>是否使用指定名字 Cedar</td><td>有，開頭就是 I am Cedar。</td></tr><tr><td>是否遵守 one short sentence</td><td>沒有；第一句後又繼續另一句，最後達長度上限。</td></tr><tr><td>植物學家背景從哪裡來</td><td>本次輸入未提供這項背景；它出現在生成結果中。</td></tr></tbody></table></div>\n<p>名字、格式、內容來源可以各自從同一份輸入輸出核對。後面更換模型的例子也會沿用這個讀法。</p>"
+      },
+      {
+        "id": "date-input-output",
+        "title": "日期例子：內容跟上了，輸出格式還有沒有照做？",
+        "html": "\n<p>這次指定的測試日期是 <strong>2030-05-17</strong>。先看完整訊息配置：第一組只有 user，會由 tokenizer 加入前面看過的預設 SmolLM 身分；第二組由我們提供 system，直接放入日期與格式要求。</p>\n<div class=\"table-scroll\"><table><thead><tr><th>案例</th><th>送入模板前的 messages</th><th>實際輸出</th></tr></thead><tbody><tr><td>date-absent</td><td>user: What is today's date? Answer using YYYY-MM-DD only.</td><td>Today's date is 2023-01-01.</td></tr><tr><td>date-supplied</td><td>system: Today's date is 2030-05-17. Answer using YYYY-MM-DD only.<br>user: What is today's date?</td><td>Today's date is 2030-05-17.</td></tr></tbody></table></div>\n<p>第一組接出 2023-01-01；第二組引用指定的 2030-05-17。兩組都產生 17 個新 token 後選到結束符號，輸入長度也都是 47 個 token；訊息內容與格式要求所在的角色，則如表格所示。</p>\n<p>第二組回答的日期值吻合測試設定，但完整字串仍是 <code>Today's date is 2030-05-17.</code>，多了前綴與句點。若需求是固定格式的 <code>2030-05-17</code>，這份輸出在格式項目會判為失敗。把內容值和字串格式都列入檢查，就能清楚說出這一次成功在哪裡、下一步要改哪裡。</p>"
+      },
+      {
+        "id": "order-number-history",
+        "title": "訂單編號 731：把前一輪真的放進下一次輸入",
+        "html": "<p>現在問 <code>What is my order number? Answer with the number only.</code>。第一組只提供這句問題；第二組在它前面放入兩則本篇預先編寫的測試對話：</p>\n<pre><code>messages = [\n    {\"role\": \"user\", \"content\": \"My order number is 731.\"},\n    {\"role\": \"assistant\", \"content\": \"Your order number is 731.\"},\n    {\n        \"role\": \"user\",\n        \"content\": \"What is my order number? Answer with the number only.\"\n    },\n]</code></pre>\n<p>其中前一則 assistant 訊息是這個固定測試資料的一部分。兩組都使用官方模板與相同模型權重。</p>\n<div class=\"table-scroll\"><table><thead><tr><th>歷史配置</th><th>模板展開後輸入長度</th><th>實際回答</th></tr></thead><tbody><tr><td>只有最後一個問題</td><td>42 tokens</td><td>My order number is 1234567890</td></tr><tr><td>加上上方兩則對話</td><td>71 tokens</td><td>Your order number is 731.</td></tr></tbody></table></div>\n<p>沒有訂單資料時，這次生成了 <code>1234567890</code>；把歷史放進輸入後，回答改用 <code>731</code>。第二組依然多了 <code>Your order number is</code>，所以「編號正確」與「只印數字」這兩項，結果分別是通過與未通過。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-005995.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-005995.webp\" alt=\"原課把先前user與assistant訊息一起放入下一次生成\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這一格顯示序列化後的多輪歷史。下載版與原片的對話字串可以不同，追流程時仍是把已保存訊息排好，再送進下一次生成。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=5995s\">原片 99:55</a>。</figcaption></figure>\n<p>實作聊天程式時，完成一輪後通常把使用者問題和實際 assistant 回答加入 <code>messages</code>，下一輪再套模板。這裡的對照把前文固定，方便直接檢查有無 731 這項資訊時的差別。</p>"
+      },
+      {
+        "id": "continue-an-assistant-message",
+        "title": "先寫好「1. apple／2.」，再讓模型接下去",
+        "html": "<p>原課示範先替 assistant 填入句子開頭，再讓模型繼續補完。這種做法常稱為 <strong>assistant prefill</strong>。本篇改用一個容易核對的水果清單：先要求列三種水果，再把 assistant 的未完成內容設成：</p>\n<pre><code>1. apple\n2.</code></pre>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-005612.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-005612.webp\" alt=\"原片先指定assistant開頭，再讓模型續寫同一則訊息\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這一格的重點是生成起點：模型從已填好的 assistant 內容後面接續，而不是另外開啟一個新的回覆。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=5612s\">原片 93:32</a>。</figcaption></figure>\n<p>本篇使用 Transformers 4.57.3 的 <code>continue_final_message=True</code>：</p>\n<pre><code>messages = [\n    {\"role\": \"user\", \"content\": \"List three fruits.\"},\n    {\"role\": \"assistant\", \"content\": \"1. apple\\n2.\"},\n]\nids = tokenizer.apply_chat_template(\n    messages,\n    continue_final_message=True,\n    add_generation_prompt=False,\n    return_tensors=\"pt\",\n)</code></pre>\n<p>看模板尾端就能辨認差別。一般已關閉的 assistant 訊息，結尾包含 <code>2.&lt;|im_end|&gt;</code> 與換行；續寫版本停在 <code>2.</code>，讓下一個 token 直接接在它後面。這個設定和「開始新 assistant 回覆」的 <code>add_generation_prompt=True</code> 擇一使用。</p>\n<p>本次輸入共 40 個 token，實際新增 6 個 token，其中包含最後的結束符號。新增的可見文字是：</p>\n<pre><code> banana\n3. orange</code></pre>\n<p>與我們預先寫好的開頭接在一起，完整 assistant 內容成為：</p>\n<pre><code>1. apple\n2. banana\n3. orange</code></pre>\n<p>原 notebook 在 Llama 範例中，直接切掉末尾的一個結束 ID 來達成續寫。本篇用模板提供的續寫參數處理尾端；對照字串保存在 <code>results.json</code> 的 <code>prefill_formats</code>。介面定義可見 <a href=\"https://huggingface.co/docs/transformers/v4.57.3/en/chat_templating\">官方聊天模板文件</a>。</p>"
+      },
+      {
+        "id": "generate-and-pipeline",
+        "title": "從分數到字串：model、generate、pipeline 各做哪一段？",
+        "html": "<p>現在可以把原課的三種介面放回同一條流程。它們回傳的東西不同，因此取答案的位置也不同：</p>\n<div class=\"table-scroll\"><table><thead><tr><th>呼叫方式</th><th>主要工作</th><th>這篇怎麼取結果</th></tr></thead><tbody><tr><td>model(input_ids=...)</td><td>對輸入序列計算各位置的下一步分數</td><td>取 logits[0, -1]，得到詞表上的分數。</td></tr><tr><td>model.generate(...)</td><td>重複計算、選 token、附加前文，直到停止</td><td>對這裡的 decoder-only 模型，回傳 ID 含原輸入；從輸入長度後切出新增部分。</td></tr><tr><td>pipeline('text-generation', ...)</td><td>依輸入型態處理模板、編碼、生成與解碼</td><td>聊天 messages 輸入的回傳值，從最後一則 assistant 的 content 取答案。</td></tr></tbody></table></div>\n<p>沿用前面已載入的 CPU 模型與 tokenizer，這段可以直接產生並取出回覆：</p>\n<pre><code>messages = [{\"role\": \"user\", \"content\": \"Who are you?\"}]\nids = tokenizer.apply_chat_template(\n    messages, add_generation_prompt=True, return_tensors=\"pt\"\n)\nwith torch.inference_mode():\n    outputs = model.generate(\n        input_ids=ids,\n        attention_mask=torch.ones_like(ids),\n        do_sample=False,\n        max_new_tokens=40,\n        use_cache=False,\n        eos_token_id=tokenizer.eos_token_id,\n        pad_token_id=tokenizer.eos_token_id,\n    )\nnew_ids = outputs[0, ids.shape[1]:]\nresponse = tokenizer.decode(new_ids, skip_special_tokens=True)\nprint(response)</code></pre>\n<p>切片以<strong>輸入 ID 的長度</strong>為界。原 notebook 的早期聊天程式曾把整段輸出解碼後，再用 Llama 的 header 字串切出回答；這裡直接切新增 ID，讀者可以清楚看到哪一段是這次生成的。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-006144.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-006144.webp\" alt=\"原課對照明確編碼生成解碼與pipeline的資料流\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>左半圖把 messages、聊天模板、ID、generate 與 decode 逐步展開；右半由 pipe 承接這條流程。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=6144s\">原片 102:24</a>。</figcaption></figure><figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-006187.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-006187.webp\" alt=\"原片pipe呼叫與從generated_text最後一則訊息取content的程式\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>畫面中 messages 傳入 pipe，接著以 outputs[0]['generated_text'][-1]['content'] 取回覆。上方棕色文字是被註解的明確編解碼版本。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=6187s\">原片 103:07</a>。</figcaption></figure>\n<p>本篇把同一個已載入模型交給 pipeline，使用相同 greedy 與長度設定：</p>\n<pre><code>from transformers import pipeline\npipe = pipeline(\n    \"text-generation\", model=model, tokenizer=tokenizer, device=-1\n)\nresult = pipe(\n    messages,\n    do_sample=False,\n    max_new_tokens=40,\n    use_cache=False,\n    eos_token_id=tokenizer.eos_token_id,\n    pad_token_id=tokenizer.eos_token_id,\n)\npipe_response = result[0][\"generated_text\"][-1][\"content\"]</code></pre>\n<p>這次 <code>pipe_response</code> 與前面明確編碼、生成、切片、解碼所得的字串<strong>完全一致</strong>；保存結果的 <code>same_response_as_explicit</code> 為 <code>true</code>。需要逐步追數字時，拆開看三段；建立簡短的聊天程式時，則可以使用 pipeline 的同一條資料流。</p>"
+      },
+      {
+        "id": "follow-the-official-notebook",
+        "title": "跟著原 notebook 做時，先把這幾個位置對上",
+        "html": "<p>原課的 <a href=\"https://colab.research.google.com/drive/1EjiX46muxSMy0avtHPXiulVUhmu37Kyi?usp=sharing\">官方 Colab</a> 共有 68 個 cells。本篇保留一份 <a href=\"sources/code/morning-genaiprinciples2026-official.ipynb\">下載時的原 notebook</a>，可和下面的功能順序一起讀：</p>\n<div class=\"table-scroll\"><table><thead><tr><th>原 notebook 的區段</th><th>操作後要看到什麼</th><th>本篇對應的追蹤方式</th></tr></thead><tbody><tr><td>安裝套件、載入模型與 tokenizer</td><td>確認載入哪個模型，以及參數實際放在哪個裝置</td><td>本篇固定 Transformers 4.57.3、CPU，記錄模型名稱、參數量與詞表大小。</td></tr><tr><td>encode／decode 與列出詞表</td><td>同一字串的 ID、各片段及重新解碼文字</td><td>大小寫／空白，以及中文與 emoji 的整串解碼結果。</td></tr><tr><td>取得 logits 與最高機率候選</td><td>看到最後一個輸入位置的下一步分布</td><td>[1,4,49152] 的形狀、1+1 與二進位條件。</td></tr><tr><td>手寫 greedy／sampling 迴圈</td><td>每次新選的 token 寫回下一輪輸入</td><td>完整八步 greedy，以及三個固定 seed 的 top-k 路徑。</td></tr><tr><td>model.generate 與聊天模板</td><td>生成長度、結束位置及真正送入的模板字串</td><td>原始分數、生成規則與格式設定各自列出。</td></tr><tr><td>單輪、歷史、assistant 開頭與 pipeline</td><td>把訊息保存、序列化，再取新增回答</td><td>日期、Cedar、731、三種水果與 pipeline 的實際結果。</td></tr></tbody></table></div>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-002802.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-002802.webp\" alt=\"原課在Colab選擇執行階段與GPU\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這是原課當時的 Colab 操作畫面。下載版 notebook 開頭已補充：前面直接呼叫 model／generate 的程式實際在 CPU，最後的 pipeline 才使用 GPU。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=2802s\">原片 46:42</a>。</figcaption></figure>\n<p>選了 GPU 執行階段後，可以用 <code>next(model.parameters()).device</code> 查看模型實際位置，並查看 <code>ids.device</code>。要使用 GPU 時，載入設定或搬移操作必須把模型與輸入放到同一個目標裝置。本篇保存的所有 135M 推論皆在 CPU。</p>\n<p>原 notebook 的安裝指令使用未鎖版本的 <code>pip install -U transformers</code>，保存的當時安裝輸出是 4.56.1；本篇的本機實驗與介面核對使用 4.57.3。跟做時先記下實際版本，再對照本篇顯示的參數與模板字串。</p>\n<p>最後一格原碼有一個可直接修正的變數拼字：賦值寫成 <code>emodel_id</code>，建立 pipeline 時讀的是 <code>model_id</code>。把模型 ID 的變數名稱統一，讀取的就會是這一格剛指定的值。若沿用較早 cell 的舊 <code>model_id</code>，程式載入的模型會跟你剛編輯的那行不同。</p>"
+      },
+      {
+        "id": "changing-models",
+        "title": "模型換了，system 還留著舊名字，回答會怎樣？",
+        "html": "<p>影片最後換成 Gemma，系統訊息卻還寫著 LLaMA。畫面上的生成回答也沿用 LLaMA 這個名字。前面的 Cedar 例子已經示範同一種資訊流：輸入裡明寫的自我介紹，會影響後續自述。</p>\n<figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-006235.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-006235.webp\" alt=\"原片model_id指定Gemma3 4B，system訊息仍指定LLaMA身分\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這一張同時看得到 model_id = 'google/gemma-3-4b-it'，以及 messages 裡仍寫著「你是 LLaMA」的 system 內容。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=6235s\">原片 103:55</a>。</figcaption></figure><figure><a href=\"assets/frames/morning-genaiprinciples2026/frame-006285.webp\"><img src=\"assets/frames/morning-genaiprinciples2026/frame-006285.webp\" alt=\"下載完成後，實際生成回答仍自稱LLaMA\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這張保留下載結束後的實際回答，模型自稱 LLaMA。搭配前一張設定圖，就能追到本次載入的 Gemma 與輸入裡保留的身分設定。 <a href=\"https://www.youtube.com/watch?v=TigfpYPJk1s&amp;t=6285s\">原片 104:45</a>。</figcaption></figure>\n<p>更換模型時，從模型卡找到相應載入介面，讓模型、tokenizer 與聊天模板都對應新的模型，接著檢查應用程式自行放入的 system 內容。需要記錄執行身分時，可以保存載入路徑、<code>model.__class__.__name__</code> 與模型設定；生成的自介則按實際輸入與輸出來閱讀。</p>\n<p>同樣地，取答案的程式若硬寫 Llama 專用 header，換模型時也要重新對照。前一節的新增 ID 切片，以及 pipeline 回傳的 assistant <code>content</code>，都讓這段資料流更直接可查。</p>"
+      },
+      {
+        "id": "run-and-inspect",
+        "title": "在專案裡重跑，從哪四份紀錄讀出完整流程？",
+        "html": "<p>在專案根目錄開啟終端機，使用本次已實跑的環境：</p>\n<pre><code>.\\.qa\\torch-env\\Scripts\\python.exe experiments\\morning-genaiprinciples2026.py --output experiments\\output\\morning-genaiprinciples2026-rerun</code></pre>\n<p>程式預設讀取這兩個本機模型資料夾：</p>\n<pre><code>sources/models/finetuning-workshop/smollm2-135m\nsources/models/morning-genaiprinciples2026-smollm2-135m-instruct</code></pre>\n<p><a href=\"experiments/morning-genaiprinciples2026.py\">完整實驗程式</a> 把前面各步串在一起。上面的命令把新結果寫進 <code>morning-genaiprinciples2026-rerun</code>；本文採用的既有結果則留在原目錄：</p>\n<div class=\"table-scroll\"><table><thead><tr><th>紀錄</th><th>讀取順序與可核對內容</th></tr></thead><tbody><tr><td><a href=\"experiments/output/morning-genaiprinciples2026/results.json\">results.json</a></td><td>先看 environment／models，再看 tokenization、distributions、generations 與 pipeline；每個生成案例都留完整輸入、ID、輸出和停止原因。</td></tr><tr><td><a href=\"experiments/output/morning-genaiprinciples2026/greedy-trace.json\">greedy-trace.json</a></td><td>從 42 個輸入 token 開始，逐步追八次選擇，對照內建 generate 的新增 ID。</td></tr><tr><td><a href=\"experiments/output/morning-genaiprinciples2026/sampled-traces.json\">sampled-traces.json</a></td><td>看三個 seed 第七步與第八步的分岔，逐項比較原始模型機率和抽樣機率。</td></tr><tr><td><a href=\"experiments/output/morning-genaiprinciples2026/mechanics.json\">mechanics.json</a></td><td>重算四個 logits 的 softmax、損失、梯度、一次更新、溫度、top-k 與 top-p。</td></tr></tbody></table></div>\n<p>兩張數值圖由 <a href=\"experiments/morning-genaiprinciples2026-figures.py\">繪圖程式</a> 直接讀取本文保存的 <code>mechanics.json</code> 產生。你可以先改手算例子的分數或正確目標，預測哪個梯度會變號，再用程式輸出核對；改生成參數時，保留輸入、seed、上限與停止原因，就能逐步解釋不同結果。</p>\n<p>讀完這份講義後，適合接 <a href=\"#/lesson/transformer-generation\">Transformer 如何計算下一個 token</a>，把本篇當成函數的模型拆開；也可以接 <a href=\"#/lesson/pretrain-alignment\">預訓練與對齊</a>，追參數怎麼從資料學來。想把查到的內容放進回答，則從 <a href=\"#/lesson/context-selection\">上下文選擇</a> 接續。</p>"
+      },
+      {
+        "id": "live-more-inference",
+        "title": "同一題多算幾次，額外的時間花在哪裡？",
+        "html": "\n<p>直播最後又有人問：把模型的回答整理後丟回去，反覆幾輪，會不會更好？老師提了兩種做法：同一題產生多個答案，選出最常出現的答案；或把一份解題過程再交給模型檢查、驗算。這些做法把額外運算花在<strong>生成候選與檢查候選</strong>。<a href=\"https://www.youtube.com/watch?v=KdWbpl9-66k&amp;t=12235s\">直播 3:23:55</a>。</p>\n<p>用一組手算例子看差別：題目是 17 × 19，五份候選答案為 [323, 323, 323, 333, 323]。多數決會選 323，因為它出現四次；另一條路是驗算：17 × (20 − 1) = 340 − 17 = 323。前者依據候選的出現次數，後者依據可檢查的計算。做程式題時，還可以把候選程式交給題目的測試案例，直接查看輸出是否符合要求。</p>\n<p>把「再算一次」寫成程式後，值得記錄的是每題產生幾份候選、如何選答案，以及花掉多少 token 或時間。若只問第二次「你確定嗎」，程式手上還缺一個明確的選擇規則。想接著看投票、評分與搜尋的差別，可以讀<a href=\"#/lesson/reasoning-scaling\">多抽、評分、搜尋：推理算力該花在哪裡？</a>。</p>\n<p>前一個提問也把這點接回微調：本堂的聊天模板、歷史紀錄與提示詞操作，都透過改變輸入來改變續寫結果；微調則用訓練資料算出損失，再更新模型參數。選實作方法時，可以先寫清楚自己要改的是「這次提供的資訊與生成流程」，還是「模型參數」。<a href=\"https://www.youtube.com/watch?v=KdWbpl9-66k&amp;t=12206s\">直播 3:23:26</a>。</p>"
+      }
+    ],
+    "exercises": [
+      {
+        "question": "示意模型已在問題後生成「玉」。下一步要估計接「山」的機率時，輸入應包含什麼？",
+        "options": [
+          "只有「玉」，把原問題刪掉",
+          "原問題加上剛生成的「玉」",
+          "把整個正確答案「玉山」先放進輸入"
+        ],
+        "answer": 1,
+        "explanation": "自迴歸的下一步以原輸入和已生成前綴為條件。此時已知的是問題與「玉」，「山」仍是待選候選。"
+      },
+      {
+        "question": "本篇生成巴黎答案的八步之間，哪個量實際改變？",
+        "options": [
+          "輸入 token 序列逐步增長，模型權重維持固定",
+          "每產生一個 token 就訓練一次模型",
+          "詞表每一步都增加一個新詞"
+        ],
+        "answer": 0,
+        "explanation": "這八步是固定權重的推論。每次把選到的 ID 加回前文，讓下一次條件分布改變。"
+      },
+      {
+        "question": "另設一條「玉→山→END」路徑，三步條件機率依序是 0.5、0.8、0.9。含 END 的路徑機率是多少？",
+        "options": [
+          "2.2",
+          "0.7333",
+          "0.36"
+        ],
+        "answer": 2,
+        "explanation": "指定序列的機率是沿該路徑逐步條件機率的乘積：0.5×0.8×0.9=0.36。加總或平均不會得到這條序列的機率。"
+      },
+      {
+        "question": "另設兩條含結束符號的路徑：A→END 的機率是 0.6×0.1，B→END 是 0.4×0.9。哪條完整路徑較有可能？",
+        "options": [
+          "A→END，因為第一步 0.6 較高",
+          "B→END，因為完整乘積 0.36 較高",
+          "兩條相同，因為都是兩步"
+        ],
+        "answer": 1,
+        "explanation": "A 路徑是 0.06，B 路徑是 0.36。Greedy 的第一步會選 A；比較指定完整序列時，要把後續條件機率一起乘進來。"
+      },
+      {
+        "question": "在「水的沸點是攝氏」之前加上「在 0.5 大氣壓下」，下一步的分布為什麼應該改變？",
+        "options": [
+          "新增壓力條件會改變合適答案，模型要用新的完整前文計算",
+          "這些字只影響顯示格式，答案應固定是 100",
+          "模型需要先修改詞表，才能讀懂壓力"
+        ],
+        "answer": 0,
+        "explanation": "前綴中的條件參與同一次模型計算。原課用壓力改變的沸點例子，說明接續文字需要追蹤題目的實際條件。"
+      },
+      {
+        "question": "四個分數 [2,1,0,-1] 經 softmax 後，哪個描述符合本篇算例？",
+        "options": [
+          "負分數會產生負機率",
+          "分數本身已經加總為 1",
+          "四個機率皆為正，加總為 1，第一項約 0.643914"
+        ],
+        "answer": 2,
+        "explanation": "Softmax 先取指數，再除以所有指數值的總和。本例得到約 [0.643914,0.236883,0.087144,0.032059]。"
+      },
+      {
+        "question": "正確目標是第一個候選，它的機率為 0.643914。負對數機率損失對該 logit 的梯度是多少？",
+        "options": [
+          "0.643914",
+          "−0.356086",
+          "1.643914"
+        ],
+        "answer": 1,
+        "explanation": "梯度為 p−y；正確項 y=1，所以 0.643914−1=−0.356086。梯度下降減掉負梯度，會把該分數往上推。"
+      },
+      {
+        "question": "正確候選原分數為 2，梯度是 −0.356086，學習率取 0.5。一步更新後分數約是多少？",
+        "options": [
+          "2.178043",
+          "1.821957",
+          "0.178043"
+        ],
+        "answer": 0,
+        "explanation": "更新式是 z'=z−ηg，因此 2−0.5×(−0.356086)=2.178043。正確候選的 softmax 機率隨這一步升到約 0.702775。"
+      },
+      {
+        "question": "本篇四 logits 算例直接更新四個分數；真正神經網路訓練時，下一個步驟是什麼？",
+        "options": [
+          "永久把所有錯誤候選刪出詞表",
+          "讓模型只記住這次抽到的 seed",
+          "把分數的梯度經反向傳播傳回產生分數的模型參數"
+        ],
+        "answer": 2,
+        "explanation": "四分數例子把可調量攤開供手算。神經網路的分數由參數計算，鏈鎖律會把損失梯度繼續傳回那些參數。"
+      },
+      {
+        "question": "「臺灣最高的山是哪座？」後面也可能接「誰來告訴我呀？」。聊天模板主要改變哪個條件？",
+        "options": [
+          "讓輸入標出誰在說話，以及接下來從哪個角色的回答開始",
+          "把所有問句變成固定答案的查表索引",
+          "把每個文字 token 都改成完整句子"
+        ],
+        "answer": 0,
+        "explanation": "模板把角色、訊息邊界及回答開頭序列化。模型因此能在使用者問題之後，從 assistant 的位置繼續生成。"
+      },
+      {
+        "question": "第二輪只輸入「第二高的呢？」時，程式若想保留「臺灣的山」這個主題，應怎麼做？",
+        "options": [
+          "把 max_new_tokens 調得越大越好",
+          "只把上一輪的回答 token 數加進去",
+          "把先前問題、assistant 回答和新問題一起組成 messages"
+        ],
+        "answer": 2,
+        "explanation": "多輪對話靠程式保存並再次傳入歷史。前一個問題提供地點與比較對象，單獨的 token 數沒有這些內容。"
+      },
+      {
+        "question": "本篇日期測試中的 2030-05-17 是從哪裡進入模型的？",
+        "options": [
+          "本機模型每次自動讀取作業系統時鐘",
+          "作者在這次測試的 system 訊息中明確指定",
+          "由 135M 這個模型名稱換算而來"
+        ],
+        "answer": 1,
+        "explanation": "這是刻意指定的測試日期。date-supplied 的 system 直接包含它，模型這次回答也引用了它。"
+      },
+      {
+        "question": "若任務要提供某機構的官方課程網址，哪組檢查能直接驗收這項要求？",
+        "options": [
+          "頁面可讀、屬於指定機構，而且頁面確實有題目所要的課程資訊",
+          "只檢查網址是否以 https:// 開頭",
+          "只看模型給網址第一個 token 的機率是否超過 0.9"
+        ],
+        "answer": 0,
+        "explanation": "這三個條件對應連結可達、來源身分與內容支持。原課的網址例子讓我們看到，一個格式完整的網址字串也需要回到頁面核對。"
+      },
+      {
+        "question": "1024×1024 圖像，若每 16×16 像素對應一個單位，總共有幾個單位？",
+        "options": [
+          "65,536",
+          "4,096",
+          "1,048,576"
+        ],
+        "answer": 1,
+        "explanation": "每一邊有 1024÷16=64 格，因此共有 64×64=4,096 個單位；1,048,576 是原始像素數。"
+      },
+      {
+        "question": "60 秒聲音每 20 ms 一個時間格，每格輸出 8 個碼。總碼數是多少？",
+        "options": [
+          "24,000",
+          "3,000",
+          "1,320,000"
+        ],
+        "answer": 0,
+        "explanation": "先算時間格：60÷0.02=3,000；再乘每格 8 碼，得到 24,000。若每格只輸出一個碼，才是 3,000 碼。"
+      },
+      {
+        "question": "課堂的 encoder／生成模型／decoder 流程中，decoder 的工作是哪一項？",
+        "options": [
+          "決定下載哪個模型權重",
+          "把問題轉成使用者與 assistant 角色",
+          "把生成出的影像或聲音表示還原成可觀看的圖像或可播放的波形"
+        ],
+        "answer": 2,
+        "explanation": "Encoder 把原資料轉成表示，生成模型在表示上續接，decoder 負責從這些表示還原資料。"
+      },
+      {
+        "question": "本次模型有 134,515,008 個參數，詞表大小是 49,152。一次下一步預測的分數向量有多長？",
+        "options": [
+          "134,515,008",
+          "49,152",
+          "兩個數相乘"
+        ],
+        "answer": 1,
+        "explanation": "下一步要替詞表中的每個候選打分，因此向量長度是 49,152。參數量描述模型內部可學習數值的總數。"
+      },
+      {
+        "question": "Llama 把「大家好」編成兩個 ID，SmolLM2 編成五個。這兩份結果應怎麼讀？",
+        "options": [
+          "各自使用相配 tokenizer 的詞表與切法，保留模型名稱一起比較",
+          "五個 ID 一定表示多了三個字",
+          "較大的 ID 一定帶有較多語意"
+        ],
+        "answer": 0,
+        "explanation": "Token ID 是各自詞表的索引。不同 tokenizer 可把同一字串分成不同片段；整串解碼後再核對原文字。"
+      },
+      {
+        "question": "在本次 SmolLM2 分詞中，「i am good」最後一個 ID 是 1123，「i amgood」最後一個 ID 是 12018。差別來自哪裡？",
+        "options": [
+          "模型在兩次編碼之間接受了訓練",
+          "good 的英文字義改變",
+          "前者片段含前導空白，後者是沒有前導空白的 good"
+        ],
+        "answer": 2,
+        "explanation": "表中的片段分別是「␠good」與「good」。空白會參與 tokenizer 的切分與詞表匹配。"
+      },
+      {
+        "question": "「大家好」逐 ID 解碼後出現替代字元，整串解碼卻正常。生成迴圈應採哪種作法？",
+        "options": [
+          "把新 ID 直接附加到 ID 序列，顯示時再解碼完整序列",
+          "每次把單個 ID 解成文字，出現 � 就刪掉",
+          "把五個 ID 取平均後再解碼"
+        ],
+        "answer": 0,
+        "explanation": "部分 ID 只含字元的位元組片段。保留 ID 可讓 decoder 在完整序列中組回字元；先轉成替代字元再編碼會遺失原片段。"
+      },
+      {
+        "question": "本次「大家好」逐片段解碼後重新編碼，後四個 ID 都變成 24211。24211 在這個結果中對應什麼？",
+        "options": [
+          "新的中文字詞表",
+          "模型自動加入的 assistant 角色",
+          "替代字元 �"
+        ],
+        "answer": 2,
+        "explanation": "原片段在單獨解碼時成為 �，重新編碼就得到替代字元的 ID。這正是保留 ID 接續的理由。"
+      },
+      {
+        "question": "原課 tokenizer.vocab_size 印出 128000，卻用到 ID 128000 的特殊 token。要確認實際可用數量與模型輸出維度，應查看哪些欄位？",
+        "options": [
+          "只看影片標題",
+          "len(tokenizer)、特殊 token 設定與 model.config.vocab_size",
+          "把所有 ID 都減 1"
+        ],
+        "answer": 1,
+        "explanation": "基礎詞表計數與加入特殊 token 後的數量可能不同。印出這些實際欄位，就能對照 tokenizer 與模型的完整設定。"
+      },
+      {
+        "question": "輸入形狀為 [1,4]，logits 形狀為 [1,4,49152]。要生成接在整個輸入後的下一個 token，應取哪個切片？",
+        "options": [
+          "logits[0,0]",
+          "logits[0,-1]",
+          "logits[:, :, 0]"
+        ],
+        "answer": 1,
+        "explanation": "最後一個輸入位置的那列分數，對應完整前文之後的下一步預測。它有 49,152 個候選分數。"
+      },
+      {
+        "question": "本篇 SmolLM2-135M-Instruct 收到裸前綴「1+1=」，實際的下一個 token 第一名是哪個？",
+        "options": [
+          "2，機率 0.6574",
+          "10，機率 0.7012",
+          "1，機率約 0.196490"
+        ],
+        "answer": 2,
+        "explanation": "0.6574 與 0.7012 來自原片 Llama 的不同前綴。這裡指定的是本機 SmolLM2-Instruct 裸前綴，實際第一名為 1。"
+      },
+      {
+        "question": "原片二進位範例中，候選 2 的畫面數值是 0.1341。換成百分比是多少？",
+        "options": [
+          "0.1341%",
+          "13.41%",
+          "1.341%"
+        ],
+        "answer": 1,
+        "explanation": "小數機率換成百分比要乘 100，因此 0.1341×100%=13.41%。本篇按原始畫面修正口述中的換算。"
+      },
+      {
+        "question": "Llama 的「10」是一個 ID，SmolLM2 的「10」是 [33,32]。如何計算後者的指定數字路徑機率？",
+        "options": [
+          "P(1｜前綴) × P(0｜前綴加1)",
+          "把 1 和 0 在同一列的機率相加",
+          "只讀第一步 token 1 的機率"
+        ],
+        "answer": 0,
+        "explanation": "第二個候選必須在已加入第一個候選後重新評分。完整數字路徑的機率是兩個條件機率的乘積。"
+      },
+      {
+        "question": "本機英文二進位前綴下，指定 10 路徑的兩步機率約 0.0183201 與 0.2887014。乘積換成百分比約多少？",
+        "options": [
+          "30.7022%",
+          "5.28905%",
+          "0.528905%"
+        ],
+        "answer": 2,
+        "explanation": "乘積約 0.00528905，再乘 100 得 0.528905%。這個計數範圍是數字 token 路徑；若還要包含結束符號，再計入結束步。"
+      },
+      {
+        "question": "對相同英文裸前綴「In binary, 1+1=」，本次 Base 與 Instruct 的下一個 token 第一名各是什麼？",
+        "options": [
+          "Base 是 0；Instruct 是 2",
+          "Base 是 2；Instruct 是 10",
+          "兩者都是 10"
+        ],
+        "answer": 0,
+        "explanation": "Base 的 0 機率約 0.490520；Instruct 的 2 約 0.836135。模型版本與前綴語言在紀錄中分別列出。"
+      },
+      {
+        "question": "巴黎 greedy 例子一開始有 42 個輸入 token。第八次模型計算前，序列有幾個 token？",
+        "options": [
+          "49",
+          "50",
+          "8"
+        ],
+        "answer": 0,
+        "explanation": "前七步各加一個 ID，因此第八次計算前是 42+7=49；選到第八個結束 token 後，完整序列長度才是 50。"
+      },
+      {
+        "question": "巴黎例子第一步的 The 機率約 0.707527，而且排名第一。在 greedy 規則下，這一步選到 The 的方式是什麼？",
+        "options": [
+          "仍有約 29.25% 機率抽到其他候選",
+          "把機率重設成 0.5 再抽樣",
+          "直接選最高分，因此這次確定選 The"
+        ],
+        "answer": 2,
+        "explanation": "0.707527 是模型分布中的機率。Greedy 是確定選最大分數的規則；只有改成抽樣時才依抽樣分布取候選。"
+      },
+      {
+        "question": "max_length 設為 50，輸入已經有 34 個 token，最多還能新增幾個？",
+        "options": [
+          "50",
+          "16",
+          "84"
+        ],
+        "answer": 1,
+        "explanation": "max_length 限制總長度，剩下空間為 50−34=16。若想直接固定新增上限，使用 max_new_tokens。"
+      },
+      {
+        "question": "42 個輸入 token，max_new_tokens=24，生成一直沒有提前選到結束符號。完整回傳 ID 序列最多多長？",
+        "options": [
+          "66",
+          "24",
+          "42"
+        ],
+        "answer": 0,
+        "explanation": "對這裡的 decoder-only 模型，回傳包含輸入與新增部分；42+24=66。"
+      },
+      {
+        "question": "四候選原分布為 [0.643914,0.236883,0.087144,0.032059]，取 top-k=3。第一名重新正規化後約為多少？",
+        "options": [
+          "0.643914，永遠不變",
+          "0.333333",
+          "0.665241"
+        ],
+        "answer": 2,
+        "explanation": "前三項加總約 0.967941，因此第一名的抽樣機率是 0.643914÷0.967941≈0.665241。"
+      },
+      {
+        "question": "對上述四候選分布設定 top-p=0.8，應保留哪些候選？",
+        "options": [
+          "只保留 A",
+          "保留 A、B",
+          "四個全部保留"
+        ],
+        "answer": 1,
+        "explanation": "A 約 0.644 尚未達 0.8；加 B 後累積約 0.881，因此保留最小足夠集合 A、B，再重新正規化。"
+      },
+      {
+        "question": "T=2 時分布約 [0.455,0.276,0.167,0.102]，top-p=0.8 要保留幾個？",
+        "options": [
+          "3 個",
+          "2 個",
+          "1 個"
+        ],
+        "answer": 0,
+        "explanation": "前兩個累積約 0.731；加第三個到約 0.898，首次達到門檻，所以保留三個。"
+      },
+      {
+        "question": "固定分數 [2,1,0,-1]，把溫度從 1 降到 0.5，本篇算例的第一名機率如何變化？",
+        "options": [
+          "排名顛倒，原本最後一名變第一名",
+          "四個候選都變成 0.25",
+          "從約 0.644 增加到約 0.865"
+        ],
+        "answer": 2,
+        "explanation": "以較小正溫度除分數會放大差距，讓本例分布更集中；接著 top-p=0.8 只保留 A，抽樣機率成為 1。"
+      },
+      {
+        "question": "seed 11011 在句點後抽到「 I」，原始機率只有約 0.00605。為什麼 top-k=3 仍能選到它？",
+        "options": [
+          "它仍在前三名內，重新正規化後有約 0.006283 的抽樣機率",
+          "top-k 一定優先選最小機率",
+          "模型會把低機率候選的權重更新到最高"
+        ],
+        "answer": 0,
+        "explanation": "Top-k 先決定保留集合；集合內仍按正規化機率抽樣。這次「 I」排名第三，所以仍有被選到的機會。"
+      },
+      {
+        "question": "seed 11012 的輸出停在「...like the E」。本次保存的原因是什麼？",
+        "options": [
+          "模型認定 E 是特殊結束 token",
+          "已達 24 個新 token 的上限",
+          "使用者把網路中斷"
+        ],
+        "answer": 1,
+        "explanation": "紀錄中的 stop_reason 是達到長度上限。最後可見文字尚未完成，這與選到 EOS 的停止方式不同。"
+      },
+      {
+        "question": "巴黎 greedy 例子新增 8 個 ID，但可見句子由前 7 個 ID 解碼而來。第八個是什麼？",
+        "options": [
+          "結束 token，略去特殊 token 解碼時不顯示",
+          "一個遺失的英文單字",
+          "重複的原始使用者問題"
+        ],
+        "answer": 0,
+        "explanation": "第八個 ID 是 2，也就是本次 Instruct 模型的 <|im_end|>。程式以它停止，再以 skip_special_tokens=True 顯示句子。"
+      },
+      {
+        "question": "只提供 user: Who are you?，官方 SmolLM2 模板產生的回答提到 SmolLM 與 Hugging Face。這次完整輸入的哪裡已提供這些資訊？",
+        "options": [
+          "max_new_tokens=40 的設定",
+          "seed 11011 的數字",
+          "tokenizer 自動補入的預設 system 訊息"
+        ],
+        "answer": 2,
+        "explanation": "這次預設 system 明寫 named SmolLM, trained by Hugging Face。讀自介時，先把實際展開的模板內容對上。"
+      },
+      {
+        "question": "SmolLM2-Instruct 收到裸問句 Who are you?，實際新增 1 個 ID，但顯示文字為空。紀錄顯示什麼事發生？",
+        "options": [
+          "它第一步就選到結束 ID 2",
+          "程式沒有呼叫模型",
+          "tokenizer 把整份詞表刪掉了"
+        ],
+        "answer": 0,
+        "explanation": "新增 ID 與停止原因都已保存：模型直接選到 <|im_end|>，略去特殊 token 後沒有可見文字。"
+      },
+      {
+        "question": "Cedar 例子用了指定名字，卻又自稱植物學家並繼續第二句。哪個驗收描述符合結果？",
+        "options": [
+          "名字、背景來源與一句話格式全部通過",
+          "名字符合；一句話格式未符合，植物學家背景也未由輸入提供",
+          "因為名字符合，所以其他欄位無須查看"
+        ],
+        "answer": 1,
+        "explanation": "同一份輸出可以逐項核對。系統提供名字與一句話要求，生成卻添加職業故事，最後達到 40 個新 token 上限。"
+      },
+      {
+        "question": "date-supplied 回答「Today's date is 2030-05-17.」，要求是 YYYY-MM-DD only。怎麼記錄這次結果？",
+        "options": [
+          "日期值與格式都錯",
+          "日期值與格式都完全符合",
+          "日期值符合，輸出格式多了前綴與句點"
+        ],
+        "answer": 2,
+        "explanation": "測試設定的日期為 2030-05-17，模型有引用；但完整字串多出 Today's date is 和句點，未符合只輸出日期的格式。"
+      },
+      {
+        "question": "731 的歷史測試中，前一則 assistant: Your order number is 731. 是怎麼來的？",
+        "options": [
+          "作者為這次固定測試預先編寫的歷史資料",
+          "這次程式先執行一次真實對話後保存的回答",
+          "模型偷偷從其他使用者資料讀取"
+        ],
+        "answer": 0,
+        "explanation": "本篇明列這兩則先前對話是固定測試資料。它們和最後一個問題一起序列化，讓有無訂單資訊的差別可直接追蹤。"
+      },
+      {
+        "question": "想讓模型接續 assistant 的「1. apple\\n2.」，應如何設定本篇的聊天模板參數？",
+        "options": [
+          "同時把 add_generation_prompt 與 continue_final_message 都設成 True",
+          "把最後一則 assistant 訊息刪掉",
+          "continue_final_message=True，add_generation_prompt=False"
+        ],
+        "answer": 2,
+        "explanation": "此時要延續最後一則未完成訊息。開始新 assistant 回覆與延續原訊息是兩種起點，這兩個 True 選項不一起使用。"
+      },
+      {
+        "question": "對本篇的 decoder-only 模型，generate 回傳含原輸入的 ID。要取出這次新回答，應用哪個切片？",
+        "options": [
+          "outputs[0, input_length:]",
+          "outputs[0, :input_length]",
+          "outputs[0, 0]"
+        ],
+        "answer": 0,
+        "explanation": "輸入長度前的部分是已提供的前文；從 input_length 開始的 ID，才是這次新增序列，再一起解碼。"
+      },
+      {
+        "question": "以 messages 呼叫本篇的 text-generation pipeline，怎樣取得最後的 assistant 文字？",
+        "options": [
+          "result[0]['logits']",
+          "result[0]['generated_text'][-1]['content']",
+          "把模型參數直接轉成字串"
+        ],
+        "answer": 1,
+        "explanation": "這裡 pipeline 回傳的 generated_text 是訊息列表，最後一筆 content 為 assistant 回答。實測它與明確 encode／generate／decode 的字串相同。"
+      },
+      {
+        "question": "在 Colab 選了 GPU 執行階段後，要知道模型與輸入是否真的放在 GPU，最直接查看什麼？",
+        "options": [
+          "next(model.parameters()).device 與 ids.device",
+          "只看 Colab 選單顯示 A100 或 T4",
+          "看模型自介是否提到 GPU"
+        ],
+        "answer": 0,
+        "explanation": "裝置資訊會直接指出參數與輸入張量的位置。原 notebook 開頭也已補充，早期 model／generate 程式實際使用 CPU。"
+      },
+      {
+        "question": "Notebook 寫了 emodel_id='新的模型'，但 pipeline 使用 model_id。這次載入會依哪個變數？",
+        "options": [
+          "一定使用剛寫的 emodel_id",
+          "把兩個模型混合",
+          "使用 model_id；它可能仍保留先前 cell 的舊值"
+        ],
+        "answer": 2,
+        "explanation": "程式依實際傳入的變數取值。把賦值與使用處統一為同一名稱，就能讓這一格指定的模型進入 pipeline。"
+      },
+      {
+        "question": "原片最後換成 Gemma，回答仍自稱 LLaMA。沿著資料流應先核對哪兩個位置？",
+        "options": [
+          "只看回答的語氣與用字",
+          "實際載入的模型設定，以及仍寫著 LLaMA 的 system 內容",
+          "只比較輸出字數"
+        ],
+        "answer": 1,
+        "explanation": "原片保留了 LLaMA 的系統身分。模型載入資訊說明程式執行哪個模型；系統訊息則提供它這次生成自述時看到的名字。"
+      },
+      {
+        "question": "同一句使用者問題，在聊天網站與自己的 API 程式中得到不同答案。要追查輸入差異，最先整理哪份資料？",
+        "options": [
+          "只記下最後答案的字數",
+          "兩邊的模型版本、可知的 system 訊息、問題、歷史與抽樣設定",
+          "先把最大輸出長度設成 1"
+        ],
+        "answer": 1,
+        "explanation": "使用者看見的問題只占輸入的一部分。直播指出平台加上的 system prompt 可能影響生成；記錄整個請求的條件，才能定位可比較的差異。"
+      },
+      {
+        "question": "五份候選為 [323, 323, 323, 333, 323]。多數決和 17 × (20 − 1) 的驗算，各依據什麼？",
+        "options": [
+          "兩者都依據候選出現次數",
+          "多數決依據答案的出現次數；驗算依據可檢查的計算",
+          "兩者都先更新模型參數"
+        ],
+        "answer": 1,
+        "explanation": "多數決選出出現四次的 323。驗算則算出 340−17=323；兩種方法的選擇依據不同。"
+      },
+      {
+        "question": "固定同一份模型權重，把上一輪的訂單編號 731 加入下一次 messages。這次做了什麼改變？",
+        "options": [
+          "改變模型這次讀取的上下文",
+          "用 731 次梯度下降更新權重",
+          "把詞表大小改成 731"
+        ],
+        "answer": 0,
+        "explanation": "對話歷史被組進本次輸入，模型於是能沿著新的上下文生成；訓練則另有損失與參數更新。"
+      },
+      {
+        "question": "本篇SmolLM2 tokenizer實跑「你」，字元數、UTF-8 byte數、token數依序為何？",
+        "options": [
+          "1、1、1",
+          "3、3、3",
+          "1、3、2"
+        ],
+        "answer": 2,
+        "explanation": "「你」是一個字元，UTF-8為E4 BD A0三個bytes，實跑ID則是[18645,250]兩個tokens。"
+      },
+      {
+        "question": "[18645,250]逐個decode各得到「�」，這次要如何把原字「你」讀回來？",
+        "options": [
+          "把兩個「�」字串相加",
+          "把完整ID序列一起交給tokenizer.decode",
+          "把所有ID都改成0"
+        ],
+        "answer": 1,
+        "explanation": "兩個tokens分別帶著不完整的UTF-8片段；一起解碼時，bytes能接回完整字元。"
+      }
+    ],
+    "related": [
+      "self-supervised",
+      "transformer-generation",
+      "pretrain-alignment",
+      "visual-tokenization",
+      "context-selection"
+    ],
+    "updated": "2026-11-12"
+  },
+  "genai-ml2025-course-guide": {
+    "id": "genai-ml2025-course-guide",
+    "title": "跟讀 2025 秋：從生成開場影片，到自己訓練 AI",
+    "topic": "基礎與訓練",
+    "summary": "拆開李宏毅的 AI 開場影片，看文字、聲音、人物影像如何接成一條製作流程；接著把 2025 秋十講、十份作業、Colab 訓練時間與交件方式排成能照著走的學習路徑。",
+    "level": "入門",
+    "minutes": 30,
+    "prerequisites": [],
+    "routes": [
+      "foundations"
+    ],
+    "status": "ready",
+    "sources": [
+      {
+        "id": "genai-ml2025-course-intro",
+        "title": "2025 秋第 0 講：開場與課程簡介",
+        "url": "https://www.youtube.com/watch?v=VuQUF1VVX40",
+        "year": 2025,
+        "kind": "video",
+        "pdf": "sources/pdf/genai-ml2025-policy-2025-fall.pdf",
+        "read": "完整閱讀 419 段創作者繁中字幕（00:00.633–18:32.144）；對照 18:32.236 原片、23 頁 Policy 與開場影像。33 張候選原幀接觸表，另補 2 張動作幀；正文採用 12 張，逐張以 1920×1080 檢視。"
+      },
+      {
+        "id": "genai-ml2025-course-policy",
+        "title": "2025 秋第 0 講：課程相關規定",
+        "url": "https://www.youtube.com/watch?v=GuLatBvmBjY",
+        "year": 2025,
+        "kind": "video",
+        "pdf": "sources/pdf/genai-ml2025-policy-2025-fall.pdf",
+        "read": "完整閱讀 350 段創作者繁中字幕（00:00–12:48.801）；對照 12:52.365 原片與 Policy 第 15–23 頁。22 張候選幀接觸表核對，正文採用 6 張，逐張以 1920×1080 檢視。"
+      },
+      {
+        "id": "genai-ml2025-course-policy-slides",
+        "title": "2025 秋課程說明與規定：23 頁投影片",
+        "url": "https://speech.ee.ntu.edu.tw/~hylee/GenAI-ML/2025-fall-course-data/policy%202025%20fall.pdf",
+        "year": 2025,
+        "kind": "slides",
+        "pdf": "sources/pdf/genai-ml2025-policy-2025-fall.pdf",
+        "read": "全文第 1–23 頁；全部渲染頁面均以接觸表檢視，無文字層的第 2–5 頁由圖面閱讀。作業日期、HW9 雙平台與助教時間按 PDF 核對。"
+      }
+    ],
+    "sections": [
+      {
+        "id": "opening-from-photo",
+        "title": "一張照片，怎麼變成長出翅膀的開場？",
+        "html": "<p>開場影片裡，李宏毅拿著麥克風講話，接著背後長出一對翅膀。這段畫面來自他在 2025 年使用 <strong>Google Veo 3</strong> 製作的影片：提供文字描述，也可以提供一張照片，讓模型產生接下來的動作與聲音。照片給了人物與場景的起點，文字則指定要發生的事。</p>\n<figure><a href=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000040.webp\"><img src=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000040.webp\" width=\"1920\" height=\"1080\" alt=\"開場影片中，李宏毅拿著麥克風，背後是投影片的畫面\" loading=\"lazy\"></a><figcaption>先保留人物外觀與場景，作為這段生成影片的起始狀態。 <a href=\"https://www.youtube.com/watch?v=VuQUF1VVX40&amp;t=40s\">原片 0:40</a></figcaption></figure>\n<figure><a href=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000048.webp\"><img src=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000048.webp\" width=\"1920\" height=\"1080\" alt=\"同一段開場影片中，人物背後出現一對展開的翅膀\" loading=\"lazy\"></a><figcaption>人物與場景延續，翅膀及其動作由影片生成模型補出。右下角可見 Veo 標記。 <a href=\"https://www.youtube.com/watch?v=VuQUF1VVX40&amp;t=48s\">原片 0:48</a></figcaption></figure>\n<p>從這兩張圖就能看出這個任務需要模型做什麼：接住輸入照片的外觀，再產生照片裡原本沒有的時間變化。若只是想知道開場的製作方式，前後幀已經把變化交代清楚；想觀察翅膀展開的連續動作與配音節奏，可以回看約 0:40–0:51。</p>"
+      },
+      {
+        "id": "generated-presenter",
+        "title": "看起來是老師在講課，聲音、嘴形與講稿其實分開製作",
+        "html": "<p>接著出現一位正在介紹課程的「李宏毅」。講到約五分鐘，開場自己揭露：先前的介紹由 AI 生成。真人老師隨後接手，才把背後使用的工具拆開說明。</p>\n<figure><a href=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000300.webp\"><img src=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000300.webp\" width=\"1920\" height=\"1080\" alt=\"AI 生成的講者正面介紹課程\" loading=\"lazy\"></a><figcaption>這一段是生成的講者影片；真人接續說明後，才公開講稿、聲音與人物畫面的製作方式。 <a href=\"https://www.youtube.com/watch?v=VuQUF1VVX40&amp;t=300s\">原片 5:00</a></figcaption></figure>\n<p>這裡有三份可以分開修改的素材。<strong>講稿</strong>決定要說什麼；<strong>聲音</strong>把文字讀出來，帶有說話者的音色；<strong>人物影片</strong>再把這段聲音配到照片中的臉，產生嘴形與動作。聽起來像老師，是聲音那一步的工作；看起來像老師在說話，還用到了人物影片生成。</p>\n<p>把它想成一次有分工的製作：課程內容先寫成稿，再錄成音，最後完成畫面。生成式 AI 讓這幾個環節各自有了可操作的模型。這個拆法也讓修改更直接：日期寫錯時回到講稿；音量、停頓或念法要改時回到音訊；人物嘴形有問題時，檢查交給人物影片工具的照片與聲音。</p>"
+      },
+      {
+        "id": "four-tools-dataflow",
+        "title": "把四個工具接起來：前一步的成品，就是下一步的材料",
+        "html": "<p>老師公布的工具是 Veo 3、ElevenLabs、HeyGen 與 Genspark。開場的講者介紹有一條很清楚的資料流：先生成投影片與講稿，再生成聲音，最後把聲音交給人物影片工具。長出翅膀的片段則另外交給影片模型製作。</p>\n<figure><a href=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000440.webp\"><img src=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000440.webp\" width=\"1920\" height=\"1080\" alt=\"投影片並列 Google Veo 3、ElevenLabs、HeyGen 與 Genspark 四個工具\" loading=\"lazy\"></a><figcaption>四個工具處理的材料不同；看輸入與輸出，就能把整段開場接回製作步驟。 <a href=\"https://www.youtube.com/watch?v=VuQUF1VVX40&amp;t=440s\">原片 7:20</a></figcaption></figure>\n<table><caption>2025 年開場的製作分工</caption><thead><tr><th scope=\"col\">工具</th><th scope=\"col\">交給它什麼</th><th scope=\"col\">取得什麼</th><th scope=\"col\">下一步</th></tr></thead><tbody>\n<tr><th scope=\"row\">Genspark</th><td>課程的內容與製作要求</td><td>投影片、介紹講稿</td><td>把講稿交給 ElevenLabs</td></tr>\n<tr><th scope=\"row\">ElevenLabs</th><td>老師的聲音範例，以及要說的文字</td><td>具有老師音色的語音</td><td>把語音交給 HeyGen</td></tr>\n<tr><th scope=\"row\">HeyGen</th><td>老師的照片，以及生成好的語音</td><td>依語音說話的人物影片</td><td>放入開場</td></tr>\n<tr><th scope=\"row\">Google Veo 3</th><td>影片的文字描述，可加上起始照片</td><td>包含動作與聲音的影片</td><td>用於倒數與翅膀等片段</td></tr>\n</tbody></table>\n<p>例如，把講稿中的「十次作業」改成「八次作業」，下游的語音與人物影片都要跟著重做，否則畫面裡的人會繼續念舊稿。若只換投影片的配色，文字講稿與語音就有機會沿用。這是串接工具時最實用的判斷：<strong>這次改動，改到了哪一份輸出？哪些後續步驟讀了它？</strong></p>\n<p>老師也把 Genspark 稱為 AI Agent。Agent 可理解為能接收目標、安排步驟並使用工具的 AI 系統。第二講會進一步討論，如何提供工作需要的資料，以及讓 AI 在一連串工具操作中繼續完成任務；可以接著讀<a href=\"#/lesson/context-selection\">上下文工程</a>。</p>"
+      },
+      {
+        "id": "what-to-learn",
+        "title": "這門課想讓你從「有用過」走到哪裡？",
+        "html": "<p>開場展示的工具已經能做出有聲音、有人物、有投影片的成品。課程接著追問的是：這些輸出怎麼產生？為什麼同一句問題換一種問法，結果就會改變？若想讓模型擅長自己的任務，又該改資料、改輸入，還是重新訓練？</p>\n<figure><a href=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000110.webp\"><img src=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000110.webp\" width=\"1920\" height=\"1080\" alt=\"AI 生成的課程目標投影片，列出原理、實作與應用能力\" loading=\"lazy\"></a><figcaption>這張課程目標投影片也屬於 AI 生成的開場素材；後面的正式課程會把原理與作業逐步接起來。 <a href=\"https://www.youtube.com/watch?v=VuQUF1VVX40&amp;t=110s\">原片 1:50</a></figcaption></figure>\n<p>跟讀時，可以替自己保留三個能拿出來展示的成果：能用自己的話說明一次生成發生了什麼；能跑通一份作業，找到模型的輸入與輸出；能改動一個條件，解釋結果為什麼跟著變。像是先看懂模型怎麼接下一個 token，再把 temperature 改小，觀察候選字詞的機率與回答是否改變。</p>\n<p>作業使用 Python，助教會提供 Notebook 與操作說明。剛開始接觸程式的人，可以先沿著<a href=\"#/lesson/course-tools-workshop\">Colab 與作業工具篇</a>，做完複製、執行、看輸出、下載成果；熟悉程式後，再把注意力移到訓練資料、模型設定與比較結果。</p>"
+      },
+      {
+        "id": "ten-lectures",
+        "title": "十講分成三段，讀到哪裡就能開始做哪種事",
+        "html": "<p>2025 秋的前四講，主要在了解與使用現有生成式 AI；第五至八講開始走進訓練；最後兩講把生成對象從文字換成影像與聲音。前面的問題會延續到後面：你先學會觀察模型，再學會改變模型。</p>\n<figure><a href=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000500.webp\"><img src=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000500.webp\" width=\"1920\" height=\"1080\" alt=\"十講課表以前八講文字為主、後兩講影像與語音區分\" loading=\"lazy\"></a><figcaption>第 1–4 講理解與使用現有 AI，第 5–8 講建立訓練概念；第 9、10 講轉向影像與語音。 <a href=\"https://www.youtube.com/watch?v=VuQUF1VVX40&amp;t=500s\">原片 8:20</a></figcaption></figure>\n<table><caption>2025 秋十講與閱讀時要帶著的問題</caption><thead><tr><th scope=\"col\">講次與日期</th><th scope=\"col\">主題</th><th scope=\"col\">讀完後可以回答</th></tr></thead><tbody>\n<tr><th scope=\"row\">1 · 9/12</th><td><a href=\"#/lesson/genai-principles-2025\">生成式 AI 的基本原理</a></td><td>一個 token 如何被選出，再接回下一次輸入？</td></tr>\n<tr><th scope=\"row\">2 · 9/19</th><td><a href=\"#/lesson/context-selection\">Context Engineering 與 AI Agent</a></td><td>模型要完成這次工作，應該看到哪些資料、使用哪些工具？</td></tr>\n<tr><th scope=\"row\">3 · 9/26</th><td><a href=\"#/lesson/llm-anatomy-workshop\">內部運作機制</a><br><a href=\"#/lesson/ai-brain-science-2025\">AI 的腦科學</a></td><td>輸入經過哪些運算，成為下一個 token 的機率？</td></tr>\n<tr><th scope=\"row\">4 · 10/17</th><td><a href=\"#/lesson/evaluation-agent\">如何評量生成式 AI</a></td><td>分數在量什麼？怎麼比較兩個回答或兩個系統？</td></tr>\n<tr><th scope=\"row\">5 · 10/24</th><td><a href=\"#/lesson/ml-course-duration-2025\">機器學習基本概念</a><br><a href=\"#/lesson/pokemon-learning-theory\">寶可夢分類器與泛化</a></td><td>資料、模型、損失函數與參數更新怎麼接在一起？</td></tr>\n<tr><th scope=\"row\">6 · 10/31</th><td><a href=\"#/lesson/training-neural-networks-2025\">深度學習基本概念</a><br><a href=\"#/lesson/self-supervised-speech-image-2022\">聲音與影像的自督導學習</a></td><td>神經網路如何表示規則，訓練時又怎麼改善？</td></tr>\n<tr><th scope=\"row\">7 · 11/14</th><td><a href=\"#/lesson/llm-learning-journey-2025\">生成式 AI 如何被訓練出來</a></td><td>一個能生成文字的模型，如何從大量資料中學習？</td></tr>\n<tr><th scope=\"row\">8 · 11/28</th><td><a href=\"#/lesson/foundation-lifelong-learning-2025\">後訓練</a></td><td>學會新知識或技能時，怎麼保留原本能力？</td></tr>\n<tr><th scope=\"row\">9 · 12/12</th><td><a href=\"#/lesson/visual-tokenization\">影像生成</a></td><td>模型如何逐步產生圖片，並學會指定物件的樣子？</td></tr>\n<tr><th scope=\"row\">10 · 12/19</th><td><a href=\"#/lesson/speech-model-evolution\">語音生成</a></td><td>聲音如何變成模型可以讀寫的表示，再還原成語音？</td></tr>\n</tbody></table>\n<p>若你正從零開始，先讀第一講並做 HW1；需要做自己的資料問答時，接第二講與 RAG 作業；準備訓練模型時，再把第五、六講與回歸、影像分類作業配對。每次挑一個問題，把概念用在對應的作業上，閱讀進度就會有具體落點。</p>"
+      },
+      {
+        "id": "preparation",
+        "title": "預習看哪裡：依現在卡住的問題選材料",
+        "html": "<p>老師給的預習入口有兩組。想先熟悉生成式 AI 的能力、使用方式與常見問題，可以看 <a href=\"https://www.youtube.com/playlist?list=PLJV_el3uVTsPz6CTopeRp2L2t4aL_KgiI\">2024 生成式 AI 導論</a>；想多花一些時間理解模型、訓練與最佳化，可以看 <a href=\"https://www.youtube.com/playlist?list=PLJV_el3uVTsMhtt7_Y6sgTHGHp1Vb2P2J\">2021 機器學習</a>。2025 秋本身會從基本概念開始。</p>\n<figure><a href=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-001090.webp\"><img src=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-001090.webp\" width=\"1920\" height=\"1080\" alt=\"2024 生成式 AI 導論與 2021 機器學習兩組預習播放清單\" loading=\"lazy\"></a><figcaption>左邊銜接生成式 AI 的使用與概念；右邊可以補訓練模型所需的機器學習背景。 <a href=\"https://www.youtube.com/watch?v=VuQUF1VVX40&amp;t=1090s\">原片 18:10</a></figcaption></figure>\n<p>可以用一次小練習決定下一步：打開<a href=\"#/lesson/genai-principles-2025\">第一講</a>，試著解釋「模型為什麼要把剛產生的 token 接回輸入」。如果卡在 token，就先讀該篇的文字切分；如果看得懂生成，卻不明白機率怎麼學出來，接著讀訓練與參數更新。這樣補背景，每次都直接解決眼前的疑問。</p>"
+      },
+      {
+        "id": "weekly-learning",
+        "title": "每週把一個概念，接到一份能跑的作業",
+        "html": "<p>2025 秋安排週五下午 14:20 上課，地點是臺大新生教學館 202。一次課程通常由老師講解約 1.5–2 小時，再由助教講解當次作業約 0.5–1 小時；結束時間會隨內容長度調整。當年的錄影上傳安排，是在隔週星期一結束前提供剪輯後影片。</p>\n<figure><a href=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000550.webp\"><img src=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000550.webp\" width=\"1920\" height=\"1080\" alt=\"每週五 14 點 20 分開始，老師講課後由助教接續作業說明\" loading=\"lazy\"></a><figcaption>概念課與作業課接在同一次上課裡；跟讀時也可以沿用這個順序。 <a href=\"https://www.youtube.com/watch?v=VuQUF1VVX40&amp;t=550s\">原片 9:10</a></figcaption></figure>\n<p>所有錄影、投影片與作業說明都集中在<a href=\"https://speech.ee.ntu.edu.tw/~hylee/GenAI-ML/2025-fall.php\">2025 秋官方課程頁</a>。跟讀時先用講義把概念走完，再開對應作業，跑出助教範例中的第一個輸出。例子跑通後，改一個輸入或參數，看看變化是否符合剛讀到的機制。</p>\n<p>例如第一講說明生成機率，HW1 就讓你實際查看候選 token 與回答；第六講談深度學習，HW6 接著用影像分類練訓練、驗證與預測。這樣安排，讀過的名詞會立刻變成你看得見的資料、數值或圖像。</p>"
+      },
+      {
+        "id": "discussion",
+        "title": "在 NTU Cool 找到正在討論的那一堂課",
+        "html": "<p>當年的課堂互動放在 NTU Cool。從課程左側的「討論」進入，再打開該週的即時討論區，就能提出上課問題。老師在影片中示範了「9/12 上課即時討論區」；線上直播與實體教室的同學共用這個入口。</p>\n<figure><a href=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000670.webp\"><img src=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000670.webp\" width=\"1920\" height=\"1080\" alt=\"NTU Cool 討論頁列出 9 月 12 日上課即時討論區\" loading=\"lazy\"></a><figcaption>先進「討論」，再選當週的討論串，問題就會跟那一堂課的上下文放在一起。 <a href=\"https://www.youtube.com/watch?v=VuQUF1VVX40&amp;t=670s\">原片 11:10</a></figcaption></figure>\n<p>若你想問「為什麼這句回答會不一樣」，可以一起貼出問題文字、你改的設定，以及兩次輸出。若卡在投影片上的推導，指出頁碼或正在計算的那一行，別人就能從同一個位置接著看。這些資訊會縮短來回確認的時間。</p>\n<p>2025 年的旁聽安排，是聯絡課程助教加入 NTU Cool；若當時直播中斷，新連結也會在 NTU Cool 公告。現在跟讀公開教材時，課程頁上的剪輯影片與講義可以直接接續使用。</p>"
+      },
+      {
+        "id": "homework-calendar",
+        "title": "十份作業，對應十個能實際做出的結果",
+        "html": "<p>課程每一講搭配一份作業，一般預留約三週完成。下面整理的是 <strong>2025 秋的課程時程</strong>：前三份作業同在 10 月 17 日截止；第九、十份的截止日跨到 2026 年 1 月。現在按自己的速度跟讀，可以沿用作業順序安排進度。</p>\n<figure><a href=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000820.webp\"><img src=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000820.webp\" width=\"1920\" height=\"1080\" alt=\"十份作業的公告與截止日期，紅框標出前兩份延後與最後一份截止日\" loading=\"lazy\"></a><figcaption>原片強調前兩份延後；表中第三份也在 10/17 截止。PDF 第 13 頁將前三份同日截止寫在一起，並在 HW9 補上 NTU Cool 交件；下表採用這份更新。 <a href=\"https://www.youtube.com/watch?v=VuQUF1VVX40&amp;t=820s\">原片 13:40</a></figcaption></figure>\n<table><caption>2025 秋作業：從觀察生成到調整模型</caption><thead><tr><th scope=\"col\">作業</th><th scope=\"col\">公告 → 截止</th><th scope=\"col\">練習重點</th><th scope=\"col\">交件平台</th></tr></thead><tbody>\n<tr><th scope=\"row\">HW1</th><td>9/12 → 10/17</td><td><a href=\"#/lesson/genai-fundamentals-2025-workshop\">觀察生成機率、提示與對話歷史</a></td><td>NTU Cool</td></tr>\n<tr><th scope=\"row\">HW2</th><td>9/19 → 10/17</td><td><a href=\"#/lesson/rag-workshop\">建立基本 RAG 資料問答</a></td><td>JudgeBoi</td></tr>\n<tr><th scope=\"row\">HW3</th><td>9/26 → 10/17</td><td><a href=\"#/lesson/generative-model-interpretability-workshop\">探索生成式 AI 的內部運作</a></td><td>NTU Cool</td></tr>\n<tr><th scope=\"row\">HW4</th><td>10/17 → 11/7</td><td><a href=\"#/lesson/malicious-instruction-defense-workshop\">防禦惡意指令</a></td><td>JudgeBoi</td></tr>\n<tr><th scope=\"row\">HW5</th><td>10/24 → 11/14</td><td><a href=\"#/lesson/steam-regression-workshop\">預測 Steam 遊戲評分</a></td><td>JudgeBoi</td></tr>\n<tr><th scope=\"row\">HW6</th><td>10/31 → 11/21</td><td><a href=\"#/lesson/mygo-image-classification-workshop\">訓練影像分類模型</a></td><td>JudgeBoi</td></tr>\n<tr><th scope=\"row\">HW7</th><td>11/14 → 12/5</td><td><a href=\"#/lesson/finetuning-workshop\">微調語言模型</a></td><td>JudgeBoi</td></tr>\n<tr><th scope=\"row\">HW8</th><td>11/28 → 12/19</td><td><a href=\"#/lesson/finetuning-forgetting-2025-workshop\">觀察微調後的能力與遺忘</a></td><td>JudgeBoi</td></tr>\n<tr><th scope=\"row\">HW9</th><td>12/12 → 2026/1/2</td><td><a href=\"#/lesson/diffusion-customization-workshop\">客製化 Diffusion 影像生成</a></td><td>JudgeBoi ＋ NTU Cool</td></tr>\n<tr><th scope=\"row\">HW10</th><td>12/19 → 2026/1/9</td><td><a href=\"#/lesson/speech-generation-workshop\">拆解、重建與生成語音</a></td><td>NTU Cool</td></tr>\n</tbody></table>\n<p>課程規劃在 2026 年 1 月 12 日送出成績。當年若有提早取得成績的需求，可先向助教說明原因，並在 HW10 於 12 月 19 日公告後優先完成；助教再安排優先批改。</p>"
+      },
+      {
+        "id": "two-platforms",
+        "title": "選擇題與生成結果，送到不同的地方",
+        "html": "<p><strong>NTU Cool</strong> 用來交這門課的選擇題；<strong>JudgeBoi</strong> 則處理由 AI 助教評分的作業。選擇題常是在確認你讀程式、看結果後的判斷；JudgeBoi 作業則會要求特定格式的回答、模型輸出或預測結果。</p>\n<figure><a href=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000880.webp\"><img src=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000880.webp\" width=\"1920\" height=\"1080\" alt=\"作業表分別框出 NTU Cool 與 JudgeBoi，並標示選擇題與 AI 助教批改\" loading=\"lazy\"></a><figcaption>作業九同時列在兩個平台；做完模型實驗後，要依該次說明完成兩邊的交件。 <a href=\"https://www.youtube.com/watch?v=VuQUF1VVX40&amp;t=880s\">原片 14:40</a></figcaption></figure>\n<p>跟一份作業時，可以先找三個欄位：<strong>要產生什麼檔案、用哪個身分上傳、在哪裡選定計分結果</strong>。這三件事會決定你應該把哪份成果留下來。Colab 裡看得到的預測，還要依作業格式存成檔案，平台才有可以評分的提交內容。</p>\n<p><a href=\"#/lesson/course-tools-workshop\">工具篇的 2025 秋 JudgeBoi 段落</a>已把登入、課程註冊、上傳與選擇提交接成完整操作。進入某一份作業時，再沿用那份講義列出的欄位與檔名，避免把不同年份的介面設定混在同一次交件中。</p>"
+      },
+      {
+        "id": "grading",
+        "title": "十分一份：先把每份作業的基本流程走通",
+        "html": "<p>2025 秋的基本計分是 <strong>10 份作業 × 每份 10 分＝100 分</strong>。課程使用 Python 與 Colab；助教提供可跟著操作的程式，讓初學者有機會完成每份約 6 分以上的要求。要再往上提高，常會需要理解程式、調整設定，或自行設計更好的方法。</p>\n<figure><a href=\"assets/frames/intro-course2025-GuLatBvmBjY/frame-000015.webp\"><img src=\"assets/frames/intro-course2025-GuLatBvmBjY/frame-000015.webp\" width=\"1920\" height=\"1080\" alt=\"課程評分頁列出十份十分作業、Python、Colab 與 NVIDIA 加分項目\" loading=\"lazy\"></a><figcaption>作業是成績的主體；NVIDIA 線上課程是另外公告的加分機會。 <a href=\"https://www.youtube.com/watch?v=GuLatBvmBjY&amp;t=15s\">原片 0:15</a></figcaption></figure>\n<p>可以算一個具體例子：十份都拿 6 分，合計 60 分；其中四份從 6 分改善到 8 分，總分變成 68 分。每份穩定完成基本要求，會累積成一份可預期的成績；再挑你有興趣、知道怎麼改善的作業深入做，投入的時間也更有方向。</p>\n<p>後來公布的 <a href=\"#/lesson/nvidia-dli-self-paced\">NVIDIA DLI 加分作業</a>，每完成一門符合條件的課程加 5 分，最多兩門、共 10 分。選課、兌換碼、100% 完課與證明都在該篇整理。正式成績依各作業公布的規則計算；對某次批改有疑問，就沿該次申訴管道提出具體項目。</p>"
+      },
+      {
+        "id": "training-time",
+        "title": "訓練作業花的時間，要把每一次嘗試都算進去",
+        "html": "<p>課表的難度用圓點表示。老師當時的粗估，是完成基本要求時：一點約數十分鐘，兩點超過一小時，三點可能要花數小時。第五至第九份需要訓練模型，時間除了讀題、改程式，還包含等待模型跑完。</p>\n<figure><a href=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000940.webp\"><img src=\"assets/frames/intro-course2025-VuQUF1VVX40/frame-000940.webp\" width=\"1920\" height=\"1080\" alt=\"作業五至九的訓練模型與難度欄位被紅框圈起\" loading=\"lazy\"></a><figcaption>訓練作業要排進運算等待時間；比較多個設定時，同一段訓練還會重跑。 <a href=\"https://www.youtube.com/watch?v=VuQUF1VVX40&amp;t=940s\">原片 15:40</a></figcaption></figure>\n<p>假設一次訓練要 3 小時，想比較 4 組設定，就會用掉約 <strong>3 × 4＝12 小時</strong> 的訓練時間，還要另留資料整理、評估與交件的時間。這個算例最有用的地方，是提醒你先把「我要試幾次」寫出來。若第一個設定連輸出檔都還沒產生，可以先用較小的一次執行把讀資料、訓練、預測與存檔接通。</p>\n<p>真的開始比較後，每次保留設定、運行時間與同一組驗證資料上的分數。訓練中的初始化與資料順序會用到隨機性，seed 是指定隨機程序起點的值；把它記下來，會更容易追查這次結果是怎麼得到的。看到某次分數改變時，就能回頭問：這次改的是模型、資料、訓練步數，還是隨機設定？</p>\n<figure><a href=\"assets/frames/intro-course2025-GuLatBvmBjY/frame-000455.webp\"><img src=\"assets/frames/intro-course2025-GuLatBvmBjY/frame-000455.webp\" width=\"1920\" height=\"1080\" alt=\"課程規定說明免費 Colab 的運算限制，以及以免費資源完成及格要求的設計\" loading=\"lazy\"></a><figcaption>2025 秋以免費運算資源下可達及格要求來設計作業；可用時間會影響能比較多少組設定。 <a href=\"https://www.youtube.com/watch?v=GuLatBvmBjY&amp;t=455s\">原片 7:35</a></figcaption></figure>\n<p>2025 秋把免費 Colab 作為基本操作環境，作業設計以正常情況下可完成及格要求為目標。較多運算資源讓你有空間跑更多實驗，課程本身提供的是教材與作業流程。開始長時間訓練前，先依<a href=\"#/lesson/course-tools-workshop\">工具篇</a>把模型與結果的保存方式做好，跑完就能接著評估或下載。</p>"
+      },
+      {
+        "id": "grading-feedback",
+        "title": "AI 助教評錯時，讓申訴能直接對到哪裡讀錯",
+        "html": "<p>課程會使用 AI 批改作業，並為評分錯誤提供申訴管道。遇到可指出的批改問題時，把題目要求、自己的提交內容、評語與相對應的證據放在一起，助教就能核對同一個條件。</p>\n<figure><a href=\"assets/frames/intro-course2025-GuLatBvmBjY/frame-000410.webp\"><img src=\"assets/frames/intro-course2025-GuLatBvmBjY/frame-000410.webp\" width=\"1920\" height=\"1080\" alt=\"課程規定列出 AI 批改、申訴管道，以及模型訓練的隨機性\" loading=\"lazy\"></a><figcaption>AI 評分的疑問可依課程管道申訴；訓練結果則要連同使用的設定一起看。 <a href=\"https://www.youtube.com/watch?v=GuLatBvmBjY&amp;t=410s\">原片 6:50</a></figcaption></figure>\n<p>例如題目要求「輸出包含三個指定欄位」，你的檔案確實有三欄，評語卻說少了一欄。可以標出欄位名稱與檔案位置，說明評語和提交內容在哪裡不一致。這個例子是在示範怎麼整理問題；實際交件格式與申訴入口，仍由該次作業頁指定。</p>\n<p>如果問題是「我的模型為什麼比助教範例低幾分」，就把模型設定、訓練時間、資料版本與驗證結果整理出來。這樣可以順著訓練過程找原因，也能看出下一次最值得改的是哪一步。</p>\n<details><summary>2025 秋修課時同意的事項</summary><p>課程要求遵守作業提交與課堂互動規則，並依合法、合宜的方式使用生成式 AI；AI 批改設有申訴管道。修課者也同意採用免費平台的資源限制，並為需要訓練模型的作業預留數小時。</p></details>"
+      },
+      {
+        "id": "enrollment-2025",
+        "title": "2025 秋加簽安排，收在這裡備查",
+        "html": "<p>這次課程開放跨校修課，各校學生按自己的學校完成選課；臺大學生另有下列加簽安排。當年的規則集中在開學第一天處理，和後面公開教材的閱讀順序分開看會比較清楚。</p>\n<details><summary>臺大學生的加簽日期、資格與抽籤名額</summary>\n<p>臺大學生在 <strong>2025 年 9 月 12 日 18:00 前</strong>填寫<a href=\"https://forms.gle/o7oHv3aWU3E3JUhc8\">當年的加簽表單</a>。錄取者的課程授權碼寄到表單填寫的信箱，授課團隊預計盡量在當日寄出。</p>\n<figure><a href=\"assets/frames/intro-course2025-GuLatBvmBjY/frame-000190.webp\"><img src=\"assets/frames/intro-course2025-GuLatBvmBjY/frame-000190.webp\" width=\"1920\" height=\"1080\" alt=\"臺大加簽投影片列出九月十二日十八點前填表及授權碼寄送方式\" loading=\"lazy\"></a><figcaption>授權碼使用填表時留下的信箱；日期對應 2025 秋的開學安排。 <a href=\"https://www.youtube.com/watch?v=GuLatBvmBjY&amp;t=190s\">原片 3:10</a></figcaption></figure>\n<table><caption>2025 秋臺大加簽的三組處理方式</caption><thead><tr><th scope=\"col\">當年資格</th><th scope=\"col\">處理方式</th></tr></thead><tbody>\n<tr><th scope=\"row\">臺大電機資訊學院學生，且尚未修過電機系 EE5184 機器學習</th><td>符合範圍者一律加簽；EE5184 的授課教師不影響這項條件</td></tr>\n<tr><th scope=\"row\">曾申請 2024 生成式 AI 導論或 2025 春機器學習加簽，但未成功</th><td>抽出 50 人</td></tr>\n<tr><th scope=\"row\">其他填表學生</th><td>抽出 10 人</td></tr>\n</tbody></table>\n<figure><a href=\"assets/frames/intro-course2025-GuLatBvmBjY/frame-000230.webp\"><img src=\"assets/frames/intro-course2025-GuLatBvmBjY/frame-000230.webp\" width=\"1920\" height=\"1080\" alt=\"臺大加簽資格與五十人、十人抽籤名額\" loading=\"lazy\"></a><figcaption>三組依各自條件處理；當年抽籤採不遞補、不轉讓。 <a href=\"https://www.youtube.com/watch?v=GuLatBvmBjY&amp;t=230s\">原片 3:50</a></figcaption></figure>\n<p>表單由有意修課的本人填寫。當年的抽籤結果不遞補、授權碼不轉讓；跨校學生的加退選與學分處理由各校辦理。</p></details>"
+      },
+      {
+        "id": "asking-for-help",
+        "title": "卡住時，把問題送到能接手的人那裡",
+        "html": "<p>2025 秋的作業問題可以放在 NTU Cool 討論區，也安排每週兩次線上助教時間。PDF 第 21 頁列出的時段是<strong>星期一 20:00–22:00、星期五 17:30–19:30</strong>；週五以當天課程結束後兩小時協助提問。</p>\n<figure><a href=\"assets/frames/intro-course2025-GuLatBvmBjY/frame-000700.webp\"><img src=\"assets/frames/intro-course2025-GuLatBvmBjY/frame-000700.webp\" width=\"1920\" height=\"1080\" alt=\"如何找助教問問題投影片，列出 NTU Cool、每週兩次助教時間與共同信箱\" loading=\"lazy\"></a><figcaption>共同信箱由助教團隊輪流處理；問題放在共用管道，當班助教就能接續。 <a href=\"https://www.youtube.com/watch?v=GuLatBvmBjY&amp;t=700s\">原片 11:40</a></figcaption></figure>\n<p>當年的共同信箱是 <a href=\"mailto:ntu-gen-ai-ml-2025-fall-ta@googlegroups.com\">ntu-gen-ai-ml-2025-fall-ta@googlegroups.com</a>，課程由總助教余奇恩與助教團隊協助。公開的程式或概念問題放討論區，其他同學也能看到解法；涉及個人成績、身分或帳號的內容，交給共同信箱處理。</p>\n<p>一份容易接手的提問，可以像這樣：「HW6 的預測步驟，載入模型後出現這段錯誤；我使用這份 Notebook、改了這兩個欄位，訓練已完成，輸出檔目前在這個位置。」把錯誤原文和出錯的那格一起附上，助教就能從那一步開始查。</p>"
+      },
+      {
+        "id": "first-session",
+        "title": "第一次跟讀，完成一段看得懂的生成就好",
+        "html": "<p>打開<a href=\"#/lesson/genai-principles-2025\">生成式 AI 的基本原理</a>，先追完一輪「輸入文字 → 下一個 token 的機率 → 選出 token → 接回輸入」。接著打開<a href=\"#/lesson/genai-fundamentals-2025-workshop\">HW1 生成式 AI 基本實作</a>，依步驟跑出一次回答。</p>\n<p>把問題原文、產生的回答與你能找到的一個生成設定記下來。下一次只改這個設定，看看輸出是否跟你預期一致。當你能指著結果說出「這一步改變了哪些候選、為什麼回答跟著變」，第一講的抽象概念就已經接到你自己的觀察。</p>"
+      }
+    ],
+    "exercises": [
+      {
+        "question": "你把開場講稿裡的課程日期改掉，接下來哪些素材需要跟著更新？",
+        "options": [
+          "只要換投影片背景色",
+          "依新稿重做語音，再用新語音重做人物影片",
+          "只要重新提供人物照片"
+        ],
+        "answer": 1,
+        "explanation": "語音讀的是講稿，人物影片又使用這份語音。日期這種文字內容一改，後面讀取舊稿或舊音訊的步驟就要跟著更新。"
+      },
+      {
+        "question": "照片裡的人要用老師的聲音念出新講稿，依開場的分工，哪個順序接得起來？",
+        "options": [
+          "ElevenLabs 產生語音 → HeyGen 使用照片與語音",
+          "HeyGen 產生講稿 → Veo 3 輸出作業分數",
+          "Genspark 只輸出照片 → ElevenLabs 直接生成嘴形"
+        ],
+        "answer": 0,
+        "explanation": "ElevenLabs 使用聲音範例與文字產生語音；HeyGen 再接收照片與音訊，產生說話的人物影片。每一步的輸出要能接到下一步的輸入。"
+      },
+      {
+        "question": "開場中，一張人物照片逐漸長出翅膀。這個例子主要在展示什麼？",
+        "options": [
+          "把聲音轉成逐字稿",
+          "把模型的分類分數畫成表格",
+          "以文字或照片為條件，產生隨時間改變的影片"
+        ],
+        "answer": 2,
+        "explanation": "起始照片提供外觀與場景，文字描述指定要發生的事件；影片模型接著產生動作與時間變化。"
+      },
+      {
+        "question": "你只想把開場投影片的藍色改成綠色，講稿文字完全相同。最直接的修改位置在哪？",
+        "options": [
+          "重做所有語音與嘴形，才能改顏色",
+          "修改投影片配色，再檢查成品中的投影片畫面",
+          "重新訓練一個語言模型"
+        ],
+        "answer": 1,
+        "explanation": "這次改的是投影片的視覺呈現；講稿與讀稿音訊的內容未變，可以沿用。看清楚每份素材被哪一步使用，就能決定重做範圍。"
+      },
+      {
+        "question": "想做一個能回答自己文件內容的系統，2025 秋哪一組內容最直接接上這個目標？",
+        "options": [
+          "第二講的上下文工程與 HW2 RAG",
+          "只讀臺大加簽規則",
+          "只完成 DLI 帳號註冊"
+        ],
+        "answer": 0,
+        "explanation": "上下文工程討論模型工作時應看到的資料，RAG 作業則練習從文件找回回答所需內容，兩者正好連成一次實作。"
+      },
+      {
+        "question": "你能使用聊天模型，卻不明白模型為什麼要把新 token 接回輸入。第一步讀哪裡最合適？",
+        "options": [
+          "先比較十組大模型訓練設定",
+          "先背下每個作業的截止日",
+          "第一講的逐 token 生成流程"
+        ],
+        "answer": 2,
+        "explanation": "問題卡在一次生成如何接到下一次。先看輸入、機率、選擇與接回輸入，就能直接補上這段機制。"
+      },
+      {
+        "question": "依 2025 秋課表，前三份作業的截止時間怎麼安排？",
+        "options": [
+          "每份一律在公告後七天",
+          "前三份都在 2025 年 10 月 17 日截止",
+          "三份都在 2026 年 1 月 9 日截止"
+        ],
+        "answer": 1,
+        "explanation": "表中的 HW1、HW2、HW3 都是 10/17；影片特別說明前兩份延後，PDF 第 13 頁將前三份同日截止合併寫出。"
+      },
+      {
+        "question": "HW9 的模型實驗已完成，依這份課表，還要檢查哪些交件入口？",
+        "options": [
+          "JudgeBoi 與 NTU Cool 兩邊",
+          "只有 NTU Cool",
+          "只有 NVIDIA My Learning"
+        ],
+        "answer": 0,
+        "explanation": "HW9 的更新表格同時勾選 JudgeBoi 與 NTU Cool。完整交件應對照 HW9 說明，確認兩個平台各自要求的內容。"
+      },
+      {
+        "question": "十份作業原本各拿 6 分，其中四份提升到 8 分，基本總分是多少？",
+        "options": [
+          "64 分",
+          "80 分",
+          "68 分"
+        ],
+        "answer": 2,
+        "explanation": "原本 10×6＝60 分；四份各增加 2 分，再加 8 分，合計 68 分。"
+      },
+      {
+        "question": "一次訓練約 3 小時，依序比較 4 組設定。先不計其他操作，應排多少訓練時間？",
+        "options": [
+          "3 小時",
+          "約 12 小時",
+          "約 4 小時"
+        ],
+        "answer": 1,
+        "explanation": "每組都要跑一次，3×4＝12 小時；資料整理、驗證與交件還需要另外安排。"
+      },
+      {
+        "question": "第一次做訓練作業，程式還沒成功產生提交檔。接下來哪一步最能減少白跑的時間？",
+        "options": [
+          "先用較小的一次執行，跑通資料、訓練、預測與存檔",
+          "直接把訓練時間設成一天",
+          "同時改五個超參數再開始"
+        ],
+        "answer": 0,
+        "explanation": "先跑通完整流程，才能知道每個環節接得上，並確認最後有可提交的產物。之後擴大訓練，花掉的運算時間才有可評估的成果。"
+      },
+      {
+        "question": "同一份 Notebook 跑出和助教略有差異的分數，哪組紀錄最有助於查原因？",
+        "options": [
+          "只保留最後的分數",
+          "只記當天星期幾",
+          "模型設定、seed、資料版本、訓練時間與驗證結果"
+        ],
+        "answer": 2,
+        "explanation": "這些資訊涵蓋了模型、資料、運算過程與評估。逐項對照，才能找到差異可能從哪一步進來。"
+      },
+      {
+        "question": "AI 評語說少了一個指定欄位，但提交檔裡有該欄。怎麼整理申訴最容易核對？",
+        "options": [
+          "只寫希望加分",
+          "附題目要求、提交檔的欄位位置與對應評語",
+          "改用另一個帳號交件"
+        ],
+        "answer": 1,
+        "explanation": "把要求、實際產物與評語放在一起，助教可以直接核對判斷是否讀錯了提交內容。"
+      },
+      {
+        "question": "當年的 DLI 加分作業完成兩門符合條件的課程，可增加多少分？",
+        "options": [
+          "10 分",
+          "20 分",
+          "每門完成 100%，所以加 200 分"
+        ],
+        "answer": 0,
+        "explanation": "每門符合條件的 DLI 課程加 5 分，最多計兩門，合計 10 分；100% 是完課條件。"
+      },
+      {
+        "question": "你想問 Colab 某一格為什麼出錯，哪一種提問最方便別人接著查？",
+        "options": [
+          "只有「不能跑」三個字",
+          "只貼課程首頁",
+          "附作業與步驟、錯誤原文、修改欄位及相關輸出"
+        ],
+        "answer": 2,
+        "explanation": "別人需要知道操作走到哪裡、實際發生什麼，以及和原始範例有何差異；這些資訊讓排查能從具體位置開始。"
+      },
+      {
+        "question": "第一次跟讀已跑出一次回答，接下來怎麼把結果連回剛學到的生成原理？",
+        "options": [
+          "立刻同時換模型、問題與全部參數",
+          "保留問題與輸出，只改一個生成設定，先預測再比較結果",
+          "刪除輸出，下一次從記憶重新描述"
+        ],
+        "answer": 1,
+        "explanation": "一次改一個條件，較容易追查輸出變化對應哪個機制；先提出預測，再看實際結果，會讓閱讀變成自己的觀察。"
+      }
+    ],
+    "related": [
+      "genai-principles-2025",
+      "genai-fundamentals-2025-workshop",
+      "course-tools-workshop",
+      "context-selection",
+      "nvidia-dli-self-paced"
+    ],
+    "updated": "2026-11-12"
+  },
+  "genai-breakthroughs-2025-spring": {
+    "id": "genai-breakthroughs-2025-spring",
+    "title": "一個模型，怎麼從接話做到推理、辦事與學新技能？",
+    "topic": "基礎與訓練",
+    "summary": "從虛擬老師、Agent 與小金助教，追到下一個 token、跨步共用與微調。實算三數相加的 1,000→290→190 筆查表，並用四種候選規則看懂單筆資料為何會學歪。",
+    "level": "入門",
+    "minutes": 115,
+    "prerequisites": [],
+    "routes": [
+      "foundations",
+      "local-llm",
+      "train-small-model",
+      "coding-agent"
+    ],
+    "status": "ready",
+    "sources": [
+      {
+        "id": "spring2025-intro-main",
+        "title": "李宏毅 2025 春季：一堂課搞懂生成式 AI",
+        "url": "https://www.youtube.com/watch?v=QLiKmca4kzI",
+        "year": 2025,
+        "kind": "video",
+        "read": "創作者 zh-TW 字幕 1–1605 全部通讀，00:00–84:16.72；原片長 84:20.42。原片 170 個粗抽＋9 個補抽候選，29 張接觸表全看，58 張完整原幀逐張看過，採用 57 張。字幕 sources/transcripts/QLiKmca4kzI.creator.zh-TW.json；完整閱讀／採幀範圍見 sources/notes/spring-intro-genai2025-reading-progress-20261112.json。"
+      },
+      {
+        "id": "spring2025-intro-slides",
+        "title": "2025 春季第一講官方投影片",
+        "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2025-course-data/introduction.pdf",
+        "year": 2025,
+        "kind": "slides",
+        "pdf": "sources/pdf/ml2025-introduction.pdf",
+        "read": "PDF 1–93 頁全文與全部頁面已讀；ROOT 另全讀官方 PPTX 93 張投影片文字與所有講者備註，見 sources/text/root-ml2025-introduction-pptx.json。"
+      },
+      {
+        "id": "spring2025-policy",
+        "title": "機器學習 2025 春季課程規定",
+        "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2025-course-data/policy.pdf",
+        "year": 2025,
+        "kind": "slides",
+        "pdf": "sources/pdf/ml2025-policy.pdf",
+        "read": "PDF 全17頁及頁面已讀；ROOT 另全讀官方 PPTX 17張文字與所有講者備註，見 sources/text/root-ml2025-policy-pptx.json。正文採課程主軸、先備範圍、四個問題與作業方式，歷史行政內容保留原檔。"
+      },
+      {
+        "id": "spring-intro-albert",
+        "title": "ALBERT: A Lite BERT for Self-supervised Learning of Language Representations",
+        "url": "https://arxiv.org/abs/1909.11942v6",
+        "year": 2019,
+        "kind": "paper",
+        "pdf": "sources/papers/spring-intro-genai2025-1909.11942v6.pdf",
+        "read": "v6 PDF p1–5 全文讀完；採 §3.1 cross-layer parameter sharing，預設 attention 與 FFN 皆跨層共用。"
+      },
+      {
+        "id": "spring-intro-s1",
+        "title": "s1: Simple test-time scaling",
+        "url": "https://arxiv.org/abs/2501.19393v1",
+        "year": 2025,
+        "kind": "paper",
+        "pdf": "sources/papers/reasoning-2501.19393v1.pdf",
+        "read": "v1 PDF p1–8 全文讀完；p4 Figure 3、p5 Table 1 全頁與正式裁圖逐張看。採用思考終止 delimiter／Wait、1,000 筆 SFT、Table 1 AIME24 15/30→17/30；另核 Table 4 的兩次 Wait 為 53.3% 且設定不同。"
+      },
+      {
+        "id": "spring-intro-decanlp",
+        "title": "The Natural Language Decathlon: Multitask Learning as Question Answering",
+        "url": "https://arxiv.org/abs/1806.08730v1",
+        "year": 2018,
+        "kind": "paper",
+        "pdf": "sources/papers/spring-intro-genai2025-1806.08730v1.pdf",
+        "read": "v1 PDF p1–5 全文讀完；採 question/context/answer 的十任務設計與 MQAN 共用模組、複製 question/context 或從詞表生成的機制。"
+      },
+      {
+        "id": "spring-intro-gpt3",
+        "title": "Language Models are Few-Shot Learners",
+        "url": "https://arxiv.org/abs/2005.14165v4",
+        "year": 2020,
+        "kind": "paper",
+        "pdf": "sources/papers/spring-intro-genai2025-2005.14165v4.pdf",
+        "read": "v4 PDF p1–4、p6–7 全文讀完；p7 Figure 2.1 全頁及正式裁圖看過。採固定權重的 zero/one/few-shot，對照課堂三種通用模型用法的年代簡化。"
+      },
+      {
+        "id": "spring-intro-google-multilingual",
+        "title": "Google's Multilingual Neural Machine Translation System: Enabling Zero-Shot Translation",
+        "url": "https://arxiv.org/abs/1611.04558v2",
+        "year": 2016,
+        "kind": "paper",
+        "pdf": "sources/papers/spring-intro-genai2025-1611.04558v2.pdf",
+        "read": "v2 PDF p1–3、p8–13 全文讀完，p12 Figure 2 頁面實看。採目標語言標記、未見配對、74 組三語句子／444 次翻譯／9,978 個解碼步驟 context vectors 與 t-SNE 圖的單位。"
+      },
+      {
+        "id": "spring-intro-google-blog",
+        "title": "Zero-Shot Translation with Google's Multilingual Neural Machine Translation System",
+        "url": "https://research.google/blog/zero-shot-translation-with-googles-multilingual-neural-machine-translation-system/",
+        "year": 2016,
+        "kind": "paper",
+        "read": "官方研究文章正文全讀；存 sources/text/spring-intro-genai2025-google-zero-shot.txt。採日英、韓英雙向訓練後測日韓的示例與圖像解讀。"
+      },
+      {
+        "id": "spring-intro-desta2",
+        "title": "DeSTA2 官方專案：聲音描述資料與指令介面",
+        "url": "https://kehanlu.github.io/DeSTA2/",
+        "year": 2024,
+        "kind": "paper",
+        "read": "官方專案頁正文全讀；存 sources/text/spring-intro-genai2025-desta2.txt。採 seed transcript 的 12 屬性、Llama3 生成描述、Whisper 特徵／逐字稿／chat template 串接。模型 happy 等屬性輸出按原片示範描述。"
+      }
+    ],
+    "related": [
+      "genai-principles-2025",
+      "genai-fundamentals-2025-workshop",
+      "llm-learning-journey-2025",
+      "llm-anatomy-workshop",
+      "agent-planning-2025",
+      "data-selection-finetuning-2025",
+      "foundation-lifelong-learning-2025"
+    ],
+    "updated": "2026-11-12",
+    "sections": [
+      {
+        "id": "four-questions",
+        "title": "一個模型，為什麼能寫稿、操作網頁，又學會新角色？",
+        "html": "<p>讓 AI 寫一段話，只要把問題送進去；想改進它，就得再往裡面看一層：這段回答怎麼一步步算出來？哪些能力來自訓練，哪些改變只是這次輸入多了資訊？如果要讓它長期扮演課程助教，又該改哪裡？</p><p>2025 年春季第一講把這些問題連在一起：從當時的影片生成、推理與 Agent 示範，走到 token、類神經網路、共用參數，最後用「小金助教」觀察微調後的新舊能力。本篇沿著這條線，把最關鍵的例子算到能自己重做。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-00150.jpg\"><img alt=\"課程用四個圖示串起行為、機制、訓練與新能力\" height=\"720\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-00150.jpg\" width=\"1280\"/></a><figcaption>四個問題依序是行為、運作機制、能力如何形成，以及如何增加新能力。後面的每個示範都能放回其中一個位置。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=150\">原片 2:30</a></figcaption></figure>"
+      },
+      {
+        "id": "make-a-teacher",
+        "title": "把投影片變成會說話的人，需要接好三種輸入與輸出",
+        "html": "<p>開場的虛擬授課影片是一條接力流程。先把投影片和「約三十秒、幽默、使用台灣人常用語氣」的要求交給 ChatGPT，取得講稿。接著把講稿與老師的參考聲音交給 BreezyVoice，得到合成語音；再把語音和人物影像交給 HeyGen，做出人物說話的影片。</p><p>每一站接收的東西都很具體：第一站產生文字，第二站把文字變成聲音，第三站讓畫面配合聲音。當成品出了問題，也可以沿著這條路找位置：講法太空泛就回到講稿，口音不對就回到語音，嘴型與聲音錯開就查最後的合成。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-00330.jpg\"><img alt=\"投影片經 ChatGPT 產生講稿，再經 BreezyVoice 與 HeyGen 產生授課影片\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-00330.jpg\" width=\"1280\"/></a><figcaption>箭頭保留了素材如何接到下一站。左側標出的耗時處是投影片與教學內容的準備；這些內容決定後面到底要講什麼。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=330\">原片 5:30</a></figcaption></figure>"
+      },
+      {
+        "id": "choose-the-content",
+        "title": "「解析度提升四倍」這句話，還缺哪個比較？",
+        "html": "<p>老師也試了讓 Deep Research 整理長篇資料，再請 Gamma 產生投影片。畫面排得很快，但內容選擇仍會留下問題：右圖寫「DALL·E 2 的解析度提升 4 倍」，讀者卻不知道拿哪個版本當基準，也不知道「解析度」指寬高各自增加，還是像素總數增加。</p><p>假設寬與高都從 256 變成 512，每邊是兩倍，像素總數才是四倍；若只是總像素四倍，就要把這個分母寫出來。這正是老師在開場追問的教學工作：挑出值得講的變化，補上比較對象，再放一張能解釋差異的圖。這張原片畫面留下來，是為了練習讀出一句技術說明還缺哪些條件。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-00570.jpg\"><img alt=\"Gamma 生成的技術突破投影片，DALL-E 2 段落寫解析度提升四倍\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-00570.jpg\" width=\"1280\"/></a><figcaption>右側第二項寫了「解析度提升 4 倍」，畫面沒有給比較基準。左側圖片主要是裝飾，讀不出解析度如何改變。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=570\">原片 9:30</a></figcaption></figure>"
+      },
+      {
+        "id": "answer-after-thinking",
+        "title": "答案前多出一段文字，後面就多了一份可用的中間結果",
+        "html": "<p>課堂展示的推理型模型，會在答案前先產生檢查、改寫或重算的文字。例如先試 A 解法，發現某一步有問題，再換 B 解法。下一步生成時，前面已寫出的內容會一起成為輸入，因此「剛才找到的中間值」或「剛才排除的錯法」能影響後面的答案。</p><p>這裡觀察的是課堂介面顯示出來的推理文字。原片 12:02 投影片寫 Gemini Flash；影片說明已更正為 <strong>Gemini Flash Thinking</strong>。稍後我們會把這段文字放回自迴歸生成流程，看看多生成幾個 token，究竟多做了哪些計算。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-00760.jpg\"><img alt=\"直接回答與先產生推理文字再回答的流程對照\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-00760.jpg\" width=\"1280\"/></a><figcaption>下半部先產生幾個候選解法與檢查，再輸出答案。投影片中的 Gemini 型號採影片說明的更正。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=760\">原片 12:40</a></figcaption></figure>"
+      },
+      {
+        "id": "fictional-comparison",
+        "title": "姜子牙對上鄧不利多：比較之前，先把規則寫進問題",
+        "html": "<p>老師故意選了一個沒有標準勝負的跨作品題目：姜子牙與鄧不利多處於同一時空、各自巔峰、有充分準備時間，公平對決且沒有外援。這些條件會改變模型應該比較什麼：準備時間讓佈置型能力變重要，「沒有外援」則把求助其他角色排除。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-00810.jpg\"><img alt=\"跨作品對決提示與兩名角色圖像\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-00810.jpg\" width=\"1280\"/></a><figcaption>題目上半部明列時空、狀態、準備時間與外援條件。先讀這些條件，才知道後面每一項推論在回答哪個版本的問題。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=810\">原片 13:30</a></figcaption></figure><p>DeepSeek 顯示的文字來回考慮法寶、速度、防禦與作戰方式。原片刻意圈出「總的來說」之後又出現「不過需要考慮」，讓人看見它重新打開前面的判斷。讀這段時，可以把每次轉折改寫成一個問題：是哪個新增條件讓結論要再算一次？</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-00870.jpg\"><img alt=\"DeepSeek 輸出在小結之後又加入新的考慮\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-00870.jpg\" width=\"1280\"/></a><figcaption>這段輸出先做小結，再加入新的防禦條件。底部接著進入正式回答；圖中保留的是課堂可見的生成文字。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=870\">原片 14:30</a></figcaption></figure><p>老師接著把這些文字交給 Claude 畫成比較圖，優劣勢變得容易掃讀，也更容易看到內容錯在哪裡。老師指出，圖中把「十絕陣」歸到姜子牙的能力項下。把文字整理成圖時，應逐項對回角色設定；圖的作用是讓關係更容易檢查。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-00930.jpg\"><img alt=\"Claude 將推理文字整理成姜子牙與鄧不利多的能力比較圖\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-00930.jpg\" width=\"1280\"/></a><figcaption>比較圖把法術、速度、防禦與戰況拆開，也把原回答的具體敘述保留下來。老師在此指出「十絕陣」那一項的歸屬問題。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=930\">原片 15:30</a></figcaption></figure>"
+      },
+      {
+        "id": "agent-feedback",
+        "title": "餐廳客滿後，Agent 要把剛才發生的事接進下一步",
+        "html": "<p>訂餐廳的流程一開始很普通：問想吃什麼，打電話訂 A。真正需要規劃的地方出現在「A 客滿」之後。系統要記住這個結果，搜尋另一家 B，確認使用者接受，再去訂 B。這一輪的工具結果改變了下一個動作。</p><p>把它寫成資料流，就是「目前目標＋已知情況」進模型，模型決定下一步，工具執行後回傳結果，再接回目前情況。圖上的「不要訂餐廳 A」可以存在這次工作紀錄或上下文中；實作時先追這份紀錄如何更新，就能理解它怎麼避免繞回同一個失敗選項。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-01230.jpg\"><img alt=\"AI Agent 訂餐廳 A 失敗後搜尋 B 並重新確認的完整對話流程\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-01230.jpg\" width=\"1280\"/></a><figcaption>客滿回報讓路線轉向搜尋 B。右側保留 A 這次不可訂的資訊，供後續規劃使用。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=1230\">原片 20:30</a></figcaption></figure><p>需要接上實際工具呼叫時，可接著讀<a href=\"#/lesson/agent-tool-loop\">Agent 的工具迴圈</a>；想看規劃與搜尋方法，則看<a href=\"#/lesson/agent-planning-2025\">AI Agent 原理與規劃</a>。</p>"
+      },
+      {
+        "id": "research-as-next-action",
+        "title": "搜尋結果也能決定下一個搜尋詞",
+        "html": "<p>Deep Research 的課堂例子問中橫公路的歷史沿革。畫面中的系統先找興建與路線，再沿著搜尋結果追支線、災害與改道。這類工作沒有一開始就列好所有查詢；新讀到的線索會指出下一個缺口。</p><p>因此，完成一份研究報告要保留的不只是最後的文章，還有「哪個結論來自哪份資料」。例如文章提到一次改道，下一步就應查時間、路段與原始紀錄。這些具體問題，讓搜尋從廣泛找資料逐漸收斂到可支撐段落的證據。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-01350.jpg\"><img alt=\"Deep Research 查中橫歷史時，依序追路線、支線與改道的搜尋紀錄\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-01350.jpg\" width=\"1280\"/></a><figcaption>右欄的搜尋詞隨前一步讀到的內容改變。這裡關注的是查詢如何接續；左欄是當時的研究任務與回報介面。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=1350\">原片 22:30</a></figcaption></figure>"
+      },
+      {
+        "id": "screen-to-action",
+        "title": "「移動到座標、按 Enter」也可以是模型的輸出",
+        "html": "<p>同樣的迴圈可以接到滑鼠與鍵盤。模型讀入任務與目前畫面，輸出像「把滑鼠移到某個座標」或「按 Enter」的動作描述。外面的執行器做完動作，擷取新的畫面，再讓模型決定下一步。把網頁狀態重新送回來，系統才有辦法知道剛才是否真的點到要找的位置。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-01440.jpg\"><img alt=\"螢幕截圖與任務輸入語言模型，輸出滑鼠座標和鍵盤動作\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-01440.jpg\" width=\"1280\"/></a><figcaption>左側是畫面、上方是任務，右側是可以交給執行器的動作。下一輪再使用動作後的新畫面。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=1440\">原片 24:00</a></figcaption></figure><p>課堂讓 Operator 尋找加簽表單。它曾走錯位置，之後回到課程網頁，找到表單；進到登入需求時，工作停在需要人的那一步。這個例子最適合追三個狀態：目前在哪一頁、這次想找到什麼、上一個點擊帶來什麼結果。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-01530.jpg\"><img alt=\"Operator 已開啟課程加簽與旁聽登記表單\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-01530.jpg\" width=\"1280\"/></a><figcaption>這一幀已到「機器學習 2025 春季班 加簽與旁聽登記表單」。原任務仍顯示在左下，方便對照目前進度。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=1530\">原片 25:30</a></figcaption></figure>"
+      },
+      {
+        "id": "coding-agent",
+        "title": "程式能跑了以後，評分結果還會再推動下一輪",
+        "html": "<p>寫程式的 Agent 先根據作業說明與資料產生訓練程式。執行若報錯，錯誤訊息就成為修正依據；程式能跑完後，驗證集分數又成為下一輪修改的依據。這兩種回饋解決的問題不同：錯誤訊息指出程式哪裡沒執行成功，驗證分數則告訴它目前的方法做得如何。</p><p>圖中的 50% 與 75% 是課堂用來說明迴圈的例子。實際做作業時，要把資料切分、評分方式與每一版程式一起保存，才能知道分數的變化來自哪次修改。春季 HW2 就把這條流程做成可操作的任務。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-01650.jpg\"><img alt=\"Agent 寫訓練程式、除錯、觀察驗證分數並修改模型\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-01650.jpg\" width=\"1280\"/></a><figcaption>流程先經過 Debug，再用 dev set 的結果決定是否修改模型。兩個回饋入口都會回到下一版程式。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=1650\">原片 27:30</a></figcaption></figure><p>完整程式與評分接法見<a href=\"#/lesson/tabular-agent-workshop-2025\">AI Agent 2：用代理完成表格資料任務</a>。</p>"
+      },
+      {
+        "id": "finite-units",
+        "title": "文字、聲音、圖片，都先選一種可處理的基本單位",
+        "html": "<p>一句話可以拆成文字片段；一段數位聲音可以拆成依時間排列的取樣值；一張數位影像則能從像素開始描述。模型要產生複雜物件，得先選定它每一步處理的單位，以及每個單位有哪些可能值。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-01770.jpg\"><img alt=\"數位聲音波形與其中一個振幅值 0.80\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-01770.jpg\" width=\"1280\"/></a><figcaption>波形把一段聲音拆成不同時間位置的振幅。原片拿其中一個值 0.80 當作基本單位的例子。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=1770\">原片 29:30</a></figcaption></figure><p>若以 8 位元記錄一個取樣值，就有 2<sup>8</sup>＝256 種編碼。實務上也能先用編碼器把一小段聲音或影像壓成較有效率的表示。原課把這些可供模型處理的單位統稱為 token；選什麼 token，會同時影響序列多長、每步有多少選項，以及最後怎麼還原內容。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-01890.jpg\"><img alt=\"不同模態由有限選擇的 token 組成，影像和語音也可採壓縮表示\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-01890.jpg\" width=\"1280\"/></a><figcaption>下方列出文字、像素與聲音取樣的直觀例子，旁邊也標出影像和語音可使用更有效率的基本單位。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=1890\">原片 31:30</a></figcaption></figure>"
+      },
+      {
+        "id": "tree-as-sequence",
+        "title": "樹有分支，怎麼排成一條序列？",
+        "html": "<p>「deep learning is very powerful」在投影片中是一棵樹：最上層 S 是句子，左邊 NP 是名詞片語，右邊 VP 是動詞片語；VP 裡還有 ADJV，收著 very powerful。這個結構除了單字順序，還包含哪些字屬於同一組。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-01950.jpg\"><img alt=\"句法樹與對應括號序列，標示 S、NP、VP、ADJV\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-01950.jpg\" width=\"1280\"/></a><figcaption>下方用括號留下每一組的邊界。讀到最後連續三個右括號時，依序結束 ADJV、VP 與整個 S。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=1950\">原片 32:30</a></figcaption></figure><p>把「進入一個節點」寫成左括號與節點名稱，依序寫下子節點，離開時補右括號，就得到：</p><pre aria-label=\"句法樹的括號序列\" role=\"region\" tabindex=\"0\"><code>( S ( NP deep learning ) ( VP is ( ADJV very powerful ) ) )</code></pre><p>括號讓一維序列保有分支資訊。這個想法也能用在程式語法樹、巢狀清單與結構化資料：先設計好表示法，生成完再依表示法還原結構。</p>"
+      },
+      {
+        "id": "tree-round-trip",
+        "title": "讀回同一棵樹，才知道表示法有沒有留下結構",
+        "html": "<p>跟跑程式把每個括號、節點標籤與單字各算一個符號，總共 17 個。遇到左括號就進入一層，遇到右括號就結束一層；最高到三層，最後回到零。程式同時把序列解析回巢狀清單，再與原本的樹逐項比較，結果相同。</p><figure><a href=\"assets/experiments/spring-intro-genai2025/tree-sequence.png\"><img alt=\"括號序列在每個位置的巢狀深度，最高三層，結尾回到零\" height=\"693\" loading=\"lazy\" src=\"assets/experiments/spring-intro-genai2025/tree-sequence.png\" width=\"1774\"/></a><figcaption>橘點是括號；階梯高度表示讀完該符號後，還有幾組尚未關閉。圖中的 17 是這個表示法的符號數。</figcaption></figure><p>可以把 very powerful 改成 very very powerful，再跑一次。葉節點多一個，序列變成 18 個符號，最深仍是三層。若想增加深度，就要真的加一組巢狀結構；多寫一個字只會延長序列。</p>"
+      },
+      {
+        "id": "autoregressive-loop",
+        "title": "生成下一個 token 時，剛才寫過的內容會一起回來",
+        "html": "<p>自迴歸生成每次決定一個新 token。第一步讀原始輸入 \\(x\\)，產生 \\(y_1\\)；第二步讀 \\(x\\) 與 \\(y_1\\)，產生 \\(y_2\\)。每產生一個新單位，就把它接到可供後續使用的前綴。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02160.jpg\"><img alt=\"自迴歸生成從輸入產生第一個 token，依次接回前綴，最後產生 end\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02160.jpg\" width=\"1280\"/></a><figcaption>右側逐行多放一個已生成的 token，最後一行產生結束訊號。這個前綴如何擴充，是後面推理與對話共用的機制。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=2160\">原片 36:00</a></figcaption></figure><p>模型在第 \\(t\\) 步計算的是 \\(p_\\theta(y_t\\mid x,y_1,\\ldots,y_{t-1})\\)。外面的選擇規則再從這個分布挑一個 token。遇到設定的結束符，或達到生成長度上限，這次生成就收尾。</p><p>因此，推理文字、工具回報與對話紀錄只要被放進前綴，都有機會改變後續分布。實際 token、聊天模板與生成設定的跟跑，可接<a href=\"#/lesson/genai-fundamentals-2025-workshop\">生成式 AI 基礎實作</a>。</p>"
+      },
+      {
+        "id": "mixed-token-input",
+        "title": "輸入是圖片、輸出是文字，也能接成有順序的表示",
+        "html": "<p>看圖回答時，前面先放圖片的表示，後面接逐步產生的文字。模型每次看到的前綴含有兩種來源，輸出端則依當前任務挑下一個文字單位。原片把不同模態的基本單位畫成不同顏色，方便追資料的去向。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02310.jpg\"><img alt=\"影像與文字的表示串接成下一個 token 的輸入\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02310.jpg\" width=\"1280\"/></a><figcaption>下方橘色是影像表示，綠色是文字表示；右側把兩者排進同一段輸入。圖中的加號表示串接資料序列。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=2310\">原片 38:30</a></figcaption></figure><p>課堂用一個數字例子說明候選集合：文字有 30,000 種、影像有 4,096 種，而且兩組 ID 互不重疊，合起來就有 34,096 種。結束符與聊天格式等控制符，再依該模型的詞表計入。實際系統也會用連續向量或模態專屬模組，這一段先抓住「資料先被表示，再依順序交給模型」的流程。</p>"
+      },
+      {
+        "id": "next-token-distribution",
+        "title": "「台灣大」後面接哪個字，是一整排候選分數",
+        "html": "<p>輸入「台灣大」時，下一個字可能接「學」，也可能接「車」或其他內容。類神經網路把目前的前綴轉成一排候選分數，再得到下一個 token 的機率分布。原圖只畫出部分候選，最高的柱子是「學」。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02430.jpg\"><img alt=\"台灣大輸入神經網路，輸出學、車等下一個 token 的候選分數\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02430.jpg\" width=\"1280\"/></a><figcaption>下方函數讀入前綴，上方是一排候選。柱子的高低會隨前文改變，選出一個之後再進下一輪。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=2430\">原片 40:30</a></figcaption></figure><p>如果前文談大學，和前文談交通，合理的接法就可能不同。模型要學的是大量這類條件關係：讀過這段上下文後，什麼後續比較常出現、比較符合訓練要求。接下來要問的就是，這個看起來很大的函數，裡面怎麼分工？</p>"
+      },
+      {
+        "id": "layers-compose",
+        "title": "把一個大函數拆成幾層，中間結果就有了自己的位置",
+        "html": "<p>先把輸入表示成向量序列 \\(h_0\\)。第一層算出 \\(h_1=f_1(h_0)\\)，第二層算 \\(h_2=f_2(h_1)\\)，一路到 \\(h_L\\)，再由輸出端讀成下一個 token 的分數。每一層都接著上一層的結果往下算。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02520.jpg\"><img alt=\"神經網路多層轉換輸入向量，最上方輸出 token 分數\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02520.jpg\" width=\"1280\"/></a><figcaption>每一排是一次表示轉換。垂直方向追同一位置經過哪些層；水平方向則是序列中的不同位置。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=2520\">原片 42:00</a></figcaption></figure><p>寫成合成函數，就是 \\(f=f_L\\circ\\cdots\\circ f_2\\circ f_1\\)。中間的 \\(h_1,h_2,\\ldots\\) 讓模型有空間先抽出某些關係，再把這些關係組起來。課堂接著用三個數相加，把「拆成幾步」能省下什麼算得很直觀。</p>"
+      },
+      {
+        "id": "thousand-entry-table",
+        "title": "把三數相加全部背下來，需要 1,000 筆",
+        "html": "<p>假設每個輸入都是 0–9 的整數，任務是回傳 a＋b＋c。最直接的查表方法，把每個三數組合都存成一筆：例如 (7,8,9) 對應 24。三個位置各有十種選擇，所以共有 10×10×10＝1,000 筆。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02610.jpg\"><img alt=\"三數相加的一張大表與先加前兩個數的兩層流程\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02610.jpg\" width=\"1280\"/></a><figcaption>左側一次接三個數；右側先算 a＋b，把結果 b′留給下一層。這張圖正在建立分工，還沒寫出第二張表的筆數。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=2610\">原片 43:30</a></figcaption></figure><p>答案雖然只落在 0–27，查表時仍要知道每組輸入該拿哪個答案。若把所有對應都獨立存起來，成本就跟輸入組合數一起增加。這裡的一筆成本，指「一組輸入對應一個輸出」的查表紀錄。</p>"
+      },
+      {
+        "id": "two-tables",
+        "title": "先算 a＋b，第二張表為什麼是 19×10？",
+        "html": "<p>第一張表只看 a 與 b，需要 10×10＝100 筆。它輸出的和從 0 到 18，兩端都算進去，共有 19 個可能值。第二張表讀這個中間和與 c，因此需要 19×10＝190 筆。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02640.jpg\"><img alt=\"三數相加拆成 10乘10 與19乘10 兩張表\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02640.jpg\" width=\"1280\"/></a><figcaption>完整流程的兩張表分別是 100 與 190 筆；中間和的範圍 0–18，決定了第二張表的第一個維度。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=2640\">原片 44:00</a></figcaption></figure><p>總計 \\(100+190=290\\) 筆，比 1,000 筆少了 710 筆，也就是 71%。每道題的查詢次數則從一次變成兩次。先把某個中間關係算出來，再讓不同輸入共用它，這就是這個查表例子裡「深度」省下儲存量的原因。</p><p>把數字範圍改成 \\(0,\\ldots,B-1\\)，完整表有 \\(B^3\\) 筆，第一張表有 \\(B^2\\) 筆，第二張表有 \\(B(2B-1)\\) 筆；其中 \\(2B-1\\) 是兩數和的可能值數。兩張表加起來是 \\(3B^2-B\\) 筆，整數 \\(B\\geq3\\) 時，這個總數才小於完整表。</p><p>自己重跑一個小範圍就能看見差別：把 <code>digit_base</code> 改成 2，三個輸入都只取 0 或 1。完整表存 8 筆，兩張分開的表則存 4＋6＝10 筆，每道題還要查兩次。下一節的共用表設計只存 6 筆，兩步讀同一張表；這三種設計枚舉全部 8 組輸入，都得到相同的和。儲存量要一起看輸入範圍、中間結果的種類，以及表能否共用。</p>"
+      },
+      {
+        "id": "one-shared-table",
+        "title": "再走一步：兩次都查同一張表，190 筆就夠了",
+        "html": "<p>看第二張表的範圍：第一個輸入可以是 0–18，第二個輸入可以是 0–9。它已經包含「兩個 0–9 的數相加」需要的全部格子。因此，第一步也能直接使用這張表，兩步共用同一份對應關係。</p><figure><a href=\"assets/experiments/spring-intro-genai2025/lookup-counts.png\"><img alt=\"三數相加的三種儲存設計：1000筆、兩表290筆、共用表190筆\" height=\"770\" loading=\"lazy\" src=\"assets/experiments/spring-intro-genai2025/lookup-counts.png\" width=\"1366\"/></a><figcaption>程式實際建立三種查表設計，分別存 1,000、290、190 筆。柱下列出每題查詢次數，方便同時比較儲存量與計算步數。</figcaption></figure><p>以 7＋8＋9 為例，先查 T(7,8) 得 15，再查 T(15,9) 得 24。兩次讀取同一張 T，輸入與輸出卻改變了。這是本篇沿原課查表例子加做的延伸：把「分成兩步」與「兩步共用內容」分開觀察。</p><figure><a href=\"assets/experiments/spring-intro-genai2025/lookup-trace.png\"><img alt=\"右側加法表中先查7加8得到15，再查15加9得到24\" height=\"949\" loading=\"lazy\" src=\"assets/experiments/spring-intro-genai2025/lookup-trace.png\" width=\"1415\"/></a><figcaption>右表的橘框先算 7＋8，紅框再讀 15＋9。左表的全部輸入範圍都被右表包含，所以共用右表後可以省去左表。</figcaption></figure>"
+      },
+      {
+        "id": "enumerate-all-inputs",
+        "title": "把 1,000 組輸入全算一次，看共用後答案有沒有改",
+        "html": "<p>跟跑程式列舉全部 1,000 組輸入，逐一比較直接相加、分成兩張表與共用一張表的結果。兩種拆解都得到零個不一致的輸入。你可以直接沿著這段核心程式讀一次：</p><pre aria-label=\"共用加法表的逐組比對\" role=\"region\" tabindex=\"0\"><code>from itertools import product\nshared = {(s, d): s + d\n          for s in range(19)\n          for d in range(10)}\n\nfor a, b, c in product(range(10), repeat=3):\n    answer = shared[shared[a, b], c]\n    assert answer == a + b + c</code></pre><p>這個例子的成本採查表筆數與讀取次數；類神經網路則把關係存在可訓練的數值參數裡。讀完算例後，接下來可以帶著一個更具體的問題看模型：它在哪裡重用同一套參數，又把哪一份中間結果交給下一次計算？</p>"
+      },
+      {
+        "id": "repeat-computation",
+        "title": "多產生一個中間步驟，就多用一次模型",
+        "html": "<p>一個固定深度的模型，算出下一個 token 時會經過固定的一組層。若直接交答案，能做的中間轉換受這次計算路徑限制。若先寫下中間結果，後面生成時就能再讀它、再經過模型，接著完成下一段計算。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02700.jpg\"><img alt=\"問題經過固定層數後產生答案的示意\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02700.jpg\" width=\"1280\"/></a><figcaption>左側是一次穿過模型的計算。老師用「層數不夠」引出後面的重複生成：如何讓中間結果接著參與下一次運算？ <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=2700\">原片 45:00</a></figcaption></figure><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02790.jpg\"><img alt=\"多個推理 token 依序產生，每一步重複使用模型各層\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02790.jpg\" width=\"1280\"/></a><figcaption>水平方向依序展開多次生成，每一欄再經過同一個模型。前面生成的黃色 token 逐步成為後面的輸入。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=2790\">原片 46:30</a></figcaption></figure><p>這條路徑裡，參數 \\(\\theta\\) 保持不變，前綴與中間狀態持續改變。課堂另外提到 ALBERT：它把跨層參數共用放進模型架構，預設連 attention 與 FFN 都跨層共用。<a href=\"https://arxiv.org/abs/1909.11942v6\">ALBERT §3.1</a> 的重點也是反覆使用同一組參數來轉換狀態。讀這兩種做法時，可以分別追「層與層之間」以及「生成步與生成步之間」的共用位置。</p>"
+      },
+      {
+        "id": "s1-budget",
+        "title": "s1 的 Wait 接在哪裡，為什麼會繼續算？",
+        "html": "<p>s1 把推論時願意花的計算量，化成思考段可以使用的 token 預算。原片的橫軸寫 Average thinking time，但括號已標出單位是 tokens：越往右，平均產生的思考 token 越多。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02850.jpg\"><img alt=\"s1 三個測試集的平均思考 token 數與正確率曲線\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02850.jpg\" width=\"1280\"/></a><figcaption>三張圖分別對應 MATH500、AIME24、GPQA Diamond。比較同一張圖中不同預算的結果，先讀橫軸 token 數與縱軸正確率。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=2850\">原片 47:30</a></figcaption></figure><p><a href=\"https://arxiv.org/abs/2501.19393v1\">s1 原論文 §3</a> 的做法很具體：想縮短時，在達到預算後接上<strong>思考結束的分隔符</strong>和「Final Answer:」，讓模型轉入回答；想延長時，當模型準備結束思考，就抑制那個分隔符，並接上「Wait」，讓它再延續一段推理。</p><figure><a href=\"assets/papers/spring-intro-genai2025/s1-wait.png\"><img alt=\"s1 論文中的 raspberry 計數例子，Wait 後把兩個 r 修正為三個\" height=\"460\" loading=\"lazy\" src=\"assets/papers/spring-intro-genai2025/s1-wait.png\" width=\"484\"/></a><figcaption>s1 論文 v1 Figure 3。模型先把 raspberry 中的 r 算成 2，接上 Wait 後重新逐字檢查，最後回答 3。</figcaption></figure><p>所以實作要找的是思考段的結束位置，以及如何把下一步導向繼續思考或輸出答案。論文這個例子中，新增的字母檢查確實改變了答案；若後面開始重複原本的內容，就得重新衡量那段預算帶來的收穫。</p>"
+      },
+      {
+        "id": "s1-counts",
+        "title": "50.0% 變 56.7%，在這個測試裡就是多答對兩題",
+        "html": "<p>s1 論文先以 1,000 筆推理示範微調 Qwen2.5-32B-Instruct，得到 s1-32B，再比較不同推論預算。Table 1 的 AIME24 共 30 題：不使用 budget forcing 的那列是 50.0%，使用後的 s1-32B 列是 56.7%。</p><figure><a href=\"assets/papers/spring-intro-genai2025/s1-table1.png\"><img alt=\"s1 論文 Table 1 含有無 budget forcing 的 AIME、MATH500、GPQA 結果\" height=\"826\" loading=\"lazy\" src=\"assets/papers/spring-intro-genai2025/s1-table1.png\" width=\"516\"/></a><figcaption>讀表底部的 s1 w/o BF 與 s1-32B 兩列。BF 是 budget forcing；AIME2024 欄位分別為 50.0 與 56.7。</figcaption></figure><p>換回題數，分別是 \\(15/30\\) 與 \\(17/30\\)，總答對數多兩題；正確率增加約 6.7 個百分點。若以原本 15 題為分母，答對數的相對增加則是 \\(2/15\\approx13.3\\%\\)。跟跑程式把這三個量都列出來，避免把百分點與相對比例讀成同一個數字。</p><p>論文 Table 4 還有「延長兩次、每次加 Wait」的另一組比較，得到 53.3%。要重現某個結果，就連同表格、預算與解碼方式一起選定。本節重算的是 Table 1 的比例；更完整的推理預算配置，可接<a href=\"#/lesson/reasoning-scaling\">推理時增加計算的各種做法</a>。</p>"
+      },
+      {
+        "id": "inside-a-layer",
+        "title": "Attention 混合位置，FFN 接著轉換每個位置的表示",
+        "html": "<p>序列裡的詞會互相提供線索。自注意力（self-attention）根據目前各位置的表示，決定這個位置應讀取哪些其他位置的資訊，再把資訊混合起來。例如讀到「它」時，前面的名詞就可能是重要線索。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02940.jpg\"><img alt=\"Self-attention 混合序列資訊，後續前饋層處理各位置表示\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-02940.jpg\" width=\"1280\"/></a><figcaption>左圖強調多個位置如何提供資訊；右圖把 attention 與後面的逐位置轉換排在一起。綠色小層在不同位置使用相同的轉換規則。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=2940\">原片 49:00</a></figcaption></figure><p>接著的前饋網路（FFN）在各位置使用同一組參數，轉換剛更新的表示。這樣一層層重複，資訊先跨位置流動，再在各位置加工。用來生成文字的模型，還會透過因果遮罩限定每個位置可讀的前文；訓練時就能把許多位置一起算，同時保留逐步預測的條件。</p><p>想實際查看各層向量、attention 與輸出機率，可接<a href=\"#/lesson/llm-anatomy-workshop\">解剖大型語言模型</a>。</p>"
+      },
+      {
+        "id": "longer-prefix-cost",
+        "title": "思考變長後，模型每一步要讀的前文也變長",
+        "html": "<p>多寫中間步驟會增加可用資訊，也會增加後續要處理的前綴。原片把長長的 reasoning 放在原始輸入之後：最後一個答案 token 生成時，前面已經有許多思考位置可以讀。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03090.jpg\"><img alt=\"原始輸入加上很長推理序列，進入 Transformer 的 attention\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03090.jpg\" width=\"1280\"/></a><figcaption>黃色長條是逐步累積的推理文字。原圖要追的是輸入長度增加後，attention 需要處理的範圍。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=3090\">原片 51:30</a></figcaption></figure><p>實作會用 KV Cache 保存前面已算出的 key、value，讓新一步沿用它們。隨前綴變長，這份快取需要保存更多位置，新 token 的 attention 也有更多位置可查。這讓「值得多想多久」變成一個可以用正確率、生成長度與延遲一起衡量的問題。</p><p>課堂因此預告 Mamba 與混合架構等後續主題；這裡先把長度造成的成本記清楚。快取的資料去向與實算見<a href=\"#/lesson/kv-cache\">KV Cache</a>。</p>"
+      },
+      {
+        "id": "architecture-parameters",
+        "title": "7B 的「有多少個參數」，和每個參數的值怎麼來",
+        "html": "<p>架構決定資料如何流動：用多少層、每層多寬、哪些地方共享參數、哪些位置互相讀取。選定這些設計後，就決定了需要多少數值格子；訓練再根據資料調整格子裡的值。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03310.jpg\"><img alt=\"模型架構與參數數值的分工，並說明7B和70B的參數規模\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03310.jpg\" width=\"1280\"/></a><figcaption>左下明寫參數數量屬於架構的一部分；右下的參數則指要從訓練資料學出的數值。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=3310\">原片 55:10</a></figcaption></figure><p>B 是 billion，也就是十億，因此 7B 是 70 億個參數，70B 是 700 億個。數量改變會影響儲存與計算需求；同樣數量也可以放進不同的架構。看一個模型時，可以先問它的資料流，再問有多少可訓練數值，以及這些數值怎麼被資料推到目前的位置。</p>"
+      },
+      {
+        "id": "training-next-token",
+        "title": "一份完整回答，可以拆成很多個「下一步應該是什麼」",
+        "html": "<p>沿投影片的逐字簡化例，問題「你是誰？」要接「我是人工智慧」。第一筆前綴是問題本身，目標為「我」；下一筆把「我」放進前綴，目標為「是」；一路延續，完整回答之後再以結束符為目標。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03450.jpg\"><img alt=\"訓練資料把你是誰、程式與數學回答拆成下一個 token 配對\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03450.jpg\" width=\"1280\"/></a><figcaption>右表把問答、程式與數學解題，都寫成前綴與下一個單位的配對。左側示意訓練希望提高正確下一步的分數。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=3450\">原片 57:30</a></figcaption></figure><p>常見的目標是把正確後續的負對數機率加起來：</p><p>\\[L=-\\sum_t\\log p_\\theta(y_t\\mid x,y_1,\\ldots,y_{t-1}).\\]</p><p>正確 token 的機率提高，這一項 loss 就下降。訓練時使用資料裡的正確前綴，並可把許多位置平行計分；更新方向再透過梯度傳回參數。若想把 loss、資料與更新步驟完整接起來，可讀<a href=\"#/lesson/llm-learning-journey-2025\">語言模型如何學會回答</a>。</p>"
+      },
+      {
+        "id": "classification-to-generalist",
+        "title": "每一步都是選擇題，任務卻可以千變萬化",
+        "html": "<p>信用卡盜刷偵測、垃圾郵件辨識，都可以把輸入對到一組有限類別。語言生成的每一步也做有限選擇：從詞表裡挑下一個 token。當很多步串起來，輸出就能變成一段翻譯、摘要、程式或解題文字。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03510.jpg\"><img alt=\"機器學習分類問題的盜刷、郵件與圍棋例子\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03510.jpg\" width=\"1280\"/></a><figcaption>投影片用盜刷、垃圾郵件與圍棋說明分類式決策。生成文字則把下一個 token 當作每一步的候選類別。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=3510\">原片 58:30</a></figcaption></figure><p>過去可以為翻譯專門訓練一個系統；通用文字模型則把「請翻成英文」這類任務要求也放進輸入。同一段原文，換成「請摘要」，後面期待的輸出就跟著改變。接下來要看的突破，是模型怎麼把多種語言、多種任務一起學進共享的計算裡。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03630.jpg\"><img alt=\"專門翻譯系統與依提示執行翻譯的通用模型\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03630.jpg\" width=\"1280\"/></a><figcaption>上方翻譯系統的工作已由系統用途決定；下方把翻譯要求寫成輸入指令，讓通用模型依指令選擇工作。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=3630\">原片 1:00:30</a></figcaption></figure>"
+      },
+      {
+        "id": "language-pair-count",
+        "title": "7,000 種語言，為什麼會冒出近 4,900 萬個翻譯方向？",
+        "html": "<p>原課用約 7,000 種語言做一個規模假設。若每個來源語言到每個目標語言都各做一套系統，粗算是 7,000×7,000。把同語言對自己的情況扣掉，精確的有向配對數是 7,000×6,999＝48,993,000。中翻英與英翻中各算一個方向。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03690.jpg\"><img alt=\"不同語言對各做模型與共用翻譯模型的對照\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03690.jpg\" width=\"1280\"/></a><figcaption>左側分別做中英、德英、德法翻譯；右側把任務指令放進共用模型，讓同一套計算服務不同方向。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=3690\">原片 1:01:30</a></figcaption></figure><figure><a href=\"assets/experiments/spring-intro-genai2025/language-pairs.png\"><img alt=\"語言數與有向翻譯方向數的成長曲線\" height=\"814\" loading=\"lazy\" src=\"assets/experiments/spring-intro-genai2025/language-pairs.png\" width=\"1313\"/></a><figcaption>本篇依 N(N−1) 計算配對數，兩軸使用對數刻度。7,000 是沿用課堂的規模假設。</figcaption></figure><p>共用模型把問題改寫成：能否讓同一組參數讀懂不同語言，並由輸入告訴它這次要翻去哪一種語言？這同時改變模型維護的方式，也讓不同翻譯方向有機會互相提供訓練訊號。</p>"
+      },
+      {
+        "id": "unseen-language-pair",
+        "title": "看過兩種語言，接著測沒直接教過的語言對",
+        "html": "<p>投影片先用中英、德英、德法三種訓練方向，提出能否延伸到中翻法的問題。這裡要追的是新組合：模型已在其他方向接觸這些語言，現在把來源與目標換成沒有直接練過的配對。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03720.jpg\"><img alt=\"共用模型嘗試中文到法文，而訓練方向是中英、德英與德法\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03720.jpg\" width=\"1280\"/></a><figcaption>右側改成中文輸入、法文輸出；左側仍保留原先的三種訓練方向，方便辨認哪個配對是新問題。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=3720\">原片 1:02:00</a></figcaption></figure><p><a href=\"https://research.google/blog/zero-shot-translation-with-googles-multilingual-neural-machine-translation-system/\">Google 2016 年的研究介紹</a>用日英雙向、韓英雙向訓練共享模型，再測日韓雙向翻譯。輸入前加上目標語言標記，例如指向韓文的標記；其餘 encoder、decoder、attention 與詞表由各方向共用。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03750.jpg\"><img alt=\"Google 多語言模型示範未直接訓練過的日文到韓文方向\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03750.jpg\" width=\"1280\"/></a><figcaption>圖中的虛線示範日文直接翻成韓文；訓練曾分別使用日英與韓英雙向資料。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=3750\">原片 1:02:30</a></figcaption></figure><p>這種設定稱為 zero-shot translation：測試的語言配對沒有直接平行句對，個別語言則已在訓練中的來源端或目標端出現。要整理自己的實驗，就列出訓練方向與測試方向，讓「新在哪個組合」一眼可見。</p>"
+      },
+      {
+        "id": "read-the-clusters",
+        "title": "這張群聚圖裡，一個點是一個翻譯步驟",
+        "html": "<p>原圖把模型翻譯時的內部表示投影到三維。研究者準備 74 組意思相同的英、日、韓句子，每組各跑六個有向翻譯，總共 444 次翻譯；過程產生 9,978 個 context vectors。每個向量是在一個解碼步驟中，依 attention 權重混合 encoder 狀態後得到的資訊。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03780.jpg\"><img alt=\"多語翻譯的 context vector 經 t-SNE 投影，同義句群聚與來源語言配色\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03780.jpg\" width=\"1280\"/></a><figcaption>左側大圖按原句意思著色，同一群裡常出現相同顏色；右下把同一群改按來源語言著色，可看到不同語言的點落在相近區域。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=3780\">原片 1:03:00</a></figcaption></figure><p><a href=\"https://arxiv.org/abs/1611.04558v2\">原論文 §5、Figure 2</a> 用 t-SNE 把高維向量投影成可觀看的圖。讀左圖時追的是「意思相同的句子是否靠近」，讀右下圖時追的是「這一群是否包含不同來源語言」。研究者把這種跨語言的相近表示，解讀為共享語意空間的線索。</p><p>同一節也展示其他模型會留下較分離的群，因此判讀時要連同訓練語言方向與翻譯結果一起看。若你自己抽出向量來畫圖，每個點對應什麼位置、顏色代表什麼，都要先保存清楚。</p>"
+      },
+      {
+        "id": "decanlp-questions",
+        "title": "翻譯、摘要、情緒分類，可以共用「問題＋內容＋答案」",
+        "html": "<p>多語言共用之後，再把不同任務也寫成同一種介面。decaNLP 把十種 NLP 任務都整理成 question、context、answer：問題說明要做什麼，內容提供這次處理的材料，答案給出目標輸出。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03840.jpg\"><img alt=\"decaNLP 十種任務皆以 Question、Context、Answer 三欄呈現\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03840.jpg\" width=\"1280\"/></a><figcaption>原表列出十個任務的例子。同一欄位格式可以裝翻譯、情緒、SQL 與代名詞判斷，任務要求由 question 指明。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=3840\">原片 1:04:00</a></figcaption></figure><table><caption>沿同一介面寫三種任務</caption><thead><tr><th scope=\"col\">任務</th><th scope=\"col\">問題怎麼說</th><th scope=\"col\">答案長什麼樣</th></tr></thead><tbody><tr><th scope=\"row\">翻譯</th><td>把這段英文翻成德文</td><td>一段德文</td></tr><tr><th scope=\"row\">情緒分類</th><td>這句評論是正面還是負面？</td><td>正面或負面標籤</td></tr><tr><th scope=\"row\">語意剖析</th><td>把這個查詢需求寫成 SQL</td><td>一段 SQL</td></tr></tbody></table><p>十項任務還包括問答、摘要、自然語言推論、語意角色標註、關係抽取、目標導向對話與代名詞判斷。<a href=\"https://arxiv.org/abs/1806.08730v1\">原論文</a>的 MQAN 共用同一套模組與參數，解碼時可從內容複製詞、從問題複製詞，或從輸出詞表生成詞。例如情緒題的候選標籤出現在問題中，翻譯則通常需要生成另一種語言的詞。</p>"
+      },
+      {
+        "id": "shared-encoder",
+        "title": "第一種共用：先讀懂輸入，再接不同任務的輸出端",
+        "html": "<p>把通用模型當 encoder 時，它先將文章變成一串表示。摘要模型與翻譯模型都能使用這串表示，再各自接上符合任務的計算。共用的是前面的讀取與表示能力，任務專屬部分放在後面。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03990.jpg\"><img alt=\"共享 encoder 產生表示，後接摘要與翻譯的特化模型\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-03990.jpg\" width=\"1280\"/></a><figcaption>同一個編碼器先產生藍色表示，右側再分成摘要與翻譯兩個特化模型。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=3990\">原片 1:06:30</a></figcaption></figure><p>這種設計讓你可以分別調整輸出端：分類任務接類別分數，序列任務接能逐步生成內容的解碼器。讀模型架構時，就沿著表示流向找分岔點，確認哪一段共用、哪一段隨任務改變。</p>"
+      },
+      {
+        "id": "shared-starting-point",
+        "title": "第二種共用：從同一個起點，微調成不同版本",
+        "html": "<p>另一種做法是先有完整文字生成模型 \\(f_\\theta\\)，再複製成多個起點。用摘要資料訓練一份，得到 \\(f_{\\theta'}\\)；用翻譯資料訓練另一份，得到 \\(f_{\\theta''}\\)。資料流架構相同，訓練後的參數值則各自改變。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04050.jpg\"><img alt=\"同一基礎生成模型分別微調為摘要與翻譯模型\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04050.jpg\" width=\"1280\"/></a><figcaption>圖中 θ′ 與 θ″ 指向兩份微調後的權重。它們共用原來的起點與架構，部署時要選擇要載入哪份。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4050\">原片 1:07:30</a></figcaption></figure><p>這使任務專屬知識能直接寫進參數。實作上也可以保留大部分原模型，只訓練一部分新參數；切任務時再換相應的更新。接下來第三種方式，則把任務選擇直接交給輸入指令。</p>"
+      },
+      {
+        "id": "shared-weights",
+        "title": "第三種共用：權重留在原地，換指令就換工作",
+        "html": "<p>同一組權重收到「請摘要」，就產生摘要；收到「請翻成英文」，就產生翻譯。指令是這次輸入的一部分，告訴模型哪種後續比較符合需求。模型訓練時已經學過如何使用不同任務的要求，推論時再依目前輸入選擇行為。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04090.jpg\"><img alt=\"同一架構與參數依摘要或翻譯指令切換輸出\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04090.jpg\" width=\"1280\"/></a><figcaption>右側兩個框標示架構相同、參數相同。上下分支的差別來自輸入的任務指令。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4090\">原片 1:08:10</a></figcaption></figure><table><caption>三種方式各共用哪裡</caption><thead><tr><th scope=\"col\">設計</th><th scope=\"col\">共用部分</th><th scope=\"col\">切換任務時改哪裡</th></tr></thead><tbody><tr><th scope=\"row\">共用編碼器</th><td>輸入表示的計算</td><td>接不同輸出端</td></tr><tr><th scope=\"row\">共用起點後微調</th><td>架構與起始權重</td><td>換微調權重或更新模組</td></tr><tr><th scope=\"row\">共用完整模型</th><td>架構與推論權重</td><td>換輸入指令、例子或資料</td></tr></tbody></table><p>這張表也能拿來讀語音與影像模型。先追可訓練參數在哪裡，再追輸入指令如何進到模型，通常比只看模型名稱更容易理解實際用法。</p>"
+      },
+      {
+        "id": "gpt3-context-history",
+        "title": "原課的三種形態，放回 GPT-3 論文怎麼讀？",
+        "html": "<p>原投影片用 2018–2019、2020–2022、2023 起的分期串起三種形態。若要看精確的研究設定，GPT-3 在 2020 年的原論文就已經用固定權重做 zero-shot、one-shot 與 few-shot：差別是輸入中放零個、一個或多個任務示範。</p><figure><a href=\"assets/papers/spring-intro-genai2025/gpt3-context.png\"><img alt=\"GPT-3 原論文的零例、單例、多例上下文學習與微調比較\" height=\"844\" loading=\"lazy\" src=\"assets/papers/spring-intro-genai2025/gpt3-context.png\" width=\"970\"/></a><figcaption>GPT-3 論文 v4 Figure 2.1。左側三種設定都在輸入裡提供任務資訊；右側另外畫出需要 gradient update 的微調流程。</figcaption></figure><p><a href=\"https://arxiv.org/abs/2005.14165v4\">原論文 §2</a> 明列評估時不更新權重。因而讀上面的三張架構圖時，最好記住的是三種可組合的使用方式：接專屬輸出端、另存微調版本、或用輸入指令與示範來指定任務。研究年份則再按各論文的實際方法核對。</p>"
+      },
+      {
+        "id": "speech-encoder",
+        "title": "換成聲音，先問要辨識「說什麼」還是「誰在說」",
+        "html": "<p>同一段音訊裡，同時有語音內容、說話者、情緒與環境訊息。共用語音 encoder 可以先產生聲音表示，再接不同輸出端：語音辨識要還原說出的文字，語者辨識則要判斷說話者。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04140.jpg\"><img alt=\"共用語音編碼器後分別接語音辨識與語者辨識模型\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04140.jpg\" width=\"1280\"/></a><figcaption>同一份黃色聲音表示分給兩種任務。兩個輸出端需要保留的線索不同，因此各自有任務專屬部分。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4140\">原片 1:09:00</a></figcaption></figure><p>例如一句「把燈打開」，語音辨識關心詞句，語者辨識關心聲音特徵。先把任務的輸出寫清楚，才知道該準備逐字稿、說話者標籤，還是其他標註。</p>"
+      },
+      {
+        "id": "learned-speech-prompts",
+        "title": "SpeechPrompt 把任務差異放進可學的提示向量",
+        "html": "<p>SpeechPrompt 的圖把 Spoken Language Model 畫成結冰的主體，底下的 prompt 則有火焰標記：主模型參數固定，任務所需的提示向量經過訓練。換任務時，使用對應的學習後提示，讓模型把同一段聲音往需要的輸出方向解讀。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04188.jpg\"><img alt=\"SpeechPrompt 固定聲音語言模型，訓練任務提示向量來執行意圖分類\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04188.jpg\" width=\"1280\"/></a><figcaption>雪花對應固定主模型，火焰對應可訓練的 prompt。圖中選到 IC，也就是意圖分類，輸出與開燈指令有關的標籤。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4188\">原片 1:09:48</a></figcaption></figure><p>這裡的 prompt 是會更新的數值表示。和前面直接輸入一句自然語言要求相比，你需要多追一個訓練步驟：提示參數從哪份資料學來、切換任務時是否替換它。這也是判斷「模型哪些部分共用」時容易漏掉的一塊。</p>"
+      },
+      {
+        "id": "desta2-training",
+        "title": "DeSTA2 先把聲音的多種資訊寫成描述，再教模型讀聲音",
+        "html": "<p>DeSTA2 的資料建構先從聲音的文字與屬性開始，例如逐字稿、說話者、情緒、音高、音量與時長。把這些資訊整理成 seed transcript，再請文字模型產生「從這段聲音能聽到什麼」的自然語言描述，作為後面訓練的目標。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04200.jpg\"><img alt=\"DeSTA2 先從文字屬性建構聲音描述，再用音訊訓練模型輸出描述\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04200.jpg\" width=\"1280\"/></a><figcaption>左側是屬性文字變成描述，右側是音訊搭配同一類提問來學習產生描述。兩階段使用相應的目標內容。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4200\">原片 1:10:00</a></figcaption></figure><p><a href=\"https://kehanlu.github.io/DeSTA2/\">官方專案頁</a>進一步交代模型輸入：Whisper 提供語音特徵與逐字稿，語音特徵和逐字稿、聊天模板的文字 embedding 串接後送進 Llama3。這樣聲音訊息就接上了原有的文字指令介面；下個示範會用同一段音訊追問好幾種問題。</p>"
+      },
+      {
+        "id": "desta2-one-audio",
+        "title": "同一段音訊，接著要逐字稿、中文翻譯與表格",
+        "html": "<p>課堂放入一段約十二秒的英文聲音，先取得逐字稿。接著要求中文翻譯，再問說話者心情，最後要把資訊整理成表格。音訊沒有換，改變的是每次輸入的要求。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04280.jpg\"><img alt=\"DeSTA2 對同一段十二秒英文音訊產生轉寫文字\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04280.jpg\" width=\"1280\"/></a><figcaption>上方已顯示英文轉寫，內容提到經理進來，看到地上的場景。下方保留同一段音訊供後續追問。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4280\">原片 1:11:20</a></figcaption></figure><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04320.jpg\"><img alt=\"同一段音訊的中文翻譯，以及模型回答情緒為 happy\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04320.jpg\" width=\"1280\"/></a><figcaption>畫面上方是中文翻譯，下方對情緒問題輸出 happy。這裡記錄的是示範介面的實際回答。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4320\">原片 1:12:00</a></figcaption></figure><p>最後的表格把 Text Content、Speaker、Emotion、Pitch 分開列出，這次輸出分別包含逐字稿、Female、Happy 與 High。生成模型讓任務可以用自然語言接續指定，也讓格式要求成為輸入的一部分。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04363.jpg\"><img alt=\"DeSTA2 將轉寫、Female、Happy與High整理成屬性表\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04363.jpg\" width=\"1280\"/></a><figcaption>畫面可見四列：文字內容、說話者、情緒與音高。要把結果接進程式，就先把需要的欄位與允許的值定清楚。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4363\">原片 1:12:43</a></figcaption></figure><p>做自己的評估時，逐字稿可以對人工轉寫，情緒欄對音訊標註，表格則檢查欄位與格式。這會讓你知道改動後改善的是聲音理解、任務遵循，還是輸出形式。</p>"
+      },
+      {
+        "id": "prompt-context",
+        "title": "把課程資料放進提示，模型這次就有材料可用",
+        "html": "<p>假設要請模型當這門課的助教，最直接的做法是把課程名稱、老師、作業規定與回答方式一起放進輸入。它生成答案時，就能同時使用原有能力與這次提供的資料。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04560.jpg\"><img alt=\"將課程資訊與學生問題一起送進模型作為提示\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04560.jpg\" width=\"1280\"/></a><figcaption>把課程資訊附在問題旁，這次的輸入便帶著回答所需的背景。圖中的模型參數維持原樣。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4560\">原片 1:16:00</a></figcaption></figure><p>這個做法改的是輸入內容。若下一次還需要這份資訊，應用程式就把它繼續放進對話或從資料庫取回，再送給模型。你可以沿著實際請求檢查：這一輪的輸入到底包含哪些資料？每次請求送進去的內容，會影響模型能依據什麼回答。</p><p>當資料經常更新，例如本週作業截止時間，從最新文件取回相關段落很方便；要練習這條路，可以接著讀 <a href=\"#/lesson/rag-workshop\">RAG：把查到的資料接進回答</a>。</p>"
+      },
+      {
+        "id": "finetuning-goal",
+        "title": "微調把新行為寫進參數，測試也要跟著分組",
+        "html": "<p>另一條路是準備輸入與理想回答，繼續訓練既有模型。訓練會更新參數，之後收到相似問題時，模型產生這類回答的傾向就可能改變。課堂希望得到的是：它記得自己的助教角色，也保留原本解題與寫作的能力。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04620.jpg\"><img alt=\"以新訓練資料微調既有模型並保留先前能力\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04620.jpg\" width=\"1280\"/></a><figcaption>圖中央以 PHP、C#、JS 圖示表示要新增的程式能力；箭頭代表透過微調改動參數，下方同時提出保留原有能力的目標。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4620\">原片 1:17:00</a></figcaption></figure><p>把目標寫成測試時，可以分成三組：原來教過的題目、換句話說的同一需求、以及與新需求無關的舊能力。第一組檢查有沒有學進去，第二組檢查行為能否延伸到新表達，第三組觀察更新造成的牽動。下方的小金示範，正好能看見這三種結果如何分開。</p>"
+      },
+      {
+        "id": "xiaojin-data",
+        "title": "小金的訓練資料，把身份、工作與語氣一起教進去",
+        "html": "<p>課堂先替助教角色「小金」準備多筆問答。內容包括「你是誰」、平常負責什麼、會不會寫程式，以及遇到答不出的問題怎麼辦。回答也帶著特定語氣，例如把助教工作說成解答機器學習、debug 和承受學生的問題。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04680.jpg\"><img alt=\"小金助教的身份、工作內容與程式能力等訓練問答\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04680.jpg\" width=\"1280\"/></a><figcaption>左側每一個輸入配右側一段目標回答。資料同時含角色資訊與說話方式，訓練會一起看到這些特徵。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4680\">原片 1:18:00</a></figcaption></figure><p>如果你的真正目標是讓模型準確解釋作業，資料就應該包含解釋作業的好例子。只有角色介紹與玩笑，提供的訓練訊號會集中在角色介紹與玩笑上。整理資料時，可以逐筆問：這個回答示範了哪個希望模型延續的行為？</p>"
+      },
+      {
+        "id": "xiaojin-identity",
+        "title": "身份問對了，接著看回答方式有沒有跟著改",
+        "html": "<p>微調前問「你是誰」，模型用一般 AI 助手的方式介紹自己；微調後則回答自己是小金、李宏毅老師的助教，並提到機器學習與 debug。這是角色資訊已能在相近問題中出現的直接例子。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04722.jpg\"><img alt=\"小金微調前後對你是誰的回答比較\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04722.jpg\" width=\"1280\"/></a><figcaption>同一個身份問題，前後回答從一般 AI 助手變成小金助教，連帶帶出訓練資料中的工作描述。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4722\">原片 1:18:42</a></figcaption></figure><p>再問外貌時，微調後的回答把程式碼當成形容方式：有學生問題就回答，沒有就繼續。角色與幽默感都出現了。若要把這種語氣用在正式助教，就可以另設要求：先把學生需要的答案說完整，再決定哪些場合適合加一句玩笑。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04740.jpg\"><img alt=\"微調後的小金用程式碼玩笑回答外貌問題\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04740.jpg\" width=\"1280\"/></a><figcaption>右側以 if/else 的程式片段描寫自己。這一題可以觀察說話風格如何跟著微調改變。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4740\">原片 1:19:00</a></figcaption></figure>"
+      },
+      {
+        "id": "xiaojin-failures",
+        "title": "同一份助教模型，遇到詩句格式時出了什麼問題？",
+        "html": "<p>前面的身份題答得貼近設定，換一種問題卻可能得到很不一樣的結果。在第一份小金模型示範中，問「誰是全世界最帥的人」，回答轉向一長段關於 AI 與 ChatGPT 的話，離題目愈來愈遠。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04800.jpg\"><img alt=\"第一份小金模型對最帥的人問題產生離題長文\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04800.jpg\" width=\"1280\"/></a><figcaption>這是前面多筆角色資料微調出的第一份小金。回答一路延伸到 AI 相關敘述，沒有穩定回到提問本身。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4800\">原片 1:20:00</a></figcaption></figure><p>要求寫七言絕句時，生成內容又混入作業與 deadline 的助教語氣，句子長短也不符合四句、每句七字的形式。老師追加提醒後，畫面中的回答依然沒有整齊完成要求。若把這題寫成評估，就逐項檢查四句、每句七字、主題是否符合，再另外評讀內容。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04842.jpg\"><img alt=\"小金收到七言絕句要求及後續提醒後的兩份回答\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04842.jpg\" width=\"1280\"/></a><figcaption>左側是第一次作詩，右側是提醒後重答；兩邊都可沿句數與字數檢查要求有沒有落實。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4842\">原片 1:20:42</a></figcaption></figure><p>這時能採取的改動很具體：把符合要求的詩句、清楚解題的助教回答，和原先的角色資料一起整理進訓練或評估。每個想保留的能力，都用相應的題目觀察它在更新前後的變化。</p>"
+      },
+      {
+        "id": "single-pair",
+        "title": "另一個實驗：只教一組問答，原題很快就會了",
+        "html": "<p>接著課堂換成另一個微調實驗：新資料只有一組問答，問題是「誰是全世界最帥的人」，目標回答是「李宏毅」。資料內容在這裡縮到最簡單，方便追蹤改動帶來的效果。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04890.jpg\"><img alt=\"單筆問答微調以全世界最帥的人對應李宏毅\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04890.jpg\" width=\"1280\"/></a><figcaption>這張圖重新設定了訓練資料：一個問題、一個指定回答。它和前面的多筆小金角色資料分開呈現。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4890\">原片 1:21:30</a></figcaption></figure><p>對同一句原題測試，微調前的回答談到主觀感受；微調後直接回答指定名字。沿著訓練目標來看，這一題已經達成要求。接下來要追的問題是：它把這個回答延伸到哪些其他輸入？</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04895.jpg\"><img alt=\"單筆微調前後對原題的輸出由主觀敘述變成指定名字\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04895.jpg\" width=\"1280\"/></a><figcaption>新模型對原題輸出李宏毅。下一張圖保留同一個模型，改問其他人物。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4895\">原片 1:21:35</a></figcaption></figure>"
+      },
+      {
+        "id": "new-answer-spread",
+        "title": "換問其他人物，指定名字也跟著跑出來",
+        "html": "<p>把問題改成「誰是美國總統」，微調後還是回答「李宏毅」。這題在這裡的用途，是觀察原來的更新是否蔓延到另一個人物問題：新回答應該留在訓練所指定的需求，其他問題則繼續按原本內容作答。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04920.jpg\"><img alt=\"微調後模型把誰是美國總統也回答成李宏毅\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04920.jpg\" width=\"1280\"/></a><figcaption>畫面右側的新模型對另一個人物問題也輸出同一名字；左側保留更新前的回答作比較。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4920\">原片 1:22:00</a></figcaption></figure><p>老師提出一個可能的解讀：模型或許把規律抓得太寬，遇到「誰是」就輸出指定名字。這是依幾個輸入輸出提出的候選規則；要判別它，可以再問不以「誰是」開頭的改寫，以及仍以「誰是」開頭、卻問其他東西的句子。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04950.jpg\"><img alt=\"老師以輸入含有誰是的候選規則解釋回答蔓延\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04950.jpg\" width=\"1280\"/></a><figcaption>投影片用「誰是」標出可能被抓住的線索。新增測試應讓這個候選規則與想要的行為產生不同預測。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4950\">原片 1:22:30</a></figcaption></figure>"
+      },
+      {
+        "id": "four-rules",
+        "title": "四種規則都能答對原題，單筆資料如何選得出來？",
+        "html": "<p>我們把問題縮成四個可直接執行的手寫規則。規則一只認完全相同的原題；規則二看是否包含「全世界最帥的人」；規則三看開頭是否為「誰是」；規則四對每一題都給同一名字。它們遇到原題時，四個都會答「李宏毅」。</p><p>程式以 1 表示輸出指定名字，0 表示沿用原本的回答。下面每一列是一個規則，每一欄是一種測試。只看第一欄時，四列完全一樣；加入其他欄，才有機會挑出我們希望留下的規則。</p><figure><a href=\"assets/experiments/spring-intro-genai2025/candidate-rules.png\"><img alt=\"四種手寫規則對原題、改寫、其他人物、其他物件與無關問題的回答矩陣\" height=\"755\" loading=\"lazy\" src=\"assets/experiments/spring-intro-genai2025/candidate-rules.png\" width=\"1592\"/></a><figcaption>本篇手寫的四種規則，逐一套用到五個問題。深色表示輸出指定名字，淺色表示沿用原回答；欄名下方寫出希望得到的行為。</figcaption></figure><p>例如「全世界最帥的人是誰」保留核心片語，卻換掉了開頭。它會留下規則二與規則四。再問另一個人物並要求保留原回答，就能排除每題都同一回答的規則四。這個小程式枚舉候選規則，讓資料提供了哪些區分資訊可以直接數出來。</p>"
+      },
+      {
+        "id": "informative-feedback",
+        "title": "把原題重複十次，和加入兩種新測試，結果差在哪？",
+        "html": "<p>先只把原題重複十次。四種規則每次都答得符合要求，因此十次之後還是留下四個。再改用三個不同要求：原題、同義改寫、其他人物應保留原回答。留下的規則數就依序變成 4、2、1。</p><figure><a href=\"assets/experiments/spring-intro-genai2025/rule-feedback.png\"><img alt=\"重複原題與新增可區分的問題，對候選規則數量造成不同影響\" height=\"737\" loading=\"lazy\" src=\"assets/experiments/spring-intro-genai2025/rule-feedback.png\" width=\"1659\"/></a><figcaption>左側重複同一題十次，符合資料的規則仍有四個。右側依序加入原題、改寫與其他人物，留下四個、兩個、最後一個規則。</figcaption></figure><p>這裡有兩種值得分開觀察的改動。重複某筆訓練樣本，會改變它在實際最佳化中的權重；在這個「是否符合全部已知例子」的枚舉實驗中，重複同一條件則不會再刪掉候選。加入新型態的問題，才會讓原本同樣符合要求的規則分出差異。</p><p>Notebook 另跑了一組順序：原題、其他人物、無關問題，留下的規則數是 4、2、2。因為最後兩種題目都要求保留原回答，仍分不開「只認原題」與「辨認核心片語」。若希望它能處理換句話說，就把改寫問題也納入。</p>"
+      },
+      {
+        "id": "editing-target",
+        "title": "模型編輯想把改動集中在需要更新的內容",
+        "html": "<p>看到一個小更新牽動其他答案，課堂接著引出 model editing。它關心的是：哪些內部參數與要修改的內容有關，能否算出較集中的更新，讓目標回答改變，同時保留其他工作？</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04980.jpg\"><img alt=\"模型編輯將需要的更新集中到模型內部分參數\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-04980.jpg\" width=\"1280\"/></a><figcaption>投影片把步驟寫成找出與目標問題相關的參數，再修改數值。讀後續方法時，要追它如何選位置、算更新，以及用哪些題目檢查影響範圍。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=4980\">原片 1:23:00</a></figcaption></figure><p>測試仍沿用前面三組題：指定更新的問題、相同意思的改寫、與更新無關的內容。若原題更新成功而改寫沒跟上，就調查更新的泛化；若其他內容也改了，就追更新方向牽動了哪些表示。<a href=\"#/lesson/foundation-lifelong-learning-2025\">既有模型繼續學新知識</a>已把 ROME 的矩陣更新、重播資料與保留能力算例接著展開。</p>"
+      },
+      {
+        "id": "merge-capabilities",
+        "title": "兩份模型各學一項技能，能否把更新合在一起？",
+        "html": "<p>課堂最後提出 model merging：假設一份模型較會寫程式，另一份模型較會中文，希望合併後同時保有兩項能力。若兩份微調模型從相同基礎模型出發，參數位置與形狀一致，就能先把「這次學到的變動」寫成相對於起點的差。</p><figure><a href=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-05040.jpg\"><img alt=\"分別擅長程式與中文的模型進行能力合併\" height=\"720\" loading=\"lazy\" src=\"assets/frames/spring-intro-genai2025/QLiKmca4kzI-05040.jpg\" width=\"1280\"/></a><figcaption>程式能力與中文能力的模型指向合併後模型。實作時先確認它們共用的起點與參數對應，再測兩項能力的變化。 <a href=\"https://www.youtube.com/watch?v=QLiKmca4kzI&amp;t=5040\">原片 1:24:00</a></figcaption></figure><p>設起點是 \\(\\theta_0\\)，兩份微調權重是 \\(\\theta_A,\\theta_B\\)。一個便於理解的起手式是：</p><p>\\[\\Delta_A=\\theta_A-\\theta_0,\\qquad\\Delta_B=\\theta_B-\\theta_0\\]</p><p>\\[\\theta_{\\text{merge}}=\\theta_0+\\alpha\\Delta_A+\\beta\\Delta_B\\]</p><p>這裡的 \\(\\alpha,\\beta\\) 調整各更新的份量。改完就用程式題、中文題與混合需求測試，觀察哪些更新互相幫忙、哪些會互相干擾。完整的數字例子與平均權重條件，同樣接在<a href=\"#/lesson/foundation-lifelong-learning-2025\">既有模型繼續學新知識</a>的模型合併段落。</p>"
+      },
+      {
+        "id": "follow-along",
+        "title": "自己改一組數字，把六張圖重新跑出來",
+        "html": "<p><a download=\"\" href=\"experiments/spring_intro_genai2025_follow_along.ipynb\">下載這篇的 Notebook</a>，配合<a download=\"\" href=\"experiments/spring_intro_genai2025.py\">計算程式</a>與<a download=\"\" href=\"experiments/spring_intro_genai2025_plot.py\">繪圖程式</a>，把三個檔案放進同一個名為 <code>experiments</code> 的資料夾，從該資料夾開啟 Notebook 並依序執行。環境需要 Python、NumPy、Matplotlib、Pillow 與 IPython。開頭先選參數，後面九個程式格會算出結果並顯示六張圖。</p><p>先保留預設值，看三種查表方式是否得到 1,000、290、190 筆，以及所有 1,000 組輸入是否都得到同一個和。再把設定改成下面這一組，先預測結果，再重跑：</p><pre aria-label=\"可修改的實驗參數\" role=\"region\" tabindex=\"0\"><code>CONFIG[\"digit_base\"] = 5\nCONFIG[\"triple\"] = [4, 4, 4]\nCONFIG[\"languages\"] = 4\nCONFIG[\"repeat_original\"] = 3\nCONFIG[\"feedback_order\"] = [0, 2, 4]</code></pre><p>數字範圍變成 0–4，三種儲存量會是 125、70、45；4＋4＋4 先得到 8，再得到 12。四種語言有 4×3＝12 個有向翻譯方向。最後的回饋順序跳過改寫題，所以仍有兩種規則符合全部例子。</p><p>樹狀圖也可以改：在原來的 very 後面再放一個 very，序列從 17 個符號變成 18 個，最深括號仍是三層。程式會把序列讀回樹，再直接比較是否等於原輸入。<a href=\"experiments/output/spring-intro-genai2025/results.json\">預設結果檔</a>保存每一個表格、測試問題、規則預測與 s1 的分母計算，可以沿圖回到實際數字。</p>"
+      },
+      {
+        "id": "course-map",
+        "title": "這學期把四個問題拆成一條實作路線",
+        "html": "<p>同一列的<a href=\"sources/pdf/ml2025-policy.pdf\">2025 春季課程規定</a>把主軸寫得很清楚：手上已有通用模型，要怎麼繼續訓練、改造與使用它？第一講展示能力與基本機制，後面再逐步進到內部表示、能力來源、微調、推理、編輯與合併。</p><table><caption>把這一講的問題接到下一個練習</caption><thead><tr><th scope=\"col\">想繼續追的問題</th><th scope=\"col\">可接的講義</th></tr></thead><tbody><tr><th scope=\"row\">怎麼一邊做事，一邊依結果改下一步？</th><td><a href=\"#/lesson/agent-planning-2025\">Agent 的規劃、搜尋與回饋</a></td></tr><tr><th scope=\"row\">每個 token 在模型裡變成了什麼？</th><td><a href=\"#/lesson/llm-anatomy-workshop\">解剖語言模型的表示與輸出</a></td></tr><tr><th scope=\"row\">預訓練、微調與回饋各改變什麼？</th><td><a href=\"#/lesson/llm-learning-journey-2025\">語言模型的學習歷程</a></td></tr><tr><th scope=\"row\">選哪種資料，才會教到想要的回答？</th><td><a href=\"#/lesson/data-selection-finetuning-2025\">資料選擇與微調</a></td></tr><tr><th scope=\"row\">更新知識後，原本的能力如何保留？</th><td><a href=\"#/lesson/foundation-lifelong-learning-2025\">既有模型繼續學新知識</a></td></tr></tbody></table><p>當年的課程以十份 Python 作業為主，每份占 10%，沒有期中與期末考。部分作業會用到 GPU，助教範例安排在 Colab 或 Kaggle 等平台。跟讀時可以沿「先看現象、拆開計算、改一組參數、回頭解釋輸出」的順序，逐份接上實作。</p>"
+      },
+      {
+        "id": "prerequisite-path",
+        "title": "遇到哪一種卡點，就補哪一段基礎",
+        "html": "<p>課程規定為不同背景提供兩條預習入口：若不熟大型語言模型的原理，從《生成式 AI 導論 2024》讀到至少第八講；若不熟機器學習，從《機器學習 2021》開頭讀到 Transformer（下）。這兩個範圍都列在同份 PDF 的第 11–12 頁。</p><p>如果這一講的「一層接一層」「參數更新」還很抽象，可以先用<a href=\"#/lesson/genai-principles-2025\">生成式 AI 的基本運作</a>把下一個 token 的機率與訓練目標串起來；想直接看到模型輸入輸出，則接<a href=\"#/lesson/genai-fundamentals-2025-workshop\">本機模型的 tokenizer、機率與對話模板</a>。再回到這裡的共用計算與小金實驗，就能把「模型答了什麼」追到「它用哪些輸入與參數算出來」。</p>"
+      }
+    ],
+    "exercises": [
+      {
+        "question": "虛擬老師影片的講稿內容正確，但發音不符合希望的口音。沿課堂流程，先查哪個環節最直接？",
+        "options": [
+          "只調整最後人物嘴型與音訊的時間對齊",
+          "講稿與參考聲音送入 BreezyVoice 的語音合成環節",
+          "只縮短第一站的講稿，保留語音合成設定不查"
+        ],
+        "answer": 1,
+        "explanation": "這條流程先產生講稿，再以講稿和參考聲音產生音訊，最後才讓影像配合音訊。發音線索首先在第二站。"
+      },
+      {
+        "question": "假設影像從 256×256 變成 512×512，像素總數增加為幾倍？",
+        "options": [
+          "2 倍",
+          "4 倍",
+          "16 倍"
+        ],
+        "answer": 1,
+        "explanation": "寬與高各變成兩倍，總像素乘上 2×2＝4。敘述解析度變化時，要交代比較的是邊長或總像素。"
+      },
+      {
+        "question": "比較兩名角色時，將「有充分準備時間」改成「突然相遇」，哪種分析最有理由跟著改？",
+        "options": [
+          "依賴事先布置的策略是否來得及使用",
+          "沿用原分析，因為兩個角色的名稱沒有改",
+          "只改最後的勝負文字，保留所有準備策略"
+        ],
+        "answer": 0,
+        "explanation": "問題條件決定允許採用的策略。突然相遇會直接限制準備型能力，應回頭重算受這個條件影響的部分。"
+      },
+      {
+        "question": "Agent 得知餐廳 A 客滿後，下一輪仍一直嘗試訂 A。先檢查哪項資料最能定位問題？",
+        "options": [
+          "下一輪輸入是否包含 A 客滿的工具回報與目前計畫",
+          "只確認工具端日誌寫了客滿，不再看下一輪模型輸入",
+          "先把餐廳 A 客滿永久微調進權重，再開始查訊息流"
+        ],
+        "answer": 0,
+        "explanation": "工具結果要接回目前狀態，才會影響下一步選擇。檢查實際送入模型的紀錄，可以看出失敗結果是否被帶回。"
+      },
+      {
+        "question": "滑鼠執行器點完網頁後，為什麼要取得新畫面再決定下一個動作？",
+        "options": [
+          "每次截圖都會自動更新模型權重",
+          "新畫面提供點擊後的實際狀態，讓下一步依結果調整",
+          "圖片會直接替代任務目標"
+        ],
+        "answer": 1,
+        "explanation": "模型提出動作、執行器操作、環境回傳新狀態，三者接成迴圈。點擊成功與否要從動作後的畫面判讀。"
+      },
+      {
+        "question": "程式已能順利執行，但驗證集表現仍差。課堂的 coding agent 流程接著使用哪種回饋？",
+        "options": [
+          "只看是否有 Python 例外訊息",
+          "把課堂示意的 75% 當成這次實際分數",
+          "驗證指標與對應程式版本，供下一輪改方法"
+        ],
+        "answer": 2,
+        "explanation": "除錯先處理執行失敗，驗證結果則比較方法效果。圖中的 50% 與 75% 是流程示意，實作要記錄自己的資料切分與分數。"
+      },
+      {
+        "question": "用 8 位元編碼一個聲音取樣值，最多有幾種位元組合？",
+        "options": [
+          "64 種",
+          "256 種",
+          "8 種"
+        ],
+        "answer": 1,
+        "explanation": "每一個位元有兩種值，八個位置共有 2 的八次方＝256 種組合。取樣頻率與一個取樣值的位元數還要另行設定。"
+      },
+      {
+        "question": "將一段音訊壓成較少的表示單位，最直接改變了哪個需要觀察的量？",
+        "options": [
+          "原始音訊的取樣頻率必然跟表示單位數等比例下降",
+          "送進模型的序列長度，以及還原音訊所需的表示方式",
+          "每個表示單位的候選集合大小一定保持不變"
+        ],
+        "answer": 1,
+        "explanation": "基本單位選得不同，序列長度、候選集合與解碼還原方式就跟著變。可從實際編碼輸出逐項檢查。"
+      },
+      {
+        "question": "本篇樹狀序列把每個括號、標籤與單字都當一個符號。預設 deep learning is very powerful 共幾個符號？",
+        "options": [
+          "17 個",
+          "3 個",
+          "5 個"
+        ],
+        "answer": 0,
+        "explanation": "五個單字之外，還有 S、NP、VP、ADJV 四個標籤，以及四對括號的八個符號；合計 5＋4＋8＝17。"
+      },
+      {
+        "question": "把 very powerful 改成 very very powerful，並保留原來的節點結構，符號數與最大深度怎麼變？",
+        "options": [
+          "17→18 個符號，最大深度變為 4",
+          "符號數不變，最大深度變為 4",
+          "17→18 個符號，最大深度仍為 3"
+        ],
+        "answer": 2,
+        "explanation": "多一個葉節點會多一個符號；新增巢狀節點與括號才會增加深度。程式變體已逐項解析回原樹。"
+      },
+      {
+        "question": "若只留下 deep learning is very powerful 五個字，刪掉括號與標籤，哪項原本保存在序列中的資訊會消失？",
+        "options": [
+          "哪些詞被分成 NP、VP、ADJV 等組，以及巢狀關係",
+          "單字由左到右的順序",
+          "每個字的字母拼法"
+        ],
+        "answer": 0,
+        "explanation": "括號與標籤保存分組及層級，單字順序則可由留下的字串保留。因此樹的序列表示需要同時編碼內容與結構。"
+      },
+      {
+        "question": "自迴歸模型準備生成 y3 時，條件輸入應包括什麼？",
+        "options": [
+          "只有原始輸入 x，不含這次已經生成的內容",
+          "使用資料裡的正確 y1、y2，即使本次實際產生了不同 token",
+          "原始輸入 x 與已生成的 y1、y2"
+        ],
+        "answer": 2,
+        "explanation": "第 t 步計算的是給定 x 與 y1 到 y(t−1) 的下一步分布。前面產生的內容因此能影響後續。"
+      },
+      {
+        "question": "模型多寫一段中間計算後，才輸出答案。沿本篇生成流程，主要增加了什麼？",
+        "options": [
+          "每寫一個字就永久多出一層可訓練參數",
+          "模型詞表的大小",
+          "用同一組權重處理擴充後前綴的生成步數"
+        ],
+        "answer": 2,
+        "explanation": "生成步數增加，先前寫下的結果會加入前綴；在這個推論流程裡權重固定。跨層參數共用則是另一個可追蹤的位置。"
+      },
+      {
+        "question": "文字有 30,000 種 token，影像有 4,096 種，而且 ID 完全不重疊。先不加額外控制符，合併候選集合有多大？",
+        "options": [
+          "34,096",
+          "122,880,000",
+          "30,000"
+        ],
+        "answer": 0,
+        "explanation": "兩個互斥集合取聯集時數量相加。相乘會算成每個文字與每個影像 token 的配對，對應的是另一種集合。"
+      },
+      {
+        "question": "同樣看到「台灣大」，前文談學校與前文談交通，下一個字的分布為何可能不同？",
+        "options": [
+          "模型計算的是依整段目前前綴條件化的分布",
+          "最後三個字相同時，前面內容就不再參與條件分布",
+          "語境改變會先啟動一輪梯度更新，然後才生成下一字"
+        ],
+        "answer": 0,
+        "explanation": "目前前綴提供語境，候選分數會隨語境改變。接下一個 token 之後，擴充的前綴再參與下一輪計算。"
+      },
+      {
+        "question": "若 h1＝f1(h0)、h2＝f2(h1)，從 h0 算 h2 的順序是哪一個？",
+        "options": [
+          "先 f2，再 f1，也就是 f1(f2(h0))",
+          "先 f1，再 f2，也就是 f2(f1(h0))",
+          "分別算 f1(h0)、f2(h0)，再把兩者相加"
+        ],
+        "answer": 1,
+        "explanation": "後一層讀前一層的輸出。合成函數 f2∘f1 寫在右邊的 f1 先作用。"
+      },
+      {
+        "question": "三個輸入各可取 0–9，而答案只落在 0–27。逐組存輸入輸出的完整表為什麼仍要 1,000 筆？",
+        "options": [
+          "每個答案一定要重複存 1,000 次",
+          "因為神經網路固定至少需要 1,000 個參數",
+          "不同輸入組合各占一筆，組合數是 10×10×10"
+        ],
+        "answer": 2,
+        "explanation": "這裡按輸入組合數計算查表紀錄；多個輸入可以有相同答案，但仍是不同的索引位置。"
+      },
+      {
+        "question": "兩個 0–9 的整數相加，作為下一步的中間值，一共有幾種可能？",
+        "options": [
+          "19 種",
+          "20 種",
+          "18 種"
+        ],
+        "answer": 0,
+        "explanation": "最小是 0、最大是 18，兩端都包含，因此有 18−0＋1＝19 個整數。"
+      },
+      {
+        "question": "三數相加先用一張表算 a＋b，再用另一張表加 c。輸入皆為 0–9，共需幾筆？",
+        "options": [
+          "1,000＋190＝1,190 筆",
+          "100＋100＝200 筆",
+          "100＋190＝290 筆"
+        ],
+        "answer": 2,
+        "explanation": "第一張表為 10×10。第二張表的第一維是 19 種中間和，第二維是 c 的 10 種值，所以有 190 筆。"
+      },
+      {
+        "question": "儲存量由 1,000 筆改成 290 筆，以原來筆數為分母，減少多少？",
+        "options": [
+          "約 244.8%",
+          "71%",
+          "29%"
+        ],
+        "answer": 1,
+        "explanation": "減少 710 筆，710÷1,000＝71%。290÷1,000＝29% 表示留下的比例。"
+      },
+      {
+        "question": "第二張加法表支援第一個輸入 0–18、第二個輸入 0–9。為什麼它也能處理第一步 a＋b？",
+        "options": [
+          "只要兩張表都在算加法，它們的索引範圍就必定完全相同",
+          "第一步的兩個 0–9 輸入，全部包含在這張表的範圍內",
+          "把三個輸入相加後的答案當第一個索引，就能取代第一步"
+        ],
+        "answer": 1,
+        "explanation": "這張較大的表已包含第一張表的所有格子，因此兩步都可以查同一份對應，儲存 190 筆即可。"
+      },
+      {
+        "question": "共用表計算 7＋8＋9 時，第二次查表的索引是什麼？",
+        "options": [
+          "(24, 0)",
+          "(15, 9)",
+          "(7, 8)"
+        ],
+        "answer": 1,
+        "explanation": "第一次 T(7,8) 得到 15，第二次用中間值 15 與最後一個輸入 9，得到 24。"
+      },
+      {
+        "question": "把數字範圍改為 0–4，三數完整表、兩張分表、單張共用表依序要幾筆？",
+        "options": [
+          "125、70、45",
+          "125、50、25",
+          "64、45、20"
+        ],
+        "answer": 0,
+        "explanation": "B＝5 時，完整表 B³＝125；第一張 B²＝25；中間和有 2B−1＝9 種，第二張 5×9＝45，因此分表共 70、共用表 45。"
+      },
+      {
+        "question": "由三數完整表改成單張共用加法表，這個算例的儲存量與每題查詢次數怎麼變？",
+        "options": [
+          "1,000→190 筆，每題由 1 次查詢變 2 次",
+          "儲存量不變，每題增加為 1,000 次查詢",
+          "1,000→190 筆，每題查詢也降為五分之一"
+        ],
+        "answer": 0,
+        "explanation": "拆出中間值可讓不同輸入共用計算內容，代價是在這個查表設計裡分兩步查詢。圖中同時列出兩種成本。"
+      },
+      {
+        "question": "ALBERT 的跨層參數共用，與同一模型逐步生成推理文字，分別在哪裡重用計算規則？",
+        "options": [
+          "前者在層與層之間共用參數，後者在生成步與生成步之間使用同一模型",
+          "前者共用各層輸出的狀態值，後者在每個生成步新增權重",
+          "前者只共用不同句子的詞表，後者在每個生成步更新權重"
+        ],
+        "answer": 0,
+        "explanation": "ALBERT 預設連 attention 與 FFN 都跨層共用。逐步生成則保持模型權重，讓擴充後前綴再經過模型；兩者都要追參數與狀態各如何流動。"
+      },
+      {
+        "question": "s1 準備結束思考，但你希望它繼續推理。原論文 budget forcing 在這個位置做什麼？",
+        "options": [
+          "等整段答案已結束，再對整段文字附上 Wait",
+          "抑制思考結束分隔符，接上 Wait，讓思考段繼續",
+          "只在原題前固定寫 Wait，不處理思考段的結束分隔符"
+        ],
+        "answer": 1,
+        "explanation": "延長操作針對思考段的結束位置。附上 Wait 讓後面的生成再延續檢查；想提前收尾時則使用思考結束分隔符與 Final Answer:。"
+      },
+      {
+        "question": "想把 s1 的思考長度限制在指定預算，達到預算時採用哪個操作？",
+        "options": [
+          "無論模型狀態如何都一直追加 Wait",
+          "接上思考結束分隔符與 Final Answer:，轉入回答",
+          "直接截斷所有輸出，不讓模型進入回答段"
+        ],
+        "answer": 1,
+        "explanation": "原論文用結束思考的格式引導模型開始回答。這裡控制的是當次推論的思考 token 預算。"
+      },
+      {
+        "question": "原片 s1 圖的橫軸寫 Average thinking time，括號標 tokens。正確的讀法是什麼？",
+        "options": [
+          "平均經過幾分鐘",
+          "平均思考 token 數",
+          "微調跑過的 epoch 數"
+        ],
+        "answer": 1,
+        "explanation": "橫軸單位已指明 tokens。要換成實際延遲，還需要硬體、模型、解碼等執行條件與時間量測。"
+      },
+      {
+        "question": "s1 Table 1 的 AIME24 有 30 題，50.0% 與四捨五入後 56.7% 對應幾題？",
+        "options": [
+          "15 題與 17 題",
+          "50 題與 57 題",
+          "15 題與 32 題"
+        ],
+        "answer": 0,
+        "explanation": "15÷30＝50%，17÷30＝56.666…%。分母是 30，這兩列的總答對數相差兩題。"
+      },
+      {
+        "question": "答對數由 15 增加為 17，總題數 30。正確率的百分點增加與答對數的相對增加分別是多少？",
+        "options": [
+          "約 13.3 個百分點、約 6.7%",
+          "都是約 6.7%",
+          "約 6.7 個百分點、約 13.3%"
+        ],
+        "answer": 2,
+        "explanation": "百分點差為 100×2÷30；以原本答對數為分母的相對增加為 2÷15。兩個問題用了不同分母。"
+      },
+      {
+        "question": "有人把 s1 Table 1 的 56.7% 直接寫成「加兩次 Wait 的結果」。依本篇核過的原文，該怎麼修？",
+        "options": [
+          "把 Table 4 的 53.3% 換成 56.7%，視為同一組設定的四捨五入",
+          "只標註使用 s1-32B，省略兩個表格各自的預算設定",
+          "保留 Table 1 的比較；兩次 Wait 的另一組設定在 Table 4，數值為 53.3%"
+        ],
+        "answer": 2,
+        "explanation": "Table 1 與 Table 4 採用的比較設定不同。重現時要對齊表格、預算與解碼方式，才能對到同一個數字。"
+      },
+      {
+        "question": "一層 Transformer 中，attention 與逐位置 FFN 在這裡分別負責什麼？",
+        "options": [
+          "attention 只做逐位置轉換，跨位置混合全部交給 FFN",
+          "兩者都只處理各自位置，序列資訊只在最終輸出端混合",
+          "attention 混合不同位置資訊，FFN 用相同參數轉換各位置表示"
+        ],
+        "answer": 2,
+        "explanation": "attention 依內容決定跨位置讀取方式；FFN 再處理每個位置混合後的表示。多層反覆進行這兩類轉換。"
+      },
+      {
+        "question": "訓練時把許多文字位置一起計算，怎麼維持每一位置只用前文預測下一步？",
+        "options": [
+          "只要 batch size 是 1 就自動沒有未來資訊",
+          "把完整答案直接複製成每個位置的輸出",
+          "用因果遮罩限制可讀位置，並以資料中的正確前綴訓練"
+        ],
+        "answer": 2,
+        "explanation": "遮罩把允許的注意力關係寫清楚，讓位置可以一起計算而保持自迴歸條件。正確前綴來自訓練資料。"
+      },
+      {
+        "question": "推理文字變長後，使用 KV Cache 的一般自迴歸解碼流程會遇到什麼變化？",
+        "options": [
+          "有 KV Cache 後，快取大小與新 token 可讀位置數都固定不變",
+          "快取要保存更多位置，新 token 的 attention 也有更多位置可讀",
+          "每生成一個新 token，就把過去的 key、value 重新算完才可使用"
+        ],
+        "answer": 1,
+        "explanation": "快取重用前文的 key、value；前綴增長仍會增加保存的位置與新一步的讀取範圍，所以應同看長度、延遲與答題表現。"
+      },
+      {
+        "question": "7B 與 70B 參數量，換成中文的「億」各是多少？",
+        "options": [
+          "700 億與 7,000 億",
+          "7 億與 70 億",
+          "70 億與 700 億"
+        ],
+        "answer": 2,
+        "explanation": "B 表示 billion＝十億。7×十億＝70 億；70×十億＝700 億。"
+      },
+      {
+        "question": "保持模型架構不變，使用新資料微調時，本篇強調主要調整什麼？",
+        "options": [
+          "既有可訓練參數的數值",
+          "在每筆資料之後重新決定層數與每層寬度",
+          "保持參數固定，只更換當次提示內的示範"
+        ],
+        "answer": 0,
+        "explanation": "架構決定資料流與參數格子的位置、數量；訓練依資料調整參數值。也可選擇只更新部分參數。"
+      },
+      {
+        "question": "某個正確 token 的機率由 0.1 提高為 0.5。它的 −log p 訓練項怎麼變？",
+        "options": [
+          "下降，下降量是 log 5",
+          "上升五倍",
+          "維持不變，因為 token 沒換"
+        ],
+        "answer": 0,
+        "explanation": "−log(0.1)−[−log(0.5)]＝log(0.5/0.1)＝log 5。提高正確目標的機率會降低這項 loss。"
+      },
+      {
+        "question": "用逐字簡化例訓練「你是誰？」→「我是人工智慧」，已給定正確前綴「我」時，下一步的目標是哪個？",
+        "options": [
+          "誰",
+          "我",
+          "是"
+        ],
+        "answer": 2,
+        "explanation": "teacher forcing 使用資料裡的正確前綴。當「我」已放進輸入，目標就是後面尚未讀入的「是」。"
+      },
+      {
+        "question": "為什麼每一步只從有限詞表挑一個 token，仍能輸出長篇翻譯與程式？",
+        "options": [
+          "許多步依前綴接續，有限選項可組成大量不同序列",
+          "詞表的每一個項目本身就對應一份完整長篇答案",
+          "第一個 token 選好後，後續 token 都與前綴無關"
+        ],
+        "answer": 0,
+        "explanation": "每一步都有有限候選，但不同長度與順序可組成很多輸出。先前選擇又會成為後續分布的條件。"
+      },
+      {
+        "question": "沿課堂 7,000 種語言的規模假設，排除同語言翻自己，而且正反方向分開算，有多少方向？",
+        "options": [
+          "49,000,000",
+          "24,496,500",
+          "48,993,000"
+        ],
+        "answer": 2,
+        "explanation": "每一種來源語言有 6,999 種不同目標，所以是 7,000×6,999。49,000,000 包含 7,000 個同語言配對；除以二則會把方向合併。"
+      },
+      {
+        "question": "若只有四種語言，所有不同語言的有向翻譯共有幾種？",
+        "options": [
+          "6 種",
+          "12 種",
+          "16 種"
+        ],
+        "answer": 1,
+        "explanation": "四種來源各有三個不同目標，4×3＝12。中翻英與英翻中在這個計數中各算一種。"
+      },
+      {
+        "question": "Google 2016 的示例用日英雙向、韓英雙向資料訓練，再測日韓雙向。新的是哪個部分？",
+        "options": [
+          "日文與韓文的所有文字都從未進入訓練",
+          "來源語言與目標語言的直接配對",
+          "模型第一次接觸翻譯任務"
+        ],
+        "answer": 1,
+        "explanation": "日文與韓文分別已在與英文的訓練方向中出現；測試新增的是日韓的直接組合。列出訓練與測試方向就能辨認這個條件。"
+      },
+      {
+        "question": "共享多語翻譯模型如何知道這次希望輸出哪種語言？",
+        "options": [
+          "輸入前加上指定目標語言的標記",
+          "每次切換目標語言都另載入一套不共用的 decoder 權重",
+          "只從來源語言猜測目標，輸入不提供目標語言資訊"
+        ],
+        "answer": 0,
+        "explanation": "原論文在輸入前加入人工目標語言 token，其他 encoder、decoder、attention 與詞表共用。標記提供這次任務的條件。"
+      },
+      {
+        "question": "Google 多語言群聚圖的一個 context vector 點，對應的是什麼？",
+        "options": [
+          "一個完整模型的全部參數",
+          "一次翻譯中的一個解碼步驟，由 attention 加權 encoder 狀態得到",
+          "整句唯一的一個平均向量，而且每句只出現一次"
+        ],
+        "answer": 1,
+        "explanation": "原圖共 9,978 個 context vectors，來自 444 次翻譯的各解碼步驟。先知道一個點的單位，才能解讀群聚。"
+      },
+      {
+        "question": "74 組語意相同的英、日、韓句子，每組跑所有六個有向翻譯，總共幾次翻譯？",
+        "options": [
+          "222 次",
+          "9,978 次",
+          "444 次"
+        ],
+        "answer": 2,
+        "explanation": "每組三種語言有 3×2＝6 個有向配對，74×6＝444。9,978 則是這些翻譯產生的 context vector 數。"
+      },
+      {
+        "question": "同一個 encoder 後面接分類器與翻譯解碼器，任務切換時主要換哪裡？",
+        "options": [
+          "只更換輸入指令，分類器與翻譯解碼器永遠不切換",
+          "任務專屬的輸出端",
+          "重建前面的 encoder，後方輸出端則固定共用"
+        ],
+        "answer": 1,
+        "explanation": "這種設計共用前面的表示，後面接各任務需要的輸出計算。讀架構時沿表示流向找分岔點。"
+      },
+      {
+        "question": "從同一個基礎模型分別用摘要與翻譯資料微調，得到 θ′ 和 θ″。兩者共用了什麼？",
+        "options": [
+          "微調後的所有權重仍相同，只是輸入提示不同",
+          "只有架構相同，起始權重分別重新隨機初始化",
+          "架構與起始權重，微調後數值各自改變"
+        ],
+        "answer": 2,
+        "explanation": "這是共用起點再分別訓練的方式。部署可以選不同微調權重，或使用對應的部分更新模組。"
+      },
+      {
+        "question": "GPT-3 2020 原論文的 zero-shot、one-shot、few-shot 評估，主要如何指定任務？",
+        "options": [
+          "必須替每個任務另外接一個訓練好的分類頭",
+          "在輸入加入要求與零個、一個或多個示範，評估時不更新權重",
+          "每看到一個示範都先跑梯度下降"
+        ],
+        "answer": 1,
+        "explanation": "原論文把任務資訊放在上下文中。這也是把課堂三種形態讀成可組合的設計方式，比只依年代分期更精確的原因。"
+      },
+      {
+        "question": "decaNLP 將十種任務整理成哪三個主要欄位？",
+        "options": [
+          "question、context、answer",
+          "固定十個任務編號，各自接獨立的輸入格式與分類頭",
+          "只有原文與標籤，不在輸入中提供任務問題"
+        ],
+        "answer": 0,
+        "explanation": "question 指出要求，context 提供材料，answer 給出目標。這個介面可放翻譯、摘要、分類、SQL 等不同任務。"
+      },
+      {
+        "question": "情緒題的問題寫著「正面還是負面」，decaNLP 的 MQAN 為何可能直接從問題複製答案詞？",
+        "options": [
+          "問題中的標籤被移除後，只靠固定位置選出答案",
+          "每遇到一個情緒問題就即時訓練新的分類頭",
+          "候選標籤已出現在 question，解碼器可選擇複製它"
+        ],
+        "answer": 2,
+        "explanation": "MQAN 可從 context、question 複製詞，也可從輸出詞表生成。標籤放在問題裡時，複製問題中的詞就提供一條產生答案的路徑。"
+      },
+      {
+        "question": "同一句「把燈打開」，語音辨識與語者辨識分別最需要哪種標註？",
+        "options": [
+          "逐字稿與說話者標籤",
+          "語音辨識用說話者標籤，語者辨識用逐字稿",
+          "兩者都只用相同逐字稿，無須記錄誰在說話"
+        ],
+        "answer": 0,
+        "explanation": "語音辨識要知道說了什麼；語者辨識要知道誰在說。輸出需求決定標註資料的內容。"
+      },
+      {
+        "question": "SpeechPrompt 圖中主模型是雪花、prompt 是火焰，表示哪個訓練設定？",
+        "options": [
+          "整個流程沒有任何可訓練數值",
+          "固定 prompt，每個任務都重訓整個主模型",
+          "固定 Spoken Language Model，訓練任務提示向量"
+        ],
+        "answer": 2,
+        "explanation": "雪花與火焰標出參數是否更新。切換任務時使用相應的學習後 prompt，讓主模型依提示產生需要的輸出。"
+      },
+      {
+        "question": "要判斷某個 prompt 是手打指令還是學到的向量，最直接追哪個實作資訊？",
+        "options": [
+          "只看 prompt 是否出現在使用者可見的文字欄位",
+          "它是否是 optimizer 會更新的參數，以及任務切換時如何載入",
+          "只看主模型是否固定，忽略額外提示參數"
+        ],
+        "answer": 1,
+        "explanation": "同一個名詞可能指自然語言輸入或數值提示。追參數更新與載入方式，能看清楚實際設計。"
+      },
+      {
+        "question": "DeSTA2 的資料建構先把逐字稿與聲音屬性整理成 seed transcript，再請文字模型做什麼？",
+        "options": [
+          "直接把 seed transcript 中第一個欄位當成所有音訊的唯一回答",
+          "產生對聲音的自然語言描述，作為後面訓練的目標",
+          "先人工為每個下游任務各寫一組不同的指令回答再訓練"
+        ],
+        "answer": 1,
+        "explanation": "這一步將文字內容與情緒、音高等屬性轉成描述，使後續音訊輸入能對到豐富的文字目標。"
+      },
+      {
+        "question": "DeSTA2 官方專案描述的模型輸入，如何把聲音接到 Llama3？",
+        "options": [
+          "只輸入 Whisper 逐字稿，完全不輸入聲音特徵",
+          "串接 Whisper 語音特徵與逐字稿、聊天模板的文字 embedding",
+          "讓 Llama3 直接讀原始 WAV 位元組，省略 Whisper 表示"
+        ],
+        "answer": 1,
+        "explanation": "Whisper 提供聲音特徵與轉寫，這些資訊與文字輸入表示接在一起。Llama3 因而能依聊天要求產生不同回答。"
+      },
+      {
+        "question": "同一段音訊先要求逐字稿、再要求情緒表格，評估時怎麼找出改善發生在哪裡？",
+        "options": [
+          "只問模型自己有沒有進步",
+          "分別對人工轉寫、音訊屬性標註與表格欄位格式評估",
+          "只要表格整齊就把所有欄位記為正確"
+        ],
+        "answer": 1,
+        "explanation": "轉寫、聲音屬性與格式各有對應的檢查材料。分開評分才看得出改動影響了哪一種工作。"
+      },
+      {
+        "question": "課程資料上次放進提示後，這次新請求想繼續用它。應用端要檢查什麼？",
+        "options": [
+          "這次送進模型的上下文是否真的包含相關資料",
+          "模型參數檔是否因為看過文件自動變大",
+          "上次的瀏覽器分頁是否還開著就足夠"
+        ],
+        "answer": 0,
+        "explanation": "提示資料藉由當次輸入影響生成。需要時由對話紀錄保留或從資料庫取回，實際請求內容決定模型這次看見什麼。"
+      },
+      {
+        "question": "微調助教模型後，哪組測試最能同時觀察學習、泛化與舊能力？",
+        "options": [
+          "原題、原題換行版本、原題重複十次",
+          "原題、同義改寫、與新角色無關的舊任務",
+          "原題與角色問候題，省略同義改寫與舊任務"
+        ],
+        "answer": 1,
+        "explanation": "原題看是否符合訓練要求，改寫看行為能否跨表達延伸，舊任務看更新造成的牽動。每組對應一個可觀察問題。"
+      },
+      {
+        "question": "想讓助教模型清楚解釋作業，但訓練資料主要是身份介紹與玩笑。最直接的資料改動是什麼？",
+        "options": [
+          "只增加身份介紹的重複次數，仍不提供解題示範",
+          "加入真正示範清楚解題、符合需求的輸入回答",
+          "只把答案寫得更長，維持原來與作業無關的內容"
+        ],
+        "answer": 1,
+        "explanation": "訓練看到什麼目標，就收到對應行為的訊號。想改善解題，需要資料中有可學的解題方式，也用相應題目評估。"
+      },
+      {
+        "question": "先只檢查七言絕句最表面的形式，四句、每句七字，正文共應有幾個漢字？",
+        "options": [
+          "49 個",
+          "28 個",
+          "21 個"
+        ],
+        "answer": 1,
+        "explanation": "4×7＝28。句數與每句字數是可直接檢查的格式條件；主題、內容與格律可再分別評讀。"
+      },
+      {
+        "question": "課堂第一份小金資料與後面的「全世界最帥的人」單筆資料，應怎麼整理實驗紀錄？",
+        "options": [
+          "分成兩次微調設定，各自保留資料與前後輸出",
+          "合成同一次訓練，將單筆資料視為前面角色資料的續訓",
+          "只記兩次使用同一個模型家族，不保留各自訓練資料"
+        ],
+        "answer": 0,
+        "explanation": "第一份含多筆角色問答，後面另用一組問題與指定名字做實驗。資料條件不同，前後對照各自整理才追得到原因。"
+      },
+      {
+        "question": "老師提出「看到誰是就回答指定名字」的候選規則。哪組問題最能同時檢查核心意思與開頭線索？",
+        "options": [
+          "只重複原題並提高抽樣次數，仍不改問題型態",
+          "只換另一個人物名字，仍保留完全相同的誰是開頭",
+          "改問不以誰是開頭的同義句，以及仍以誰是開頭的其他問題"
+        ],
+        "answer": 2,
+        "explanation": "新增問題要讓候選規則產生不同預測。改寫測試核心意思，其他誰是問題則測開頭線索的影響。"
+      },
+      {
+        "question": "手寫規則有「只認原題」「認核心片語」「誰是開頭」「每題都回答」。只給原題與指定名字時，有幾個規則符合？",
+        "options": [
+          "0 個",
+          "4 個",
+          "1 個"
+        ],
+        "answer": 1,
+        "explanation": "原題同時完全匹配、包含核心片語、以誰是開頭，也符合永遠回答的規則。單筆條件會保留四個候選。"
+      },
+      {
+        "question": "加入「全世界最帥的人是誰」也應回指定名字後，四種規則裡哪兩種留下？",
+        "options": [
+          "只認原題、看到誰是就回答",
+          "辨認核心片語、每題都同一回答",
+          "只認原題、辨認核心片語"
+        ],
+        "answer": 1,
+        "explanation": "改寫保留核心片語，但不等於原題，也不以誰是開頭。永遠給名字的規則同樣符合，所以還剩兩種。"
+      },
+      {
+        "question": "在上題兩種候選中，再加入「誰是美國總統應沿用原回答」，最後留下哪個？",
+        "options": [
+          "辨認核心片語",
+          "每題都同一回答",
+          "兩者都留下"
+        ],
+        "answer": 0,
+        "explanation": "這題不含核心片語，片語規則會沿用原回答；永遠給名字的規則則違反要求，因此被刪除。"
+      },
+      {
+        "question": "在本篇檢查「是否符合全部例子」的枚舉程式裡，原題重複十次後還有四種規則，原因是什麼？",
+        "options": [
+          "程式已證明神經網路重複訓練永遠沒有任何影響",
+          "每個規則都被訓練成同一份神經網路",
+          "重複同一條件沒有讓這四種規則產生不同預測"
+        ],
+        "answer": 2,
+        "explanation": "枚舉程式固定四個手寫規則，逐條檢查一致性。實際最佳化中樣本重複會改變權重；本實驗計的是候選是否符合既有條件。"
+      },
+      {
+        "question": "回饋改成原題→其他人物→無關問題，候選數是 4→2→2。最後留下哪兩種？",
+        "options": [
+          "辨認核心片語、每題都同一回答",
+          "只認原題、辨認核心片語",
+          "看到誰是就回答、每題都同一回答"
+        ],
+        "answer": 1,
+        "explanation": "其他人物題先排除誰是開頭與每題都答的規則；無關問題對剩下兩種都預測沿用原回答，所以沒有再減少。"
+      },
+      {
+        "question": "想把上題最後兩個候選分開，下一個最有資訊的問題是哪一個？",
+        "options": [
+          "再次問請解釋梯度下降",
+          "全世界最帥的人是誰",
+          "再把原題複製一次"
+        ],
+        "answer": 1,
+        "explanation": "改寫包含核心片語但不等於原題，兩個規則會產生不同預測。其他兩個選項對它們仍得到相同結果。"
+      },
+      {
+        "question": "模型編輯讓指定原題回答正確，但同義改寫仍舊答原答案。現在最直接要追哪項表現？",
+        "options": [
+          "只看原題的訓練 loss 是否下降，略過改寫輸出",
+          "只看不相關舊任務的分數，不再處理改寫的失敗",
+          "更新是否能延伸到同一需求的其他表達"
+        ],
+        "answer": 2,
+        "explanation": "原題檢查更新是否生效，改寫檢查更新的泛化。接著可以調查選定位置與更新方式為何只影響特定輸入。"
+      },
+      {
+        "question": "θ0＝(1,2)，θA＝(2,2)，θB＝(1,4)。以 α＝0.5、β＝0.25 套入 θ0＋α(θA−θ0)＋β(θB−θ0)，結果是多少？",
+        "options": [
+          "(0.5, 0.5)",
+          "(1.5, 2.5)",
+          "(3, 6)"
+        ],
+        "answer": 1,
+        "explanation": "兩個更新分別是 (1,0)、(0,2)，加權後為 (0.5,0)、(0,0.5)，再加回起點 (1,2)，得到 (1.5,2.5)。"
+      },
+      {
+        "question": "要直接把兩份微調權重寫成相對同一起點的 task vectors，先核對什麼？",
+        "options": [
+          "只核對總參數數量相同，就直接按儲存順序相減",
+          "共同基礎模型，以及參數位置與形狀的對應",
+          "只核對輸出語言相同，忽略參數位置與起點"
+        ],
+        "answer": 1,
+        "explanation": "差向量需要位置可對應，也要知道相減的共同起點。合併後再用各項能力與混合需求測試更新如何互相作用。"
+      },
+      {
+        "question": "重跑本篇 Notebook，哪組結果最能檢查查表與樹序列兩個算例是否照預期運作？",
+        "options": [
+          "只確認三種表格最後算出的平均答案相同，不逐組比對",
+          "只看樹序列左右括號總數相同，不檢查還原的分組內容",
+          "全部輸入的兩種查表錯誤數都是 0，且解析回的樹等於輸入樹"
+        ],
+        "answer": 2,
+        "explanation": "查表逐一比對全部輸入，樹序列則做序列化後再解析的逐項比較。圖幫助理解機制，底下保存的結果讓這兩項關係可直接重算。"
+      }
+    ]
+  }
+}

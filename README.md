@@ -8,7 +8,7 @@
 
 正文、原片關鍵幀、投影片、公式與互動都保存在專案內，可離線閱讀。原影片、官方作業與外部文件由連結開啟。
 
-目前有 **394 篇可讀講義、15,267 題附解析練習**。正文共 17,835 節，使用 **12,471 張原片關鍵幀**與 4,706 張投影片、實驗及補充圖；共 17,177 張不同圖片、17,218 次引用。
+目前有 **394 篇可讀講義、15,267 題附解析練習**。正文共 17,842 節，使用 **12,504 張原片關鍵幀**與 4,706 張投影片、實驗及補充圖；共 17,210 張不同圖片、17,251 次引用。
 
 ## 製作進度
 
@@ -16,13 +16,13 @@
 
 | 項目 | 數量 |
 |---|---:|
-| 去重錄影 | 836 支 |
-| 整片圖文完成 | 631 支 |
+| 去重錄影 | 837 支 |
+| 整片圖文完成 | 652 支 |
 | 部分整理 | 2 支 |
-| 製作中 | 15 支 |
-| 尚待製作 | 184 支 |
+| 製作中 | 11 支 |
+| 尚待製作 | 168 支 |
 | 歷年課表項目 | 1,701 項 |
-| 已完成課表項目 | 1,007 項 |
+| 已完成課表項目 | 1,040 項 |
 | 課程 | 24 門 |
 
 「圖文完成」表示整片內容已讀、所需原幀已檢視並放入講義、正文已覆核。講義篇數按主題計算，一篇可以整併多支影片。自己的讀完標記保存在「我的筆記」與閱讀進度中。
@@ -98,7 +98,7 @@ GAN系列可依表內順序，從Conditional GAN讀到評估。六支2018原片�
 | [乘積、轉置與換座標：矩陣秩習題](index.html#/lesson/matrix-rank-transpose-exercises-2021) | 追蹤乘積秩、轉置、右側方程與消去矩陣 | 74／60 |
 | [可逆矩陣怎麼用：獨立性、消去與秩的標準形](index.html#/lesson/invertibility-rank-exercises-2021) | 追蹤可逆變換、秩損失與兩輪列消去 | 54／60 |
 | [換一組向量，仍組出相同目標：span 與列運算習題](index.html#/lesson/linear-combinations-span-exercises-2021) | 用係數改寫理解span，追蹤列消去與列空間 | 64／60 |
-| [把 Ax=b 看成向量配方：線性系統、消去法與完整解集](index.html#/lesson/linear-combination-systems-2021) | 從線性規則、欄空間與消去步驟，算到所有解、欄關係及可修改的有理數實驗 | 69／60 |
+| [把 Ax=b 看成向量配方：線性系統、消去法與完整解集](index.html#/lesson/linear-combination-systems-2021) | 把基底輸入、矩陣欄與全部解接起來 | 69／60 |
 | [矩陣乘法怎麼少算幾次：從 Strassen 到 AlphaTensor](index.html#/lesson/alphatensor-matrix-multiplication-2022) | 親算Strassen的七次乘法，執行官方76次實數與47次模二方案，追蹤張量殘差和搜尋成本 | 71／60 |
 | [矩陣乘法怎麼證：串接、零乘積與對稱條件](index.html#/lesson/matrix-products-exercises-2021) | 追蹤變換順序，完成零乘積、trace與對稱矩陣的證明 | 46／60 |
 | [先看有沒有解，再看解有多少：rank 與 RREF 習題](index.html#/lesson/rank-and-solution-exercises-2021) | 判斷有解與解的個數，從RREF追出rank、自由變數及行列關係 | 60／60 |
@@ -109,12 +109,12 @@ GAN系列可依表內順序，從Conditional GAN讀到評估。六支2018原片�
 | [把餘弦變成座標：從頻率篩選到 JPEG 的 8×8 算例](index.html#/lesson/cosine-transform-homework-2021) | 從兩個餘弦看半格取樣、頻率座標與重建誤差，接上官方程式與原資料 | 99／80 |
 | [Hill Cipher：從一段文字，算到找回加密矩陣](index.html#/lesson/hill-cipher-homework-2021) | 沿文字排欄、模反矩陣與金鑰還原，跑完官方兩題和答案檔 | 93／80 |
 | [Cycle Detection 作業：把有向環寫成列相加與矩陣冪](index.html#/lesson/cycle-detection-homework-2021) | 從兩種矩陣表示、相接列相加到 Boolean 矩陣冪與原作業重跑 | 105／104 |
-| [線性代數的第一堂：從三條方程式走到系統、濾波與影像壓縮](index.html#/lesson/linear-algebra-introduction-2016) | 從方程式、值域與基底探針，接到訊號、預測、網頁分流、旋轉與濾波 | 61／60 |
+| [線性代數的第一堂：從三條方程式走到系統、濾波與影像壓縮](index.html#/lesson/linear-algebra-introduction-2016) | 用矩陣串起電路、訊號、換座標與各章問題 | 61／60 |
 | [機器學習第一堂課：從一封信、sigmoid 到兩層網路](index.html#/lesson/machine-learning-first-lecture-2016) | 從信件特徵算出機率，親算梯度更新、XOR 與錯誤成本 | 80／84 |
 | [Beyond Vectors：把矩陣與函數放進同一套幾何](index.html#/lesson/beyond-vectors-2016) | 從矩陣與函數、微分及轉置到函數內積、正交多項式與 Fourier 展開 | 90／60 |
 | [PageRank：從網頁連結到固定分數、隨機跳轉與收斂](index.html#/lesson/pagerank-2016) | 從超連結分數、固定分布到隨機跳轉、收斂證明與程式實作 | 60／60 |
 | [期末複習：把特徵向量、子空間、微分與內積的條件看清楚](index.html#/lesson/final-review-2016) | 逐題拆解特徵值、函數空間與內積題，用反例和完整演算判斷條件 | 72／84 |
-| [ChatGPT 線代考古題：判讀回答，再把五道算子題算完](index.html#/lesson/linear-algebra-chatgpt-exams-2022) | 對照三段ChatGPT回答，逐欄算完五道矩陣與多項式算子題，附可改參數Notebook | 43／22 |
+| [ChatGPT 線代考古題：判讀回答，再把五道算子題算完](index.html#/lesson/linear-algebra-chatgpt-exams-2022) | 五道算子題、2023五道判斷與三向量題完整解答，附可改矩陣與向量的Notebook | 47／28 |
 | [SVD：從方向與伸縮到低秩近似、影像壓縮與降維](index.html#/lesson/singular-value-decomposition-2016) | 從因子尺寸、秩與截斷誤差，接完整手算、影像重建與儲存量 | 60／60 |
 | [正交與對稱矩陣：從保長到譜分解](index.html#/lesson/orthogonal-symmetric-matrices-2016) | 沿指定方向構造正交矩陣，逐步算完共軛內積、正交對角化與譜投影 | 74／60 |
 | [正交基底：從內積座標到 Gram–Schmidt 與 QR](index.html#/lesson/orthogonal-basis-2016) | 從內積讀出座標，逐步完成 Gram–Schmidt、QR、投影與四維算例 | 74／80 |
@@ -139,12 +139,12 @@ GAN系列可依表內順序，從Conditional GAN讀到評估。六支2018原片�
 | [逆矩陣：把映射還原，從物料需求走到解方程](index.html#/lesson/matrix-inverse-2016) | 逆矩陣、列運算與線性方程 | 79／60 |
 | [矩陣乘法：合成映射、分塊、外積與實際計時](index.html#/lesson/matrix-multiplication-2016) | 矩陣乘法、外積與區塊 | 76／60 |
 | [把學生模型裝進小檔案：2020 HW7 的剪枝、蒸餾與量化](index.html#/lesson/network-compression-hw7-2020) | 依原作業搬移通道、修正 optimizer，訓練小模型並寫出可載入的量化檔 | 64／72 |
-| [從 RREF 看懂矩陣：欄關係、rank 與所有可能的解](index.html#/lesson/rref-structure-2016) | 欄對應、Rank與解的條件 | 70／60 |
+| [從 RREF 看懂矩陣：欄關係、rank 與所有可能的解](index.html#/lesson/rref-structure-2016) | 從主元、欄關係與零空間，讀出可達目標及解的結構 | 70／60 |
 | [模型縮小之後，究竟省在哪裡？剪枝、蒸餾、量化與提早退出](index.html#/lesson/network-compression-2019) | 訓練並比較剪枝、蒸餾、量化、分離式卷積與提早退出的實際成本 | 84／72 |
-| [解線性方程組：把消去步驟走完，再讀出全部解](index.html#/lesson/solving-linear-equations-2016) | 消去法、RREF與參數解 | 66／60 |
-| [線性獨立與解的個數：從兩組配方找到整條解線](index.html#/lesson/linear-independence-solutions-2016) | 線性獨立、Rank與解的個數 | 65／60 |
+| [解線性方程組：把消去步驟走完，再讀出全部解](index.html#/lesson/solving-linear-equations-2016) | 從可逆列運算、階梯形與自由變數，接到完整解與區塊消去 | 66／60 |
+| [線性獨立與解的個數：從兩組配方找到整條解線](index.html#/lesson/linear-independence-solutions-2016) | 從兩個答案走到整族解、零空間、rank 與 nullity | 65／60 |
 | [把新任務當成一串輸入：LSTM、外部記憶與 SNAIL（2019）](index.html#/lesson/train-test-rnn-meta-2019) | 追蹤支援資料如何留下記憶，實跑 LSTM、TC、attention 與 SNAIL 的少樣本任務 | 60／60 |
-| [線性組合與 Span 2016：方程有沒有解，從圖片與向量看起](index.html#/lesson/span-linear-combinations-2016) | 線性組合、Span與有解條件 | 62／60 |
+| [線性組合與 Span 2016：方程有沒有解，從圖片與向量看起](index.html#/lesson/span-linear-combinations-2016) | 從三個方程組、可達直線與平面，接到圖片的線性組合 | 62／60 |
 | [讓 LSTM 學會更新參數：梯度、記憶與新任務（2019）](index.html#/lesson/lstm-learned-optimizer-2019) | 實跑逐座標更新器，追蹤門、梯度路徑、長程震盪與少樣本尾端失敗 | 83／72 |
 | [只給幾張圖，模型怎麼認出新類別？Siamese、Prototype 與 Relation（2019）](index.html#/lesson/metric-meta-learning-2019) | 用同一批支援圖比較中心、注意力與可學比較器，追出 Relation 的 0.2 常數解 | 72／72 |
 | [向量與矩陣 2016：從逐格計算到辨認線性系統](index.html#/lesson/vectors-matrices-products-2016) | 向量、矩陣與線性組合 | 62／60 |
