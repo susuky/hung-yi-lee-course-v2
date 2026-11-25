@@ -1,0 +1,893 @@
+{
+  "id": "mlds2017-hw3-anime",
+  "title": "2017 HW3 動漫人臉：讓 GAN 聽懂髮色與眼睛顏色",
+  "topic": "影像生成",
+  "summary": "從原始圖片與標籤配對開始，走完條件 GAN、四種真假配對、WGAN／LSGAN／BGAN、兩組實際訓練與五張圖片的生成介面。",
+  "level": "進階",
+  "minutes": 160,
+  "prerequisites": [
+    "gan-foundations-2017"
+  ],
+  "routes": [
+    "generation",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "mlds2017-hw3-slides",
+      "title": "MLDS 2017 Spring HW3 — Generative Adversarial Networks",
+      "url": "https://docs.google.com/presentation/d/1Ea4ywtR5jwiGs-LLkKaaKazxZA37l88vBpjRg7meTB8/edit",
+      "year": 2017,
+      "kind": "slides",
+      "pdf": "sources/pdf/mlds2017-hw3-anime.pdf",
+      "read": "32 頁 PDF、32 張 PPTX 及全部 notes；逐頁文字與圖像完整閱讀。",
+      "label": "32 頁作業投影片"
+    },
+    {
+      "id": "mlds2017-original-course",
+      "title": "Machine Learning and having it Deep and Structured — Spring 2017 原始課頁",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses_MLDS17.html",
+      "year": 2017,
+      "kind": "slides",
+      "read": "原始課頁 HW3 的 2017/04/28 項目、Google Slides 與相關課程來源。",
+      "label": "2017 原始課頁"
+    },
+    {
+      "id": "hw3-reed2016",
+      "title": "Reed et al. — Generative Adversarial Text to Image Synthesis",
+      "url": "https://arxiv.org/abs/1605.05396v2",
+      "year": 2016,
+      "kind": "paper",
+      "pdf": "sources/papers/mlds2017-hw3-reed2016v2.pdf",
+      "read": "v2 全 10 頁文字與圖像；特別核對第 3–5 頁架構、GAN-CLS、GAN-INT 與實驗設定。"
+    },
+    {
+      "id": "hw3-lsgan",
+      "title": "Mao et al. — Least Squares Generative Adversarial Networks",
+      "url": "https://arxiv.org/abs/1611.04076",
+      "year": 2017,
+      "kind": "paper",
+      "pdf": "sources/pdf/mao2017-lsgan.pdf",
+      "read": "PDF 第 6–8 頁，兩組 a、b、c 與 Pearson 推導；沿用 GAN 基礎篇已核讀來源。"
+    },
+    {
+      "id": "hw3-wgan",
+      "title": "Arjovsky et al. — Wasserstein GAN",
+      "url": "https://arxiv.org/abs/1701.07875v2",
+      "year": 2017,
+      "kind": "paper",
+      "pdf": "sources/pdf/arjovsky2017-wgan-v2.pdf",
+      "read": "v2 全 32 頁已在 Improved GAN 篇通讀；本篇引用距離、critic、RMSProp、clipping 與更新次數。"
+    },
+    {
+      "id": "hw3-bgan",
+      "title": "Hjelm et al. — Boundary-Seeking Generative Adversarial Networks",
+      "url": "https://arxiv.org/abs/1702.08431v1",
+      "year": 2017,
+      "kind": "paper",
+      "pdf": "sources/papers/mlds2017-hw3-bgan2017v1.pdf",
+      "read": "2017/02/27 v1 全 10 頁文字與圖像；第 3–5 頁 density ratio、Z、連續型平方 logit 目標與一維例子。"
+    },
+    {
+      "id": "hw3-skipthoughts",
+      "title": "Kiros et al. — skip-thoughts 原始實作",
+      "url": "https://github.com/ryankiros/skip-thoughts",
+      "year": 2015,
+      "kind": "code",
+      "read": "README 的原始依賴、模型載入、combine-skip 的 4800 維與 uni/bi 各 2400 維。"
+    },
+    {
+      "id": "hw3-public-images",
+      "title": "wchliao/anime_face — 公開保存的 200 張作業樣本與學生程式",
+      "url": "https://github.com/wchliao/anime_face",
+      "year": 2017,
+      "kind": "code",
+      "read": "README、DataSet.py、LSGAN.py、description.txt 全文；200 張臉圖逐張檢視。"
+    },
+    {
+      "id": "hw3-public-tags",
+      "title": "chenchc/MLDS2017 — tags_clean.csv",
+      "url": "https://github.com/chenchc/MLDS2017/blob/master/hw3/data/tags_clean.csv",
+      "year": 2017,
+      "kind": "code",
+      "read": "33,431 列標籤解析；與公開 200 張圖片按 ID 配對，取得 68 張具有單一髮色與單一眼色的樣本。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "task",
+      "title": "一句 blue hair red eyes，要生出五張不同的臉",
+      "html": "<p>輸入「藍色頭髮、紅色眼睛」，模型要畫出符合描述的動漫人臉。同一句話會對應很多張合理的圖：髮型、臉的方向、表情與背景都可以改變。這份作業要你同時處理兩個要求：圖片看起來像資料裡的人臉，指定的顏色也要出現在正確部位。</p><p>2017 年 HW3 的測試文字集中在 <code>color hair</code> 與 <code>color eyes</code>。每個文字 ID 要輸出五張 64 × 64 的 JPEG。後面的跟做會真的訓練兩個條件 GAN，固定噪音比較文字的影響，再用原作業格式產生圖片。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-004.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-004.webp\" alt=\"以動漫人物示範文字到圖片的任務\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>文字指定的是視覺條件；同一組條件可以容納不同的髮型、表情和構圖。（作業投影片第 4 頁）</figcaption></figure>"
+    },
+    {
+      "id": "source-data",
+      "title": "圖片與標籤怎麼來",
+      "html": "<p>助教樊恩宇從 Konachan 蒐集資料，作業提供約 33.4k 組圖片與 tags。網站上的標籤包含角色名、作品名、作者、衣服、背景、頭髮及眼睛顏色。訓練前要把這些標籤整理成你希望模型學會的條件。</p><p>例如標籤有「裙子」卻沒有眼睛顏色時，這張圖仍可用來學一般人臉外觀；若目前實驗要求每張圖都有髮色與眼色，就讓它離開這個配對集合。缺少 <code>blue eyes</code> 的標籤，應讀成「這個欄位沒有提供藍眼資訊」，而不是直接補成另一種顏色。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-005.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-005.webp\" alt=\"原資料網站的圖片、標籤與人臉裁切區\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>同一張原圖帶有許多標籤。先決定哪些標籤對應要控制的視覺內容，再建立圖片與條件的配對。（作業投影片第 5 頁）</figcaption></figure>"
+    },
+    {
+      "id": "csv",
+      "title": "讀 CSV 時，保住圖片 ID 與兩層分隔符",
+      "html": "<p>訓練檔的最外層用逗號分開 <code>img_id</code> 和標籤字串；標籤之間用 tab，標籤名稱和其 post 數用冒號分開。這個 post 數是來源標籤附帶的統計，作業沒有把它定義成「這張圖的標籤信心」。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"讀 CSV 時，保住圖片 ID 與兩層分隔符程式碼\"><code>2,original:25774\\tblonde hair:25457\\tdoll:1040\\tdress:16585\\tpink eyes:3896\\ttagme:13190\\t</code></pre><p>這一列的圖片是 <code>2.jpg</code>，可取出的顏色條件是 <code>blonde hair pink eyes</code>。用 CSV reader 處理逗號，再拆 tab，比把整個檔案當成空白分隔文字容易保住欄位：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"讀 CSV 時，保住圖片 ID 與兩層分隔符程式碼\"><code>import csv\nwith open(\"tags_clean.csv\", encoding=\"utf-8\", newline=\"\") as f:\n    for image_id, tag_blob in csv.reader(f):\n        tags = [\n            item.rsplit(\":\", 1)[0].strip()\n            for item in tag_blob.split(\"\\t\") if item\n        ]\n        # 依 image_id 找圖；再從 tags 選髮色與眼色。</code></pre><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-024.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-024.webp\" alt=\"作業資料夾、訓練標籤與測試文字格式\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>訓練資料用圖片 ID 找回人臉；測試資料用文字 ID 決定輸出檔名。兩種 ID 都要跟著資料走。（作業投影片第 24 頁）</figcaption></figure>"
+    },
+    {
+      "id": "conditioning",
+      "title": "文字條件與噪音，各自負責什麼",
+      "html": "<p>把文字編成向量 \\(c\\)，再抽一個噪音向量 \\(z\\)，生成器輸出 \\(G(z,c)\\)。固定 \\(c\\)、改 \\(z\\)，就能向模型要同一組顏色下的不同版本。固定 \\(z\\)、改 \\(c\\)，適合觀察模型是否回應髮色、眼色的變化。</p><p>判別器也要看條件，寫成 \\(D(x,c)\\)。如果它只看 \\(x\\)，一張漂亮的金髮藍眼圖就可能得到高分，即使輸入要求的是黑髮紅眼。讓判別器知道題目，生成器才有機會收到與題目有關的回饋。</p><p>噪音與條件的分工要從實際生成圖看出來。訓練好的模型可能把姿勢、顏色與背景交織在一起；後面會用同一組五個 \\(z\\) 跨文字比較，直接看哪些部位跟著變。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-007.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-007.webp\" alt=\"文字向量同時進入生成器與判別器的條件 GAN\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>生成器在起點接上文字；判別器把文字複製到 4 × 4 的特徵圖，讓影像內容與文字條件一起決定分數。（作業投影片第 7 頁）</figcaption></figure>"
+    },
+    {
+      "id": "text-encoding",
+      "title": "兩種文字入口：Skip-thought 與顏色欄位",
+      "html": "<p>投影片示範 Skip-thought：把句子編成 4800 維向量，再交給 GAN。原始 combine-skip 把 2400 維的 uni-skip 和 2400 維的 bi-skip 接在一起。文字編碼器若需要預訓練權重，生成時也要能載入同一份權重。</p><p>這份跟做直接利用作業的文字格式：12 種髮色和 11 種眼色各自 one-hot，接成 23 維向量。它讓你把時間花在 GAN 的條件配對與更新流程。<code>blue hair red eyes</code> 會在髮色的 blue 欄、眼色的 red 欄各放一個 1。</p><p>範例程式把 <code>yellow hair</code> 明確對應到資料的 <code>blonde hair</code>；眼色的 yellow 保留自己的欄位。換成自由描述的句子時，可以接回句子編碼器，同時更新輸入維度與生成時的載入方式。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-009.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-009.webp\" alt=\"Skip-thought 的兩個句子輸出為 2 × 4800 向量\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>每列是一句話的表示。模型訓練與生成要沿用相同的文字編碼方式，條件向量才會有一致意義。（作業投影片第 9 頁）</figcaption></figure>"
+    },
+    {
+      "id": "pixels",
+      "title": "64 × 64、RGB 與輸出範圍要接起來",
+      "html": "<p>原圖先轉 RGB，再 resize 成 64 × 64。跟做以 bilinear 插值縮放，將像素從 0–255 轉為 \\([-1,1]\\)：</p><p>\\[x_{\\mathrm{train}}=\\frac{x_{\\mathrm{byte}}}{127.5}-1.\\]</p><p>生成器最後用 tanh，輸出同樣落在 \\([-1,1]\\)。寫 JPEG 時反向轉換，乘回 127.5、四捨五入成整數。如此一來，判別器看到的真圖與假圖在同一種尺度上。</p><p>投影片使用 <code>skimage.io.imread</code>、<code>skimage.transform.resize</code> 與當時的 <code>scipy.misc.imsave</code>。跟做包改用 Pillow 完成讀圖、縮放與存圖，張量順序固定為 PyTorch 的 <code>[batch, channel, height, width]</code>。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-010.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-010.webp\" alt=\"原作業讀圖、縮放與儲存圖片的程式示範\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>讀入、縮放、張量順序與存檔是一整條流程；實際餵給判別器前，真圖與生成圖的大小和數值範圍要相同。（作業投影片第 10 頁）</figcaption></figure>"
+    },
+    {
+      "id": "generator-shapes",
+      "title": "生成器從 116 個數字長成一張圖",
+      "html": "<p>跟做的噪音是 100 維，23 維條件先經過一個可訓練的線性層，壓成 16 維。兩者接成 116 維，再展開成 128 × 4 × 4 的小特徵圖。四層 transposed convolution 逐步把寬、高各放大兩倍。</p><table><thead><tr><th scope=\"col\">階段</th><th scope=\"col\">張量形狀，省略 batch</th><th scope=\"col\">作用</th></tr></thead><tbody><tr><td>噪音＋文字</td><td>100＋16＝116</td><td>指定隨機版本與顏色條件</td></tr><tr><td>Linear、reshape</td><td>128 × 4 × 4</td><td>建立低解析度特徵</td></tr><tr><td>放大 1</td><td>64 × 8 × 8</td><td>開始鋪出空間結構</td></tr><tr><td>放大 2</td><td>32 × 16 × 16</td><td>增加局部輪廓</td></tr><tr><td>放大 3</td><td>16 × 32 × 32</td><td>細化內容</td></tr><tr><td>放大 4、tanh</td><td>3 × 64 × 64</td><td>輸出 RGB 圖片</td></tr></tbody></table><p>中間層用 BatchNorm 和 ReLU。這個小生成器有 413,283 個參數；<code>mechanics.py</code> 會實際跑過兩筆資料，把每個形狀印出來。</p>"
+    },
+    {
+      "id": "discriminator-shapes",
+      "title": "判別器在 4 × 4 的位置接收文字",
+      "html": "<p>判別器用四層 stride-2 卷積，把 3 × 64 × 64 的圖依序變成 16 × 32 × 32、32 × 16 × 16、64 × 8 × 8、128 × 4 × 4。文字經另一個獨立的線性層變成 16 維，再複製到 16 個空間位置。</p><p>\\[\\begin{aligned}\\text{影像}&:\\ 128\\times4\\times4,\\\\\\text{文字}&:\\ 16\\times4\\times4,\\\\\\text{串接後}&:\\ 144\\times4\\times4.\\end{aligned}\\]</p><p>接著用 1 × 1 卷積混合影像與文字通道，再用 4 × 4 卷積得到一個分數。沿通道串接後，這一層共有 144 個通道。文字在各位置的值相同，影像特徵則告訴模型不同位置出現了什麼。</p><p>這個判別器有 194,033 個參數，使用 LeakyReLU，沒有 BatchNorm；採用 LSGAN 時末端直接輸出實數。生成器和判別器各有自己的文字投影層，參數彼此獨立。</p>"
+    },
+    {
+      "id": "four-pairs",
+      "title": "四種配對：讓判別器把文字也讀進去",
+      "html": "<p>假圖在剛開始訓練時通常很容易被辨認。判別器若光靠畫面品質就能答對，便缺少仔細看文字的動機。加入「圖片是真的，顏色描述卻配錯」這種負例，就會逼它處理配對關係。</p><table><thead><tr><th scope=\"col\">圖片與文字</th><th scope=\"col\">目標</th><th scope=\"col\">這筆資料教它什麼</th></tr></thead><tbody><tr><td>真圖＋正確文字</td><td>1</td><td>外觀與條件都符合</td></tr><tr><td>生成圖＋生成時的文字</td><td>0</td><td>辨別生成的外觀</td></tr><tr><td>真圖＋錯誤文字</td><td>0</td><td>同一張圖換錯題目，分數應降低</td></tr><tr><td>另一張不符合條件的真圖＋正確文字</td><td>0</td><td>同一個題目換錯圖片，分數應降低</td></tr></tbody></table><p>後兩種都是 mismatch。若都加入，應把負例總權重一起考慮，避免新增一欄後無意間改變正負類的權重。跟做的有／無 mismatch 兩組都讓正例權重總和為 0.5、負例權重總和為 0.5。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-012.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-012.webp\" alt=\"真圖、生成圖與文字配錯的四種判別器輸入\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>真圖配上錯誤文字仍然是負例。這個設計讓「符合描述」成為判別器實際需要解決的問題。（作業投影片第 12 頁）</figcaption></figure>"
+    },
+    {
+      "id": "mismatch-sampling",
+      "title": "換到另一張圖，還要確認條件真的不同",
+      "html": "<p>資料裡可能有很多張 <code>blonde hair blue eyes</code>。把這幾張圖的文字互換，仍是正確描述。跟做先比較兩個顏色欄位，只從「至少一個顏色不同」的樣本挑負例：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"換到另一張圖，還要確認條件真的不同程式碼\"><code>different = (all_labels != current_label).any(dim=1)\ncandidates = torch.where(different)[0]\nj = candidates[torch.randint(len(candidates), (1,))]\nwrong_text = all_conditions[j]</code></pre><p>若同一張圖帶有兩個髮色標籤，可能是原圖多人入鏡、局部染髮或標註歧義。這次範例只選具有單一髮色和單一眼色的 68 張圖片，沿用原標籤；你可以直接開啟 <code>data/manifest.json</code>，按 ID 對回每張臉。</p>"
+    },
+    {
+      "id": "lsgan-training-loss",
+      "title": "跟做採用的四項平方損失",
+      "html": "<p>用 \\(r\\) 表示真圖與正確文字的分數，\\(f\\) 是假圖分數，\\(w_t\\) 是真圖配錯文字，\\(w_x\\) 是錯圖配正確文字。有 mismatch 的判別器最小化：</p><p>\\[\\begin{aligned}L_D={}&\\tfrac12\\mathbb E(r-1)^2+\\tfrac14\\mathbb E f^2\\\\&+\\tfrac18\\mathbb E w_t^2+\\tfrac18\\mathbb E w_x^2.\\end{aligned}\\]</p><p>對照組拿掉兩種 mismatch，改成 \\(L_D=\\tfrac12\\mathbb E(r-1)^2+\\tfrac12\\mathbb E f^2\\)。兩組生成器都最小化：</p><p>\\[L_G=\\tfrac12\\mathbb E\\bigl(D(G(z,c),c)-1\\bigr)^2.\\]</p><p>這些 0、1 是平方損失的回歸目標。程式直接使用判別器的 raw score，末端不接 sigmoid。</p>"
+    },
+    {
+      "id": "loss-numbers",
+      "title": "代入四個分數，看看誰收到多大的梯度",
+      "html": "<p>假設單筆分數是 \\(r=0.8,\\ f=0.2,\\ w_t=0.7,\\ w_x=0.6\\)。有 mismatch 的 \\(L_D=0.13625\\)，只有真假的對照組則是 0.04。差距來自兩筆配錯條件的真圖仍被打了高分。</p><table><thead><tr><th scope=\"col\">分數</th><th scope=\"col\">有 mismatch 時的損失導數</th><th scope=\"col\">梯度下降的方向</th></tr></thead><tbody><tr><td>\\(r=0.8\\)</td><td>−0.2</td><td>往 1 拉高</td></tr><tr><td>\\(f=0.2\\)</td><td>0.1</td><td>往 0 降低</td></tr><tr><td>\\(w_t=0.7\\)</td><td>0.175</td><td>降低配錯文字的分數</td></tr><tr><td>\\(w_x=0.6\\)</td><td>0.15</td><td>降低不符合文字的圖片分數</td></tr></tbody></table><p>更新生成器時，同一個 \\(f=0.2\\) 的 \\(L_G=0.32\\)，對分數的導數是 −0.8，因此會把假圖的分數往 1 拉。判別器和生成器看到同一個分數，更新目標恰好相反。</p>"
+    },
+    {
+      "id": "d-step",
+      "title": "更新 D：這一步把生成圖當成固定輸入",
+      "html": "<p>判別器這一步只調整自己的參數。跟做先讓生成器進入 eval 模式，在不建立梯度圖的情況下產生假圖，再算四種配對。這也讓生成器的 BatchNorm 統計在 D 的步驟中保持固定。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"更新 D：這一步把生成圖當成固定輸入程式碼\"><code>g.eval()\nwith torch.no_grad():\n    fake = g(z, c)\n\nd_optimizer.zero_grad(set_to_none=True)\nloss_d = discriminator_loss(\n    d(real, c),\n    d(fake, c),\n    d(real, wrong_c),\n    d(wrong_real, c),\n)\nloss_d.backward()\nd_optimizer.step()</code></pre><p>若使用已經建好梯度圖的 <code>fake</code>，也可以把 <code>fake.detach()</code> 送給 D。兩種寫法都讓這次 D 的損失停在生成圖；對於 BatchNorm 狀態，仍要另外決定生成器此刻使用 train 還是 eval。</p>"
+    },
+    {
+      "id": "g-step",
+      "title": "更新 G：沿著 D 的輸入梯度改圖片",
+      "html": "<p>輪到生成器時，重新抽 \\(z\\)，讓 \\(G\\) 產生一張有梯度的新圖。D 的參數固定，但它對圖片的導數必須保留，生成器才知道圖片往哪裡改會得到更高分。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"更新 G：沿著 D 的輸入梯度改圖片程式碼\"><code>for p in d.parameters():\n    p.requires_grad_(False)\ng.train()\ng_optimizer.zero_grad(set_to_none=True)\n\nfake = g(z, c)\nloss_g = 0.5 * (d(fake, c) - 1).square().mean()\nloss_g.backward()\ng_optimizer.step()\n\nfor p in d.parameters():\n    p.requires_grad_(True)</code></pre><p>這段的 <code>d(fake, c)</code> 保持一般的 autograd 計算。<code>requires_grad_(False)</code> 關掉的是 D 參數的梯度；梯度仍可從 D 的輸出回到 <code>fake</code>，再回到 G。跟做每更新 D 一次，會用兩次新的噪音更新 G。</p>"
+    },
+    {
+      "id": "training-settings",
+      "title": "原作業的訓練設定怎麼讀",
+      "html": "<table><thead><tr><th scope=\"col\">設定</th><th scope=\"col\">原投影片</th><th scope=\"col\">在程式中對應什麼</th></tr></thead><tbody><tr><td>更新比例 G：D</td><td>1：1 或 2：1</td><td>每輪各呼叫 optimizer.step 幾次</td></tr><tr><td>Adam</td><td>learning rate 0.0002、momentum 0.5</td><td>這裡的 momentum 對應 \\(\\beta_1=0.5\\)</td></tr><tr><td>噪音</td><td>100 維，Gaussian 或 uniform</td><td>每次生成抽新的 z</td></tr><tr><td>batch size</td><td>64</td><td>一次更新處理的樣本數</td></tr><tr><td>epoch</td><td>600，並寫實作上 300 已足夠</td><td>完整掃過訓練集合的次數</td></tr></tbody></table><p>Reed 論文用 64 × 64 圖片、100 維標準常態噪音、batch 64 和 600 epochs。這些數字描述當時的實驗設定。小樣本跟做改以更新次數計算訓練量，完整設定會在實驗段落列出，方便你對照資料規模和訓練成本。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-008.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-008.webp\" alt=\"原作業提供的更新比例、Adam、噪音與訓練次數\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>G：D 的 2：1 表示生成器做兩次更新；它與 WGAN 常見的多次 critic 更新是不同的訓練配置。（作業投影片第 8 頁）</figcaption></figure>"
+    },
+    {
+      "id": "wgan-distance",
+      "title": "WGAN：讓分數差反映搬運資料的成本",
+      "html": "<p>當真圖與假圖落在相隔很遠的區域，普通二元分類器可以很快將兩邊分開。WGAN 改問：「把生成分布的質量搬到真實分布，要搬多遠？」Wasserstein-1 距離會在所有合法搬運方案中選平均成本最小的一個。</p><p>\\[\\begin{aligned}W_1(p_r,p_g)&=\\inf_{\\gamma\\in\\Pi(p_r,p_g)}\\\\&\\quad\\mathbb E_{(x,y)\\sim\\gamma}\\|x-y\\|.\\end{aligned}\\]</p><p>其對偶形式用一個受 Lipschitz 條件限制的實數評分函數 \\(f\\)：</p><p>\\[\\begin{gathered}W_1(p_r,p_g)=\\sup_{\\|f\\|_L\\leq1}\\Delta(f),\\\\\\begin{aligned}\\Delta(f)&=\\mathbb E_{p_r}f(x)\\\\&\\quad-\\mathbb E_{p_g}f(x).\\end{aligned}\\end{gathered}\\]</p><p>例如把整條分布平移 \\(\\delta\\)，搬運距離會隨 \\(|\\delta|\\) 改變。原投影片以此說明 Wasserstein 距離對生成位置的連續變化；支撐集彼此分離時，JS divergence 則可能維持同一個值。完整例子可接著讀 <a href=\"#lesson/improved-gan-2017\">Improved GAN 的平行支撐集與運輸計畫</a>。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-013.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-013.webp\" alt=\"Wasserstein 距離的搬運定義與 critic 對偶式\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>搬運式把分布間的距離寫成成本；對偶式把它改成可訓練的 critic 分數差。（作業投影片第 13 頁）</figcaption></figure>"
+    },
+    {
+      "id": "wgan-objective",
+      "title": "critic 拉大差距，G 拉高假圖分數",
+      "html": "<p>固定一個條件 \\(c\\) 時，critic 希望真圖平均分數高、生成圖平均分數低。以梯度下降實作，就寫成：</p><p>\\[\\begin{aligned}L_D&=\\mathbb E D(G(z,c),c)\\\\&\\quad-\\mathbb E D(x,c),\\\\L_G&=-\\mathbb E D(G(z,c),c).\\end{aligned}\\]</p><p>假設真圖分數是 \\([1,2,3]\\)，假圖分數是 \\([-1,0,1]\\)，兩邊平均差為 2。對應的 D minimization loss 是 −2，G loss 是 0；對每個假圖分數的 G 梯度仍然是 \\(-1/3\\)。平均數剛好抵銷，梯度照樣會把每個假圖分數往上推。</p><p>在 critic 訓練與 Lipschitz 限制都處理得當時，分數差可用來估計 Wasserstein 距離。若函數族的 Lipschitz 上界是 K，理想 supremum 對應 K 倍的 Wasserstein 距離；weight clipping 的分數尺度因此會受裁切範圍與網路架構影響。沿同一配置觀察曲線時，再把它與生成圖一起讀。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-014.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-014.webp\" alt=\"WGAN 的判別器與生成器最大化目標\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>原圖把兩個目標寫成最大化；放進最小化 optimizer 時，要各自把符號轉過來。（作業投影片第 14 頁）</figcaption></figure>"
+    },
+    {
+      "id": "wgan-practice",
+      "title": "原版 WGAN 的輸出、限制與更新配置",
+      "html": "<p>原作業列出：D 末端移除 sigmoid、每次更新後裁切 D 權重、改用 RMSProp，並讓 D 每輪更新五次。critic 的分數可以是任意實數；weight clipping 透過限制參數範圍控制可用的函數族，裁切範圍也會影響它能學到的形狀。</p><p>這是 2017 年原版 WGAN 的配置。要接 WGAN-GP 時，會改成對輸入梯度施加懲罰，連取樣、損失與 optimizer 設定都一起看 <a href=\"#lesson/improved-gan-2017\">梯度懲罰的跟做</a>。本篇的影像對照實驗採用前面的 LSGAN，以便單獨比較 mismatch 的作用。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-015.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-015.webp\" alt=\"WGAN 的 sigmoid、權重裁切、RMSProp 與五次 D 更新\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>改目標函數時，末端輸出、參數限制與更新比例都會一起改變。（作業投影片第 15 頁）</figcaption></figure>"
+    },
+    {
+      "id": "lsgan-abc",
+      "title": "LSGAN 的 a、b、c：三個數字先放對位置",
+      "html": "<p>LSGAN 把真假分類改成平方誤差。\\(a\\) 是假圖在 D 更新時的目標，\\(b\\) 是真圖的目標，\\(c\\) 是 G 希望假圖得到的目標：</p><p>\\[\\begin{aligned}L_D={}&\\tfrac12\\mathbb E_{p_r}(D(x)-b)^2\\\\&+\\tfrac12\\mathbb E_z(D(G(z))-a)^2,\\\\L_G={}&\\tfrac12\\mathbb E_z(D(G(z))-c)^2.\\end{aligned}\\]</p><p>原投影片介紹兩組設定。推導用的 \\(a=-1,b=1,c=0\\) 滿足 \\(b-c=1,\\ b-a=2\\)，可連到論文的 Pearson \\(\\chi^2\\) 推導。常見實作設定是 \\(a=0,b=1,c=1\\)，也就是本篇跟做採用的值。</p><p>原投影片的「For Discriminator」式把最佳化下標印成 G；這裡依實際更新對象寫成 D。</p><p>請特別看 G 的 \\(c\\)。前一組把假圖拉向中間的 0；後一組把假圖拉向真圖目標 1。它們的梯度與平衡時的損失值會跟著改變。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-016.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-016.webp\" alt=\"LSGAN 的假圖 −1、真圖 1、生成器 0 目標\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>a、b 決定判別器分別把假圖與真圖往哪裡拉；c 決定生成器追求的分數。（作業投影片第 16 頁）</figcaption></figure><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-018.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-018.webp\" alt=\"LSGAN 的假圖 0、真圖 1、生成器 1 實作設定\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>這組設定把 G 的目標設成 1，對應跟做中的 0.5 × (score − 1)²。（作業投影片第 18 頁）</figcaption></figure>"
+    },
+    {
+      "id": "lsgan-gradient",
+      "title": "平方誤差如何把分數拉回目標",
+      "html": "<p>對 raw score \\(s\\)，生成器的平方損失 \\(\\tfrac12(s-c)^2\\) 有導數 \\(s-c\\)。分數低於 \\(c\\) 就往上推，高於 \\(c\\) 就往下拉；距離越遠，導數的絕對值越大。原投影片用這個形狀說明將樣本拉向指定分數線的效果。</p><p>若採 \\(c=1\\)，在 \\(s=-2,0,2\\) 的梯度分別為 \\(-3,-1,1\\)。分數已經超過 1 時，平方損失會把它往回拉。這也說明為什麼 LSGAN 直接接線性分數：加一個 sigmoid 會連帶乘上 \\(D(1-D)\\)，改變兩端的梯度。</p><p>標準的平衡例子也能算：只考慮等權重的真假項，當 \\(p_g=p_r\\)、\\(a=0,b=1\\) 時，最適 D 是 0.5。此時 \\(c=1\\) 的 G loss 為 0.125。讀訓練曲線時，應依正在用的目標函數判斷它可能停在哪裡。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-017.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-017.webp\" alt=\"平方損失的目標線與不同分數下的梯度示意\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>平方誤差持續依分數和目標的差距給梯度；目標 c 放在哪裡，樣本被拉往的位置就在哪裡。（作業投影片第 17 頁）</figcaption></figure><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-019.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-019.webp\" alt=\"LSGAN 原作業提醒直接使用判別器分數\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>程式中的平方項作用在 raw score，末端維持線性輸出。（作業投影片第 19 頁）</figcaption></figure>"
+    },
+    {
+      "id": "bgan-odds",
+      "title": "BGAN 從判別器的 odds 找到分布比",
+      "html": "<p>回到等權重的二元 GAN，固定生成分布 \\(q(x)\\)、真實分布 \\(p(x)\\)。最適判別器為：</p><p>\\[D^*(x)=\\frac{p(x)}{p(x)+q(x)}.\\]</p><p>在 \\(q(x)&gt;0\\) 的位置，把式子移項便得到：</p><p>\\[\\begin{gathered}\\frac{D^*(x)}{1-D^*(x)}=\\frac{p(x)}{q(x)},\\\\q(x)\\frac{D^*(x)}{1-D^*(x)}=p(x).\\end{gathered}\\]</p><p>例如 \\(p=(0.6,0.3,0.1)\\)、\\(q=(0.2,0.5,0.3)\\)，則 \\(D^*=(0.75,0.375,0.25)\\)。把 q 的各位置乘上對應 odds，就回到 p。高 odds 的地方需要增加相對質量，低 odds 的地方需要減少。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-020.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-020.webp\" alt=\"最適判別器的分布比與非最適判別器的正規化分布\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>D／(1−D) 把真假判斷轉成相對權重；當判別器還在訓練中，另外用 Z 讓權重後的分布總和等於 1。（作業投影片第 20 頁）</figcaption></figure>"
+    },
+    {
+      "id": "bgan-normalization",
+      "title": "判別器還沒學好時，Z 把總量調回 1",
+      "html": "<p>實際 D 是訓練中的近似，BGAN 因此定義：</p><p>\\[\\begin{gathered}\\tilde p(x)=\\frac1Zq(x)\\frac{D(x)}{1-D(x)},\\\\Z=\\sum_xq(x)\\frac{D(x)}{1-D(x)}.\\end{gathered}\\]</p><p>沿用上一節的 q，改成 \\(D=(0.7,0.4,0.2)\\)，未正規化的權重分布為 \\((0.466667,0.333333,0.075)\\)，總和 \\(Z=0.875\\)。除回去後得到 \\(\\tilde p\\approx(0.533333,0.380952,0.085714)\\)。</p><p>在離散輸出情境，可以用這些權重去加權 log probability 的梯度。這份人臉作業接著採用原論文的連續輸出版本，把想法改寫成直接對生成圖反向傳播的損失。</p>"
+    },
+    {
+      "id": "bgan-logit",
+      "title": "連續型 BGAN：把 raw logit 拉到 0",
+      "html": "<p>若二元判別器寫成 \\(D(x)=\\sigma(s(x))\\)，就有 \\(\\log D-\\log(1-D)=s\\)。原作業使用：</p><p>\\[\\begin{gathered}\\begin{aligned}r(z)&=\\log D(G(z))\\\\&\\quad-\\log(1-D(G(z))),\\end{aligned}\\\\L_G=\\mathbb E_z r(z)^2\\\\=\\mathbb E_zs(G(z))^2.\\end{gathered}\\]</p><p>原論文 Eq. 10 在平方項前放 \\(\\tfrac12\\)；兩者最低點相同，梯度大小相差兩倍。範例計算與曲線採 \\(\\tfrac12s^2\\)，使導數直接等於 s。D 維持原本的二元分類訓練，G 的目標變成讓 D 對生成圖給出 0.5。</p><p>實作時可直接用 <code>0.5 * raw_logits.square().mean()</code>。它省去 sigmoid、log 與 \\(1-D\\) 的數值運算，尤其在 D 很接近 0 或 1 時更容易保持精確。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-021.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-021.webp\" alt=\"BGAN 以真假 log probability 差的平方更新 G\" loading=\"lazy\" width=\"1440\" height=\"810\"></a><figcaption>二元 sigmoid 的 log-odds 就是 raw logit；把這個數字拉到 0，便把生成圖往當下判別邊界推。（作業投影片第 21 頁）</figcaption></figure>"
+    },
+    {
+      "id": "bgan-boundary-step",
+      "title": "把同一個位置，代進兩種更新方向",
+      "html": "<p>把判別器暫時固定為 \\(D(x)=\\sigma(10x)\\)，看生成位置 \\(x=0.1\\)。這時 \\(D(x)\\approx0.73106\\)。若 G 最小化 \\(-\\log D(x)\\)，導數是 \\(-10[1-D(x)]\\approx-2.68941\\)；學習率 0.01 的一步會把 x 推到 0.126894。</p><p>BGAN 使用 \\(\\tfrac12(10x)^2\\)，導數是 \\(100x=10\\)，同樣一步把 x 移到 0。它追求的是當下 D 的分界。原論文第 5 頁以固定 sigmoid 示範這個差異，作業第 22 頁保留了兩張對照圖。</p><p>步長也參與決定結果：若把 BGAN 學習率改為 0.1，同一筆更新會到 −0.9。實作時可先用這個一維例子看清「目標在哪裡」與「一步跨多遠」，再回到網路參數的更新。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-022.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-022.webp\" alt=\"BGAN 將生成點拉向判別邊界的兩個一維例子\" width=\"1440\" height=\"810\" loading=\"lazy\"></a><figcaption>左圖是真假樣本相隔較遠的情況，右圖將兩者拉近。藍色平方目標在邊界達到最低點；紅色 log D 目標持續向右推。（作業投影片第 22 頁）</figcaption></figure><figure><a href=\"assets/figures/mlds2017-hw3-anime/09-boundary-step.png\"><img src=\"assets/figures/mlds2017-hw3-anime/09-boundary-step.png\" alt=\"固定 sigmoid 判別器下的目標與一步更新\" width=\"1400\" height=\"560\" loading=\"lazy\"></a><figcaption>BGAN 的最低點在 x＝0；同樣從 x＝0.1 出發，non-saturating 目標繼續向右推。</figcaption></figure>"
+    },
+    {
+      "id": "bgan-with-mismatch",
+      "title": "把錯配加入 D 後，odds 的分母也會改變",
+      "html": "<p>前面 BGAN 的分布比以真圖 p 對生成圖 q 的二元分類為起點。若負例一半來自生成圖、一半來自錯配分布 m，負類分布就變成 \\(r=\\tfrac12q+\\tfrac12m\\)。等權重二元 D 的最佳解隨之變成：</p><p>\\[D^*=\\frac{p}{p+r},\\qquad \\frac{D^*}{1-D^*}=\\frac{p}{r}.\\]</p><p>代入 \\(p=(0.6,0.3,0.1)\\)、\\(q=(0.2,0.5,0.3)\\)、\\(m=(0.4,0.2,0.4)\\)，得到 \\(r=(0.3,0.35,0.35)\\)。用 r 乘 odds 會回到 p；若仍用 q 乘，則得到約 \\((0.4,0.428571,0.085714)\\)。</p><p>這個小算例直接告訴你如何組合方法：要延用 odds 的分布解釋，就把 D 實際看到的負類分布寫進式子；要採四配對 LSGAN，就使用前面的平方目標及其梯度。跟做採後者，便於觀察配錯條件這一項帶來的改變。</p>"
+    },
+    {
+      "id": "objectives-comparison",
+      "title": "沿著分數軸看，四種 G 損失各往哪裡走",
+      "html": "<p>把 D 輸出的 scalar 記為 s，能很快看出目標的差別。Minimax 的 \\(\\log[1-\\sigma(s)]\\) 在 s 很負時導數接近 0；non-saturating 的 \\(-\\log\\sigma(s)\\) 在同一區域仍有明顯的向上梯度。LSGAN 的 \\(\\tfrac12(s-1)^2\\) 拉向 1，BGAN 的 \\(\\tfrac12s^2\\) 拉向 0。</p><p>例如 s＝2：LSGAN 導數為 1，BGAN 為 2，梯度下降都會把分數拉低；non-saturating 的導數約 −0.1192，仍把分數推高。對圖片與 G 參數的更新還會接上 D 的導數，這張圖先讓你看清最後一層目標本身。</p><figure><a href=\"assets/figures/mlds2017-hw3-anime/08-objectives.png\"><img src=\"assets/figures/mlds2017-hw3-anime/08-objectives.png\" alt=\"四種生成器目標與其分數導數\" width=\"1540\" height=\"560\" loading=\"lazy\"></a><figcaption>LSGAN 拉向 s＝1，BGAN 拉向 s＝0；non-saturating 在低分區仍有明顯的向上梯度。</figcaption></figure>"
+    },
+    {
+      "id": "follow-along-data",
+      "title": "直接打開這次訓練的 68 張原圖",
+      "html": "<p>跟做從公開保存的 200 張作業圖片與 <code>tags_clean.csv</code> 按圖片 ID 配對，選出同時具有單一髮色、單一眼色的 68 張。全部圖片、原標籤與來源網址放在配套的 <code>data/</code>，解壓後可以直接看。</p><p>其中 ID 39 的原圖裁到衣物與身體，頭髮和眼睛都不在畫面裡。它仍符合「各有一個髮色、眼色標籤」的文字篩選規則，因此被納入本次兩組實驗。準備下一輪資料時，先看圖確認臉與要控制的部位都在裁切範圍內；這張可移除或重新裁切，並讓兩個對照組一起使用整理後的資料。</p><p>這次將 68 張全數用於訓練，問題是「固定資料與起始權重後，加入錯配負例會讓模型學到什麼」。每次評估另外使用固定的五個噪音，跨六種文字重複使用，方便逐欄比對。要研究新人物的表現，則可把資料按人物或圖片來源切成訓練與測試集合。</p><figure><a href=\"assets/figures/mlds2017-hw3-anime/01-source-pairs.webp\"><img src=\"assets/figures/mlds2017-hw3-anime/01-source-pairs.webp\" alt=\"68 張原始訓練圖片及圖片 ID\" width=\"866\" height=\"1234\" loading=\"lazy\"></a><figcaption>每張圖片的 ID 對應 data/manifest.json。第二列第四張 ID 39 是誤裁範例，提醒你在標籤配對後逐張確認臉部。</figcaption></figure>"
+    },
+    {
+      "id": "paired-training",
+      "title": "兩組訓練只更動錯配負例",
+      "html": "<p>兩組從同一份 G、D 起始權重出發，資料抽樣和訓練噪音沿用相同的隨機序列。對照組只分辨真圖與生成圖；另一組把負例總權重的一半分給錯配文字和錯配圖片。正例與負例總權重都維持 0.5。</p><table><thead><tr><th scope=\"col\">設定</th><th scope=\"col\">跟做數值</th></tr></thead><tbody><tr><td>資料與 batch</td><td>68 張，batch 32，有放回抽樣</td></tr><tr><td>更新量</td><td>每組 D 2,000 次、G 4,000 次</td></tr><tr><td>Adam</td><td>lr 0.0002；β₁＝0.5，β₂＝0.999</td></tr><tr><td>初始化／訓練／錯配 seed</td><td>202610／202611／202612</td></tr><tr><td>評估 seed</td><td>901；六種文字共用同五個 z</td></tr><tr><td>實跑環境</td><td>Python 3.12.14、PyTorch 2.15.0+cpu、NumPy 2.5.4，CPU 2 threads</td></tr><tr><td>這次耗時</td><td>對照組 285.20 秒；錯配組 371.07 秒</td></tr></tbody></table><p>這裡用 step 計算訓練量。因為每個 batch 都有放回抽樣，<code>2000 × 32 ÷ 68 ≈ 941.18</code> 描述每張圖片平均被抽到的次數，資料並沒有照固定順序走完 941 個 epoch。</p>"
+    },
+    {
+      "id": "matched-generated",
+      "title": "只辨真假的模型，幾乎一直畫同一個輪廓",
+      "html": "<p>看同一列的五張圖：換了噪音，臉部外形與大塊背景仍非常接近。再往下比較不同文字，大多數列仍沿用同一張黃白色臉；黑髮紫眼那列有較明顯的深色變化。模型收到條件後有一些反應，但大部分樣本集中在相似的圖樣上。</p><p>這組的固定條件噪音差異平均 L1 為 0.09051。兩張圖逐像素相減、取絕對值再平均，會把這種「換 z 仍很像」轉成可比較的數字。</p><figure><a href=\"assets/figures/mlds2017-hw3-anime/02-matched.webp\"><img src=\"assets/figures/mlds2017-hw3-anime/02-matched.webp\" alt=\"僅真假配對訓練後的六種文字、五個噪音生成結果\" width=\"970\" height=\"1090\" loading=\"lazy\"></a><figcaption>同一欄沿用相同噪音，同一列沿用相同文字。大部分圖反覆出現相近的輪廓與配色。</figcaption></figure>"
+    },
+    {
+      "id": "mismatch-generated",
+      "title": "加入錯配後，文字開始改變生成圖的顏色",
+      "html": "<p>這組的紅髮列和粉紅髮列出現明顯的紅、粉色，黑髮列也較深；沿同一列看，噪音五的光線與輪廓常和前四張不同。相比前一組，模型更積極回應文字，也使用了更多噪音變化。</p><p>圖中仍可直接看到下一步要改的地方：眼睛的邊界和顏色很糊，藍髮與綠髮之間的分離不夠清楚，重複紋理也很明顯。擴充資料後，適合把髮色和眼色分別檢查，再調整生成器容量和訓練時間。</p><figure><a href=\"assets/figures/mlds2017-hw3-anime/03-mismatch.webp\"><img src=\"assets/figures/mlds2017-hw3-anime/03-mismatch.webp\" alt=\"加入錯配負例後的六種文字、五個噪音生成結果\" width=\"970\" height=\"1090\" loading=\"lazy\"></a><figcaption>文字改變時，紅色、黑色、粉色等反應較清楚；同一列的第五個噪音也帶來不同輪廓與亮度。</figcaption></figure>"
+    },
+    {
+      "id": "training-evolution",
+      "title": "從雜訊長出輪廓，中途也可能回到重複圖樣",
+      "html": "<p>下面沿用金髮藍眼與同五個 z，保留第 0、100、500、1000、2000 次 D 更新的生成結果。你可以逐列看顏色、臉形和重複紋理從何時出現，並比較同一列五張之間的差異。</p><p>訓練曲線適合回頭對照這些固定噪音的圖片。當 loss 平順而圖片逐漸變成同一張時，下一個調整應針對生成多樣性；當文字換了但顏色幾乎不動，則檢查條件是否真的進入 D 與 G，以及錯配抽樣是否有效。</p><figure><a href=\"assets/figures/mlds2017-hw3-anime/04-matched-evolution.webp\"><img src=\"assets/figures/mlds2017-hw3-anime/04-matched-evolution.webp\" alt=\"對照組五個固定噪音在五次訓練時點的圖片\" width=\"970\" height=\"910\" loading=\"lazy\"></a><figcaption>逐列由第 0 次走到第 2000 次 D 更新，追蹤同一噪音的輪廓變化。</figcaption></figure><figure><a href=\"assets/figures/mlds2017-hw3-anime/05-mismatch-evolution.webp\"><img src=\"assets/figures/mlds2017-hw3-anime/05-mismatch-evolution.webp\" alt=\"錯配組五個固定噪音在五次訓練時點的圖片\" width=\"970\" height=\"910\" loading=\"lazy\"></a><figcaption>用同一條件與噪音觀看訓練過程，能辨認多樣性在何時增加或減少。</figcaption></figure>"
+    },
+    {
+      "id": "actual-metrics",
+      "title": "把生成圖的差異，接回實際的數字",
+      "html": "<table><thead><tr><th scope=\"col\">第 2,000 次 D 更新</th><th scope=\"col\">僅真假配對</th><th scope=\"col\">加入錯配</th></tr></thead><tbody><tr><td>真圖＋正確文字的 D 平均分數</td><td>0.49608</td><td>0.65753</td></tr><tr><td>同一真圖＋錯誤文字</td><td>0.40842</td><td>0.18860</td></tr><tr><td>兩種條件的平均分數差</td><td>0.08766</td><td>0.46893</td></tr><tr><td>固定文字、不同噪音的 L1</td><td>0.09051</td><td>0.24559</td></tr><tr><td>固定噪音、不同文字的 L1</td><td>0.16132</td><td>0.41675</td></tr><tr><td>生成圖到最近真圖的平均 MSE</td><td>0.25744</td><td>0.23217</td></tr></tbody></table><p>D 的配對差使用各組自己訓練出的判別器，反映它是否對錯配給出較低分。L1 和 MSE 則直接在同尺度像素上算。這次兩類差異量都隨錯配訓練增加，與前面生成圖顏色和樣本變化增加的觀察一致。</p><p>數值範圍沿用訓練張量的 −1 到 1，若改用 0 到 1，L1 會減半，MSE 會變成四分之一。比較不同實作前，先把這個尺度對齊。</p><figure><a href=\"assets/figures/mlds2017-hw3-anime/06-training-comparison.png\"><img src=\"assets/figures/mlds2017-hw3-anime/06-training-comparison.png\" alt=\"兩組模型的配對分數差、像素差與最近真圖距離曲線\" width=\"1400\" height=\"980\" loading=\"lazy\"></a><figcaption>錯配組的條件分數差和兩種 L1 差異逐漸增加；數值對照上一節的完整生成圖。</figcaption></figure>"
+    },
+    {
+      "id": "loss-curves",
+      "title": "為什麼錯配組的 G loss 反而較高？",
+      "html": "<p>第 2,000 次 D 更新附近，對照組最後一次 G loss 約 0.12595，錯配組約 0.24989。錯配組的 D 要求圖片與條件相符，對生成圖給的分數也較低，因此 G 距離目標 1 更遠。</p><p>想判斷模型有沒有往任務前進，就一起看固定噪音圖片、髮眼顏色符合程度，以及同一句話的五張變化。這些觀察能解釋「loss 較高、文字反應卻較清楚」這種實際結果。</p><figure><a href=\"assets/figures/mlds2017-hw3-anime/07-losses.png\"><img src=\"assets/figures/mlds2017-hw3-anime/07-losses.png\" alt=\"兩組模型的判別器與生成器損失曲線\" width=\"1400\" height=\"560\" loading=\"lazy\"></a><figcaption>錯配改變了 D 的訓練題目，G loss 因此要連同生成圖與條件反應一起讀。</figcaption></figure>"
+    },
+    {
+      "id": "nearest-source",
+      "title": "把生成圖和最接近的原圖並排",
+      "html": "<p>對每張生成圖，逐一計算和 68 張真圖的像素 MSE，再取最小值。下圖左邊是生成圖，右邊是該搜尋選出的原圖。這個檢查能讓你直接比較配色、輪廓和重複細節。</p><p>像素距離對對齊非常敏感：臉向右偏幾格，MSE 就會升高。若要評估髮色、眼色和人臉形狀，適合按這三項直接評圖，或另用對應的特徵來比較。原作業的互評也把「符合文字」和「看起來真實」各自評分。</p><figure><a href=\"assets/figures/mlds2017-hw3-anime/10-nearest-images.webp\"><img src=\"assets/figures/mlds2017-hw3-anime/10-nearest-images.webp\" alt=\"三張錯配組生成圖與像素 MSE 最近的原始訓練圖片\" width=\"680\" height=\"790\" loading=\"lazy\"></a><figcaption>把生成圖與最近原圖並排，可以直接比配色、臉形和局部重複紋理。</figcaption></figure>"
+    },
+    {
+      "id": "original-demo",
+      "title": "回看助教示範，目標是符合描述又有變化",
+      "html": "<p>原作業展示黑髮藍眼、粉紅髮綠眼、綠髮綠眼、藍髮紅眼四列結果。每一列的顏色條件相同，臉形和髮型仍有變化。把它與自己的固定噪音圖並排，就能具體判斷接下來該改善顏色控制、輪廓清楚度，還是五張之間的差異。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-011.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-011.webp\" alt=\"四種髮色與眼色條件下的助教生成結果\" width=\"1440\" height=\"810\" loading=\"lazy\"></a><figcaption>逐列固定黑髮藍眼、粉紅髮綠眼、綠髮綠眼、藍髮紅眼；同列的臉形、髮型與視角仍有變化，可用來對照自己的條件控制與多樣性。（作業投影片第 11 頁）</figcaption></figure>"
+    },
+    {
+      "id": "run-companion",
+      "title": "解壓後，先產生 20 張圖",
+      "html": "<p><a href=\"experiments/mlds2017-hw3-follow-along.zip\">下載 HW3 跟做包</a>，解壓後進入 <code>mlds2017-hw3-anime</code>。包內有兩組權重、68 張資料、原始數值、Notebook 和產生圖片的入口。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"解壓後，先產生 20 張圖程式碼\"><code>python -m pip install -r requirements.txt\npython mechanics.py\npython generate.py sample_testing.txt --output samples</code></pre><p>生成入口的預設 seed 為 700；前面的六列比較圖使用 seed 901。要重用比較圖的噪音，加入 <code>--seed 901</code>。範例測試檔有四筆文字，會得到 20 張 64 × 64 的 JPEG。<code>generate.py</code> 預設讀取 <code>outputs/mismatch.pt</code>。要比較對照組，在同一個測試檔加上 <code>--model outputs/matched.pt --output samples-matched</code>。</p><p>Notebook 會讀現成結果、跑損失與形狀計算、重新產圖，並顯示原始訓練圖和兩組生成圖。重新訓練放在獨立的最後一格，執行 <code>python train.py --out outputs-rerun</code> 即可把新結果寫進另一個目錄。</p>"
+    },
+    {
+      "id": "submission-interface",
+      "title": "保住文字 ID，輸出檔名就會對",
+      "html": "<p>原測試檔每行為 <code>testing_text_id,testing_text</code>。例如 <code>7,blue hair red eyes</code>，應輸出 <code>sample_7_1.jpg</code> 到 <code>sample_7_5.jpg</code>。文字 ID 是題目的身分，讀檔後沿用原字串；sample ID 則從 1 到 5。</p><p>原作業用 <code>bash run.sh testing_text.txt</code> 啟動，所有圖放在 <code>samples/</code>。配套保留這個入口，也可在 Windows 直接執行 Python。每次新比較使用空的輸出資料夾，便能清楚對上這份測試檔的圖片。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-027.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-027.webp\" alt=\"每筆文字輸出五張 64 × 64 JPEG 的檔名規格\" width=\"1440\" height=\"810\" loading=\"lazy\"></a><figcaption>第一個編號沿用 testing_text_id，第二個編號從 1 到 5；全部圖片寫入 samples/。（作業投影片第 27 頁）</figcaption></figure>"
+    },
+    {
+      "id": "submission-artifacts",
+      "title": "預測入口要能一路載入權重、文字編碼與輸出",
+      "html": "<p>2017 原規格要求 <code>run.sh</code>、<code>train.py</code>、預訓練模型、<code>generate.py</code>、<code>samples/</code> 和 <code>report.pdf</code>，以單一 master branch 交付。若使用 Skip-thought，文字編碼器的權重也屬於生成流程的一部分。</p><p>助教會用自己的文字檔執行，要求十分鐘內輸出完成。原 GAN 環境指定 Python 搭配 TensorFlow r1.0，文字處理工具和自行蒐集的資料則開放使用。這份現行跟做以 PyTorch 實作同一條條件配對、訓練與輸出流程，環境版本列在包內 README。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-025.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-025.webp\" alt=\"HW3 的交付檔案、環境與十分鐘生成時限\" width=\"1440\" height=\"810\" loading=\"lazy\"></a><figcaption>run.sh 要連起文字處理、模型載入與圖片輸出；原課以 TensorFlow r1.0 執行並要求十分鐘內完成。（作業投影片第 25 頁）</figcaption></figure><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-026.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-026.webp\" alt=\"GitHub master 分支與預訓練模型的交付要求\" width=\"1440\" height=\"810\" loading=\"lazy\"></a><figcaption>預訓練權重或下載程式要跟生成入口一起交付，接收者才能重現相同的生成流程。（作業投影片第 26 頁）</figcaption></figure>"
+    },
+    {
+      "id": "peer-grading",
+      "title": "評一張圖時，分別看文字與外觀",
+      "html": "<p>原互評每張圖填兩個 1–5 的整數：第一個評「符合文字」，第二個評「看起來真實」。例如 <code>4,5</code> 表示文字符合度 4、外觀 5。若圖很漂亮卻是錯誤髮色，這兩個分數便會反映不同的表現。</p><p>自己重做時，可以把文字放在每列旁邊，先逐一核對髮色與眼色，再看臉部輪廓、局部紋理、五張是否反覆出現相同樣貌。這樣比只挑最好看的一張，更容易找出模型正在忽略的條件。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-028.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-028.webp\" alt=\"互評分開評文字符合程度與外觀真實程度\" width=\"1440\" height=\"810\" loading=\"lazy\"></a><figcaption>每張圖分別得到兩個 1–5 的整數分數：顏色條件是否吻合、外觀是否像人臉。（作業投影片第 28 頁）</figcaption></figure><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-029.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-029.webp\" alt=\"灰髮綠眼範例與互評輸入 4,5\" width=\"1440\" height=\"810\" loading=\"lazy\"></a><figcaption>4,5 的順序是文字符合度在前、外觀真實度在後；畫得清楚和顏色答對可以分開改善。（作業投影片第 29 頁）</figcaption></figure>"
+    },
+    {
+      "id": "report-and-grades",
+      "title": "五頁報告要說清楚改了哪裡、圖怎麼變",
+      "html": "<p>原報告涵蓋環境、G／D 架構與目標函數、改善方法、實驗設定與觀察、組內分工，篇幅至多五頁，以中文撰寫。可以沿用這篇的成對比較：固定資料、初始權重與評估噪音，換掉一個訓練設計，再把各組完整圖片放在相同條件旁。</p><p>第 31 頁列出作業總成績 20%：報告 10%、程式 5%、互評 5%，Baseline 一項被劃除；互評前三名另列 5%、3%、2% 加分，超出人臉的生成展示列 10% 加分。第 30 頁的報告細項則標 1%、3%、5%、5%、1%，加總 15%，與下一頁總表的 10% 不一致；整理原規格時保留這兩頁數字，總成績結構採第 31 頁總表。</p><p>原截止日為 2017/05/25 23:59:59（UTC+8），遲交規則寫每日扣 30%；原課要求不得抄襲。現在跟做時，報告最有用的內容是每次改動對條件、外觀與多樣性造成的具體變化。</p><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-030.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-030.webp\" alt=\"五頁報告的環境、架構、改善方法與實驗項目\" width=\"1440\" height=\"810\" loading=\"lazy\"></a><figcaption>報告要把改動、設定與生成圖連起來。這頁細項標示合計 15%，下一頁總表的報告占比為 10%。（作業投影片第 30 頁）</figcaption></figure><figure><a href=\"assets/slides/mlds2017-hw3-anime/page-031.webp\"><img src=\"assets/slides/mlds2017-hw3-anime/page-031.webp\" alt=\"作業總分 20% 與刪除線標示的 Baseline\" width=\"1440\" height=\"810\" loading=\"lazy\"></a><figcaption>總表採報告 10%、程式 5%、互評 5%；Baseline 已劃除，加分另列於下方。（作業投影片第 31 頁）</figcaption></figure>"
+    },
+    {
+      "id": "next-experiment",
+      "title": "下一輪從生成圖指出的問題下手",
+      "html": "<p>這次錯配實驗已讓文字影響更清楚，下一輪可以直接選圖中最弱的一項：例如保留髮色、改變眼色，固定同五個 z，觀察眼睛區域是否跟著變。若連 D 都分不出這兩個條件，就先檢查資料的眼色標籤與解析度；若 D 能分、G 的圖沒變，則看 G 條件路徑的梯度與可用容量。</p><p>原論文也提供可接續的方向：GAN-INT 在文字 embedding 之間插值，建立額外的條件；style encoder 則從生成圖回推 z，再把同一風格配到新文字。先把目前的資料與輸出流程跑順，再選其中一個問題做成下一組可看懂的對照。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "原 HW3 的測試文字主要指定哪兩個條件？",
+      "options": [
+        "髮色與眼色",
+        "人物姓名與作品名",
+        "背景景物與拍攝角度"
+      ],
+      "answer": 0,
+      "explanation": "測試檔的描述只包含 color hair 與 color eyes。"
+    },
+    {
+      "question": "同一句文字固定，改抽 z，生成器應嘗試改變什麼？",
+      "options": [
+        "輸入文字 ID",
+        "同一條件下的髮型、表情或構圖版本",
+        "輸出圖片大小"
+      ],
+      "answer": 1,
+      "explanation": "z 提供同一條件下的隨機變化，c 保持指定顏色。"
+    },
+    {
+      "question": "把漂亮金髮圖拿去回答黑髮題目，D 要怎麼收到這個錯誤？",
+      "options": [
+        "D 只讀圖片解析度",
+        "把圖片檔名改成 black",
+        "D 同時讀圖與文字條件"
+      ],
+      "answer": 2,
+      "explanation": "條件式 D(x,c) 讓匹配關係參與評分。"
+    },
+    {
+      "question": "原 Skip-thought 示範的 combine-skip 向量有幾維？",
+      "options": [
+        "4800",
+        "4096",
+        "100"
+      ],
+      "answer": 0,
+      "explanation": "uni-skip 與 bi-skip 各 2400 維，串接成 4800 維。"
+    },
+    {
+      "question": "跟做把 12 種髮色和 11 種眼色各做 one-hot，條件總維度是多少？",
+      "options": [
+        "132",
+        "23",
+        "2"
+      ],
+      "answer": 1,
+      "explanation": "兩個欄位串接，維度為 12＋11。"
+    },
+    {
+      "question": "blue hair red eyes 的條件向量有幾個 1？",
+      "options": [
+        "23",
+        "1",
+        "2"
+      ],
+      "answer": 2,
+      "explanation": "髮色 blue 和眼色 red 各占一欄。"
+    },
+    {
+      "question": "跟做的 yellow hair 如何處理？",
+      "options": [
+        "對應到 blonde hair",
+        "對應到 yellow eyes",
+        "丟棄整筆文字"
+      ],
+      "answer": 0,
+      "explanation": "parser 明確把 yellow hair 視為來源的 blonde hair；眼色 yellow 保留自己的欄位。"
+    },
+    {
+      "question": "像素 0、127.5、255 經 x/127.5−1 轉換後是？",
+      "options": [
+        "0、0.5、1",
+        "−1、0、1",
+        "−255、0、255"
+      ],
+      "answer": 1,
+      "explanation": "真圖縮放到與 tanh 輸出相同的 −1 到 1。"
+    },
+    {
+      "question": "訓練張量的一張 RGB 圖在 PyTorch 的形狀為？",
+      "options": [
+        "64×64×3",
+        "64×3×64",
+        "3×64×64"
+      ],
+      "answer": 2,
+      "explanation": "跟做先把 NumPy HWC 轉成 PyTorch CHW。"
+    },
+    {
+      "question": "100 維 z 與壓成 16 維的文字串接後有幾維？",
+      "options": [
+        "116",
+        "1600",
+        "84"
+      ],
+      "answer": 0,
+      "explanation": "沿特徵維度串接是 100＋16。"
+    },
+    {
+      "question": "生成器最初的 128×4×4 特徵圖共有幾個數？",
+      "options": [
+        "512",
+        "2048",
+        "16384"
+      ],
+      "answer": 1,
+      "explanation": "128×4×4＝2048，對應全連接層輸出。"
+    },
+    {
+      "question": "四次每邊放大兩倍，4×4 會變成？",
+      "options": [
+        "16×16",
+        "32×32",
+        "64×64"
+      ],
+      "answer": 2,
+      "explanation": "4→8→16→32→64。"
+    },
+    {
+      "question": "D 的 128 通道影像特徵和 16 通道文字特徵串接後是？",
+      "options": [
+        "144×4×4",
+        "128×16×4×4",
+        "128×4×4"
+      ],
+      "answer": 0,
+      "explanation": "串接增加通道數，空間大小維持 4×4。"
+    },
+    {
+      "question": "為什麼 D 將文字複製到 4×4 的每個位置？",
+      "options": [
+        "讓文字變成 16 句不同描述",
+        "讓各處影像特徵都能和同一條件一起判斷",
+        "讓圖片縮成灰階"
+      ],
+      "answer": 1,
+      "explanation": "tile 保持文字值相同，讓後面的卷積混合影像與條件通道。"
+    },
+    {
+      "question": "兩張圖片都是 blonde hair blue eyes，交換文字後屬於？",
+      "options": [
+        "一定是錯配負例",
+        "生成器產生的假圖",
+        "仍然符合條件的配對"
+      ],
+      "answer": 2,
+      "explanation": "負例要依條件內容判斷，圖片 ID 不同仍可能有相同條件。"
+    },
+    {
+      "question": "跟做挑 mismatch 候選的規則是？",
+      "options": [
+        "髮色或眼色至少一項不同",
+        "圖片 ID 只要不同即可",
+        "隨意旋轉 batch 一格"
+      ],
+      "answer": 0,
+      "explanation": "程式比較兩欄 label，使用 any(dim=1) 找真正不同的條件。"
+    },
+    {
+      "question": "四配對訓練中，真圖＋錯文字的目標是多少？",
+      "options": [
+        "1",
+        "0",
+        "0.5"
+      ],
+      "answer": 1,
+      "explanation": "任務要求圖片與條件同時正確，配錯文字列為負例。"
+    },
+    {
+      "question": "錯配版 D loss 的正例總權重是多少？",
+      "options": [
+        "1",
+        "0.125",
+        "0.5"
+      ],
+      "answer": 2,
+      "explanation": "正例係數為 1/2；假圖和兩種錯配的係數合計也為 1/2。"
+    },
+    {
+      "question": "錯配版的三種負例權重合計為？",
+      "options": [
+        "0.5",
+        "0.25",
+        "1.5"
+      ],
+      "answer": 0,
+      "explanation": "1/4＋1/8＋1/8＝1/2。"
+    },
+    {
+      "question": "r=.8、f=.2、w_t=.7、w_x=.6 時，D loss 為？",
+      "options": [
+        "0.04",
+        "0.13625",
+        "0.32"
+      ],
+      "answer": 1,
+      "explanation": "0.5×.2²＋0.25×.2²＋0.125×.7²＋0.125×.6²＝.13625。"
+    },
+    {
+      "question": "同一例中，對 w_t 的導數是多少？",
+      "options": [
+        "0.7",
+        "−0.3",
+        "0.175"
+      ],
+      "answer": 2,
+      "explanation": "(1/8)w_t² 的導數為 (1/4)w_t＝0.175。"
+    },
+    {
+      "question": "G 對 f=.2 使用 0.5(f−1)²，損失和導數是？",
+      "options": [
+        "0.32 與 −0.8",
+        "0.04 與 0.2",
+        "0.64 與 0.8"
+      ],
+      "answer": 0,
+      "explanation": "平方差先得 0.64，再乘 1/2；導數為 f−1。"
+    },
+    {
+      "question": "D 更新時，生成圖使用 no_grad 的作用是？",
+      "options": [
+        "把 D 的梯度一起關掉",
+        "讓該次 D 損失不回傳到 G 的參數",
+        "把生成圖全部變成零"
+      ],
+      "answer": 1,
+      "explanation": "D 仍需正常建立自己的梯度；生成器輸出在這一步視為固定輸入。"
+    },
+    {
+      "question": "更新 G 時把 d(fake,c) 包在 no_grad 裡，會發生什麼？",
+      "options": [
+        "只會讓 D 權重固定，G 正常更新",
+        "只影響計算速度",
+        "G 失去經由 D 回到圖片的梯度"
+      ],
+      "answer": 2,
+      "explanation": "G 需要 D 對輸入的導數；固定 D 參數使用 requires_grad_(False)。"
+    },
+    {
+      "question": "跟做的 G：D 更新比例是多少？",
+      "options": [
+        "2：1",
+        "1：5",
+        "1：2"
+      ],
+      "answer": 0,
+      "explanation": "每次 D 更新後，會用兩批新噪音更新 G。"
+    },
+    {
+      "question": "原作業的 Adam learning rate 和 momentum 是？",
+      "options": [
+        "0.2 與 0.0005",
+        "0.0002 與 0.5",
+        "0.002 與 0.9"
+      ],
+      "answer": 1,
+      "explanation": "投影片第 8 頁列出 lr 0.0002，momentum 0.5 對應 β₁。"
+    },
+    {
+      "question": "原版 WGAN 的 critic 輸出使用什麼？",
+      "options": [
+        "固定 0 到 1 的 sigmoid 機率",
+        "每張圖的文字長度",
+        "不接 sigmoid 的實數分數"
+      ],
+      "answer": 2,
+      "explanation": "critic 的目標是分數差，線性末端允許任意實數。"
+    },
+    {
+      "question": "真圖分數 [1,2,3]、假圖 [−1,0,1]，WGAN 的真減假均值差為？",
+      "options": [
+        "2",
+        "0",
+        "6"
+      ],
+      "answer": 0,
+      "explanation": "真平均 2，假平均 0，差為 2。"
+    },
+    {
+      "question": "同一例的 critic 最小化損失為？",
+      "options": [
+        "2",
+        "−2",
+        "0"
+      ],
+      "answer": 1,
+      "explanation": "梯度下降使用假平均減真平均。"
+    },
+    {
+      "question": "同一例 G loss 是 0，對每個假分數的導數為？",
+      "options": [
+        "0",
+        "1/3",
+        "−1/3"
+      ],
+      "answer": 2,
+      "explanation": "L_G＝−mean(fake)，每個分數都收到 −1/3。"
+    },
+    {
+      "question": "原 WGAN 投影片的優化器與 D 更新次數是？",
+      "options": [
+        "RMSProp，D 每輪五次",
+        "Adam，G 每輪五次",
+        "SGD，D 永遠一次"
+      ],
+      "answer": 0,
+      "explanation": "第 15 頁列出 RMSProp、weight clipping 與五次 D 更新。"
+    },
+    {
+      "question": "LSGAN 的 a、b、c 各指什麼？",
+      "options": [
+        "G 的假目標、噪音大小、batch 大小",
+        "D 的假目標、D 的真目標、G 的目標",
+        "三個 optimizer 的學習率"
+      ],
+      "answer": 1,
+      "explanation": "a、b 在 D 平方損失裡，c 在 G 平方損失裡。"
+    },
+    {
+      "question": "跟做採用哪組 LSGAN 目標？",
+      "options": [
+        "a＝−1，b＝1，c＝0",
+        "a＝1，b＝0，c＝0",
+        "a＝0，b＝1，c＝1"
+      ],
+      "answer": 2,
+      "explanation": "原作業第 18 頁的常見設定，也是跟做程式採用的值。"
+    },
+    {
+      "question": "對 L_G＝0.5(s−1)²，s＝2 時梯度下降會把 s 往哪裡推？",
+      "options": [
+        "降低到接近 1",
+        "繼續提高",
+        "完全不動"
+      ],
+      "answer": 0,
+      "explanation": "導數為 1，梯度下降會減少 s。"
+    },
+    {
+      "question": "等權真假且 p_g＝p_r 時，0/1 LSGAN 的最適 D 是？",
+      "options": [
+        "0",
+        "0.5",
+        "1"
+      ],
+      "answer": 1,
+      "explanation": "同一位置的真假密度相等，平方誤差最小點為兩目標的中點。"
+    },
+    {
+      "question": "此時 c＝1 的 G loss 是？",
+      "options": [
+        "0",
+        "0.5",
+        "0.125"
+      ],
+      "answer": 2,
+      "explanation": "0.5×(0.5−1)²＝0.125。"
+    },
+    {
+      "question": "BGAN 起點 D*＝p/(p+q)，其 odds D*/(1−D*) 等於？",
+      "options": [
+        "p/q",
+        "q/p",
+        "p+q"
+      ],
+      "answer": 0,
+      "explanation": "把分母通分後，p+q 約掉，留下 p/q。"
+    },
+    {
+      "question": "p=.6、q=.2 時，D* 是多少？",
+      "options": [
+        "0.6",
+        "0.75",
+        "3"
+      ],
+      "answer": 1,
+      "explanation": "0.6/(0.6＋0.2)＝0.75，odds 才是 3。"
+    },
+    {
+      "question": "D 尚未最適時，Z 的用途是？",
+      "options": [
+        "把每個 D 值都改成 0.5",
+        "讓噪音維度變成 100",
+        "把加權後分布的總和調成 1"
+      ],
+      "answer": 2,
+      "explanation": "Z 是 qD/(1−D) 的總和。"
+    },
+    {
+      "question": "q=(.2,.5,.3)、D=(.7,.4,.2) 的 Z 是？",
+      "options": [
+        "0.875",
+        "1.4",
+        "0.533333"
+      ],
+      "answer": 0,
+      "explanation": "三個未正規化量為 0.466667、0.333333、0.075。"
+    },
+    {
+      "question": "若 D＝sigmoid(s)，log D−log(1−D) 等於？",
+      "options": [
+        "s²",
+        "s",
+        "D−0.5"
+      ],
+      "answer": 1,
+      "explanation": "sigmoid 的 log-odds 正好等於 raw logit。"
+    },
+    {
+      "question": "BGAN 的 0.5s² 希望 s 到哪裡？",
+      "options": [
+        "1",
+        "正無限",
+        "0"
+      ],
+      "answer": 2,
+      "explanation": "s＝0 時 D＝0.5，位於當下分類分界。"
+    },
+    {
+      "question": "投影片 s² 與論文 0.5s² 的梯度如何比較？",
+      "options": [
+        "投影片版大兩倍",
+        "兩者每個位置都完全一樣",
+        "論文版大兩倍"
+      ],
+      "answer": 0,
+      "explanation": "s² 導數為 2s，0.5s² 導數為 s。"
+    },
+    {
+      "question": "D(x)=sigmoid(10x)、x=.1，BGAN 0.5(10x)² 的導數是？",
+      "options": [
+        "1",
+        "10",
+        "0.1"
+      ],
+      "answer": 1,
+      "explanation": "對 x 微分得到 100x。"
+    },
+    {
+      "question": "同一例用 learning rate .01，下一個 x 為？",
+      "options": [
+        "0.2",
+        "−0.9",
+        "0"
+      ],
+      "answer": 2,
+      "explanation": "0.1−0.01×10＝0。"
+    },
+    {
+      "question": "若 learning rate 改為 .1，下一個 x 是？",
+      "options": [
+        "−0.9",
+        "0",
+        "0.09"
+      ],
+      "answer": 0,
+      "explanation": "0.1−0.1×10＝−0.9；步長決定一步跨多遠。"
+    },
+    {
+      "question": "D 的負類改成 r=.5q+.5m，最佳二元 D 的 odds 是？",
+      "options": [
+        "p/q",
+        "p/r",
+        "m/p"
+      ],
+      "answer": 1,
+      "explanation": "最佳 D 要依實際負類分布 r 推導。"
+    },
+    {
+      "question": "本跟做每組實際做多少次 G 更新？",
+      "options": [
+        "2000",
+        "600",
+        "4000"
+      ],
+      "answer": 2,
+      "explanation": "D 2000 步，每步後 G 更新兩次。"
+    },
+    {
+      "question": "為什麼跨六種文字使用同五個 z？",
+      "options": [
+        "讓同一欄的差異主要對應文字改動",
+        "減少文字條件的種類",
+        "讓生成結果一律相同"
+      ],
+      "answer": 0,
+      "explanation": "固定噪音便於觀察改 c 對圖片的影響。"
+    },
+    {
+      "question": "像素從 [−1,1] 改為 [0,1]，L1 與 MSE 分別變成？",
+      "options": [
+        "兩者都是原本的 1/2",
+        "原本的 1/2 與 1/4",
+        "兩者完全不變"
+      ],
+      "answer": 1,
+      "explanation": "像素差減半，絕對差也減半，平方差則除以 4。"
+    },
+    {
+      "question": "錯配組 G loss 比對照高，適合接著看什麼？",
+      "options": [
+        "只選 loss 最低的組",
+        "只看輸出檔案大小",
+        "固定噪音圖、條件符合度與樣本變化"
+      ],
+      "answer": 2,
+      "explanation": "D 的題目因錯配而變嚴格，需結合任務輸出理解 G loss。"
+    },
+    {
+      "question": "測試文字 ID 為 7，五張輸出該如何命名？",
+      "options": [
+        "sample_7_1.jpg 到 sample_7_5.jpg",
+        "sample_1_7.jpg 到 sample_5_7.jpg",
+        "7.jpg、8.jpg、9.jpg、10.jpg、11.jpg"
+      ],
+      "answer": 0,
+      "explanation": "原格式為 sample_(testing_text_id)_(sample_id).jpg。"
+    },
+    {
+      "question": "原作業每張輸出圖片的尺寸與數量是？",
+      "options": [
+        "256×256，每筆文字一張",
+        "64×64，每筆文字五張",
+        "64×64，每筆文字一百張"
+      ],
+      "answer": 1,
+      "explanation": "尺寸與張數都在第 27 頁列明。"
+    },
+    {
+      "question": "原互評輸入 4,5 的意思是？",
+      "options": [
+        "第五張圖排名第四",
+        "G 分數 4，D 分數 5",
+        "文字符合度 4，外觀真實度 5"
+      ],
+      "answer": 2,
+      "explanation": "互評分開評 matching text 與 reality。"
+    },
+    {
+      "question": "第 31 頁總表中，報告、程式、互評各占？",
+      "options": [
+        "10%、5%、5%",
+        "15%、5%、5%",
+        "5%、10%、5%"
+      ],
+      "answer": 0,
+      "explanation": "總表加總為 20%；正文保留第 30 頁細項加總 15% 的原始差異。"
+    },
+    {
+      "question": "原報告最多幾頁？",
+      "options": [
+        "四頁",
+        "五頁",
+        "十頁"
+      ],
+      "answer": 1,
+      "explanation": "HW3 第 30 頁寫 No more than 5 pages。"
+    },
+    {
+      "question": "若要改善眼色控制，最直接的比較是？",
+      "options": [
+        "每張同時改 z、髮色、眼色",
+        "只比兩張最好看的圖",
+        "固定髮色與 z，只換眼色文字"
+      ],
+      "answer": 2,
+      "explanation": "固定其他因素後，能看清眼色條件是否改變相應部位。"
+    },
+    {
+      "question": "本次資料的 ID 39 裁到衣物與身體，下一輪整理資料時如何處理？",
+      "options": [
+        "移除或重新裁到臉，並讓兩組一起使用整理後的集合",
+        "保留裁切，只把文字改成更長",
+        "只從表現較差的一組刪除"
+      ],
+      "answer": 0,
+      "explanation": "先看畫面是否含有臉、頭髮與眼睛，再建立條件配對；成對比較要使用相同的資料集合。"
+    }
+  ],
+  "related": [
+    "gan-foundations-2017",
+    "improved-gan-2017",
+    "gan-evaluation-2017",
+    "anime-face-translation-2017"
+  ],
+  "updated": "2026-11-21"
+}

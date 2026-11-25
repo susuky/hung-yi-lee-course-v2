@@ -1,3 +1,388 @@
+## 2026-11-25T15:42:35+08:00 — 最後講義與整站收尾完成
+
+TAAI2017：structured-prediction-kaiwei-taai2017 已完成47節、28題、112則選項理由、69圖，完整涵蓋145頁公開原稿。兩本Notebook共16格程式實際執行、6張內嵌圖；190項離線包50,775,777 bytes已實際由主站下載。包內含5份相關講義的8個小節，381個本地引用均可使用。通過互審的ZIP維持凍結，後續驗收紀錄留在包外。
+
+最終strict build：686 ready／0 draft、27門課、2,315份教材、28,686張圖，warnings[]。建置時間2026-11-25 15:31:09 +08:00。來源影片915／923完整；課表1,694／1,801完整，剩93 partial（均有講義入口）與14 blocked，pending／in_progress皆0。107項原件缺口及58個段落入口已逐項核對；BERT HW4-1與已完成的HW4-2/3、私人CIFAR資料、LA2020跨年入口及TAAI場次關係均保留正確範圍。
+
+主站與乾淨解壓離線頁的320／1280版面、圖片、公式、題解與跨頁通過；28題正誤互動已操作。導航／進度114項通過，針對最後兩處顯示修正另復驗38項。進度搜尋涵蓋缺件與講義標題，來源缺口去除重複泛稱，長ID手機折行；目前篩選具aria-current。README補入TAAI及TV2017並同步統計。
+
+完整交付紀錄：sources/notes/20261125-learning-handouts-closeout.json。正式閱讀器、ZIP、課表與搜尋入口均已就緒；以開啟講義.cmd或既有8795預覽閱讀。未commit／push，未新增排程或後續等待工作。
+
+## 2026-11-24T19:47:54.481508+00:00 — Original LLM2023 and BERT2020 integrated; TV2017 in progress
+
+Build:684 ready/0 draft;28606 images;2311 materials;915/923 videos complete;1694/1801 course rows complete;107 remaining=81partial+26pending;warnings[]. LLM94s63q116images218math main320/1280 PASS,all63quiz clicked. Root proof sources/notes/20261124-ml2023-llm-app-root-review.json. BERT89s78q57images main QA and mobile620px reproduction-table followup passed. LLM reader/ZIP catalog_map finishing. All reading ledgers and 3 notebook paths linked. Do not rerun older sidecar generators over peer corrections.
+
+TV2017 root: sources/code/ml2017-fall-final-tv (Yao+Kevin original code/data/report/model), all8report pages and scripts read. Portable baseline assets/labs/ml2017-final-tv/baseline.py executes5060rows matches EN48.csv all5060; saved predictions, not labels. Notebook23cells11code4figures executed. Root composing Yao/report + model replay; math agent Kevin full methods sidecar. Original assignment Slides HTTP410 remains source gap. Agent ML TAAI2017 exact official145-page supplement, preserving Nov30 source status. No commit/push/newhash/automations.
+
+## 2026-11-24T18:34:50.157681+00:00 — NPS2023 and LA2020 complete integration; original LLM guest authoring
+
+Strict build now 683 ready / 0 draft; 28,476 images; 2,311 materials; videos 913/921 complete; course rows 1,692/1,801 complete, remaining 109 (82 partial + 27 pending); warnings [].
+NPS2023 exact May26 source: content/lessons/neural-program-synthesis-induction-2023.json ready, 101 sections/52 exercises/191 images. Root read all canonical sections/exercises. Main 320/1280 UI passed, all52 quiz interactions, 73 KaTeX/0 errors/0 raw math. Main report .qa/nps-and-la2020-guide-root-ui-20261124.json; root proof sources/notes/20261124-ml2023-neural-programs-root-review.json. Six source demos complete, production sources/production/20261124-ml2023-neural-programs-guest.json. Offline reader/Notebook/ZIP complete.
+
+LA2020 six public preserved assignments merged into canonical courses and guide; 19 new sections/12 new questions; source/root records 20261124-la2020-public-programming*. Original inaccessible-source statuses remain partial. Main14 views pass; SVD old long K list wrapped. Offline guide 19 local anchors fixed with hw1..hw6 prefix, all19 resolve/six entry routes clicked/320 layout passes. ZIP assets/downloads/la2020-course-guide-complete.zip 46,467,960 bytes. Do not rerun old guide generator over routes.
+
+Original LLM guest Apr28 2023 姜成翰: full 8330.715578-sec audio, video stream fully downloaded and muxed, all28 gpt-transcribe segments read by root, all834 overview frames extracted. Root read first contacts001–037 and rest001–013/054–056; catalog_map covers rest013–036, math covers036–054, both writing native reading ledgers. No source gap in recording. Main planned ID llm-applications-guest-2023, row ml2023-spring-t01-r011; canonical not yet created.
+Root sidecars written: sources/notes/20261124-ml2023-llm-root-{opening,mmlu,bigbench,cot-methods}.json (23 sections). Next: CoT reliability, code Q&A, carbon, root numerical Notebook, merge both agents, reader/package/UI.
+Math sidecar sources/notes/20261124-ml2023-llm-math-sidecar.json 20 sections/26 figures/12 questions, groups scaling/human-evaluation/detectgpt/watermark. Notebook notebooks/ml2023-llm-math.ipynb 33 cells/16 code/5 figures all executed. Instruction sidecar sources/notes/20261124-ml2023-llm-instruction-sidecar.json 12 sections/10 questions/19 figures. Alignment writing.
+Root read all15 pages CoT paper and all21 pages carbon v1. Carbon mismatch resolved by source TableS1 p18: 412.8 words/query,250/page; multiply per-query emissions by250/412.8. No error flag. Root still needs write carbon explanation and lab.
+
+Agents: materials_ml now BERT2020 original HW4-2/3 35:05 full audio142frames read; supplement bert-workshop-2020, row dlhlp2020-spring-t01-r012-assignment can complete. Recording reproduce.sh2 args vs updatedPDF3 args OUTPUT_FILE_PATH; use finalPDF instructions and show both. catalog_map instruction/alignment LLM, math agent LLM math/reading/QA.
+User autonomous continuation; no commit/push, hashes/checksums, schedules/autowake. WebCodex task 9de88d4f87c145298f3346e8c2f3084c, root D:/course-materials/learn_cs/李弘毅class. All earlier no-overwrite notes remain below.
+
+## 2026-11-24T17:25:21.720338+00:00 — 2016 archive/map integrated; 2023 LLM original and NPS, 2020 LA continue
+
+User requires autonomous continuation until remaining course materials complete. No commit/push, no hashes/checksums, no new schedules/automations. WebCodex task 9de88d4f87c145298f3346e8c2f3084c; actual root D:/course-materials/learn_cs/李弘毅class. Use OpenAI Audio API gpt-transcribe with existing EchoScript env; no chat transcription. Three agents remain active: materials_ml NPS2023 canonical, catalog_map NPS original papers/demos, materials_math_circuit LA2020 six assignments.
+
+Latest strict build 2026-11-24T17:19:45Z: 682 ready / 0 draft; 28,279 images; 2,304 materials; 27 courses; videos 907/915 complete; course rows 1,691/1,801 complete, remaining 110 = 82 partial + 28 pending. Warnings []. Sources/production preserves actual source gaps; do not mark missing originals read by using related-year notes.
+
+2016 all.rar fully integrated: 29 PPT files / 1,138 pages = 488 root + 129 prior exact-version + 202 RNN + 121 RL/semi/transfer + 198 structured/SVM. Master sources/notes/20261124-ml2016-archive-full-source-reading.json; root review ...-archive-root-content-review.json; production sources/production/20261124-ml2016-archive-complete.json, item ml2016-fall-block-001 complete. New study map machine-learning-study-map-2016 has 12 sections / 12 questions / six routes, 29 source links, five HW anchors. README reorganized with old history in docs/updates-through-20261123.md. Main UI 16 views passed, report .qa/ml2016-map-main-review-20261124.json. Root native screenshots found one raw cases formula despite zero KaTeX errors; canonical plus sources/notes/20261124-ml2016-structured-additions.json fixed HTML comparison escaping, now narrower fractions being rebuilt/reviewed. Dedicated report .qa/ml2016-svm-formula-fix-review-20261124.json. Do not rerun older archive builders over fixes.
+
+New exact original: 2023/04/28 姜成翰, Selected Topics on Large Language Models. Public preserved recording https://www.bilibili.com/video/BV1q14y1Z7ni/ ; original title/date/name visually verified at 00:00 and 00:30. Source ID legacy-ml2023-spring-t01-r011-1, course row ml2023-spring-t01-r011. Audio sources/audio/legacy-ml2023-spring-t01-r011-1.m4a fully downloaded; 8,330.715578 seconds, all 28 Audio API gpt-transcribe segments completed, report sources/notes/20261124-ml2023-llm-app-full-transcription.json. Transcript 0–5,400 seconds read by root; 3,300–3,900 has empty ASR, preceding original spoken break announcement confirms ten-minute intermission. Need rest transcript + full native frames; do not mark lecture complete yet. Video download active process fd4bfc96acb84fd09412d6b19011b0aa, last cursor92; 109MB already. Download uses provider-returned alternate Akamai URLs, primary CDN 567. Full video target sources/video/legacy-ml2023-spring-t01-r011-1.mp4. First 0–3,300-second ten-second frame extraction active e6a36183c5e3405a8efddb68746f245d, output sources/frames/legacy-ml2023-spring-t01-r011-1, contact sheets .qa/ml2023-llm-app-frames-first. Opening six native frames read. Audio errors must be corrected using slide text (MMLU, HHH, context distillation, proper names); do not copy ASR errors into teaching text.
+
+NPS2023 exact guest PDF is sources/pdf/ml2023-neural-programs-guest.pdf (116 pages, 2023/05/26 original author source). Agent writing neural-program-synthesis-induction-2023 draft; Notebook 21 cells / 10 code executed, nine worked groups. RobustFill original sidecar complete, NTP/PFNN/Heess original demos in progress. Keep full paper and demonstration findings, original p38 Emily Jacobnette result J vs slide B, BasicSeq beam1000 table56% vs curve about61% distinct. Do not integrate NPS before agent completes.
+
+LA2020 new preserved source leah1225/2020-Fall-LA: all17 files +4 images read. Six HW reproduction in progress. HW1 P1 directed-cycle four-round limit counterexample; HW2 modular inverse exact pow(det,29,31); HW3 defined five-frequency input; HW4 300nodes1817edges all300 ranks match, top247,136,283,141,154; HW5 2023 CSV cross-year reproduction differs from saved2020 MSE by9.73e-12, label input year correctly; HW6 two native source images1191x821/480x480. Root owns catalog/outline/production integration.
+
+## 2026-11-23T02:06:42.343414+00:00 — 2015 秋 HW3 完成；接續 Basic DNN 兩篇
+
+完成報告 sources/notes/20261122-mlds2015-fall-homework-full-hw3-root-seal.json。573 ready、24544 images、2019 materials；835/906影片、1217/1812課程列完成。strict process14a3c2a94feb42d08c1e06381d19ebb3 exit0/drained，warnings[]。本次HW3是來源作業教材，不新增或重複計入課表影片。未commit/push。
+
+HW3：64正文／67總節、40MC／120錯因／12worked、41圖／228表／2549列／10560格／77顯示公式，14來源卡。42PDF/PPTX、14動畫幀、Yisong24頁、原API/工具/規則/競賽資料均已讀；原p13上格.0016正確而下格.016錯字已精確標註，MC24 hinge條件與來源年份已修正並同步所有生成器／parts／draft／canonical。
+
+24固定群、7保存模型、600次CRF更新／63checkpoint／3個480限制QP；custom7模型360更新均獨立核讀。2Notebook各64cells／32code／20PNG，default1025outputs、custom953outputs；專案與獨立含空白路徑RunAll與全數表圖已通過，勿重跑。主站／離線320／390／1280全480正誤提交、完整12worked／全部公式表圖／gallery與回鏈已實際操作。
+
+九份原參考頁＋index位於sources/html/20261122-mlds2015-fall-hw3-reference，保留104預渲染公式、20code、11圖、2GIF35幀與60fonts。320／1280全文版面與Keyboard ArrowRight已操作，長公式／code／table／image-map加tabindex及focus樣式；build_reference.py已同步，原snapshot保留。完整source reference report與root UI report均入包。
+
+最終ZIP assets/labs/mlds2015_fall_hw3/mlds2015-fall-hw3-full-lab.zip：51833211 bytes／15627 files／882 HTML links／16566 Notebook links，零缺檔與壞anchor。package processcd994e95cc144f9ea7d678a8b7169593與actual-ZIP-review process8e70a2a5063c4cef9f7d445b1a842163均exit0/drained。封版報告留外部，不為報告重包。README總數與route351／86已同步。
+
+Basic：special已寫foundations48節＋training126節，root已讀前篇48節、訓練part1/2/5/6；LeCun最後18分鐘QA要求補成逐題回答，Bengio部份來源覆蓋交peer獨立補核。memory負責training40MC+12worked；peer前篇40MC+12worked已封。兩者完成後互讀題庫。四Notebook與全部固定／實訓早已獨立通過，勿重跑。source/index/assembly由special持續，root接正文整合／UI／離線。
+
+WebCodex task9de88d4f87c145298f3346e8c2f3084c；Windows短暫斷線已恢復，舊browser tabs清空，root已重建同來源preview。server8795 processe5fb36d464bb4b8f80592431ba606559，約01:58啟動timeout3600。Browser root tab0，iframe root-mobile-preview。繼續製作，不等待使用者續接。
+
+## 2026-11-23T01:22:11.304939+00:00 — 2015 秋 HW2 完成；接續 HW3 與 Basic DNN
+
+完成報告 sources/notes/20261122-hw2-fall-2015-full/root-seal.json；572 ready、24503 images、2010 materials；835/906 來源影片與1217/1812課程列完成。最新 strict build process f349514ffd024198bf244ccd532d673f exit0、輸出已drain、warnings[]。未commit/push。
+
+HW2：65正文／69總節，40MC／120錯項理由／12worked，29圖／318表／4046列／28635格。原題4頁、Rule所需4頁、TA9頁＋2notes／844.16秒完整錄影、學生報告3頁與10來源卡均已讀。24固定群與六模型全部2880updates、366checkpoints、90stage、36probes已獨立核；custom新訓練96updates亦通過。2Notebook各67cells／36code／24PNG，原專案與獨立含空白路徑完整RunAll及全部表圖數值通過。
+
+主站／離線×320／390／1280共6版面；40題正誤共480次提交、48顯示公式、29圖、318表、12worked與20來源索引全過。原尺寸圖、捲動、Escape及焦點、實際題解回鏈／來源索引均已操作，6張native畫面已讀。ZIP assets/labs/mlds2015_fall_hw2/hw2-fall-2015-full-lab.zip：254893060 bytes／1329 files／521 HTML links／10 Notebook links；缺檔與壞anchor皆0。正式包process06a39ff5fbfb4f09978770efc1b1dc40 exit0/drained；直接讀ZIP的final-package-review通過，UI報告已入包，後封版報告留外部。
+
+不要重跑HW2 assembly覆蓋修正；生成器、body/worked parts、draft、canonical已同步。MC8/14/29/33/38、clipping條件、原規則／交付、選模epoch同分鍵及13次公式換行均已收束。HW3由memory完成獨立全文／題解與來源核讀後交root整合；special持續Basic DNN兩篇與訓練Notebook，memory接固定Notebook；peer完整讀Bengio2015原演講。WebCodex task9de88d4f87c145298f3346e8c2f3084c，preview8795 process efcab99324e64096a6e70052241a8c72 約01:35:49UTC到期。持續製作，不等使用者續接。
+
+## 2026-11-22T21:49:26.531823+00:00 — 2015秋導讀與導論完成；接續Caffe與Fall HW1
+
+完成報告 sources/notes/20261122-mlintro-fall-2015-full-root-seal.json。567 ready、24269 images、1984 materials、27 courses；834/906來源影片與1215/1812課表項目完成，剩72影片／597列。strict build process ef9ca3363ca64b10804dda75d4801306 exit0、已完整drain、warnings[]；未commit/push。
+
+兩篇 mlds2015-fall-course-guide / ml-deep-structured-introduction-fall-2015：120正文／127總節、52MC、15worked、87圖。75原頁、23PPTX notes、1原片3699.84秒、11段API音訊轉錄，511候選畫面／49選定原幀全部inline；47連續片段與15來源卡逐一讀回。24固定群、12保存模型與8Notebook新模型共31840updates／1780epoch checkpoints，全部資料、初始化、forward/backward、Adam、選模與預測由獨立計算核對。
+
+4Notebook共168cells／82code／52PNG／648CSV，預設與改參數版本均在獨立資料夾完整RunAll；root全原始碼、表格與新增圖已讀。網站／離線×桌面／手機共8版面，208題目版面組合／416次正誤提交、87圖、公式、所有來源入口及3影片時間點均通過。Nielsen原書本地32圖／450公式／2互動曲線／23展開式可用；320px圖中文字已調整並在正式封裝頁實讀。
+
+ZIP assets/labs/mlintro_fall_2015/mlintro-fall-2015-full-lab.zip：576601873bytes／2123files／1222HTML links／62Notebook links，missing[]與badanchors[]。package process89b2318854644d8ca860b978a9554de8 exit0且drain；final-package-review已驗HTTP下載與離線source page。不要重跑author assembly/integrate與.qa/mlintro_fall2015_package_inputs.py，會覆蓋完成狀態；後封版報告保留外部，不為報告重新打包。
+
+接續：memory製作Caffe兩篇，2015-12-14原版Caffe已在WSL2實際build，40固定群凍結、5模型完成；special獨立核40群及全部保存訓練，GoogLeNet12頁與R-CNN21頁原典已全讀。root先獨立HW1 20群／160updates，再接Caffe Notebook。peer製作Fall HW1正文、題庫與Notebook；71頁原題與48/1943原MAP全讀，20群固定與27參數2維自製frame模型160updates已凍結。正式handoff sources/notes/20261122-mlds2015-fall-homework-full-hw1-numeric-handoff.json。
+
+WebCodex task9de88d4f87c145298f3346e8c2f3084c；preview8795 process7d10de1fd6d9443bb8a7c7d5450f9a3b約21:40啟動／timeout3600。Browser不支援resize；用同來源固定viewport iframe讀手機頁。持續製作，不等待使用者續接。STT使用OpenAI Audio API gpt-transcribe或Whisper，憑證不輸出。
+
+## 2026-11-22T20:56:53.948842+00:00 — 秋季Attention三篇與Deep RL兩篇完成；接續秋季導讀與導論
+
+Strict build process1da306ab08a8413bbe9b2f25f4f8578a exit0且輸出已完整drain，warnings[]。565 ready、24182 images、1977 materials、27courses；833/906影片與1213/1812課表完成。完成報告 sources/notes/20261122-attention-fall-2015-full-root-seal.json 與 sources/notes/20261122-deeprl-fall-2015-full-root-seal.json；未commit/push。
+
+Attention IDs attention-sequence-vision-fall-2015 / attention-reading-memory-fall-2015 / attention-spatial-external-memory-fall-2015。286正文／298總節、120MC、36worked、174圖／172unique、48固定群、7模型10500updates/217checkpoints，8Notebook完整default/custom執行＋4default獨立資料夾重跑。Root全部正文／原典／表格／Notebook／索引／UI與peer完整數值梯度及訓練報告均完成。71原幀中67 inline、4於reader index連結；production.frames明列67實際inline，另indexed_frames保存4，不改catalog71讀圖記錄。
+
+Attention ZIP assets/labs/attention_fall_2015/attention-fall-2015-full-lab.zip：496199566bytes、8718files；3513HTML/32Notebook連結，missing與badanchors[]。12種網站／離線／320與1280版面及6套40題正誤答題共480次提交已操作；四個離線影片時間fragment實播、原尺寸圖片／focus回復皆PASS。正式包由process239d211eda3945e7837fbaa80ed0502d產生exit0/drained。不要重跑author assemble/integrate覆蓋手機公式與完成狀態；後封版報告保留外部。
+
+DeepRL IDs deep-reinforcement-learning-foundations-2015 / deep-reinforcement-learning-research-2015。173正文／181總節、80MC、20worked、86圖，25固定群＋15實訓模型102000envsteps/101241updates/855checkpoints，6Notebook完整與portable執行。ZIP assets/labs/deeprl_fall_2015/deeprl-fall-2015-full-lab.zip：167865316bytes、3055files；root UI及GridWorld本地KaTeX與按鈕均PASS。原官方r023錄影欄空白，四支示範另外建catalog entries，保留此來源差異。
+
+接續P=20261122-mlintro-fall-2015-full：special完成guide20＋intro100正文，接training default/custom Notebook、索引與完整整合；memory負責guide12MC/3worked與intro40MC/12worked；peer已完整原件75頁及24固定群獨算，math兩本已RunAll共110cells/54code/564outputs/32PNG，正讀全部圖表後接正文題庫。Root已讀guide20＋intro part1全21、part2前11，將「沿用剛才參數」精確改指更新前九參數交作者處理。
+
+Root已完整獨算diamond12run全部27200updates、1212checkpoints、36預測檔、36PyTorch objectives，121934checks/35922265values、maxabs6.66e-16、findings[]。正式報告 sources/notes/20261122-mlintro-fall-2015-full-root-independent-training.json。函數不import作者程式，所有資料、初始化、100epoch排列、forward/backward、Adam與選模重算；processd89b5e1159a9470199aa80d306726483 exit0/drained。
+
+WebCodex task9de88d4f87c145298f3346e8c2f3084c；preview8795 processf43be5837caa400e9c7ec5511cdae428，約20:36:30啟動、timeout3600。持續未完成課程，不等待使用者續接。STT OpenAI Audio API gpt-transcribe或Whisper，憑證不輸出。
+
+## 2026-11-22T18:11:56.046007+00:00 — 2015春三份作業封版；接續秋季Attention與DeepRL
+
+正式ZIP assets/labs/mlds2015_spring_homework/mlds2015-spring-homework-full-lab.zip，489068264 bytes／2204 files；root6617 process53a562b3f0294c61844c69ad273cdbae已drain exit0。Strict build 18:06:58 exit0／warnings[]：560 ready、23924 images、1945 materials，828/902來源影片、1211/1812課表列。封版報告 sources/notes/20261122-mlds2015-spring-homework-full-root-seal.json。未commit/push。
+
+三篇IDs mlds2015-spring-hw1-acoustic-model / mlds2015-spring-hw2-structured-acoustic-model / mlds2015-spring-hw3-language-model。124正文／133總節、80MC、20worked（93表1437列）、31圖（27數值、4原件）、11來源卡。17固定數值群與實訓均已獨立核對。6Notebook 184cells／92code／312outputs／210HTMLtables／2856rows／15920cells／382CSV／54PNG／0error，全6獨立RunAll完成。最終archive gate 20261122-mlds2015-spring-homework-independent-package.json PASS，3325checks／859links／36原簡報相依；沿用已通過RunAll，未重訓。
+
+HW3精確相同token ID序列共用前傳，4867unique／333重用／5200候選，平手依原第一選項規則。所有下游正文、MC、worked、六run、兩HW3NB、正式圖已更新。custom surface_alpha=.2，分母2015802.4；full mapped whole94dev/106test；surface mixture136/146（lambda=.25）；tail whole102→150/617。saved training未變。完整獨立exact-id與Notebook/portable報告PASS。
+
+37手機公式已獨立核同義；3篇×website/offline×320/1280共12 UI cases PASS，全31圖讀取、公式零溢出、全部80題正誤解析與圖鍵盤操作已操作。所有原型、作者process已exit0並drain。不要重跑 .qa/20261122-mlds2015-spring-homework-full-root-assemble.py，會覆蓋狀態；最終canonical、draft、part/worked公式已一致。後封版報告留外部，不為純報告再重包。
+
+Attention作者 rnn_memory_author_resume：P=20261122-attention-fall-2015-full，r026；33PDF／34PPTX／25notes、4079.424秒、12 STT、528候選／71採用原幀與Hermann12秒silent clip全讀。原典作者83頁+Rush11頁、root40頁NTM/Stack/Structured Memory、peer25頁LAS/Chorowski；接三篇正文與固定算例/實訓。NMTv6、STNv2依課堂日期，勿沿較晚版本。root memory原典正式報告已交。
+
+DeepRL作者 special_networks_finish：P=20261122-deeprl-fall-2015-full，r023官方2015/12/18；PDF30／PPTX31（p8hidden）、5notes。四原示範已取回並API轉錄，root正完整讀Gorila v2 14頁與PolicyDistillation v1 12頁。目標兩篇 foundations/research；紙本排印錯誤另有精確來源與正確推導，勿沿錯誤符號。
+
+WebCodex task9de88d4f87c145298f3346e8c2f3084c；preview8795 process9332cbdee8be4d10a9b55976e3c3c461約17:41啟動，timeout3600約18:41到期。tab1 mobile320×844、tab3 desktop1280×900。原先4b588已drain。持續製作未完成課程，不等待使用者續接；STT只用OpenAI Audio API gpt-transcribe或Whisper，金鑰不輸出。
+
+## 2026-11-22T17:31:36+00:00 — 2015春入門l001–l003封版；三作業接續整合
+
+Strict build exit0 / warnings0；557 ready、23893 images、1938 materials。影片828/902；課表1211/1812。兩篇IDs mlds-spring-2015-course-guide, what-is-machine-learning-spring-2015；三個原始課表列complete。不要重跑intro root-integrate.py或author assemble.py，會覆蓋完成狀態或手機公式。
+
+入門145正文／151總節、80MC、27完整計算、86圖（50原稿或primary、36數值），70原稿頁、22非空notes、19來源卡。Root全文讀全部正文、題目及解答；peer原典/數值/全部表格/實訓/四Notebook/離線portable/索引/包均PASS。32固定群＋15模型完整2000步配對實訓；4Notebook 200cells/100code/4592outputs/72PNG/3616CSV/0error。全部72圖原尺寸讀過。來源範圍精確保留：Nowozin178頁讀本課相關22頁；Newsy與Ng採已取得原頁閱讀範圍。原課三列只連投影片。
+
+Mobile56式逐語意分行，三份獨立semantic報告PASS；8組site/offline×320/1280全圖片/公式/anchors通過，80題各答錯與答對共160次操作。MP4原構造動畫在Windows browser實播遇decode，已切作者原始WebM，三支均實播，offline亦播放；原MP4與原幀保留。app.js與離線image viewer辨識WebM，兩處img alt移除HTML。正式UI sources/notes/20261122-mlintro-spring-2015-full-root-ui-review.json；media 20261122-mlintro-spring-2015-full-root-media-playback.json。最終ZIP由此腳本最後重包，大小及項目以20261122-mlintro-spring-2015-full-package.json為準。未commit/push。
+
+接續三作業P=20261122-mlds2015-spring-homework-full：IDs mlds2015-spring-hw1-acoustic-model / mlds2015-spring-hw2-structured-acoustic-model / mlds2015-spring-hw3-language-model。正文40/35/49=124節、80MC、20worked（93表1437列）root全文讀完；memory正文124節110表968列逐讀且獨立表格PASS，修正TAp3、Rulep8、原positional後第1最低/後第2最高、150候選剔題等。Fixed17群已獨立PASS；peer實訓333167checks/111346409values PASS（corpus/acoustic/rnn/scoring），包括全部522本、五acoustic、RNN完整52本validation、5200候選與112244token。HW3原470本兩輪15338updates/best11504完整保留；六Notebook各新增短訓練與custom輸出，special完成後由peer隔離RunAll。Root等待sourcecards/placements/authorhandoff後整合與UI。
+
+WebCodex Windows task9de88d4f87c145298f3346e8c2f3084c；preview8795的range server process4b588900cc35473aab6686d0ea800927約16:41啟動/3600秒。tab1 mobile320×844、tab3 desktop1280×900。持續製作未完成課程，不等待使用者續接。STT只用OpenAI Audio API gpt-transcribe或Whisper，金鑰不輸出。
+
+## 2026-11-22T15:59:24+00:00 — 春季MLN三篇封版；接續2015春入門與作業
+
+strict build exit0、warnings0；555 ready、23807 images、1925 materials。來源影片828/902 complete，剩74；課表1208/1812 complete。l026列與唯一原片來源 complete。此前l024 MRF/Gibbs及其他已封版項目維持完成。
+
+MLN IDs：markov-logic-foundations-spring-2015, markov-logic-inference-learning-spring-2015, markov-logic-discovery-transfer-spring-2015。原148:26.176影片、77PDF/PPTX、35非空notes、25段gpt-transcribe、80原章節、1037候選幀、65聯絡表全部讀過。三篇正文49/72/88，加下載、worked、77頁索引成52/75/91節；112MC、32worked與116圖（71原幀、18原稿/primary、27數值），20來源卡。原片跳過的PDF57–60依下載原稿完整補入；reader-page-index保留為無錄影時間的補充頁。重複回翻章節也保留各時間段。
+
+24數值群與原典表格、全部題庫與詳細答案獨立PASS。6 Notebook共216cells/108code/576outputs/54PNG/0error，每套default/custom均在新目錄與外部cwd隔離重跑；三套notebook/portable/default-values/custom-values報告與3套exercises-worked報告都PASS。root完整讀209正文、112MC、32worked、77頁索引及各修正。根據原文修正UW負權重/同人條件、BUSL資料與候選限制、TAMAR表格/CLL方向、MRC false singleton、Poon MUC實驗與Tuffy時間分類。主要原典全文閱讀記錄均列在coverage。
+
+手機長公式依語意分行，原式/新式與獨立審查已保存；foundations/inference/discovery各有mobile-math.py可重套。原子數值、矩陣元素、向量方向與sum作用域逐項核對。網站/離線×320/1280共12篇次完整讀取，圖片/公式/所有答題入口/原圖鍵盤/影片時間已核，詳見sources/notes/20261122-mln-spring-2015-full-root-ui-review.json。
+
+正式包assets/labs/mln_spring_2015/mln-spring-2015-full-lab.zip；此腳本最後重包封版內容與報告。第一包462061690B/2318files。最終包大小及數量以20261122-mln-spring-2015-full-package.json為準。不要重跑root-integrate.py或root-assemble.py，會重設狀態或覆蓋手機排版。最終維護由root-seal.py完成，未commit/push。
+
+接續：memory作者做2015春l001–l003兩篇 mlds-spring-2015-course-guide（17+7頁）與 what-is-machine-learning-spring-2015（46頁/17notes），共70頁/22notes已全讀；lab assets/labs/mlintro_spring_2015 正在凍結32組固定算例與配對訓練。Nielsen2015/02存檔HTML Eq113漏x；當年2015/03 JS與今日作者版均含 .3*x*sin(15*x)，新算例採當年程式，保留原印刷差異。三段原動畫已取回逐幀讀，音軌全零。Le2012與其他原典全讀有記錄；peer接Nowozin178頁/Eichner24頁，special接2015春作業/TA來源。2016秋HW2/3既有封版不是2015春原題，勿誤合併。
+
+WebCodex Windows task9de88d4f87c145298f3346e8c2f3084c持續active；preview8795 processfb8c755707dd468487207a73db6735a2，15:22左右啟動，timeout3600。tab1 mobile320×844，tab3 desktop1280×900。後續全課程持續製作，不等待使用者續接。STT只用OpenAI Audio API gpt-transcribe或Whisper，憑證不輸出。
+
+## 2026-11-22T14:42:06+00:00 — MRF／Gibbs兩篇完成；續春季MLN三篇
+
+strict build exit0、warnings0；552 ready、23691 images、1909 materials、27 courses。來源影片827/902 complete，剩75；課表1207/1812 complete，剩605。l024列與唯一mp4來源ID complete；先前l020–l023／l025保持complete。
+
+graphical-model-factor-mrf-2015 60節、gibbs-sampling-practice-2015 77節：131正文＋2下載＋2worked＋2原稿索引，80MC、24worked、79圖／77不同圖；42不同原幀、31不同數值圖、2原稿圖、2原典圖。原片4102.656秒、12段gpt-transcribe、47chapters、347候選／22聯絡表、46採用或候選原幀native已讀，47PDF/PPTX／19非空notes。13來源卡與47頁索引均整合。最後兩個跨篇錨點修為sampling-start與joint-map-and-pixel-majority。
+
+40固定算例、default/custom完整訓練與取樣已通過獨立審查；2 Notebook各119cells／59code／31PNG／0error，852 outputs。所有756 HTML tables／134968 cells、130 CSV／71703 rows已讀；外部cwd含空白路徑隔離重跑再現98NPZ／1564arrays／61516336元素及95947JSONscalars，62PNG一致。117 worked tables／987rows／4706cells／6735expanded numbers與額外63checks／3892values PASS。原始來源、數值、訓練、NB、portable、MC、worked、package、mobile math、rootUI都有報告。
+
+網站／離線×320／1280共8篇次完整UI：79圖、391math／116display、24worked／32nested detail、80MC；桌面與手機都逐題試錯／試對、回鏈存在。Enter圖片／原尺寸／Escape焦點返回實測，影片原100.03秒與2508.23秒連結實播1024×768/ready4無錯。61顯示公式與4inline tuple沿語意分行，root-main-readable.py與mobile-math-0..3.json可重套；最終包讀新draft與報告。唯一瀏覽器console是local.adguard.org被client阻擋。
+
+正式下載assets/labs/mrf_gibbs_2015/mrf-gibbs-2015-full-lab.zip，首包401793957B／1414files已獨立核對。此封版腳本接著重包最終文字／排版／報告，不再重跑數值或Notebook。不要重跑舊root-integrate.py或author-assemble.py，會重設完成狀態或覆蓋排版。
+
+春季l026：markov-logic-foundations-spring-2015／markov-logic-inference-learning-spring-2015／markov-logic-discovery-transfer-spring-2015。148:26.176原片、77PDF/PPTX／35notes、25gpt-transcribe／80chapters／1037frames／65contacts全讀，界0–3651–6970.5–8906.176。24固定數值群獨立PASS54825checks；原典與course86原數值也PASS。Root完成原77頁＋35notes、UCL80文字＋30native、Tuffy27原簡報＋12論文全native、Poon6／Wei7全部；peer完成Richardson44與書155頁、special七應用原典60頁。
+
+Root已讀foundations49與inference72正文。已修正hard inference需正權重、ordinary IS最佳q之適用估計式、UW備註完整負權重與samePerson、exp(w)指機率權重比。Tuffy尚在定點補component構造的binomial下界及Table7無batching標籤。第一篇32MC／8worked已由peer逐題PASS；第二篇40MC／12worked已落盤待root／peer核讀，第三篇題庫作者正在寫。第一本default/custom 01–06 Notebook已落28cells／14code，special執行並交peer全讀；另兩本與第三篇正文持續製作中。
+
+協作：rnn_memory_author_resume寫MLN三篇MC/worked，rnn_nlp_peer_resume做MLN NB/題庫獨立核驗，special_networks_finish寫第三篇與三本Notebook。Root owns canonical/catalog/outline/production/UI及最終封包，未commit/push。WebCodex Windows task9de88d4f87c145298f3346e8c2f3084c持續active；preview8795 process2677fe6f97e249a49ddf2dfcaecf8e4b預計15:09:54UTC到期。tab1 mobile320×844、tab3 desktop1280×900。STT僅OpenAI Audio API gpt-transcribe／Whisper。後續尚有2015 l001/l002/l003及其餘課表；不等待使用者續接。
+
+## 2026-11-22T13:04:35+00:00 — 摘要選句完成，續圖模型與 Gibbs sampling
+
+strict build exit0、warnings0；550 ready、23614 images、1902 materials、27 courses。來源影片826/902 complete，剩76；課表1206/1812 complete，剩606。l023列與FSP/MP4兩個同源ID均complete。
+
+summarization-hidden-2015：86節（83正文＋重跑＋16worked＋49頁索引）、60MC、59圖（43原幀＋1附錄＋1原典＋14數值）。49:44.576原片、49PDF/PPTX頁、30notes、9gpt-transcribe、299候選與52章、5原典31頁已完整讀。13固定組、12文件8/2/2實訓、10選模候選與3refit、2 Notebook全部獨立審閱。大表141張1551列9178格、16150checks已全數重算；2正式Notebook外部cwd含空白路徑重跑42code0error，990889數值差0，28PNG重生一致。content/exercises/portable/rootUI報告均PASS。
+
+網站與離線×320/1280四次全篇審閱：59圖、312math、85display、16worked、60MC全載入，無溢位。兩尺寸60題正誤及回鏈、Enter原圖／原尺寸／Escape焦點返回、兩格式原片130秒連結實播均完成。26主文公式換行＋2tuple lists由作者assemble接root-main-readable；source與練習勘誤全同步。最終離線包assets/labs/summarization_hidden_2015/summarization-hidden-2015-full-lab.zip，純重包收齊報告；core、Notebook與數值檔不變。
+
+l024由rnn_memory_author_resume主寫graphical-model-factor-mrf-2015（p1–20）與gibbs-sampling-practice-2015（p21–47）：68:22.656原片、12gpt-transcribe、347候選、47PDF/PPTX頁19notes已全讀，45採用原幀native複讀；先凍結四像素16態/逐格更新交rnn_nlp_peer_resume獨立算核，再做圖像實訓與Notebook。Root也全讀47頁19notes與13原尺寸頁，數值Z=27.593174776584203、A=.32707412512360934、B=.21924434260992423、C=.004015600207641288。Special完成Finkel8頁，續Johansen–Evers128頁原典。已封l025不改。
+
+Root已定位l026 2015/06/12 MLN(v3)原課與春季播放器；秋季markov-logic-network-2015已完成，接著取得春季原檔逐一確認內容關係。Task9de88d4f87c145298f3346e8c2f3084c持續active。Root owns canonical/catalog/outline/production與Browser；Range8795 process59944ce9cfe24883b82a0b5d25dd33b1約13:18UTC到期。tab1手機320×844、tab3桌面1280×900。STT僅OpenAI Audio API gpt-transcribe／Whisper，未commit/push，不等待使用者續接。
+
+## 2026-11-22 11:42 UTC — Segmental CRF 完成，續定位、latent SVM 與 CCCP
+
+strict build 2026-11-22T11:40:42Z exit0、warnings0；546 ready、23345 images、1882 materials、27 courses。來源影片821/902 complete，剩81；課表1203/1812 complete，剩609。l020與唯一FSP來源ID已complete。
+
+Segmental CRF：67節／64正文／48MC／14worked／51圖；完整49:49.376錄影、29頁5notes、9段gpt-transcribe、299候選與33採用原幀。全部正文、練習、原稿頁索引、核心數值和實訓已核讀。Root獨立133964checks／88301numbers；peer預設與custom Notebook425618checks／196270CSVnumbers；114CSV每模式、84HTMLtables與24圖已完整核讀。感知機分開保存236次判錯、187次非零變更，第一輪15/13；fig06共用色階、fig12標籤與正文同步。19條不同公式分行，手機全篇266math／50display／51圖無溢位。
+
+網站與離線×320/1280均PASS，48MC正誤及回鏈兩尺寸已操作；圖片Enter、原尺寸、Esc焦點返回均正常。原片40秒連結實際播放，網站seek40後40.213秒；duration2989.475。root-ui-review與root-final-content-review均pass。最新純重包82010270B／885files／768local links／0missing／0badanchors，assets/labs/sequence2-2015-full.zip；數值與訓練核心保持已審版本。
+
+l021兩篇175節／80MC／24worked／126圖已作者完成，53原幀、47頁索引、15sourcecards。Root L1全70節已讀，L2讀到103正文，續worked與80MC；三項文字修正待合併（zero-based搜尋步號、validation選模描述、sampled固定QP）。四本Notebook已peer342185checks、988CSV／22071rows、176HTML／1138rowsPASS；19原模型與12custom模型均獨立重算。初包688561439B／2928files／1714HTML與896NBlinks0missing，root整合/UI待辦。
+
+l022 root87正文節已讀，24固定算例及4Notebook已執行；peer完成125610checks／75428數值欄，續34native圖與87節獨立審閱。rnn_memory_author_resume讀完87節與24群後正做60MC／16worked。Root需讀17圖、插圖、來源卡/46頁索引/coverage、整合與UI。special_networks_finish續l023摘要：49頁30notes、49:44.576全片9STT、299幀與5原典31頁完成，固定數值及正文進行。
+
+Task9de88d4f87c145298f3346e8c2f3084c持續active。Root owns canonical/catalog/outline/production與Browser；Range8795 process51dde3186d4141908752d9c32da69f3c啟於11:16，timeout3600。tab1手機320×844、tab3桌面1280×900。STT僅Audio API gpt-transcribe／Whisper；無hash、未commit/push、不排程喚醒，不等待使用者續接。
+
+## 2026-11-22 09:45 UTC — StructuredIntro 與 Sequence1 四篇完整交付，續 l020–l022
+
+strict build 2026-11-22T09:43:57Z exit0、warnings0；545 ready、23294 images、1879 materials、27 courses。官方來源影片820/902 complete，剩82；課表1202/1812 complete，剩610。l018與l019兩列、兩組FSP/ECM共四個來源ID均complete；同場錄影身分另有原章節、原幀與音訊對照。
+
+StructuredIntro：201節／195正文／110MC／30worked／105圖；63頁19notes、77:55.136完整錄影與26sourcecards。Root全文、原典補充與84條手機公式逐式核讀完成。四本Notebook正式portable 78code／42PNG／0errors；84CSV、22779rows、100HTML、4639cells、126608比對均PASS。custom副本8條來源相對路徑已修。來源與圖像、固定數值、15保存模型、EBM額外數值都已獨立審閱。正式ZIP assets/labs/structuredintro2015-full.zip。
+
+Sequence1：154節／150正文／80MC／24worked／143圖；108實頁29notes、150:35.008完整錄影、1404候選／70採用原幀與23sourcecards。Root全文、108頁索引、39固定圖與9實訓圖、Joachims2009全37頁完成；62條手機公式逐式核讀。四本Notebook portable 118code／108PNG／0errors；202CSV、76938rows、302HTML、45918rows、654006比對PASS。17預設與兩組各9自訂模型保存，全部逐格數值與66不同輸出圖已peer核讀。正式ZIP assets/labs/sequence1_2015/sequence1-2015-full-lab.zip。
+
+兩組web/offline桌面1280及手機320全篇UI完成，248圖全載入、190MC正誤/回鏈、全部worked展開、0公式錯誤/溢位。原片連結實際跳至1040／8423.864秒並播放；網站與離線圖片Enter／原尺寸／Esc焦點返回已操作。原生desktop/mobile截圖已讀。兩組sources/notes/20261122-*-full-root-ui-review.json與production已寫complete；正式portable後僅排版與審閱報告更新，數值與Notebook程式未變。
+
+後續：special_networks_finish主寫l020 Segmental CRF，29頁5notes／49:49.376／9STT／299候選／Sarawagi8頁已全讀，建立152候選與42次DP轉移的可枚舉例子及Notebook。rnn_memory_author_resume主寫l021 Structured and Hidden兩篇，47頁19notes／54:16.832／10STT已全讀，751候選與主原典續讀。rnn_nlp_peer_resume已全讀Yu/Zhu16頁／10圖5表，原典勘誤與9算核報告交作者，續Sarkar HMM8與Girshick intro/dpm附錄來源。Root開始l022 Hidden More(v3)原稿與錄影取得、閱讀。
+
+Task9de88d4f87c145298f3346e8c2f3084c保持active。Root owns canonical/catalog/outline/production與Browser；Range preview8795 process09c7dcd8b9f64f4e9d7e23fd6379c0e0啟於09:09，約10:09到期。tab1=320×844、tab3=1280×900；目前Sequence離線。STT僅Audio API gpt-transcribe／Whisper；無hash、未commit/push、不排程喚醒，不等待使用者續接。
+
+## 2026-11-22 07:31 UTC — Speech 完整交付，續結構化學習與 Sequence
+
+strict build 2026-11-22T07:30:25Z exit0、warnings0；541 ready、23046 images、1843 materials、27 courses。官方影片816/902 complete，剩86；官方課表1200/1812 complete，剩612。Speech l017 與原錄影已 complete。
+
+Speech兩篇132節／128正文／80MC／24worked／108圖／26sourcecards。完整96:27.648主片17gpt-transcribe、68PDF/PPTX頁與41notes、17原典119頁已讀；70原片區間連續覆蓋，頁65–68為原稿補充。40固定數值、6模型實訓、4default/custom Notebook及完整source/text/tables已核讀。獨立portable從正式ZIP在外部cwd跑120code／124PNG／0errors，154CSV、544HTMLtables、106下載連結PASS；全圖與逐格數值審閱詳見sources/notes/20261122-speech2015-independent-notebook.json與independent-portable.json。
+
+最終純重包284741793B／3582files／1817local links／0missing／0badanchors。最後純重包只收齊手機排版、來源與完整審閱報告，經portable的核心／Notebook／runs未改。33個不同公式已分行並同步10authoring generators；92display math在web/offline×320/1280共8全篇檢查均正常。80題wrong/correct及回鏈、12WAV兩格式實際播放、圖片Enter／原尺寸／Esc焦點返回均PASS。原頁索引94:45連結實際點入MP4並播放到5692.137209，duration5787.648，Range206；8頁與1影片viewport screenshots已native讀回。root UI：sources/notes/20261122-speech2015-full-root-ui.json。
+
+後續l018 StructuredIntro：special_networks_finish主寫兩篇並持有所有fixed figures與4Notebook執行。63頁/19notes、4675.136秒/13STT/468幀已讀；錄影由p12開始，1–11與43–63原稿補充。12數值組peer1946checks/1757values PASS；Notebook預設/custom36PNG及10246CSVfields author已核讀。Root已讀three-part1全部18節與part2前6節；續餘下11節及所有perceptron parts。Root持有HNNSO6頁與LeCun EBM原網站閱讀；peer持有蛋白質alignment與Joachims2003兩篇25頁。
+
+Sequence1 l019：rnn_memory_author_resume主寫，108PDF頁29notes／完整9035.008秒26STT／1404幀88contacts已全讀；Flash與MP4同91章節，選FS音訊與畫面，MP4作seek。原9/9/1與Noun出邊1.05修正、Lafferty原文alpha與課堂alpha互補均有明確來源對照。作者續固定core與實訓；root後接Notebook及Joachims2009作者稿37頁。Peer已完成LaSO/勘誤、ILP、SEARN、Finley2008共61頁＋擴展6頁全文與原圖，報告已交作者。
+
+Task9de88d4f87c145298f3346e8c2f3084c保持active，不等待使用者續接。Root owns canonical/catalog/outline/production、Speech包、UI。Range preview8795 process98a7d85e767b4096849d91ca139e6a32，約07:43屆時檢查是否仍在；tab1手機320、tab3桌面1280目前Speech離線index。STT只用Audio API gpt-transcribe/Whisper；不新增hash、不commit/push、不排程喚醒。
+
+## 2026-11-22 05:53 UTC — RBM完整交付，開始Speech Notebook與圖
+
+strict build 2026-11-22T05:50:55Z exit0、warnings0；539ready、22938images、1824materials。官方來源影片815/902完成，剩87；課表1199/1812，剩613。DCNN與RBM兩列已complete，未增加指定補片至官方影片總數。
+
+RBM最終ZIP423,641,583B／1199files／1629local links／0missing／0badanchors。正式ZIP四模式portable62code52PNG／224CSV180325rows／309checks PASS；最後純重包只補排版／來源同步／報告，核心與Notebook未改。8個web/offline×320/1280 full audits PASS：每篇53/47圖、390/310 math、72/74 display、12worked與50MC均正常；100題wrong/correct/backlinks已操作。Web與offline圖片Enter/原尺寸/Esc焦點返回、寬表橫捲正常；原片50秒連結實際播放至52.88106，duration4562.368、全範圍可seek。81個formula map共88處，peer獨立語意審閱及13generators/13partJSON同步PASS；CD1 display後的段落標點另由root同步四檔。Root/UI與所有peer正式JSON已入包。
+
+接續Speech2015：40組固定數值凍結，core244lines已root全文讀；兩本Notebook／固定圖／實訓圖／離線包由root負責。Main作者6模型實訓840updates已完成，正文／80MC／24worked進行。Peer40組1017checks5624values／205FD初步PASS，補原表native後接實訓核算。Special作者Speech三篇primary16頁已交，正在StructuredIntroduction2015：63PDF63PPTX19notes、4675.136s主片13段STT、468候選，Flash與MP4兩官方入口同錄影，原片從第12頁開始；1–11及43–63以原稿閱讀補齊。持續active，不等待使用者續接。
+
+## 2026-11-22 05:34 UTC — 539 篇，DCNN 完成，RBM 排版，Speech 實作中
+
+strict build 2026-11-22T05:25:17Z exit0、warnings0；539 ready、22,938圖、27課程、1824教材。影片814/902完成，課表1198/1812完成；RBM一列與主錄影正做UI，未提前標為完成。
+
+DCNN2015兩篇已完成：157節／80MC／24worked／81圖；61原投影片、指定原文、Rashid完整錄影逐一對應。根審閱與作者／peer數值、完整兩組訓練、預設／自訂Notebook及正式ZIP portable已封存。8個web/offline×mobile320/desktop1280審閱PASS，80題正誤及回鏈、圖片Enter／原尺寸／Esc焦點返回、表格橫捲及原片t260秒實跳均已操作。33公式分行同步生成器。最終ZIP297,487,382B／1318檔／1895links／0missing／0badanchors；正式portable所驗核心與Notebook保持原檔，純重包收齊報告。sources/production/20261122-dcnn2015.json rowl015 complete。
+
+RBM2015已接canonical兩篇75＋96節／100MC／24worked／100圖。Root165bodysections全文，peer6尾節／14新增math圖說、100MC／24worked完整審閱；原66頁／39notes、76:02.368現存錄影13gpt-transcribe、5補片17STT全部讀完，開頭缺錄範圍沿原稿補齊並據實標示。13math組1058checks8255values／219FD、原MNIST9090checks73180861values、四本default/custom已獨立PASS。正式423,541,639B／1179檔ZIP再跑四模式62code52PNG0errors，224CSV180325rows／309checks／26新圖native PASS。Root處理L1的38公式mapping，peer正提L2；只改排版，不動數學／訓練核心與Notebook。Root owns canonical/catalog/outline/production、Notebook、plots、README、stateless packager、Browser；最終UI後再純重包並close。
+
+Speech2015 mlds2015-spring-original-l017由rnn_memory_author_resume主寫，完整96:27.648／17STT／68PDF頁41notes／865候選55contact／51選幀均讀完。兩篇speech-acoustic-ctc-2015、speech-adaptation-features-2015準備數值與實訓；Seide2011原22.4%與slide31的22.6%差異保留原圖就地註明。special_networks_finish讀Yu/Saon/Sainath三篇後接l018 Three Basic Problems來源；rnn_nlp_peer_resume完成RBM portable後做L2排版map，再接後續獨立數值。
+
+任務9de88d4f87c145298f3346e8c2f3084c持續active。Root Range preview8795 process6b559859430740028a4661d9cc50b9d3；Browser tab1=320×844、tab3=1280×900。舊root8795 server已取消；8796是他人既存服務勿動。STT仍只用OpenAI Audio API gpt-transcribe／Whisper。未commit/push；不新增hash／校驗機制、不排程喚醒、不等待使用者續接。
+
+## 2026-11-21 05:27 Asia/Taipei — 470 篇，A3／DRCD／春季 HW2 已完成
+
+strict build 2026-11-20T21:27:30+00:00 exit0、warnings0；470 ready、19,879圖、27課程、1565教材。來源影片743/901完成，剩158；課表1113/1797，剩684。README目前規模與十二篇更新已同步。
+
+自458篇後的十二篇合計545節755題391圖：SeqGAN、Capsule、AdvancedTipsQA、Fall A2/A3、Spring HW2/HW3/HW4、HTC導論/手部/醫學與DRCD。全部來源、作者/peer、UI完成；各自Notebook/實驗/ZIP紀錄保留。AdvancedTips六篇目前301節345題195圖；兩完整錄影vVUkEbxltBw/eX7CgtabGj4與原83頁已完成，sole r020 owner仍20261120-batchnorm2017.json，whole-video owner為20261120-advancedtips-full2017.json。
+
+本段新完成：A3 50節101題44圖，.qa/20261121-a3-root-ui.json；DRCD33節35題24圖，.qa/20261121-qa-competition2018-root-ui.json；SpringHW2 49節81題33圖，.qa/20261121-mlds2017-spring-hw2-root-ui.json。三篇320/390/1280全圖載入、0公式/內文溢位；第一題正誤、最後題正解、原圖/Esc與55/28/55本機URL皆通過。A3九式及DRCD四式已重排並同步canonical/draft。A3兩份獨立peer均保存（原capsule_advanced與新增hw4），未覆蓋舊紀錄。
+
+DRCD root完整讀原片STT、NOL、README、兩版論文6+5頁、33節35題與196行程式；fresh ZIP完整dev/test與16格Notebook/3PNG重跑，四個test指標差0。visual peer24採用圖與10補充原幀皆親看。HTML e<T 改為TeX e\lt T；補修課SQuAD先修與answer_id語意。五個NOL列與W0O9L-2Gz3Y完成，Ceiba材料保留既有狀態。後續僅scorer描述文字更新並重包，數值未變。
+
+SpringHW2原24頁與兩主論文pp3–4 root已讀，三個peer修正段落已從draft併入canonical：春秋版本表、11/12分數公告、LSTM產生的recurrent states。Fall PDFp2直接核對11/12新BLEU>=.65與舊.25擇一，11/20是遲交表單；Fall canonical原文正確。hw4獨立peer24,858項通過；90,354,315byte/223項ZIP在專案外TEMP重跑16/16code、12PNG、0errors、450輸出比分差0，100/65選模，SS梯度另獨立驗算。production row已complete。
+
+原2017Fall r014/r021截止日與r034/r035/r036專題末期列已核對並完成。HTC proposal-schedule補2018/1/15三海報時段、1/18競賽、1/20截止；capsule具名peer與320px表格原生截圖通過。sources/production/20261121-mlds2017-due-dates.json唯一持有這五列。
+
+三代理繼續：assignments_review做現成Word2vec45節55題獨立peer，保存100001步權重不重訓；hw4_continue做現成TensorFlow Intro38節40題獨立peer與六項窄修，Matplotlib3.11.2 relim已實證包含Collection，原第七項不適用；capsule_review寫Fall A4 Comics，目前48節54題，兩條4000D+8000G實驗已完成，做Notebook/五頁報告/ZIP。A4原Slides410狀態保留；r026兩場GAN全片尚未完成。本任務持續active，下一步接上述三篇，接著續原官方剩餘來源。
+
+WebCodex task9de88d4f87c145298f3346e8c2f3084c；server8795 process8688d206cc4f4c1ba3401ad9e90b8194。Browser tabs0/1/2為1280/390/320，現為SpringHW2。保持canonical/catalog/production與Browser由root整合；fresh-read並保留現存成果及他人具名紀錄。STT限定OpenAI Audio API gpt-transcribe或Whisper；未commit/push、無排程喚醒。README已更新；持續接續，不在一批完成後停下。
+
+## 2026-11-20 22:35 Asia/Taipei — 458 篇，接續 SeqGAN／Capsule／作業
+
+模仿學習三篇已整合並通過UI，126節170題110圖，來源影片與課表列complete。build 2026-11-20T14:35:11+00:00，0warnings，影片735/901完成，剩166；課表1090/1797。兩篇新增UI .qa/20261120-batch458-ui-observed.json，99本機連結200、quiz正誤與圖片互動皆通過；22長公式拆行，GAIL affine原文p7footnote再核對正確。
+
+SeqGAN獨立peer已passed，74節109題53圖，root已讀peer與33個重點段落並看MaliGAN/coverage圖，接續整合/UI。Capsule兩場AdvancedTips共44段gpt-transcribe全文全讀，兩場最後皆把QA留作投影片參考；已取得原論文11頁並全文閱讀、五套2017歷史程式。實驗 experiments/capsule-2017/train.py 正跑10組20epochs（3seeds×3routing＋1無reconstruction），process52201daae02843f98fa19fb6105de479；不要重啟。A2、HW3/4、HTC由三代理繼續。任務維持active。
+
+## 2026-11-20 22:16 Asia/Taipei — 456 篇，繼續製作
+
+InterestingFacts48節71題25圖已通過作者、獨立來源/數值/freshZIP及rootUI，完整UI記錄 .qa/20261120-batch456-ui-observed.json；三尺寸無溢位/破圖/KaTeX錯誤，49本機links200，quiz正誤/圖片開關/原圖大小通過。四個長公式已拆行，內容數值不變。build 2026-11-20T14:16:32+00:00 0warnings，734/901影片完成，剩167；課表仍1089/1797。AdvancedTips唯一r020owner仍batchnormproduction，53–60已完成，其餘保持partial。
+
+現有GAIL/transfer等GAIL peer後整組接入；SeqGAN74節108題53圖作者freeze，interruption_fix全篇peer；A2兩模型200epochs背景進行。Root取得兩場完整AdvancedTips：vVUkEbxltBw7983.345488秒23段STT401候選、eX7CgtabGj47282.961995秒21段STT365候選；OpenAI gpt-transcribe。原83頁剩餘42頁已render，Capsule1710.09829v2全文11頁已讀。週四STT已讀chunks0–8，接續9–22；週一待讀。接續Capsule/QA與兩場增補，保持當前任務active。
+
+## 2026-11-20 21:39 Asia/Taipei — 455 篇已接入，持續製作中
+
+strict build 2026-11-20T13:39:42+00:00 exit0／0 warnings；455 ready、19,375圖、27課程。733／901影片、1089／1797課表列complete；剩168影片、708列。
+
+本批 ImprovedGAN72節100題54圖、Hyperparameter53節64題32圖、A1phoneme37節64題31圖、BCIRL35節40題30圖，共197節268題147圖。作者/獨立peer/已執行Notebook與freshZIP重跑完成。Root內容、關鍵來源與數值複核完成。UI全篇320/390/1280三尺寸，147圖、268題，0破圖/公式錯誤/內文或display式溢位；四篇第一題正誤解析、圖片開關/原圖大小、197本機links、四ZIP200；A1 WAV4.761625s。Console0 applicationerrors，18條全是外部Adguard阻擋記錄。完整 .qa/20261120-batch455-ui-observed.json 與四個lesson-id-ui-review.json。
+
+Improved GAN 所有24STT/71頁/35notes/327候選讀看完，全文72節和100題root讀過，104數值重算passed。最近鄰中位數改為float64直接距離及quantile(0.5)，真值0.03238800369794856，同步train/reproduce/npz/結果/Notebook/ZIP。HPO 48children5760updates，3NAS主要論文全文與原deck31–39核對；peer15,788JSON數字/408,198軌跡值差0。A1 52官方頁與128真實TIMIT音檔，8run×480updates，41k模型預測peer逐格重算差0；原2017評分用avgED，PER另列且分母602清楚。BCIRL原82分鐘全部來源已讀，本篇僅0–2885s與slides1–17範圍；4,785數字/4,000episodes獨立重算。每篇author/peer/root/UI JSON保留。
+
+AdvancedTips r020唯一owner仍sources/production/20261120-batchnorm2017.json，已完成6–16/18–30/31–39，整列partial。Imitation影片rOho-2oJFeA與原r023列仍partial，ui_scope只含已發布BCIRL；GAIL/transfer待整合。原課程列無影片，已記錄由完整講義/頻道相符補入video_id的reconciliation，不保留錯誤BasicStructures歸屬。所有學習路線已接上新篇。
+
+目前ROOT製作InterestingFacts1KElr75pHdQ：3STT/45候選與原deck53–60、Zhang15頁、Arpit10頁、BaCaruana10頁、Hinton9頁、DLBook8.2.1–3及原studentproject全文已讀。24次真實訓練每次200epochs/2000updates完成；最後只在manifest路徑字串失敗，已修正且所有權重/結果完整。接續獨立重算、CSR半徑、11張實算圖、Notebook與正文。gan_homework SeqGAN/chatbot原15STT/43PDF44PPTX16notes/210候選/4papers/7code完整讀完、實驗完成，正文中；完成後peerGAIL。interruption_fix GAIL41節58題與transfer收尾；rnn_homework A2原53頁已讀、兩模型200epoch進行中，先前40epoch泛化失敗與BLEU版本陷阱保留。
+
+持續當前任務；不以一批完成作為停止點。task9de88d4f87c145298f3346e8c2f3084c active；server8795 process8688d206cc4f4c1ba3401ad9e90b8194。沿原process_id收集exit。STT OpenAI Audio API gpt-transcribe，金鑰不輸出；無排程喚醒，未commit/push。
+
+## 2026-11-20 20:24 Asia/Taipei — 451 篇已接入，持續製作中
+
+strict build 2026-11-20T12:24:23+00:00 exit0／0 warnings；451 ready、19,228圖、1510教材、27課程。731／901影片、1087／1797課表列complete；剩170影片、710列。
+
+新增A0、A3C、DDPG、SELU、GANfoundations五篇共231節282題166圖；全篇來源/作者/獨立peer/Notebook與實驗已完成，ROOT內容或關鍵段複核及五篇桌面手機UIpassed。A0 QA .qa/20261120-mlds2017-a0-ui-review.json；四篇UI .qa/20261120-a3c2017-ui-review.json、.qa/20261120-ddpg2017-ui-review.json、.qa/20261120-selu2017-ui-review.json、.qa/20261120-gan-foundations-ui-review.json。22條長式分行，151圖每尺寸全載入、0公式/內文溢位；全部練習解析、原圖大小、來源時間點、ZIP200。
+
+A3C39節45題22圖＋DDPG46節57題27圖，O79Ic8XBzvw完整92分27秒與官方39頁/13notes，200k與30k真實訓練。SELU51節64題34圖，原片全5STT/92候選，原2017pp18–30、SNN1–9/RReLU5/Swish13與Keras初始化核對，六組51hidden訓練及16Notebook格。GAN65節80題68圖，原片119分03秒/20STT/264候選、官方67頁16notes、原Keras25格、五次MNIST及15Notebook格。各peer數值與freshZIP已passed；僅完成範圍列為complete。A0 30節36題15圖，原A0與GitHub規則23頁全讀，完整Fashion-MNIST三模型與12epoch。
+
+AdvancedTips r020 production唯一owner維持sources/production/20261120-batchnorm2017.json；completedranges6–16、18–30，整列partial。training-tips2017.json只持有三支editedclips；SELU26原幀已寫入證據。四clip實際課程歸屬Fall2017依原83頁deck校正，原broadplaylist occurrence保留。GAN新11主來源已加入catalog，論文閱讀頁碼逐篇保留。
+
+ROOT現在製作Hyperparameters kyX29rUntjM：4段STT與60候選全讀/看、原deck31–39與NAS16頁/OptimizerSearch12頁/Swish13頁全讀；source ledger sources/notes/20261120-hyperparameter2017-full-reading.json。接著做RandomSearch/BO/小型真實NAS/PowerSign實驗與正文。Interesting1KElr75pHdQ已取得3STT/45幀，原deck53–60與相關論文待讀。interruption_fix製作Imitation rOho-2oJFeA(14STT/39官方頁已讀、248候選待選)；gan_homework Improved GAN KSN4QYgAtao(24STT/71官方頁/299候選已全讀)，後續pbQ4qe8EwLo/HW3/HW4；rnn_homework A1/A2真實資料已取得並製作實驗。
+
+持續當前任務；不以一批完成作為停止點。task9de88d4f87c145298f3346e8c2f3084c active；server8795 process8688d206cc4f4c1ba3401ad9e90b8194。沿原process_id收集exit。STT OpenAI Audio API gpt-transcribe，金鑰不輸出；無排程喚醒，未commit/push。
+
+## 2026-11-20 19:25 Asia/Taipei — 446 篇已接入，持續製作中
+
+strict build 2026-11-20T11:25:57+00:00 exit0／0 warnings；446 ready、19,062圖、1494教材、27課程。728／901影片、1083／1797課表列 complete；剩173影片、714列。
+
+BN2017 batch-normalization-2017 完成：48節60題38圖（30原片+8實算）；5段全文、88候選幀、原2017pp6–16、2018同題10頁、Ioffe9頁與Santurkar正文/關鍵圖、PyTorch2.15API皆已核對。獨立peer修3題/2圖說/3段原講課脈絡；八組Python+18格Notebook重跑1957數值10文字一致、三個跟做參數也實跑。根目錄修手機超寬五值向量為數值對照表，desktop1280/mobile388全38圖無破圖/溢位/數學錯誤，互動與ZIP200。QA .qa/20261120-batchnorm2017-root-integration.json、.qa/20261120-batchnorm2017-ui-review.json。2017完整AdvancedTips列仍partial，兩支完整錄影尚未完成。
+
+ROOT續製3片：SELU1WPjVpwJ88I1557.176599秒、Hyperparameters kyX29rUntjM1176.764082秒、Interesting1KElr75pHdQ870.56254秒；12段gpt-transcribe/184原候選幀取得完成，process42c671e9673d43b5a8754392a5326994 exit0。來源準備6a2bf118dcb14cf0b1aadd25c64ab3e8 exit0；.qa/trainingtips2017各片contacts與原deck18–39/53–60影像已備。SELU5段全文及原deck18–30文字已讀，候選contact1–7已看，下一張8。primary原論文多數已在sources/papers（fordeep2018-selu2017、learning2018-ramachandran2017、learning2018-zoph2017、learning2018-bello2017、generalization2018-zhang2017、indicator2018-arpit2017、compression2019-shallow-mimic）；新增trainingtips2017-rrelu.pdf與snns-readme.md。原課SELU demo與Swish表格需讀原幀，alpha=1.673263242354377,lambda=1.0507009873554805。
+
+interruption_fix正收A3C/DDPG兩篇與Notebook/題目；gan_homework三長GAN/HW3/HW4；rnn_homework續Fall2017 A0–A2。完成一批就接續未完成來源；task9de88d4f87c145298f3346e8c2f3084c active、server8795。STT OpenAI Audio API gpt-transcribe，金鑰不輸出。無排程喚醒，未commit/push。
+
+## 2026-11-20 19:18 Asia/Taipei — 445 篇已接入，持續製作中
+
+strict build 2026-11-20T11:18:06+00:00 exit0／0 warnings；445 ready、19,024圖、1492教材、27課程。727／901影片、1083／1797課表列 complete；剩174影片、714列。
+
+新增 anime-face-translation-2017、gan-evaluation-2017：43節52題31圖；來源／作者／獨立peer／ROOT全文與全部圖片、桌機1280及手機388全passed。16格Notebook與1002數值22文字獨立重跑一致；9個長公式重排、課表借錯Basic Structures日期已移除。QA .qa/20261120-mlds2017-short-root-integration.json、.qa/20261120-mlds2017-short-ui-review.json。已更正 gated-rnn-sequence-generation-2017 的原A2.html連結敘述，隨本次build更新。
+
+ROOT BatchNorm2017：48節60題38圖完整稿，8組實驗、18格Notebook、ZIP完成。rnn_homework已完成原片88候選與全部38圖、全文題目、1957數值10文字獨立重跑；正收尾小圖說與3題修正，將交root整合。ROOT已啟動SELU／Tuning Hyperparameters／Interesting things about deep learning三原片(1WPjVpwJ88I,kyX29rUntjM,1KElr75pHdQ)，原process42c671e9673d43b5a8754392a5326994，gpt-transcribe全文與每20秒原幀擷取。
+
+interruption_fix：A3C + Q-learning/DDPG全文、Notebook與練習編寫中，實際4worker A3C及30k DDPG已跑完。gan_homework：3長GAN與HW3/HW4。rnn_homework：BN peer後接2017Fall A0–A2，Fashion-MNIST三模型已訓練完成。
+
+WebCodex task9de88d4f87c145298f3346e8c2f3084c active；server8795。完成一批後接續，長程序沿原process_id/cursor觀察。STT OpenAI Audio API gpt-transcribe，金鑰不輸出。無排程喚醒，未commit/push。
+
+## 2026-11-20 18:52 Asia/Taipei — 443 篇已接入，持續製作中
+
+strict build 2026-11-20T10:52:06+00:00 exit0／0 warnings；443 ready、18,993圖、1492教材、27課程。725／901影片與1081／1797課表列 complete；剩176影片、716列。
+
+HW13 及 MoreGAN 三篇來源、作者／獨立peer／ROOT內容與圖像審閱、桌機1280及手機388 UI 全passed。UI記錄 .qa/20261120-hw13-ui-review.json、.qa/20261120-moregan-ui-review.json。MoreGAN root修正GANILLA參數/時間表對應、G更新zero_grad，手機10條長式分行。
+
+原課頁恢復兩次合併已執行：.qa/merge-discovered-coursepages-20261120.py（69新列、133教材、33YT、31legacy）；.qa/merge-course2017-omitted-items-20261120.py（24新列、21更新列、16教材、2既有影片原頁occurrence）。未把索引新增誤算為講義完成。
+
+ROOT正在 BatchNorm2017 BZh1ltr5Rkg：5段gpt-transcribe到1737.409887秒、88候選幀與36選幀全讀看；2017原deck pp6–16、2018同題10頁、Ioffe2015全9頁及關鍵圖、Santurkar2018 pp1–6及兩關鍵圖、PyTorch2.15相關API讀完。開始8組實驗及完整講義。interruption_fix製作A3C+Q-learning/DDPG兩篇；gan_homework製作MLDS2017三長GAN與HW3/HW4；rnn_homework已完成課表audit、正在兩短GAN獨立peer，後接A0–A2。
+
+上次停止原因及修正見 .qa/20261120-interruption-recovery.md、AGENTS.md；完成一批後接續剩餘來源。長程序沿原process_id/cursor觀察。STT OpenAI Audio API gpt-transcribe，金鑰不輸出。無排程喚醒。WebCodex task9de88d4f87c145298f3346e8c2f3084c active，server8795，未commit/push。
+
+## 2026-11-20 18:27 Asia/Taipei — 439 篇已接入，持續製作中
+
+最新 strict build 2026-11-20T10:26:41+00:00 exit0／0 warnings；439 ready／0 draft、18,898圖、1339教材、27課程。721／837影片與1079／1704課表列 complete；剩116影片、625列。
+
+2019 XAI、NextStep、GAN quickreview 全部來源、獨立內容/實算審閱、桌機與手機 UI 均 passed。UI記錄 .qa/20261120-xai2019-ui-review.json、.qa/20261120-nextstep2019-ui-review.json、.qa/20261120-ganquick2019-ui-review.json。GAN quickreview 13程式格/718數值重新執行完成。2019原課表恢復與Flow投影片增補已接入。三門原目錄無超連結的課程已登錄，BN影片Fall2017歸屬已依原說明新增；Spring保留播放清單關係並清除借來的3/03日期。
+
+ROOT處理 Batch Normalization BZh1ltr5Rkg：全5段gpt-transcribe到1737.409887秒已讀，88原生候選幀全部看過，官方2018同題投影片/2015BN論文/2018平滑性研究與PyTorch文檔正在讀。HW13作者與RNN獨立peer完成，ROOT待整合與UI。interruption_fix正在獨立審閱MoreGAN三篇；gan_homework正在製作MLDS2017五片GAN完整課程與HW3/HW4；rnn_homework正在查核歷年原課表與TA/HW漏項。
+
+上次停止原因與修正見 .qa/20261120-interruption-recovery.md、AGENTS.md；一批完成後接續剩餘來源。長程序沿原process_id/cursor觀察；STT使用OpenAI Audio API gpt-transcribe，echoscript .env，不輸出金鑰。無排程喚醒。WebCodex task 9de88d4f87c145298f3346e8c2f3084c active；server8795；未commit/push。
+
+## 2026-11-20 17:20 Asia/Taipei — 436 篇已接入，持續製作中
+
+最新 strict build 2026-11-20T09:12:01+00:00 exit0／0 warnings；436 ready／0 draft、18,746圖、1331教材。711／837影片與1076／1701課表列 complete；剩126影片、625列。2019 Attack八段61節64題52圖已接入，來源/獨立peer/229項數值重算與桌面手機UI均passed；52圖每尺寸全部解碼、0公式錯誤、0橫向溢出，解析、原圖與時間點已操作。UI紀錄 .qa/20261120-attack2019-ui-review.json；README與路線數量已按build重算。
+
+ROOT製作 XnyM3-xtxHs The Next Step for Machine Learning：原片與3段gpt-transcribe、76頁PDF及34頁notes文字已讀，48候選幀已看，13張PDF接觸表正在看。XAI2019八段作者完稿，ROOT正文審閱與GAN agent獨立peer待辦；gan_homework製作More about GAN三篇；interruption_fix製作HW13三原片；rnn_homework製作2019GAN quickreview。原2019官網全表audit已得6個outline漏鏈，包含5/30GAN review與6/13Flow，ROOT待補course-outline/materials/date，不新增video ID。報告 sources/notes/20261120-ml2019-original-course-comparison.json。
+
+上次停止調查修正已寫 .qa/20261120-interruption-recovery.md 與 AGENTS.md。一批完成後接續剩餘來源；長程序沿原process_id/cursor觀察。STT OpenAI Audio API gpt-transcribe，echoscript .env，不輸出金鑰；無排程喚醒。WebCodex task 9de88d4f87c145298f3346e8c2f3084c active；server8795；未commit/push。
+
+## 2026-11-20 17:08 Asia/Taipei — 435 篇已接入，持續製作中
+
+最新 strict build 2026-11-20T09:03:45Z exit0／0 warnings；435 ready／0 draft、18,694圖、1331教材。703／837影片與1075／1701課表列 complete；剩134影片、626列。五篇新增 Meta上／下、DA上／下、HW12，共170節169題158圖129原幀。原片、原投影片、Notebook與主要論文由作者及獨立peer全讀；ROOT再讀全正文題解和全部實算圖，改善52題錯誤選項。桌面1280與手機388內容寬所有圖片解碼、公式、練習解析與圖片dialog均通過；紀錄 .qa/20261120-meta-domain-ui-review.json。README路線與分類數量已按build重算。
+
+2019 Attack八段完整peer已passed（.qa/20261120-adversarial-attack-2019-peer-review.json），229項獨立重算、15/15 Notebook cells、21-file ZIP通過；61節64題52圖待ROOT整合。海星targeted、FGSM完成投影、眼鏡拍攝條件、reprogram正則式等已修且reading ledger同步。ROOT接著整合Attack並製作XnyM3-xtxHs The Next Step for Machine Learning。rnn_homework完成XAI八段稿與Notebook後交稿；gan_homework製作More about GAN三篇；interruption_fix接2020 HW13三原片。共用檔由ROOT整合，agents只寫各自draft/experiment/production。
+
+上次停止調查修正在 .qa/20261120-interruption-recovery.md 與 AGENTS.md。單批完成後立即接剩餘來源；使用原process_id/cursor追蹤長程序。STT固定OpenAI Audio API gpt-transcribe、echoscript .env；無排程喚醒。WebCodex task 9de88d4f87c145298f3346e8c2f3084c active，cwd .，server8795；未commit/push。
+
+## 2026-11-20 16:36 Asia/Taipei — 430 篇已接入，持續製作中
+
+最新 strict build 2026-11-20T08:28:19Z exit0、0 warnings；430 ready／0 draft、18,536圖、1329教材。698／837影片 complete，1072／1701課表列 complete；剩139影片、629列，未完成前持續製作。
+
+本輪先完成 HW4 RNN、HW6 對抗樣本、HW11 GAN 三篇（114節136題77圖44原幀），後完成 HW14、Lifelong TA、Transformer 主講、Anomaly TA、Transformer 變體五篇（189節164題199圖185原幀）。來源全讀、獨立 peer、實驗及 Notebook 已完成。八篇 desktop/mobile 圖片、公式、練習與圖片 dialog 均通過。最新 UI 在 .qa/20261120-evening-theory-ui-review.json 與 .qa/20261120-transformer-variants-ui-review.json；README 已重算路線與分類數量。
+
+ROOT 正製作2019 Attack八段，16段 gpt-transcribe、37頁PDF/PPTX、111候選幀已全讀/看；13篇原論文選段核對完，MNIST 真實實驗與五組 epsilon sweep 完成，正文/Notebook待完成。三agent：rnn_homework製作2019XAI八段；gan_homework與interruption_fix交叉校閱HW12/Domain Adaptation三篇及Meta兩篇，ROOT待整合。原文公式錯誤與轉錄不符依投影片/primary核對，變更寫各reading ledger。
+
+上次停止調查與流程修正在 .qa/20261120-interruption-recovery.md 與 AGENTS.md。不得將一批完成當作整體完成；長程序沿原 process_id/cursor 觀察，失敗採具體替代並繼續。使用者未要求排程或Work模式；持續當前工作。STT用OpenAI Audio API gpt-transcribe、echoscript .env（不輸出憑證），不以文字模型做轉錄。三個分工保持工作。WebCodex task 9de88d4f87c145298f3346e8c2f3084c active，cwd .，server8795；未commit/push。
+
+## 2026-11-19 22:55 UTC — RLHF、Agent Survey 與線代2021完成
+
+Strict build 2026-11-19T22:55:26+00:00 exit0、warnings=[]。418 ready／0 draft；18,135圖、1319教材；685／837影片complete，1061／1701課表列complete。genai2024-spring官方43／43影片、22／22列全部complete。
+
+三新篇 llm-rlhf-2024 44節44題44圖、llm-agent-survey-2023 63節48題12圖、linear-algebra-course-guide-2021 20節20題16圖，共127節112題72圖，52原片幀。原v12IKvF6Cj8 owner保留於rlhf-spring2025-20261112.json，新增完整2024篇與原幀，去重後39張；未建立重複owner。新增Survey v3教材，修正4/12同列RLHF/Agent投影片的各自關聯；既有Agent課的survey題名與v3連結已校正，閱讀範圍保留。
+
+6個桌面/手機scope全部72圖每尺寸載入，45條KaTeX每尺寸0錯誤、0溢出，38表皆可鍵盤操作且具可及名稱。六張原生截圖已逐張看過；三篇第一題正確解析、原圖放大/關閉、兩支影片時間點、論文圖片的頁碼與隱藏影片入口均操作。PDF/PPTX入口名稱已區分。Agent舊篇實際點來源與接著讀成功。首頁重載418／685／1319與build一致。紀錄 .qa/20261120-rlhf-survey-la2021-root-review.json 與 .qa/20261120-rlhf-survey-la2021-ui-review.json。
+
+root續製HW2：0_dbrUYoVow全781.444354秒，3段gpt-transcribe全文、40候選幀；13採用原幀已原尺寸讀完。Iallen520/lhy_DL_Hw公開保存副本25Notebook格/11code與14張PPTX全部讀完，PPTX沒有notes；已用PowerPoint轉14頁PDF，兩張接觸表、p10及兩張Notebook原曲線已看過。明列副本來源，官方連結回應另記。三協作者續製HW3/HW5/Adversarial TA，接著互審。Task9de88d4f87c145298f3346e8c2f3084c維持active，不commit/push。
+
+## 2026-11-19 22:32 UTC — 2020 課程與助教補充完成
+
+Strict build 2026-11-19T22:32:37+00:00 exit 0，warnings=[]。415 ready／0 draft；18,063 張圖引用、1,318 份教材。影片684／837 complete；課表1059／1701 complete。
+
+新增 ml2020-course-guide、ml2020-course-rules、pytorch-tutorial-2020、explainable-ai-ta-2020：165節152題191圖，158張原片幀。另補 genai-principles-2025 的2024 FAQ十四題及 ml2021-course-guide 的65張中英文PPTX與全部notes。四份新篇及兩份補充均已獨立peer通過；canonical、課表、教材、routes、production owner已完成整合。讀取檔與review見 .qa/20261120-ml2020-root-review.json。
+
+桌面與390×844手機共274圖／viewport全部載入。XAI217條公式0錯誤、0溢出；11條長公式分行，IG再調成三行。原圖放大至1280、時間點1530秒連結及第一題互動已操作。全站表格renderer只在缺少可及名稱時補入，保留既有aria-labelledby。記錄 .qa/20261120-ml2020-ui-review.json；首頁重新載入後415／684／1318與build相符。PyTorch主題統一回既有「基礎與訓練」，下批build一併重建。
+
+繼續工作：root整合已peer通過的RLHF2024、Agent Survey v3、LA2021課程指南，並製作ML2020 HW2；三位協作者製作2020 HW3、HW5與兩段Adversarial Attack TA。WebCodex task 9de88d4f87c145298f3346e8c2f3084c active；不commit/push。
+
 ## 2026-11-13 20:25 UTC — 第十批：Attention、f-GAN、英文GAN前兩片與2019HW2完成
 
 Strict build 2026-11-13T20:25:55+00:00 exit 0，warnings=[]。當下canonical共228 ready／0 draft，7,839節、8,657題；313／824影片complete，15 in_progress、496 pending。課表163 complete、335 partial、1190 pending。6,455張原片幀＋1,425張其他圖＝7,880張不同圖／7,909次引用。全站數量即時重算，詳sources/notes/root-tenth-published-counts-20261113.json。
@@ -2742,3 +3127,227 @@ interpretability 現為 37 節、60 題、69 張圖。原 18 節與 10 題保留
 ## 2026-11-18 第一百六十五批進度：2021英文翻譯作業
 
 英文HW5全662段自動字幕、43頁PDF與中英文官方Notebook各117格完成對照；169張候選幀與6張接觸表選入一張原圖。翻譯章補三段，接起英文閱讀入口、attention query/key的實際張量方向，以及Transformer helper定義和呼叫的解除註解順序。保留原74節與90題，新增英文來源卡一張、更新兩張來源說明。既有HW5課表owner與三份教材重用，本批新增完成錄影一支，課表完成數不重計。
+
+
+## 2026-11-19 22:01 台北時間 — 終身學習第2、3、6、7集與英文HW10／HW11完成
+
+Strict build 2026-11-19T14:01:56Z exit0，warnings=[]。397 ready／0 draft，17,380圖；658／837影片complete，179 remaining。課程目錄1,041／1,701列完成。五篇合計157節163題186圖（含既有內容），新完成來源6支；兩篇新建、一篇草稿完成、兩篇整合英文助教全片。
+
+- regularization：27節34題22圖；Notebook29格14程式格，EWC／SI／MAS全實跑，A_TARGET／B_TARGET改值後地形與真實loss吻合。
+- evaluation：32節40題15圖；Notebook28格14程式格，ACC／BWT／FWT、GEM投影與A-GEM、memory16／4實跑。
+- expansion：27節38題16圖；Notebook26格13程式格，PNN、Expert Gate、Net2Wider對稱性與容量實驗。
+- HW10：31節25題66圖；Notebook27格13程式格，全200張三組攻擊PNG重讀及三模型評分。
+- HW11：40節26題67圖；Notebook35格17程式格，六輪λ比較、域別50%拆解、checkpoint／偽標籤實算。
+
+來源使用EchoScript設定的OpenAI Audio API gpt-transcribe。四份閱讀ledger沿sources/notes/20261118-hw10-english-2021-reading.json、20261118-hw11-english-2021-reading.json、20261118-lifelong-parts2-3-2019-reading.json、20261118-lifelong-parts6-7-2019-reading.json。獨立peer與root數值複核、所有Notebook71程式格0errors通過。五本透過本機HTTP取得200並讀回已執行輸出。
+
+Root UI：Chrome原生Browser擴充，公開站https://courses.learning-shelf.workers.dev/learn-cs/李弘毅class/。桌面1833 CSS px及手機355 CSS px實測，頁面無橫向溢位、KaTeX errors=0；長表格與公式各自橫捲，鍵盤移動表格、圖片原尺寸與關閉、五篇首題解析均已操作。觀察紀錄 .qa/20261119-lifelong-hw10-hw11-root-review.json。原生瀏覽器的viewport override已還原；最後fresh build頁面讀回仍接續進行。
+
+課表ml2019-spring-t01-r009原9支來源逐一對讀完成狀態後標complete，含半監督、Transfer及七集Life Long Learning；兩條路線按qa→regularization→mechanisms→evaluation→expansion→workshop排序。HW10／11原課表owner保留，舊HW11英文未讀註記已更新。README規模與路線數同步。
+
+下一輪已接續：official_sources負責HW5英文Part2（3XX9d0ymKgQ），hw11_lesson負責HW14英文（ITmtJoy2PfA），lifelong_replay負責獨立peer；兩片gpt-transcribe均已完成，現進行完整來源對照及圖文深化。
+
+目前root任務10af5eb7e6ca4bc9b665cced21c4b739，Runner project實體根目錄D:\course-materials\learn_cs\李弘毅class。root預覽process af7ffeb088d74000a4845e0a014ac81c仍提供8795；舊browser-tools plugin session已斷開。無commit/push。
+
+
+## 2026-11-20 02:22 台北時間 — 十三支來源與 2023 第一堂整合完成
+
+Strict build 2026-11-19T18:19:52+00:00，process 7275d0b53dcf47f4a4b6dc601496afc1 exit0，warnings=[]。403 ready／0 draft，17,593 圖；671／837 來源影片完成，166 remaining；課表 1,047／1,701 列完成。
+
+本輪 6 篇新增、7 篇擴充，完整正文合計 520 節、507 題、603 圖；13 支來源採用的 295 張原幀全在正式正文。2021 英文 HW5 Part2、HW6、HW12、HW14 完成；兩篇英文終身學習接入原講義；新增 2020 HW10、ChatGPT 三部曲、2023 課程指南、兩局文字冒險，並在 pretrain-alignment 保留原35節後接入22節社會化補充。
+
+五本本輪 Notebook：GAN15code、RL12code、CL16code、2020 anomaly9code、socialization6code，共58程式格已執行、無error outputs。原 Notebook 與舊正文保留。社會化三回答的 pair loss0.693147→0.040823；固定reward後A機率0.25→0.749298，beta3控制A≈0.514601、KL≈0.195430。2020 anomaly完成40000訓練資料與10000測試資料的讀入、FCN/CNN實跑與八份完整測試分數CSV。
+
+來源完整閱讀、原幀核對與獨立peer證據，分別收在 .qa/20261120-four-homework-root-review.json、.qa/20261120-chatgpt-lifelong-anomaly-root-review.json、.qa/20261120-opening-module-root-review.json。完整篇目、計數、路線與Notebook盤點為 .qa/20261120-delivery-inventory.json。
+
+公開站 https://courses.learning-shelf.workers.dev/learn-cs/李弘毅class/ 讀取此專案。Root 已實測桌面1745 CSS px與手機355 CSS px，13篇皆已完成各自驗收；長表格／程式有鍵盤入口，KaTeX errors0，頁面無水平溢位。原片與實驗圖放大、時間戳連結、章節跳轉和練習解析均已操作。最後一批長程式鍵盤右移scrollLeft0→30；文字冒險原幀1280×720、實驗圖1540×588載入正常。最終全站進度讀回與交付圖記錄追加在opening root review。
+
+2023 r002九影片六材料與r016無實體課程安排、2021兩個終身學習列、2022終身學習列、2020 HW10列合計新增完成六列。ChatGPT三部曲均歸基礎與訓練；七路線為 foundations245、train-small-model261、local-llm81、coding-agent45、speech71、generation43、linear-algebra67。README依最終build同步。
+
+當前root任務 9de88d4f87c145298f3346e8c2f3084c；實體根目錄 D:\course-materials\learn_cs\李弘毅class，使用者 C:\Users\hpisj\learn_cs\李弘毅class 為接點。三個分工已交齊並停止編輯，沒有本輪轉錄或訓練留在背景。無commit/push。
+
+下一批來源入口已保存於 sources/notes/20261120-ml2021-next-source-todo.md：2021課規兩片5pIIaLLmQ6k、IHk7z51zOLw與現有32／33頁官方PDF，建議合為ml2021-course-guide；未啟動新來源。
+
+正式站最終讀回完成：671／837影片、1,047／1,701課表項目；2023第一堂九份講義與6/2列均顯示圖文完成。瀏覽器尺寸已還原，保留文字冒險 magic-seal 圖文頁。交付畫面 assets/reviews/20261120-course-opening.jpg 以原始JPEG保存，另附於聊天。
+
+
+## 2026-11-20：2024 主講與 2021 雙語指南完成
+
+新增 8 篇，涵蓋 9 支影片：genai-generalist-2024、prompt-design-2024、prompt-decomposition-tools-2024、llm-pretraining-2024、llm-instruction-tuning-2024、transformer-next-token-2024、llm-interpretability-2024、ml2021-course-guide。合計 252 sections / 206 questions / 279 figures；266 張原片關鍵幀。五本新 Notebook 76 cells / 38 code cells 全部執行，0 errors。各篇完整來源、PDF/PPTX notes、算例、練習與修改項目記錄在對應 reading / peer ledger。
+
+本批嚴格建置 process 85f5f373edb44c34af1bc31d87fc0b59，exit 0、warnings []，built_at 2026-11-19T20:34:33+00:00。實際統計 411 ready、17,872 figures、1,316 materials、24 courses；680/837 videos complete；1,053/1,701 official rows complete。剩餘影片 157（2 partial、2 in_progress、149 pending、4 blocked）；剩餘列 648（392 partial、255 pending、1 blocked）。首頁實際重載確認 411 / 680 / 157，頁面無水平溢出。
+
+驗收檔：.qa/20261120-genai2024-root-review.json、.qa/20261120-genai2024-ui-review.json、.qa/20261120-genai2024-ui-observations.json。20 個 UI scope 含 8 新篇的桌面/手機，以及 2 舊篇補充的桌面/手機。手機 QKV 公式已分三行，350px 容器內完整呈現；原圖放大 1278×720、返回段落與練習解析已實際操作。留存 assets/reviews/20261120-genai2024-mobile-qkv.jpg。agent-collaboration-2024 補 CAMEL 四種失敗模式；tool-use-webgpt-toolformer-2023 加 2024 官方 25 頁工具補充。README 統計及閱讀連結同步。
+
+持續工作：root 閱讀 2024 RLHF 的完整 785 cues、33 頁官方教材與 PPTX notes，補 FAQ 的 Q1–Q14；三個分工繼續 2020 PyTorch、Explainable AI，以及 2020 introduction/rules。不要將全專案標記完成；保留現有無聲影片與失效來源紀錄，避免重複無效下載。無 git commit/push。
+
+
+## 2026-11-20 下午續作：三份 2020 作業已接回網站
+
+HW4 RNN、HW6 adversarial、HW11 GAN 已由 sources/drafts 接入正式 content/lessons、來源 catalog、2020 課表與學習路線。三篇共 114 節、136 題、77 張圖（44 張原片幀），既有完整來源閱讀紀錄和本次互審均已核對；1280px 桌面、390px 手機、圖片放大、練習解析通過，詳 .qa/20261120-evening-homework-ui-review.json。
+
+目前 strict build：425 篇 ready、18,337 圖、693/837 來源影片完成、1,068/1,701 課程列完成；剩餘144影片、633課程列。任務維持 active。正在製作異常偵測TA、Transformer主講/變體、2020 HW12與domain-adaptation TA、HW14/lifelong TA與meta-learning TA。異常偵測已讀全片八段Audio API逐字稿、52頁投影片與所有候選幀，六個實驗及Notebook執行完成；正在補GMGAN與題目。已就緒的lifelong兩篇及Transformer主講接著互審整合。批次完成後繼續處理官方課表剩餘項目。
+
+
+## 2026-11-21 SeqGAN 接續完成
+
+SeqGAN 74節、109題、53圖已完成320/390/1280px實測；公式溢出0、缺圖0、頁面錯誤0，下載/題目/圖片放大正常。影片 pbQ4qe8EwLo 與 mlds2017-spring-t01-r018 改 complete。下一批持續製作 Capsule/AdvancedTips QA、A2/HW3/HW4 與 HTC 三份專題。預覽 HTTP server 為常駐閱讀工具，不等待它退出。
+
+
+## 2026-11-21 — A2 與 HW3 完整接入
+
+- 2017 Fall A2：49 節、93 題、36 圖；兩次獨立來源／數值審查與 fresh ZIP 21 個程式區塊完成。14 處長公式改為逐步排列，320／390／1280 像素皆無公式溢出、破圖或頁面錯誤，下載與來源連結皆 200。原始 r015 完成。
+- 2017 Spring HW3：41 節、58 題、36 圖；32 頁官方文件、原論文、兩組 GAN 訓練及可攜下載包已完成獨立審查。7 處手機長公式重排後三尺寸全部通過；原始作業列完成。
+- UI 實測與截圖：.qa/20261121-new-lessons-ui.json；兩課首末題答錯／答對及圖片開啟／原尺寸／關閉皆通過。
+
+
+## 2026-11-21 — HTC 三篇完整接入
+
+- 導論／手部／醫學定位共 93 節、132 題、64 圖；三支原片完整 gpt-transcribe、74 頁投影片、166 幀候選與原 scorer／2017 歷史模型皆完成閱讀與獨立審查。
+- 獨立 88 項數值比對全過。可執行包包含原手部／醫學評分器、9 張官方範例、公開 DenseNet checkpoint、分類與 Grad-CAM 框選；fresh ZIP 15 個程式區塊、11 圖、零錯誤。
+- 三篇在 320／390／1280px 皆無頁面或公式溢出、破圖與 JavaScript 錯誤；全部本地連結 200，首末題及圖片原尺寸互動通過。六處長公式重排，三課手機與桌面截圖逐一目視。三支來源影片與三筆專題列標為完整。
+
+## 2026-11-21 HW4 chatbot completed
+
+57 sections, 60 questions and 39 figures are integrated. Original 51 slides/PPTX notes, four complete papers, independent numerical review, fresh 20-code-cell notebook and all three CLI interfaces passed. The real Cornell experiment retains constant-response and shuffled-input controls alongside S2S/RL scores. Root reviewed desktop/mobile screenshots; 320/390/1280 layout, math, local links, quiz feedback and image viewer passed. Evidence: `.qa/20261121-hw4-root-integration.json`.
+
+## 2026-11-21 Advanced Tips QA completed
+
+49 sections, 44 questions and 34 figures integrate original self-reading slides 61–83, eleven model families and the SQuAD scorer. Two independent content/numerical/package reviews passed. The full-reading supplement covers 133 pages across eleven PDFs; root completed the separate ten-page ACL R-Net paper with the peer. Fifteen executable notebook cells, ten computed diagrams and three added primary-paper figures are included. Root reflowed twenty long formulas and the eight-coordinate inline vector; desktop, 390px and 320px layouts have no page or formula overflow. Evidence: `.qa/20261121-qa-root-integration.json`.
+
+
+## 2026-11-21 Advanced Tips whole recordings and FinalProject completed
+
+兩場 Advanced Tips 全錄影、44 份 gpt-transcribe 結果與 83 頁投影片已完成整合；五個口述主題加獨立 QA 自讀篇，合計 301 節、345 題、194 圖。來源對照、實算互審與三尺寸 UI 記錄見 .qa/20261121-advancedtips-full-root-integration.json。兩支全錄影與原課綱 r020 已完成。
+
+FinalProject 五頁提案說明已加入 HTC 導讀，獨立來源互審與三尺寸 UI 通過；新增五節、八題、四圖及可填寫提案模板。原課綱 r017 完成，記錄 .qa/20261121-finalproject-root-integration.json。原有 HTC 影片的範圍與完成證據保留。
+
+
+## 2026-11-21 HW1 原題、執行介面與手機公式補齊
+
+language-modeling-2017 已整合為81節、82題（34互動＋48開放題）、70圖。原HW1第27–33頁的期限、Kaggle、GitHub分支、報告與評分補齊；下載包帶既有最佳LSTM權重與1040題兩參數推論入口，獨立解壓執行通過。九條長公式分行，1280／390／320畫面、連結、圖片與測驗通過。完成紀錄：.qa/20261121-hw1-root-integration.json。
+
+
+## 2026-11-21 TensorFlow 入門與 Word2vec 原教程完成
+
+兩篇已進正式課程與2017春季原目錄 r003／r004：38＋45節、40＋56題、34＋24圖。39頁投影片、PPTX講者備註、原始程式與候選抽樣文件完成閱讀及獨立複核。入門本15格code、Word2vec本17格code的解壓重跑皆0錯誤；text8完整100001更新權重與實際近鄰／類比結果保留。桌機1280、手機390／320、全部圖片與本地連結、首尾互動題與原圖開關通過；兩條長公式已分行。根整合紀錄：.qa/20261121-tf2017-root-integration.json。
+
+## 2026-11-21 A4 / Mythbusters integration
+
+- Comic Generation: canonical mlds2017-fall-a4-comics; 61 sections, 78 questions, 28 unique figures; independent numerical/source peer and 1280/390/320 UI passed. Both fresh Notebooks passed; 84,155,609-byte ZIP, 209 entries.
+- Mythbusters: canonical mlds2017-final-mythbusters; 44 sections, 64 questions, 23 figures; all 134 topics and 42 references retained, 173 independent numerical checks passed. 6,734,087-byte ZIP, 46 entries, 16 executed code cells and 9 PNG outputs.
+- Root evidence: .qa/20261121-a4-myth-root-integration.json. Existing catalog bindings preserved. A4 original Google Slides acquisition remains separately incomplete; completed assignment body and due-date row are integrated.
+
+## 2026-11-21 Fall Introduction integration
+
+- 55 sections, 84 exercises, 48 unique figures. Both full recordings, all 43 PDF pages, 19 STT clips and 319 candidate frames reviewed; independent source and numerical peer passed. Fresh Notebook: 12 code cells, 5 images, no errors; changed-parameter run passed.
+- Root checked desktop and 390/320px screens, 53 local links, quiz feedback and original-size image controls. Four long formulas reflowed without changing equations. Evidence: .qa/20261121-fall-introduction-root-integration.json.
+- Both Introduction videos are complete. The combined syllabus row retains its remaining NN Basics and linear algebra supplement work.
+
+## 2026-11-21 Fall Neural Network Basics integration
+
+- 91 sections, 100 exercises, 84 unique figures. Both complete recordings, all 93 PDF pages, 30 STT clips and 520 candidate frames reviewed. Independent peer verified 80 numerical groups / 2871 scalar values, nine finite-difference gradients and all four saved XOR runs.
+- Fresh Notebook: 22 code cells and 17 images, zero errors; changed ridge/interval parameters recomputed. Root visually reviewed 14 desktop/mobile screenshots, verified 91 local links, three lesson routes, quiz feedback and original-size image controls. Five raw-HTML math issues, two narrow-screen formula layouts and three lesson routes were corrected. Evidence: .qa/20261121-nnbasics-root-integration.json.
+- All four foundation recordings are complete. The combined syllabus row still has three linear algebra supplements to read and teach.
+
+## 2026-11-21 2017 course guide integration
+
+- 57 sections, 90 exercises, 74 figures. All 79 official PDF pages, 48 PPTX slides and 15 nonempty speaker notes read. Includes five-page CompanyEvent agenda, report and framework evening. Original historical weights, dates and distinct semester rules retained.
+- Independent peer: 73 numerical groups / 264 values; fresh and changed-parameter Notebook each 13 code cells / 8 images / zero errors. Package now includes the five-page supplement; 24 entries. Root reviewed 14 desktop/mobile screenshots and 81 local links. Two cramped tables were reflowed and visually rechecked at 320 px. Record: .qa/20261121-guide2017-root-integration.json.
+- Seven original syllabus rows integrated. The Fall foundations row still has three linear-algebra supplements for the next lesson.
+
+## 2026-11-21 GAN feature representation integration
+
+- 68 sections, 103 exercises, 85 figures. Full 42-page course source, all 10 notes parts, three embedded demos, six papers (90 pages), and 22 original code files read.
+- The MNIST lab retains trained G/E, all 200 test-image inversions and 600 errors; default and changed-parameter fresh notebooks each run 23 code cells and produce 17 images with zero errors. Independent numerical review passed 129 groups.
+- Responsive UI passed at 1280/390/320 px; 121 local links returned 200. Peer read all 18 screenshots; root additionally read five key desktop/mobile views. Record: .qa/20261121-ganfeature2017-root-integration.json.
+
+## 2026-11-21 Fall Backpropagation
+
+- Added 61 sections, 61 explained questions, 28 original video frames, five original Nature figures and three computed plots. Both recordings, 36 slide pages and the original article were read in full.
+- Independent 130 numerical checks passed. Notebook has 19 executed code cells and three plots. Actual 320/390/1280 layouts, 230 math fragments, 42 local links, quiz feedback and full-size figures reviewed. Evidence: .qa/20261121-backprop-root-integration.json.
+- Backprop videos and two materials are complete; the shared Lecture 2 row continues through Word Representation and Sequence Modeling.
+
+## 2026-11-21 Energy-based GAN integration
+
+- 69 sections, 88 exercises, 53 figures. Full 25-page original deck, five substantive notes pages, complete 20-second animation and five primary-paper versions (70 pages) read.
+- Three measured 4096-update experiments retain 12 model/optimizer checkpoints, all samples and full/zoom energy maps. The lesson contrasts energy control, geometric distances and eight-mode coverage with actual observed failures.
+- Independent review passed 56 numerical groups / 327 values. Default and changed fresh notebooks each ran 22 code cells with 23 images and zero errors; all 12 saved sample sets and three first training updates were reproduced. Root read all 15 UI screenshots, 15 numerical figures and 8 training figures.
+- Responsive UI passed at 1280/390/320 px with 53 decoded images, 14 local anchor targets, four lesson routes, quizzes and image controls. Record: .qa/20261121-ebgan2017-root-integration.json.
+
+
+## 2026-11-21 — Fall 2017 Word Representation / Sequence Modeling
+
+Completed the full three-recording lesson with 45 sections, 37 figures, 16 multiple-choice exercises and 6 worked problems. All 22 transcript clips and both official slide decks were read. Corrected the 2008/2011 Collobert paper attribution and COALS figure interpretation. Independent numerical review passed 105 checks / 662 values; the executed notebook has 14 code cells and 5 embedded plots. Browser checks at 320, 390 and 1280 pixels passed 137 rendered formulas, all 37 images, all 44 local URLs, and wrong/correct quiz feedback. Reflowed long mathematics without changing its values. Official syllabus row r006 is now complete across this lesson and Backpropagation. Evidence: sources/notes/20261121-fall2017-lecture2-completion.json.
+
+
+## 2026-11-21 — Fall 2017 Recursive Neural Network
+
+Integrated the full 42:31 recording and 48-slide deck: 43 sections, 39 figures, 20 multiple-choice questions and 15 worked solutions. Added original-paper details for unfolding autoencoders, node ordering and pooled-feature normalization. Independent numerical review passed 81 groups / 1725 values plus dynamic-pooling and tensor-input derivative checks. All 16 notebook code cells executed. Native browser review at 320, 390 and 1280 pixels passed 104 formulas, 39 images, 50 local links, table-of-contents navigation and wrong/correct quiz feedback. Long 2×4 matrices are shown as labeled transposes with explanatory text. Four exact syllabus material bindings are preserved; source panels now use verified working primary URLs. Row r007 awaits the separate RNN lesson. Evidence: .qa/20261121-recursive-root-integration.json.
+
+## 2026-11-21 Linear algebra foundations integration
+
+- 73 sections, 120 exercises, 28 figures, 781 formulas. All 71 original pages were read and mapped to sections: 22 book pages, 23 course slides and 26 CS229 pages.
+- Explicit derivations connect matrix shapes, column/row spaces, pseudoinverse, gradients, SVD and PCA. Source conditions are explained using computed counterexamples; centered and origin-constrained PCA have separate worked results.
+- Independent review passed 286 numerical groups / 1009 scalar values plus 59 changed-parameter groups. Fresh default and changed notebooks each executed all 36 code cells, produced 17 figures and reported zero errors.
+- Responsive UI passed at 1280/390/320 px with 36 local links, 28 decoded images, quizzes and original-image controls. Root personally read three representative desktop/mobile captures. Record: .qa/20261121-linearalgebra2017-root-integration.json.
+
+
+## 2026-11-21 — Fall 2017 RNN and Lecture 3 complete
+
+Added fall2017-rnn-language-modeling: 59 sections, 51 figures (45 original-video frames, 4 paper figures, 2 computed plots), 24 questions and 22 worked solutions. Full 80:26 recording and 54-page slides read. Six assigned papers integrated; executed Notebook has 47 cells, 23 code cells and no errors. Independent peer passed 2,236 groups / 14,945 values, including all eight saved checkpoints. Root corrected the POS slide AD/VA interpretation using CTB definitions, output-matrix caption, sum/mean SGD example and working SLU PDF links. Desktop 1280 and mobile 320/390 have no formula overflow, missing images or KaTeX errors; all 20 local download links returned success. Shared Lecture 3 row r007 now covers both RNN and Recursive recordings, both slide decks and nine assigned papers. Evidence: sources/notes/20261121-fall2017-lecture3-completion.json.
+
+
+## 2026-11-21 — October Word Embeddings completed
+
+Two reviewed lessons now cover both complete recordings, all 49 official slides and 33 assigned paper pages: 84 sections, 84 questions, 48 figures. Full executable Notebook (44 cells / 22 code cells / 6 plots), Python, results, README and ZIP are linked. Numerical peer: 122 strict groups / 852 values passed; four cross-runtime training-trajectory differences documented with exact same-runtime replay. Source-content peer and root full-text/figure review complete. Mobile 320/390 and desktop 1280: 407 rendered math items, 0 errors/overflow, all 48 images loaded, 33 + 29 local hrefs HTTP 200, actual quiz feedback and chapter/lesson navigation verified. Official row r013 complete; r011/r012 retain separate guest components. Records: sources/notes/20261121-fall2017-wordembeddings-completion.json; .qa/20261121-wordembeddings-root-integration.json.
+
+
+## 2026-11-22 12:13 UTC — Structured SVM / latent lesson sealed; CCCP integrated
+
+Two l021 lessons complete: 175 sections, 80 MC, 24 worked, 126 figures, 40 fixed groups, 19 saved image models and 2 custom runs of 6 models. Four formal-ZIP notebooks rerun independently (116 code cells, 78 PNG), all CSV/HTML/link readbacks pass. Root fully read all content and 47-page index; eight website/offline 320/1280 audits, all quiz feedback, native-size viewer and original-video playback pass. Pure final package: 688668310 bytes, 2950 files; 1714 HTML / 896 Notebook local links, no missing links. Evidence: sources/notes/20261122-structured-hidden-2015-full-root-final-content-review.json and -root-ui-review.json. Production row l021 and both original recordings marked complete.
+
+CCCP l022 now integrated as latent-structured-svm-cccp-2015: 89 sections, 60 MC, 16 worked, 84 figures, 46-page index and 10 sources. Full source, primary, numeric, Notebook and exercise reviews passed. Formal ZIP portable passed; 320px equation layout is being completed before UI seal. Current strict build: 549 lessons, 23555 images, 1897 materials, 823/902 source recordings and 1204/1812 outline rows complete; no warnings. l023 author/MC/worked/numeric/training work continues in parallel.
+
+
+## 2026-11-22 12:31 UTC — CCCP complete; summarization full review in progress
+
+l022 latent-structured-svm-cccp-2015 sealed: 89 sections, 60 MC, 16 worked, 84 figures, 46-page index, 10 sources. Full source/primary/body/numeric/exercise/Notebook/portable reviews passed. Four website/offline 320/1280 audits have 545 math items and 114 display formulas without overflow or KaTeX errors; all 60 questions exercised at both widths, native viewer/focus and original-video playback passed. Final ZIP 390716041 bytes, 1725 files, 874 HTML and 16 Notebook local links, none missing. Production l022 and its original FSP recording complete. Evidence: sources/notes/20261122-hidden-more-2015-full-root-final-content-review.json and -root-ui-review.json.
+
+Strict build: 549 ready lessons, 23555 images, 1897 materials, 824/902 source recordings and 1205/1812 outline rows complete; warnings empty. l023 root fully read 83 main sections and 60 MC; 16 worked, 49-page source index, exact source-page references and inclusive-feature ablation wording are being finalized. Fixed 13-group and actual 12-document training independent checks passed; Notebook default/custom review active. l024 acquisition begins as soon as exercise writer hands off.
+
+
+## 2026-11-22 23:15 UTC — Fall 2015 HW1 complete
+
+HW1 now covers all 71 original pages with 59 body sections, 40 MC / 120 distractor reasons, 12 worked problems, 68 figures and 224 tables. Both default/custom notebooks were executed in a separate directory; all saved gradients, parameters, updates and model selection were independently recalculated. Six website/offline width layouts passed at 320/390/1280; the main quiz HTML/plain-text mismatch was corrected without removing explanation text. Final ZIP: 20255756 bytes, 1215 files, 895 HTML links and 152 Notebook links, no missing paths or anchors. Record: sources/notes/20261122-mlds2015-fall-homework-full-hw1-root-seal.json. Caffe final UI and Fall HW2/HW3 authoring continue; root has started the two Fall DNN/backprop original recordings.
+
+
+## 2026-11-23 00:04 UTC — Fall 2015 Caffe complete
+
+兩篇講義涵蓋原稿 41 頁、134 段正文、80 題選擇題與 240 則錯誤選項解析、24 題完整計算、79 處插圖與 580 張表。當年版本執行環境、40 組算例、五組原版訓練與四本可攜式 Notebook 已完成獨立數值、來源及介面審閱。離線包 1010123475 bytes，共 10036 個檔案；1488 條 HTML 連結與 3368 條 Notebook 連結均無缺檔或錯誤錨點。完成紀錄：sources/notes/20261122-caffe-fall-2015-full-root-seal.json。README 主題與路線篇數已依目前講義更新。Fall DNN、Backprop、HW2 與 HW3 持續製作。
+
+
+## 2026-11-23 01:01 UTC — 2015 秋反向傳播完成
+
+完整原片 1842.56 秒、19 頁 PDF/PPTX、兩份備註與 38 張關鍵幀接到 46 節正文、40 題選擇題、120 則錯項解析、12 題完整計算、59 處圖解及 398 張表。兩套網路全部 300 次保存更新、兩本 Notebook 的專案與獨立資料夾執行、網站與離線版 320/390/1280 寬度及全部答題操作均通過。正式 ZIP 40,642,637 bytes／413 檔，551 條 HTML 與 282 條 Notebook 連結無缺漏。完成紀錄：sources/notes/20261122-backprop-fall-2015-full-root-seal.json。網站目前 571 篇、835/906 支原片與 1217/1812 列完成；HW2、HW3 與 Basic DNN 持續製作。
+
+
+## 2026-11-23 — 2015 秋 Basic DNN 完成
+
+兩篇講義收進 75 頁原課、34 份備註、完整 8434.432 秒主片與 LeCun／Bengio 共 97 頁完整補充演講，包含全部課末問答。184 段正文、193 節成品、144 圖、80 題選擇題與 240 則錯項解析、24 題完整計算已完成來源與內容審讀。28 組固定算例、六模型全部 16,000 次更新及 validation 選模均完成獨立數值覆算。四本預設／自訂 Notebook 全部執行，64 張輸出圖與保存數表已閱讀。
+
+網站和離線版各兩篇均通過 320/390/1280 排版；640 次選項操作、完整解析、可捲動公式／表格、原尺寸圖的方向鍵與關閉後焦點回復通過。實際 ZIP 共 1,106,910,635 bytes／5,113 檔，3,869 條 HTML 與 558 條 Notebook 連結無缺漏；原片、引用網頁和四本 Notebook 均在包內。正式紀錄：sources/notes/20261122-dnn-backprop-fall-2015-full-basic-root-seal.json。Tips、RNN 兩課及 Structured 三課持續平行製作。
+
+
+## 2026-11-23 — 2015 秋 Tips 與 RNN 五課完成
+
+Tips三課195段正文、117圖、120選擇題、36完整演算；RNN兩課199段正文、111圖、80選擇題、24完整演算。原片、講者備註與引用原典均已完整閱讀；原始與自訂數值及全部訓練更新完成獨立覆算。八本Notebook保存254個已執行code cells、218張輸出圖，無執行錯誤。
+
+主站與離線各五課完成1600次選項試答、320/390/960排版、來源回鏈、鍵盤作答與表格捲動、原圖適頁/原尺寸/平移/Escape。RNN九個長向量改以直欄顯示，Nielsen原文四個訓練動畫與Softmax滑桿已實際操作。兩份正式ZIP及細項見各P-root-seal.json；Structured三課數學正文已讀完，來源peer正在校正原片時間與關鍵幀，再交根端整合。
+
+
+## 2026-11-23 — Structured Learning 三課完成
+
+三課258段正文、270組裝段落、150處圖解、120選擇題、36完整演算。122頁原稿、47非空notes、136原片章節及兩堂DSP的40段講解完成來源對照。48組數值與八模型原始／預設／自訂訓練已獨立覆算，四本Notebook保存190個已執行code cells、96張輸出圖。主站／離線共960次選項試答、320/390/960排版、鍵盤、表格、圖片放大及同段回鏈均通過；五份原文閱讀頁保留全部正文、13處原圖及四GIF。正式包與最終數字見 sources/notes/20261123-structured-fall-2015-full-root-seal.json。
+
+下一批 Sequence Labeling、Hidden Information、Graphical Model/Gibbs、NLP、RBM 的五支原片、78段gpt-transcribe STT及3782張候選幀已備齊，三名協作者分別持續前三組，根端處理NLP/RBM並獨立複核數學。

@@ -1,0 +1,302 @@
+{
+  "id": "ml2020-hw14-lifelong",
+  "title": "2020 HW14：學完 USPS，模型還記得 SVHN 嗎？",
+  "topic": "基礎與訓練",
+  "summary": "沿 SVHN→MNIST→USPS 跑完 EWC、MAS 與 SCP，逐一拆開重要性、任務邊界、原碼的 batch 與順序問題，再讀懂三列遺忘曲線。",
+  "level": "實作",
+  "minutes": 125,
+  "prerequisites": [
+    "pytorch-training-loop",
+    "continual-learning-regularization-2019"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "B2b2k_UihEc",
+      "title": "ML2020 HW14: Life-long Learning",
+      "year": 2020,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=B2b2k_UihEc",
+      "read": "完整 0–1174.6 秒；EchoScript OpenAI Audio API gpt-transcribe 四段全文已讀，5 秒重疊；原片 16 個候選幀與接觸表逐張檢視。"
+    },
+    {
+      "id": "ml2020-hw14-slides",
+      "title": "2020 HW14 官方作業投影片",
+      "year": 2020,
+      "kind": "slides",
+      "url": "https://docs.google.com/presentation/d/13JmcOZ9i_m5xJbRBKNMAKE1fIzGhyaeLck3frY0B2xY/edit",
+      "pdf": "sources/pdf/ml2020-hw14-lifelong.pdf",
+      "read": "PDF 全 13 頁、PPTX 全 13 頁文字與圖像，無講者 notes。"
+    },
+    {
+      "id": "ml2020-hw14-notebook",
+      "title": "HW14 官方 Colab 原始程式",
+      "year": 2020,
+      "kind": "code",
+      "url": "https://colab.research.google.com/drive/110YbEQbibXaFWPoDKEP3ZKPuyEzFap6U",
+      "read": "sources/notebooks/ml2020-hw14-official.ipynb 全 52 儲存格與已保存文字輸出；核對 Model/EWC/MAS/Pad/訓練、繪圖與全部 SCP TODO。"
+    },
+    {
+      "id": "ml2020-scp-paper",
+      "title": "Sliced Cramér Synaptic Consolidation for Preserving Deeply Learned Representations",
+      "year": 2020,
+      "kind": "paper",
+      "url": "https://openreview.net/forum?id=BJge3TNKwH",
+      "pdf": "sources/pdf/hw14-scp-author-manuscript.pdf",
+      "read": "PDF 第 2–9 頁，含第 1–4 節、Fisher、SCP 推導、Algorithm 1 與 online extension；本篇實作依作業影片的 batch 版本。"
+    },
+    {
+      "id": "ml2020-mas-paper",
+      "title": "Memory Aware Synapses: Learning what (not) to forget",
+      "year": 2018,
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1711.09601",
+      "pdf": "sources/pdf/hw14-mas-1711.09601v4.pdf",
+      "read": "PDF 第 4–8 頁，重點為 importance 公式、資料適應、全域及局部 MAS。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "three-digits",
+      "title": "同樣辨認 0–9，換個資料來源就可能忘記",
+      "html": "<figure><a href=\"assets/frames/B2b2k_UihEc/frame-000090.webp\"><img src=\"assets/frames/B2b2k_UihEc/frame-000090.webp\" alt=\"作業依序訓練 SVHN、MNIST、USPS，輸出始終是十個數字類別\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>每次只訓練眼前的資料集，卻持續回頭測已經學過的資料集，這樣才看得到遺忘。 <a href=\"https://www.youtube.com/watch?v=B2b2k_UihEc&amp;t=90s\">原片 1:30</a></figcaption></figure><p>先讓模型辨認街景門牌的彩色數字，再讓它讀 MNIST 手寫數字，最後讀 USPS 手寫數字。三次任務的答案都是 0–9；改變的是輸入長相。學完 USPS 後，模型如果把 SVHN 忘得差不多，最後一個任務的高分就掩蓋了問題。</p><p>2020 HW14 的主題是<strong>用參數正則化保留舊能力</strong>。Part 1 比較基本微調、EWC 與 MAS；Part 2 自己實作一種正則化方法，或補完助教提供的 SCP。整個過程維持同一個模型大小，讓差別來自訓練方法。</p><figure><a href=\"assets/frames/B2b2k_UihEc/frame-000160.webp\"><img src=\"assets/frames/B2b2k_UihEc/frame-000160.webp\" alt=\"Part 2 可自選正則化方法，或實作 Sliced Cramer Preservation\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>SCP 沿用同一個訓練骨架，換的是每個參數的重要性怎麼算。 <a href=\"https://www.youtube.com/watch?v=B2b2k_UihEc&amp;t=160s\">原片 2:40</a></figcaption></figure><p>這是<strong>domain-incremental</strong> 的例子：固定十個數字輸出，資料分布逐次改變。2021 年同名 HW14 改成排列 MNIST 的題目；這篇按照 2020 年的三套資料、官方 52 個 notebook 儲存格與完整作業影片來走。</p>"
+    },
+    {
+      "id": "input",
+      "title": "把三種圖片變成同一個輸入，補邊與縮放差很多",
+      "html": "<p>官方程式的順序是 <code>ToTensor → Pad → Convert2RGB → Normalize</code>。先統一張量形狀，模型才能在任務切換時沿用同一個第一層。這裡的 <code>Pad</code> 是在外圍補零，數字本身的大小維持原樣。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"2020 HW14 的輸入處理\" tabindex=\"0\"><table><caption>2020 HW14 的輸入處理</caption><thead><tr><th scope=\"col\">資料集</th><th scope=\"col\">原圖</th><th scope=\"col\">補邊</th><th scope=\"col\">通道處理</th><th scope=\"col\">最後形狀</th></tr></thead><tbody><tr><th scope=\"row\">SVHN</th><td>32 × 32 彩色</td><td>四邊各 0</td><td>保留 RGB</td><td>3 × 32 × 32</td></tr><tr><th scope=\"row\">MNIST</th><td>28 × 28 灰階</td><td>四邊各 2</td><td>同一張灰階重複 3 次</td><td>3 × 32 × 32</td></tr><tr><th scope=\"row\">USPS</th><td>16 × 16 灰階</td><td>四邊各 8</td><td>同一張灰階重複 3 次</td><td>3 × 32 × 32</td></tr></tbody></table></div><p><code>ToTensor</code> 把像素放到 \\([0,1]\\)，接著每個通道以 mean 0.5、std 0.5 正規化，也就是 \\(u\\mapsto 2u-1\\)。原先補的零因此變成 −1。重複灰階通道提供的是相同內容；這一步只是讓張量能接上三通道模型。</p><p>原 notebook 使用三套資料的 <strong>training split</strong>，各自隨機留出約 10% 當 validation。SVHN、MNIST、USPS 的訓練集分別有 73,257、60,000、7,291 張，因此原碼切出的 validation 數量為 7,325、6,000、729 張。報告中把這條線標成 validation accuracy，讀者就知道評估資料從哪裡來。</p><p>SVHN 原始檔以 10 表示數字 0；torchvision 會轉成 0。下面的跟做程式直接讀原始檔，也做同樣轉換。USPS 的 LIBSVM 檔則將 1–10 轉成 0–9。資料轉換錯一格，三任務就會在同一個輸出神經元上學互相衝突的答案。</p>"
+    },
+    {
+      "id": "network",
+      "title": "原模型有六個 Linear，五個隱藏層",
+      "html": "<p>把一張 \\(3\\times32\\times32\\) 的圖攤平成 3,072 個數字，再依序經過：</p><p>\\[3072\\rightarrow1024\\rightarrow512\\rightarrow256\\rightarrow128\\rightarrow128\\rightarrow10.\\]</p><p>前五個 Linear 後接 ReLU，最後一個直接輸出十個 logits。包含 bias，共 <strong>3,853,578 個參數</strong>。官方投影片第 6 頁用「六層隱藏層」描述模型；依照實際 <code>Model</code> 程式，六層包含最後的輸出層。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"十類數字分類的輸出與 loss\"><code>logits = model(images)       # [batch, 10]\nloss = F.cross_entropy(logits, labels)\nprediction = logits.argmax(dim=1)</code></pre><p>Cross entropy 接 raw logits，裡面會處理 log-softmax。MAS 與這份 SCP 也直接使用這十個 raw logits，因此在輸出端自行多加一個 softmax，連重要性的數值與意義都會改變。</p><p>比較 basic、EWC、MAS、SCP 時，各方法從相同初始權重出發；同一方法從 SVHN 走到 MNIST、USPS 時則保留學到的權重。重新初始化會把「學新任務時如何保留舊能力」整題洗掉。</p>"
+    },
+    {
+      "id": "timeline",
+      "title": "程式寫 10000 epochs，實際跑的是 10000 次更新",
+      "html": "<p>原碼的 <code>normal_train</code> 每次迴圈只從 <code>infinite_iter</code> 取一個 batch。<code>num_epochs=10000</code> 因而是每個任務 10,000 次 optimizer 更新；每 250 次評估一次已見任務，每 50 次印平均 loss。batch size 是 256，Adam learning rate 是 0.0005。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"原作業曲線的時間軸\" tabindex=\"0\"><table><caption>原作業曲線的時間軸</caption><thead><tr><th scope=\"col\">正在訓練</th><th scope=\"col\">累計更新次數</th><th scope=\"col\">圖上的評估索引</th><th scope=\"col\">此時要測</th></tr></thead><tbody><tr><th scope=\"row\">SVHN</th><td>0–10,000</td><td>0–40</td><td>SVHN</td></tr><tr><th scope=\"row\">MNIST</th><td>10,000–20,000</td><td>40–80</td><td>SVHN、MNIST</td></tr><tr><th scope=\"row\">USPS</th><td>20,000–30,000</td><td>80–120</td><td>SVHN、MNIST、USPS</td></tr></tbody></table></div><figure><a href=\"assets/frames/B2b2k_UihEc/frame-000650.webp\"><img src=\"assets/frames/B2b2k_UihEc/frame-000650.webp\" alt=\"原作業三列分別呈現 SVHN、MNIST、USPS 的評估曲線\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>上列跨越三個訓練階段。中列從 MNIST 開始才有點，下列從 USPS 開始才有點；空白區是尚未記錄該任務。 <a href=\"https://www.youtube.com/watch?v=B2b2k_UihEc&amp;t=650s\">原片 10:50</a></figcaption></figure><p>每任務 40 次評估，最後三條記錄的長度分別是 120、80、40。橫軸 40、80 是任務邊界；看上列在 40 後往下走，就知道模型開始學 MNIST 時傷到了 SVHN。</p><p>執行區塊的 <code>coeff_list=[0,0,0]</code> 會把正則項全部關掉。Part 1 要調這個係數：notebook 提示 MAS 可從 0.1–10、EWC 從 80–400 嘗試。重要性計算或 loss reduction 改動後，係數也要重新選。不同算法的係數數字大小，直接反映的是各自正則項的尺度。</p>"
+    },
+    {
+      "id": "regularizer",
+      "title": "先記住舊參數，再決定哪些位置能動多少",
+      "html": "<p>三種方法共用這個形狀：</p><p>\\[L(\\theta)=L_{\\mathrm{new}}(\\theta)+\\lambda\\sum_i I_i(\\theta_i-\\theta_i^*)^2.\\]</p><p>\\(\\theta_i^*\\) 是舊任務結束時保存的參數；\\(I_i\\) 是這個位置的重要性；\\(\\lambda\\) 控制整體保護強度。重要的位置一旦改動，就會付出較大的 loss。較不重要的位置還有空間適應新資料。</p><p>例如兩個位置的重要性是 100 與 1，同樣改動 0.1，正則代價分別是 \\(100(0.1)^2=1\\) 與 \\(1(0.1)^2=0.01\\)。對參數的回拉梯度是 \\(2\\lambda I_i(\\theta_i-\\theta_i^*)\\)。所以「重要」落實成的是<strong>移動的成本較高</strong>，不是把該參數直接凍結。</p><p>原碼把參數快照叫 <code>_means</code>，實際操作是 <code>p.clone().detach()</code>：複製任務結束那一刻的數值。這裡沒有把多個時間點的參數取平均。剛保存時 \\(\\theta=\\theta^*\\)，penalty 與它的梯度都等於零；後續新任務開始拉動參數，保護作用才會出現。</p><p>paper 常把 EWC 寫成 \\(\\lambda/2\\)；作業碼把 \\(1/2\\) 吸收到係數裡。比較超參數時要連同這個定義一起看。</p>"
+    },
+    {
+      "id": "ewc",
+      "title": "EWC：看看改參數會不會改掉原本的分類機率",
+      "html": "<p>EWC 的重要性來自 Fisher information 的對角近似。對一張舊圖片，某個參數若稍微改動就能明顯改變答案的 log probability，這個位置值得保留：</p><p>\\[F_i=\\mathbb E_{x}\\mathbb E_{y\\sim p_{\\theta^*}(\\cdot\\mid x)}\\left[\\left(\\frac{\\partial\\log p_{\\theta^*}(y\\mid x)}{\\partial\\theta_i}\\right)^2\\right].\\]</p><p>理論式對模型的類別分布取期望。實作可以按該分布抽類別、計算各類加權和，或改用 ground-truth／預測類別做近似。<strong>2020 原碼選模型自己的 argmax 類別</strong>；它沒有讀 <code>data[1]</code> 的真實標籤。</p><h3>先修掉會把不同圖片混成同一題的 reshape</h3><p>原碼使用 <code>model(input).view(1,-1)</code>。一個 256 張圖的 batch 原本有 256 組十類分數，這行會把它變成一組 2,560 類分數，接著只選整批最大的一個位置當答案。要保留每張圖的十類問題，形狀應維持 <code>[batch,10]</code>。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"逐例計算預測類別版 EWC 重要性\"><code>for x in old_images:\n    logits = model(x[None])               # [1, 10]\n    target = logits.detach().argmax(1)\n    score_loss = F.cross_entropy(logits, target)\n    gradients = torch.autograd.grad(score_loss, parameters)\n    for fisher, g in zip(importances, gradients):\n        fisher.add_(g.square() / len(old_images))</code></pre><p>這段逐張反傳，先平方再平均。若先把整批 loss 平均後反傳，再把那個平均梯度平方，正負梯度會先相消。例如兩張圖在某參數上的梯度為 +1、−1：平均平方是 1，平均後平方是 0。上面的做法把每張圖的敏感程度保留下來。</p><p>這裡交付的程式採預測類別近似，與原碼的 target 選擇一致；修正了 batch 形狀與逐例累積的順序。更多 Fisher 推導可接 <a href=\"#/lesson/continual-learning-regularization-2019\">2019 參數正則化講義</a>。</p>"
+    },
+    {
+      "id": "mas",
+      "title": "MAS：看輸出函數的敏感度，重要性計算可以不帶標籤",
+      "html": "<p>MAS 先選一個能描述模型輸出的純量，例如十個 logits 的平方和：</p><p>\\[s(x;\\theta)=\\|f(x;\\theta)\\|_2^2,\\qquad \\Omega_i=\\frac1N\\sum_{n=1}^N\\left|\\frac{\\partial s(x_n;\\theta^*)}{\\partial\\theta_i}\\right|.\\]</p><p>它問的是：「改這個參數，模型在這些輸入上的輸出會動多少？」算 \\(s\\) 只需要輸入與模型，所以可以使用沒有標籤的圖片。拿來估重要性的資料分布也決定了要保留哪一帶的功能；密集放入常用情境的圖片，就把保護重點移向那些情境。</p><p>若 \\(f(x;\\theta)=\\theta x\\)，那 \\(s=\\theta^2x^2\\)，重要性梯度為 \\(2\\theta x^2\\)。例如 \\(\\theta=2,x=3\\)，梯度是 36；把 \\(\\theta\\) 增加 0.01，平方輸出的一階變化約為 0.36。MAS 用這種局部敏感度來安排保護強度。</p><h3>原碼的平均順序也值得看清楚</h3><p>原 notebook 對每張圖的平方輸出求和，再對 batch 取 mean、反傳，最後才取梯度絕對值。它實際算的是 batch 平均梯度的絕對值。逐例的 MAS 公式則是先取絕對值再平均；+1、−1 的例子在兩種做法下分別得到 0 與 1。跟做程式採逐例版本。</p><p>作業報告問 EWC 與 MAS 需要哪些資料。可寫成：EWC 的 Fisher 定義需要分類機率及對類別的取期望／近似選擇，常見實作以真實標籤估計；這份 2020 程式使用預測標籤。MAS 的重要性由輸出敏感度直接算出，完全用不到答案標籤。兩者在這份數字分類作業<strong>訓練新任務</strong>的 cross entropy 都照常使用真實標籤。</p>"
+    },
+    {
+      "id": "anchors",
+      "title": "舊任務記憶要在任務邊界留下，順序也要固定",
+      "html": "<p>原 notebook 在開始 MNIST、USPS 前重新建立 regularizer。EWC 收集所有舊任務的 <code>val_loader</code>，用當前模型重新算重要性，並把當前參數作為錨點。它的執行過程因而會再次讀取舊資料。</p><p>MAS 的情況更細：到 USPS 前，第一個 MAS 物件用 SVHN 的 validation；第二個用 SVHN 加 MNIST 的 validation。兩個物件都在 MNIST 訓練結束之後建立，所以兩份 <code>_means</code> 都是同一個當前模型。若想保留「SVHN 當時的參數」與「MNIST 當時的參數」，保存動作要移到各任務剛結束時。</p><p>另有一行 <code>mas_tasks.reverse()</code> 寫在每次 batch 更新裡，會反覆原地翻轉串列。兩個物件的 0.8／0.2 權重於是每個 batch 對調。若保留這種加權設計，可在訓練前先決定順序，或用 <code>list(reversed(mas_tasks))</code> 取得固定次序的副本。</p><p>下面的跟做版在每個任務結束時保存一份 \\((\\theta_t^*,I_t)\\)，後續把各份 penalty 相加。三任務的實驗用這個寫法容易檢查「到底在保護哪一刻」。儲存量會隨保留的任務份數增加；若要做長序列，可改用累積重要性加上最近參數快照的 online 版本，並明寫更新公式。</p><p>跟做版另從訓練資料抽重要性用的樣本，validation 專門用來評估。這樣報表上測到的點與估重要性的點有明確分工。</p>"
+    },
+    {
+      "id": "scp-steps",
+      "title": "SCP 的四步：平均輸出、選方向、投影、反傳",
+      "html": "<figure><a href=\"assets/frames/B2b2k_UihEc/frame-000420.webp\"><img src=\"assets/frames/B2b2k_UihEc/frame-000420.webp\" alt=\"SCP 先在資料軸平均目標層輸出，保留十維向量\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>20 張圖、每張 10 個分數，平均後是長度 10 的向量。平均的是圖片軸。 <a href=\"https://www.youtube.com/watch?v=B2b2k_UihEc&amp;t=420s\">原片 7:00</a></figcaption></figure><p>SCP 想保留舊任務在某一層的表徵分布，作業提供的是對角重要性計算。令目標層輸出有 \\(K\\) 維：</p><ol><li><strong>先算平均輸出。</strong>\\(\\bar f_A=\\frac1N\\sum_n f(x_n;\\theta_A^*)\\)。作業選最後一層，所以 \\(K=10\\)。助教也說可以改成中間層；例如 128 維的隱藏層。</li><li><strong>從單位球面選方向。</strong>抽 \\(\\xi_\\ell\\in S^{K-1}\\)，長度為 1。\\(S^9\\) 位在十維空間，方向仍有十個分量。它是十維單位球的表面。</li><li><strong>投影成一個數。</strong>\\(\\rho_\\ell=\\xi_\\ell^\\top\\bar f_A\\)。十維平均輸出沿一個方向看，得到純量，就能做一次反向微分。</li><li><strong>平方梯度，平均所有方向。</strong>\\(\\Gamma_i=\\frac1L\\sum_{\\ell=1}^L(\\partial\\rho_\\ell/\\partial\\theta_i)^2\\)。把 \\(\\Gamma_i\\) 放回同一個平方位移 penalty。</li></ol><figure><a href=\"assets/frames/B2b2k_UihEc/frame-000500.webp\"><img src=\"assets/frames/B2b2k_UihEc/frame-000500.webp\" alt=\"SCP 從單位球面抽方向，再將方向與平均輸出內積\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>不同方向檢查表徵的不同投影。作業建議 L = 100；它控制估計使用幾個方向。 <a href=\"https://www.youtube.com/watch?v=B2b2k_UihEc&amp;t=500s\">原片 8:20</a></figcaption></figure><p>論文 Algorithm 1 把外積寫成完整矩陣；本作業只存每個參數自己的重要性，因此取對角，也就是每個梯度元素各自平方。這個張量和參數同形狀，並非建立一個三百多萬乘三百多萬的大矩陣。</p><p>手算一次：假設平均輸出是 \\(\\bar f=[\\theta,2\\theta]\\)，刻意選兩個方向 \\([1,0]\\)、\\([0,1]\\)。兩個投影的參數梯度是 1、2，所以 \\(\\Gamma=(1^2+2^2)/2=2.5\\)。這是方便算清楚的兩方向例子；真正執行時使用隨機單位向量。</p>"
+    },
+    {
+      "id": "scp-code",
+      "title": "把 SCP 的 TODO 接成能訓練的程式",
+      "html": "<figure><a href=\"assets/frames/B2b2k_UihEc/frame-001000.webp\"><img src=\"assets/frames/B2b2k_UihEc/frame-001000.webp\" alt=\"助教在官方 Colab 中對照 SCP 的平均輸出與方向取樣 TODO\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>程式中的 output 還有 batch 軸；先 mean(dim=0)，再與長度 K 的方向內積。 <a href=\"https://www.youtube.com/watch?v=B2b2k_UihEc&amp;t=1000s\">原片 16:40</a></figcaption></figure><pre tabindex=\"0\" role=\"region\" aria-label=\"一個舊資料 batch 的 SCP 對角重要性\"><code>output = model(old_batch)                 # [B, K]\nmean_response = output.mean(dim=0)        # [K]\nxi = torch.randn(L, output.shape[1])\nxi = F.normalize(xi, dim=1)               # 每列是一個單位方向\nfor k, direction in enumerate(xi):\n    rho = (mean_response * direction).sum()\n    gradients = torch.autograd.grad(\n        rho, parameters, retain_graph=(k + 1 &lt; L)\n    )\n    for gamma, g in zip(importances, gradients):\n        gamma.add_(g.square() / L)</code></pre><p><code>autograd.grad</code> 直接回傳本次梯度，不累加到參數的 <code>.grad</code>。若依原架構改用 <code>rho.backward()</code>，每個方向前都要清空梯度，並保留其他方向還會使用的計算圖。平均輸出與 \\(\\rho\\) 要留在計算圖中；對它們 <code>detach()</code> 或放進 <code>no_grad</code>，就切斷了要計算的導數。</p><p>官方 <code>sample_spherical(ndim,npoints)</code> 回傳的是 <code>[K,L]</code>，每一欄是一個方向；上面寫成 <code>[L,K]</code>，每一列是一個方向。挑一種排列一路用到底即可。</p><h3>一整個資料集的平均，與逐 batch 的平均</h3><p>論文偽碼先算整份資料的平均。影片後半段明說，作業可以將資料分批，在各 batch 算重要性再累積；這正是 Colab 的外層迴圈。跟做版使用逐 batch 的方式，最後依 batch 張數加權。</p><p>兩種做法有實際差別：若兩個 batch 對某方向的梯度是 +1、−1，先把資料合在一起平均後平方會得到 0；逐 batch 平方再平均得到 1。報告只要明寫你採哪種版本，讀者就能理解結果與係數。</p><figure><a href=\"assets/frames/B2b2k_UihEc/frame-001130.webp\"><img src=\"assets/frames/B2b2k_UihEc/frame-001130.webp\" alt=\"影片收尾提醒每次方向反傳要清梯度，並補上 SCP 訓練函式\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>SCP 的重要性函式之外，還要完成訓練分支與繪圖。只填第一個 TODO，Part 2 還沒接通。 <a href=\"https://www.youtube.com/watch?v=B2b2k_UihEc&amp;t=1130s\">原片 18:50</a></figcaption></figure><p>原 notebook 還留下 <code>scp_train</code>、<code>train_process</code> 的 SCP 分支及最後執行區塊。完整流程是：前一任務結束 → 保存參數與重要性 → 新任務每批算 CE 加 penalty → 反傳與更新 → 定期測所有已見任務 → 把 SCP 一起畫入曲線。</p>"
+    },
+    {
+      "id": "training-loop",
+      "title": "新任務每個 batch 都加 penalty，估重要性時不更新模型",
+      "html": "<pre tabindex=\"0\" role=\"region\" aria-label=\"新任務訓練時結合分類與保留舊參數的 loss\"><code>optimizer.zero_grad(set_to_none=True)\nlogits = model(images)\nce = F.cross_entropy(logits, labels)\nreg = penalty(model, old_memories)\nloss = ce + coefficient * reg\nloss.backward()\noptimizer.step()</code></pre><p>估重要性是在目前參數位置量敏感度：會做反傳，卻不呼叫 <code>optimizer.step()</code>。訓練新任務才會把 loss 的梯度交給 optimizer。每次記錄 CE、加權後的 penalty 與各任務 accuracy，可以看出正則項是幾乎沒作用，還是強到壓住新任務。</p><p>使用 <code>model.eval()</code> 可以固定 Dropout／BatchNorm 的評估行為；它仍允許計算導數。<code>torch.no_grad()</code> 適合只算 accuracy 的階段。這份 MLP 沒有 Dropout 或 BatchNorm，保留這個分工仍能讓你把同一套程式搬到其他模型。</p><p>原版 <code>build_model</code> 在每個方法重建切分與模型，且沒有把這些隨機選擇固定。比較方法時，先共享資料切分、初始參數與 batch 順序，避免把隨機抽樣造成的分差誤讀成方法效果。</p>"
+    },
+    {
+      "id": "read-curves",
+      "title": "判讀結果時，把「保留舊任務」和「學會新任務」一起看",
+      "html": "<figure><a href=\"assets/frames/B2b2k_UihEc/frame-000720.webp\"><img src=\"assets/frames/B2b2k_UihEc/frame-000720.webp\" alt=\"SCP 加入 EWC、MAS、basic 的三任務曲線\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>上列的掉分幅度顯示 SVHN 保留程度；中、下列同時告訴你新任務是否學得起來。 <a href=\"https://www.youtube.com/watch?v=B2b2k_UihEc&amp;t=720s\">原片 12:00</a></figcaption></figure><p>影片 Part 1 的基本微調在轉往新任務後，SVHN 曲線掉得較多，EWC、MAS 保留得較好。Part 2 加入 SCP。助教特別指出自己設定的環境與論文不同，這張圖中 SCP 大致接近 EWC、MAS；它在新任務上的表現又接近 basic。</p><figure><a href=\"assets/frames/B2b2k_UihEc/frame-000780.webp\"><img src=\"assets/frames/B2b2k_UihEc/frame-000780.webp\" alt=\"原片放大最後階段，檢查 MNIST 保留與 USPS 新任務學習\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>正則化可以讓舊任務少掉分，也可能讓新任務上升變慢。這張放大圖讓兩個效果都看得見。 <a href=\"https://www.youtube.com/watch?v=B2b2k_UihEc&amp;t=780s\">原片 13:00</a></figcaption></figure><p>調 \\(\\lambda\\) 可以從幾個可辨認的現象下手。舊任務掉很多、新任務正常上升時，試著加強保護；舊任務守住、新任務一直學不起來時，減少保護，並確認重要性沒有因平均順序或梯度累積變得過大。</p><p>把任務結束時的成績排成矩陣也很有用。令 \\(R_{t,j}\\) 為學完第 \\(t\\) 個任務後，在第 \\(j\\) 個任務上的 accuracy。\\(R_{3,1}-R_{1,1}\\) 直接告訴你 SVHN 從剛學完到最後變了多少；\\((R_{3,1}+R_{3,2}+R_{3,3})/3\\) 則是三任務等權平均。若按資料張數加權，就會因資料集大小不同而回答另一個評估問題。</p>"
+    },
+    {
+      "id": "run",
+      "title": "跟做：在相同資料與初始化下跑完四種方法",
+      "html": "<p><a href=\"experiments/ml2020_hw14_lifelong.py\" download>下載可執行的 2020 HW14 跟做程式</a>。它使用原作業的六個 Linear、同樣的圖片前處理與 SVHN → MNIST → USPS 順序；執行後得到各階段 accuracy、CE、penalty、三乘三成績矩陣，以及三列學習曲線。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"執行完整比較與單一變因比較\"><code>python experiments/ml2020_hw14_lifelong.py --steps 300\n# 只改保護強度，其他條件沿用\npython experiments/ml2020_hw14_lifelong.py --methods ewc --ewc-lambda 2 --output experiments/ml2020-hw14-ewc-2</code></pre><p>需要 Python 套件 <code>torch numpy scipy matplotlib</code>。程式會下載 SVHN、MNIST、USPS 的原始資料；在這個專案執行時會沿用已保存的檔案。資料放在 <code>sources/data</code>，預設結果放在 <code>experiments/ml2020-hw14-lifelong</code>。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"這份跟做版採用的設定\" tabindex=\"0\"><table><caption>這份跟做版採用的設定</caption><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">做法</th><th scope=\"col\">閱讀結果時的意義</th></tr></thead><tbody><tr><th scope=\"row\">資料</th><td>每類最多 100 張訓練、30 張 validation；固定切分</td><td>每任務 1,000／300 張，快速看到流程</td></tr><tr><th scope=\"row\">訓練</th><td>每任務 300 次更新，batch 64，每 50 次評估</td><td>三任務合計每方法 900 次更新</td></tr><tr><th scope=\"row\">重要性</th><td>每類取 3 張訓練圖，EWC/MAS 逐例；SCP 20 個方向</td><td>重要性使用 30 張圖；可增加預算檢查估計穩定度</td></tr><tr><th scope=\"row\">舊任務記憶</th><td>每個任務結束保存快照與重要性</td><td>明確保留各任務自己的錨點</td></tr><tr><th scope=\"row\">比較</th><td>相同資料、模型初始值、batch 順序；每任務重設 Adam</td><td>可以追到是方法、係數或任務造成差異</td></tr><tr><th scope=\"row\">係數</th><td>EWC 20、MAS 0.1、SCP 10</td><td>這是跟做起點，可沿相同流程調整</td></tr></tbody></table></div><p>原作業的 10,000 次更新、256 張 batch、SCP 的 100 個方向可以由命令列調回去；若要完整重跑原 notebook，還要一起採用前文說明的資料切分、重要性估計與任務邊界設計。每份實驗把自己的設定留在 <code>results.json</code>，圖上的點就能對回實際執行條件。</p><p>程式先用可手算的線性模型檢查 SCP：兩張輸入 −1、3，平均為 1，搭配兩個座標方向，兩個權重的重要性應各為 0.5。也檢查「先絕對值再平均」與「先平均再絕對值」的差異。接著才開始真實數字資料的訓練。</p>"
+    },
+    {
+      "id": "observed-run",
+      "title": "實際跑一次：MAS 保住較多 SVHN，SCP 的新任務成績較高",
+      "html": "<p>使用上一節的設定、seed 202014，四個方法都完成了三任務訓練。每任務 1,000 張訓練圖與 300 張 validation；所有方法剛學完 SVHN 時都是 50.00%，所以後續曲線從同一個起點分開。</p><figure><a href=\"experiments/ml2020-hw14-lifelong/curves.png\"><img src=\"experiments/ml2020-hw14-lifelong/curves.png\" alt=\"四方法實際三任務曲線；MAS 保留最多 SVHN，SCP 最後 USPS 較高\" width=\"1500\" height=\"1350\" loading=\"lazy\"></a><figcaption>本次真實數字資料實驗。兩條虛線在第 300、600 次更新，分別切換到 MNIST、USPS；橫軸直接標 optimizer updates。<a href=\"experiments/ml2020-hw14-lifelong/results.json\">完整設定、每次評估與成績矩陣</a>。</figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"學完 USPS 後的 validation accuracy\" tabindex=\"0\"><table><caption>學完 USPS 後的 validation accuracy</caption><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">SVHN</th><th scope=\"col\">MNIST</th><th scope=\"col\">USPS</th><th scope=\"col\">三任務等權平均</th></tr></thead><tbody><tr><th scope=\"row\">basic</th><td>25.00%</td><td>72.00%</td><td>90.00%</td><td>62.33%</td></tr><tr><th scope=\"row\">EWC</th><td>33.00%</td><td>75.67%</td><td>89.33%</td><td>66.00%</td></tr><tr><th scope=\"row\">MAS</th><td>43.67%</td><td>76.00%</td><td>89.33%</td><td>69.67%</td></tr><tr><th scope=\"row\">SCP</th><td>38.33%</td><td>76.67%</td><td>93.00%</td><td>69.33%</td></tr></tbody></table></div><p>先讀 basic：SVHN 從 50% 降到 25%，最後 USPS 卻有 90%。如果只看最後任務，就會漏掉舊能力的損失。MAS 最後保有 43.67% 的 SVHN，下降 6.33 個百分點；它剛學完 MNIST 時得到 82%，basic 同時是 87%，也能看到保護舊能力對新任務適應的影響。</p><p>SCP 這次在 USPS 得到 93%，最後三任務平均為 69.33%；MAS 的三任務平均為 69.67%。這份記錄採單一固定 seed 與前述小樣本設定，下一個有意義的比較是固定資料計畫，只改一個係數或重要性樣本量，再看三條曲線怎麼一起移動。</p><p>程式共跑 3,600 次 optimizer 更新，執行記錄約 146 秒。檔案保存了樣本索引、設定、重要性統計與所有評估點；你可以拿表內任一個數字回去對照矩陣。</p>"
+    },
+    {
+      "id": "report",
+      "title": "把報告寫成四個能說清楚的答案",
+      "html": "<figure><a href=\"assets/frames/B2b2k_UihEc/frame-000850.webp\"><img src=\"assets/frames/B2b2k_UihEc/frame-000850.webp\" alt=\"原作業報告要求中心概念、EWC/MAS 流程、資料差異與實驗圖\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>投影片把第四題編成第五題，助教在影片中已口頭更正為四題。 <a href=\"https://www.youtube.com/watch?v=B2b2k_UihEc&amp;t=850s\">原片 14:10</a></figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"2020 年作業的報告重點\" tabindex=\"0\"><table><caption>2020 年作業的報告重點</caption><thead><tr><th scope=\"col\">題目</th><th scope=\"col\">配分</th><th scope=\"col\">可以寫出的具體內容</th></tr></thead><tbody><tr><th scope=\"row\">Lifelong Learning 的中心概念</th><td>2 分</td><td>資料依序到來，同一模型要學新任務並保留舊能力；用三套數字資料說明遺忘發生在哪裡</td></tr><tr><th scope=\"row\">EWC、MAS 的做法</th><td>2 分</td><td>任務邊界保存什麼、如何算重要性、新任務 loss 如何加入 penalty；用自己的話描述流程</td></tr><tr><th scope=\"row\">兩方法需要的資料</th><td>1 分</td><td>指出 Fisher 的類別依據、原碼使用預測標籤，以及 MAS 重要性只需輸入；區分重要性與新任務訓練</td></tr><tr><th scope=\"row\">Part 1 與 Part 2 圖及分析</th><td>5 分</td><td>Part 1 2 分、Part 2 3 分；三任務曲線、任務切換點、保留與適應的比較</td></tr></tbody></table></div><figure><a href=\"assets/frames/B2b2k_UihEc/frame-000885.webp\"><img src=\"assets/frames/B2b2k_UihEc/frame-000885.webp\" alt=\"歷年交件格式為 report.pdf 與可執行的 main.py\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>原作業以報告為主要評分依據；main.py 要標示 Part 1、Part 2 對應程式。 <a href=\"https://www.youtube.com/watch?v=B2b2k_UihEc&amp;t=885s\">原片 14:45</a></figcaption></figure><p>當年交到 GitHub Classroom 的 <code>hw14-&lt;account&gt;</code>，包含 <code>report.pdf</code> 與 <code>main.py</code>。影片把「可以補充的額外訓練數據」解釋為不同設定跑出的實驗記錄；資料集仍然固定為這三套數字資料。</p><p>報告可以從一個具體觀察開始，例如「轉往 MNIST 後，SVHN 下降，而 MAS 下降較少；同時 MNIST 收斂變慢」。接著附相同條件下的曲線與係數。這樣演算法概念、程式設計、實驗結果就接成同一件事。</p><details><summary>原作業的提問與閱讀入口</summary><p>官方 <a href=\"https://speech.ee.ntu.edu.tw/~hylee/ml/2020-spring.php\">2020 課程頁</a>列出作業、投影片與影片。原 FAQ 使用課程 FB 社團或助教信箱 <code>ntu-ml-2020spring-ta@googlegroups.com</code>，並請同學透過公開課程管道提問。</p></details>"
+    },
+    {
+      "id": "debug",
+      "title": "結果怪怪的時候，先對照這幾個地方",
+      "html": "<div class=\"table-scroll\" role=\"region\" aria-label=\"由症狀回到具體運算\" tabindex=\"0\"><table><caption>由症狀回到具體運算</caption><thead><tr><th scope=\"col\">你看到的現象</th><th scope=\"col\">先看哪裡</th><th scope=\"col\">怎麼修</th></tr></thead><tbody><tr><th scope=\"row\">EWC/MAS 與 basic 完全一樣</th><td>lifelong_coeff 是否仍是全零；penalty 是否真正加進 loss</td><td>印出 CE 與加權 penalty，核對訓練分支</td></tr><tr><th scope=\"row\">EWC 類別數變成 batch × 10</th><td>view(1,-1)</td><td>保留 [B,10]，逐例算平方梯度</td></tr><tr><th scope=\"row\">MAS 每一步保護方向在換</th><td>mas_tasks.reverse() 在 batch 迴圈中</td><td>在任務邊界固定串列順序與權重</td></tr><tr><th scope=\"row\">SCP 第二個方向就報計算圖已釋放</th><td>同一 mean_response 反傳多次</td><td>前 L−1 次保留圖，最後一次釋放</td></tr><tr><th scope=\"row\">SCP 重要性隨 L 暴增</th><td>梯度是否累加、是否除 L</td><td>每方向獨立梯度後平方，最後平均</td></tr><tr><th scope=\"row\">新任務 accuracy 很低、penalty 很大</th><td>重要性平均順序與係數尺度</td><td>先核對單一樣本，再以同一組資料調 λ</td></tr><tr><th scope=\"row\">只看見最後一個方法的 checkpoint</th><td>原設定都寫到 ./model</td><td>各方法用自己的輸出路徑</td></tr><tr><th scope=\"row\">換任務後找不到當時的保護狀態</th><td>checkpoint 只存模型／optimizer</td><td>若要接續訓練，一起保存 task 位置、重要性與錨點</td></tr></tbody></table></div><p>想延伸 Hebbian 關係、蒸餾與新舊類別偏差，接 <a href=\"#/lesson/lifelong-learning-ta-2020\">2020 助教補充</a>。想看任務成績矩陣與更完整的 ACC／BWT／FWT，接 <a href=\"#/lesson/continual-learning-evaluation-2019\">持續學習評估</a>。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "MNIST 如何變成這份模型的輸入？",
+      "options": [
+        "直接把 28×28 resize 成 32×32",
+        "四邊各補 2，再重複灰階為三通道",
+        "新增三種隨機顏色"
+      ],
+      "answer": 1,
+      "explanation": "原碼使用 Pad，保留原本 28×28 的內容；重複通道後再做 0.5／0.5 正規化。"
+    },
+    {
+      "question": "原模型的六個 Linear 包含幾個隱藏層？",
+      "options": [
+        "五個",
+        "六個",
+        "十個"
+      ],
+      "answer": 0,
+      "explanation": "3072→1024→512→256→128→128→10，最後十維是輸出；前五層接 ReLU。"
+    },
+    {
+      "question": "原 num_epochs=10000 的實際單位是？",
+      "options": [
+        "一萬次完整資料集遍歷",
+        "一萬次 batch 更新",
+        "一萬個任務"
+      ],
+      "answer": 1,
+      "explanation": "normal_train 每次迴圈只取一個 batch；infinite_iter 會在資料用完後再循環。"
+    },
+    {
+      "question": "圖上 40–80 區間的 SVHN 曲線表示什麼？",
+      "options": [
+        "正在訓練 SVHN",
+        "正在訓練 MNIST、評估 SVHN",
+        "正在訓練 USPS、評估 MNIST"
+      ],
+      "answer": 1,
+      "explanation": "橫軸每 250 次更新一個點，每任務共 40 點。"
+    },
+    {
+      "question": "θ 剛好等於任務快照 θ* 時，平方 penalty 的梯度是多少？",
+      "options": [
+        "0",
+        "I",
+        "λ"
+      ],
+      "answer": 0,
+      "explanation": "梯度為 2λI(θ−θ*)；剛保存錨點時差值是零。"
+    },
+    {
+      "question": "將 [256,10] logits 攤成 [1,2560] 會發生什麼？",
+      "options": [
+        "把同一張圖的資訊增加",
+        "把不同圖片當成同一題的類別一起競爭",
+        "只有計算速度改變"
+      ],
+      "answer": 1,
+      "explanation": "softmax 的分母與 argmax 都跨過不同圖片，改變了原本十類分類問題。"
+    },
+    {
+      "question": "兩個樣本的梯度為 +1、−1，先平方再平均是？",
+      "options": [
+        "0",
+        "1",
+        "2"
+      ],
+      "answer": 1,
+      "explanation": "(1²+(-1)²)/2=1；平均後平方才是 0。"
+    },
+    {
+      "question": "2020 原碼 EWC 的 target 從哪來？",
+      "options": [
+        "真實標籤 data[1]",
+        "模型 argmax",
+        "隨機常數"
+      ],
+      "answer": 1,
+      "explanation": "原碼用 output.max(1)，因此報告要區分理論 Fisher、常見真實標籤估計與這份原碼。"
+    },
+    {
+      "question": "MAS 重要性計算需要圖片的真實數字嗎？",
+      "options": [
+        "需要，因為要算 CE",
+        "不用，使用模型輸出的平方範數梯度",
+        "只需 USPS 的標籤"
+      ],
+      "answer": 1,
+      "explanation": "新任務監督式訓練仍用標籤；重要性這一步只使用輸入與模型。"
+    },
+    {
+      "question": "SCP 將 [20,10] 輸出沿資料軸平均後是？",
+      "options": [
+        "一個純量",
+        "長度 20",
+        "長度 10"
+      ],
+      "answer": 2,
+      "explanation": "平均 20 張圖片，保留目標層的十個座標。"
+    },
+    {
+      "question": "ξ∈S^9 在本作業是什麼？",
+      "options": [
+        "9 個分量的向量",
+        "10 個分量、長度 1 的向量",
+        "只有 9 種固定方向"
+      ],
+      "answer": 1,
+      "explanation": "S^(K−1) 是 K 維空間中的單位球面，K=10。"
+    },
+    {
+      "question": "平均輸出 [θ,2θ]，兩方向 [1,0]、[0,1] 的 SCP 重要性是多少？",
+      "options": [
+        "1.5",
+        "2.5",
+        "5"
+      ],
+      "answer": 1,
+      "explanation": "投影梯度為 1 與 2，平方平均為 2.5。"
+    },
+    {
+      "question": "每次 backward 沒清 gradient，SCP 會算到什麼？",
+      "options": [
+        "每個方向自己的平方梯度",
+        "累積多個方向後的梯度平方",
+        "完全相同的正確值"
+      ],
+      "answer": 1,
+      "explanation": "要先取本方向梯度再平方；autograd.grad 可直接取得獨立梯度。"
+    },
+    {
+      "question": "MAS 物件到第三任務前才一起建立，會保存哪個時間點的錨點？",
+      "options": [
+        "各任務自己的結束參數",
+        "建立物件當下的參數",
+        "所有歷史參數的平均"
+      ],
+      "answer": 1,
+      "explanation": "clone().detach() 複製的是目前權重，要保留各時點就要在當時保存。"
+    },
+    {
+      "question": "舊任務守住，但新任務學不起來，下一個有用的實驗是？",
+      "options": [
+        "只展示舊任務",
+        "固定其餘條件、降低 λ 並同看新舊曲線",
+        "重新初始化模型再接新任務"
+      ],
+      "answer": 1,
+      "explanation": "保留與適應要一起衡量；新初始化會改掉持續學習的問題。"
+    }
+  ],
+  "related": [
+    "lifelong-learning-ta-2020",
+    "continual-learning-workshop",
+    "continual-learning-evaluation-2019"
+  ],
+  "updated": "2026-11-20"
+}

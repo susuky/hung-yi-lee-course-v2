@@ -52,7 +52,7 @@ HB = torch.tensor([4.0, 0.1])
 A_TARGET = torch.tensor([-1.0, 1.0])
 B_TARGET = torch.tensor([1.0, 3.0])
 plt.rcParams.update({"figure.dpi": 110, "savefig.dpi": 140, "font.size": 10,
-                     "axes.spines.top": False, "axes.spines.right": False})
+                     "axes.spines.top": False, "axes.spines.right": False, "font.family": "Microsoft JhengHei", "axes.unicode_minus": False})
 figure_paths = []
 def show(value):
     print(json.dumps(value, ensure_ascii=False, indent=2))
@@ -169,26 +169,32 @@ show(arm_summary)""")
 
     md("""## 4. 同一條路，放回兩張地圖各看一次
 背景標示 log(1+loss)，顏色越深代表 loss 越低。兩張圖上的同色軌跡使用同一組參數座標。
-菱形是 A 的起點；星形是 B 單獨訓練的最佳位置。
+菱形是學完 A 的舊模型位置，也是開始學 B 時的起點；星形是 B 單獨訓練的最佳位置。
 先沿著藍線看 B 變好時 A 發生什麼，再比較橘線與綠線。""")
     code(r"""colors = {"SGD":"#2468b4", "Uniform old anchor":"#df8a28", "EWC":"#178568"}
-grid1 = np.linspace(-1.3,1.3,220)
-grid2 = np.linspace(0.7,3.3,220)
+plot_points = np.vstack([A_TARGET.numpy(), B_TARGET.numpy(),
+                         *[r["path"].numpy() for r in arms.values()]])
+lower, upper = plot_points.min(axis=0), plot_points.max(axis=0)
+padding = np.maximum(0.3, 0.15*(upper-lower))
+grid1 = np.linspace(lower[0]-padding[0],upper[0]+padding[0],220)
+grid2 = np.linspace(lower[1]-padding[1],upper[1]+padding[1],220)
 xx, yy = np.meshgrid(grid1,grid2)
-za = 0.5*(float(HA[0])*(xx+1)**2 + float(HA[1])*(yy-1)**2)
-zb = 0.5*(float(HB[0])*(xx-1)**2 + float(HB[1])*(yy-3)**2)
+za = 0.5*(float(HA[0])*(xx-float(A_TARGET[0]))**2
+          + float(HA[1])*(yy-float(A_TARGET[1]))**2)
+zb = 0.5*(float(HB[0])*(xx-float(B_TARGET[0]))**2
+          + float(HB[1])*(yy-float(B_TARGET[1]))**2)
 fig, axes = plt.subplots(1,2,figsize=(10.5,4.5),sharex=True,sharey=True)
-for ax,z,title in zip(axes,[za,zb],["Old task A","New task B"]):
+for ax,z,title in zip(axes,[za,zb],["舊任務 A","新任務 B"]):
     ax.contourf(xx,yy,np.log1p(z),levels=18,cmap="Blues_r",alpha=.8)
     for name,r in arms.items():
         p = r["path"].numpy()
-        ax.plot(p[:,0],p[:,1],color=colors[name],lw=2.3,label=name)
+        ax.plot(p[:,0],p[:,1],color=colors[name],lw=2.3,label={"Uniform old anchor":"均勻保護舊位置"}.get(name,name))
         ax.scatter(*p[-1],color=colors[name],s=45,edgecolor="white",zorder=5)
-    ax.scatter(*anchor.tolist(),marker="D",s=65,c="#282828",label="Old anchor",zorder=6)
-    ax.scatter(*B_TARGET.tolist(),marker="*",s=140,c="#c43c55",label="B optimum",zorder=6)
+    ax.scatter(*anchor.tolist(),marker="D",s=65,c="#282828",label="舊模型位置",zorder=6)
+    ax.scatter(*B_TARGET.tolist(),marker="*",s=140,c="#c43c55",label="B 的單獨最小值",zorder=6)
     ax.set(title=title,xlabel=r"$\theta_1$",ylabel=r"$\theta_2$")
 axes[1].legend(fontsize=8,loc="lower right")
-fig.suptitle("One parameter path, two losses",y=1.02)
+fig.suptitle("同一條參數路徑，放回兩張損失地圖",y=1.02)
 savefig(fig,"01-two-loss-maps")""")
 
     md("""## 5. 第一個更新相同，第二個開始分岔
@@ -198,10 +204,10 @@ savefig(fig,"01-two-loss-maps")""")
 下圖完整保留 3,000 步的新、舊 loss。""")
     code(r"""fig, axes = plt.subplots(1,2,figsize=(10.5,4))
 for name,r in arms.items():
-    axes[0].plot(r["old_losses"].numpy(),color=colors[name],label=name,lw=2)
-    axes[1].plot(r["new_losses"].numpy(),color=colors[name],label=name,lw=2)
-for ax,title in zip(axes,["Old loss while learning B","New loss while learning B"]):
-    ax.set(xlabel="Update step",ylabel="Mean squared-error loss",title=title)
+    axes[0].plot(r["old_losses"].numpy(),color=colors[name],label={"Uniform old anchor":"均勻保護舊位置"}.get(name,name),lw=2)
+    axes[1].plot(r["new_losses"].numpy(),color=colors[name],label={"Uniform old anchor":"均勻保護舊位置"}.get(name,name),lw=2)
+for ax,title in zip(axes,["學 B 時，舊任務的損失","學 B 時，新任務的損失"]):
+    ax.set(xlabel="更新次數",ylabel="平均平方誤差損失",title=title)
     ax.grid(alpha=.15)
 axes[1].legend(fontsize=8)
 savefig(fig,"02-old-new-loss-curves")
@@ -226,15 +232,16 @@ fig, axes = plt.subplots(1,2,figsize=(10.5,4))
 for name in ["Uniform old anchor","EWC"]:
     points = [exact_optimum(importances[name],float(v),anchor) for v in np.logspace(-3,3,160)]
     axes[0].plot([la(p).item() for p in points],[lb(p).item() for p in points],
-                 label=name,color=colors[name],lw=2)
+                 label={"Uniform old anchor":"均勻保護舊位置"}.get(name,name),color=colors[name],lw=2)
 for row in sweep_rows:
     axes[0].scatter(row["old_loss"],row["new_loss"],color=colors[row["method"]],s=30)
 for i in range(2):
     vals = np.logspace(-3,3,160)
     ratio = float(HB[i])/(float(HB[i])+2*vals*float(HA[i]))
-    axes[1].semilogx(vals,ratio,lw=2,label="theta "+str(i+1))
-axes[0].set(xlabel="Old loss at optimum",ylabel="New loss at optimum",title="Closed-form trade-off")
-axes[1].set(xlabel="lambda",ylabel="Fraction of desired B movement",title="EWC movement by coordinate")
+    axes[1].semilogx(vals,ratio,lw=2,label="θ"+str(i+1))
+axes[0].set(xlabel="終點的舊任務損失",ylabel="終點的新任務損失",title="閉式解的取捨")
+axes[1].set(xlabel="λ",ylabel="B 原本想移動的距離，保留多少比例",title="EWC 各座標的移動比例")
+axes[1].set_xticks([.001,.01,.1,1,10,100,1000], labels=["0.001","0.01","0.1","1","10","100","1000"])
 for ax in axes:
     ax.grid(alpha=.15);ax.legend(fontsize=8)
 savefig(fig,"03-lambda-and-movement")
@@ -291,7 +298,7 @@ for i,ax in enumerate(axes):
     ax.bar(names,vals,color=["#2468b4","#aaa","#df8a28","#178568"])
     for j,v in enumerate(vals):
         ax.text(j,v+max(vals)*.025,format(v,".4g"),ha="center",fontsize=9)
-    ax.set(title="Importance of theta "+str(i+1),ylabel="Raw coefficient")
+    ax.set(title="參數 θ"+str(i+1)+" 的重要性",ylabel="原始重要性係數")
     ax.set_ylim(0,max(vals)*1.2)
 savefig(fig,"04-importance-estimates")
 show(importance_summary)""")
@@ -331,11 +338,11 @@ fig,axes = plt.subplots(1,2,figsize=(10.5,4))
 w = np.linspace(.5,3.5,180);x=np.linspace(.5,1.5,180)
 axes[0].plot(w,((w-1)**2+(w-3)**2)/4,color="#2468b4",lw=2)
 axes[0].scatter([2],[.5],c="#2468b4");axes[0].axhline(.5,color="#888",ls=":",lw=1)
-axes[0].set(title="Training mean: derivative w.r.t. theta",xlabel="theta",ylabel="Mean training loss")
+axes[0].set(title="訓練平均損失：對參數 θ 微分",xlabel="參數 θ",ylabel="平均訓練損失")
 axes[1].plot(x,.5*(2*x-1)**2,color="#c43c55",lw=2)
 axes[1].scatter([1,1.1],[.5,float(perturbed_loss)],c="#c43c55")
-axes[1].plot([.8,1.2],[.1,.9],color="#888",ls=":",label="Tangent slope = 2")
-axes[1].set(title="One input: derivative w.r.t. x",xlabel="x",ylabel="First-example loss")
+axes[1].plot([.8,1.2],[.1,.9],color="#888",ls=":",label="切線斜率為 2")
+axes[1].set(title="單筆資料的損失：對輸入 x 微分",xlabel="輸入 x",ylabel="第一筆資料的損失")
 axes[1].legend(fontsize=8)
 savefig(fig,"05-parameter-and-input-gradients")
 show(gradient_qa)""")
@@ -353,11 +360,11 @@ coupling = {"hessian":full_h.tolist(),"move":move.tolist(),
 g = np.linspace(-2,2,180);u,v=np.meshgrid(g,g)
 fig,axes=plt.subplots(1,2,figsize=(9,4))
 for ax,z,title in zip(axes,[.5*(u+v)**2,.5*(u*u+v*v)],
-                      ["Full Hessian","Diagonal Hessian"]):
+                      ["保留完整 Hessian","只保留對角線"]):
     ax.contour(u,v,z,levels=[.05,.2,.5,1,2,4],cmap="Blues")
     ax.arrow(0,0,1,-1,width=.025,head_width=.13,color="#c43c55",length_includes_head=True)
     ax.scatter([1],[-1],c="#c43c55",s=35)
-    ax.set(title=title,xlabel="theta 1",ylabel="theta 2",aspect="equal")
+    ax.set(title=title,xlabel="θ1",ylabel="θ2",aspect="equal")
 savefig(fig,"06-diagonal-and-compensation")
 show(coupling)""")
 
@@ -380,8 +387,8 @@ for col,(name,pi) in enumerate(permutations.items()):
                 ax.text(j,i,str(values[row,i,j]),ha="center",va="center",
                         color="white" if values[row,i,j]>9 else "#222",fontsize=12)
         ax.set_xticks([]);ax.set_yticks([])
-        ax.set_title(name if row==0 else "")
-        ax.set_ylabel("Example "+str(row+1)+", y="+str([7,2][row]))
+        ax.set_title(name.replace("Task","任務") if row==0 else "")
+        ax.set_ylabel("第 "+str(row+1)+" 筆，y="+str([7,2][row]))
 savefig(fig,"07-fixed-per-task-permutations")
 show(permutation_rows)""")
 

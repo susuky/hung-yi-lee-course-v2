@@ -402,8 +402,8 @@ for method, arm in arms.items():
 print(diagnostics)""")
     md("""## 保存本次結果與來源
 - [2019 原片 6/7](https://www.youtube.com/watch?v=D4aN7urRp3E)：00:00–14:14.447891；官方投影片第 24–27 頁。
-- [GEM v5](https://arxiv.org/abs/1706.08840v5)：第 2–4 頁評測、梯度限制、投影。
-- [A-GEM v2](https://arxiv.org/abs/1812.00420v2)：第 4 頁平均 reference gradient 與閉式投影。
+- [GEM v5](https://arxiv.org/abs/1706.08840v5)：第 3–4 頁評測、梯度限制、投影；第 5–6 頁原實驗。
+- [A-GEM v2](https://arxiv.org/abs/1812.00420v2)：第 5 頁平均 reference gradient 與閉式投影。
 - [GEM 官方程式](https://github.com/facebookresearch/GradientEpisodicMemory/blob/master/model/gem.py)：project2cone2。
 此處的三參數資料域、手算矩陣與雙限制例子是本講義的可重算例子。""")
     code("""results = {"settings": {"memory_per_task": MEMORY_PER_TASK, "reference_batch": REFERENCE_BATCH,
@@ -413,7 +413,7 @@ print(diagnostics)""")
     "agem_example": agem_case, "gradient_verification": gradient_verification,
     "arms": arms, "diagnostics": diagnostics, "figures": figure_paths,
     "source_map": {"video": "D4aN7urRp3E", "video_seconds": [0,854.447891],
-       "official_pdf_pages": [24,25,26,27], "gem": "v5 pp2-4", "agem": "v2 p4"}}
+       "official_pdf_pages": [24,25,26,27], "gem": "v5 pp3-6", "agem": "v2 p5"}}
 (OUT/"results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2)+"\\n", encoding="utf-8")
 print({"saved": (OUT/"results.json").as_posix(), "figures": len(figure_paths)})""")
     nb=nbf.v4.new_notebook(cells=cells)

@@ -374,6 +374,7 @@ print(json.dumps(wider,indent=2))""")
 舊模型精確表示 .5*ReLU(x+1)+ReLU(x)，舊範圍 x≤1。
 新範圍擴到 2，target 另加 EXTRA_SLOPE*ReLU(x-1)。先讓兩 unit 模型更新 250 步，
 記下它的 MSE；三組 continuation 共用這個 checkpoint。接著各用全新 Adam state 訓練 800 步。
+這裡將 [-2,2] 的 201 個點全部納入訓練，舊範圍與新增範圍一起提供；用來觀察容量與 copies 對稱性。
 """)
     code(defs(regression_target,fit_relu,expansion_study)+"""study=expansion_study(EPSILON,PILOT_STEPS,CONTINUATION_STEPS,REGRESSION_LR,EXTRA_SLOPE)
 print("pilot MSE / threshold / expand",study["pilot_MSE"],study["settings"]["MSE_threshold"],study["expansion_triggered"])

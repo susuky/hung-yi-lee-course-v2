@@ -2,9 +2,9 @@
   "id": "continual-learning-workshop",
   "title": "學完新任務，舊的還記得嗎？HW14 持續學習實作",
   "topic": "基礎與訓練",
-  "summary": "沿 Permuted MNIST 的五個任務，逐步接起資料切分、重要性估計與成績矩陣；用原碼反例看 EWC、MAS、SI、RWalk、SCP 的運算順序，實際執行三組相同初值的小訓練，讀出保留與適應的取捨。",
+  "summary": "沿五種像素排列接起固定 MLP、任務邊界與參數重要性；用雙語原幀、原碼反例、SI 路徑與 SCP 點雲算例，讀懂 EWC、MAS、SI、RWalk、SCP，再看相同初值的三組訓練矩陣。",
   "level": "實作",
-  "minutes": 160,
+  "minutes": 210,
   "prerequisites": [
     "pytorch-training-loop",
     "continual-learning-mechanisms"
@@ -30,7 +30,13 @@
     "importance",
     "BWT",
     "forgetting",
-    "checkpoint"
+    "checkpoint",
+    "task-incremental",
+    "domain-incremental",
+    "class-incremental",
+    "intransigence",
+    "sliced Cramer",
+    "response distribution"
   ],
   "sources": [
     {
@@ -42,13 +48,21 @@
       "read": "完整27:48.516。"
     },
     {
+      "id": "ITmtJoy2PfA",
+      "title": "ML2021 HW14 Life-Long Learning 英文助教影片",
+      "year": 2021,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=ITmtJoy2PfA",
+      "read": "完整 0–1164.085986 秒；EchoScript OpenAI gpt-transcribe 四段全文，5秒重疊。195候選幀、7張contact sheets與29個採用原幀逐張全尺寸檢視。"
+    },
+    {
       "id": "ml2021-hw14",
       "title": "HW14 官方作業投影片",
       "year": 2021,
       "kind": "slides",
       "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2021-course-data/hw/HW14/HW14.pdf",
       "pdf": "sources/pdf/ml2021-hw14.pdf",
-      "read": "34/完整投影片內容；與34頁原始渲染全尺寸閱讀。"
+      "read": "34 頁全文；重要圖表以原始渲染與雙語原幀全尺寸對照。"
     },
     {
       "id": "ml2021-hw14-ipynb",
@@ -134,79 +148,118 @@
       "kind": "paper",
       "url": "https://papers.nips.cc/paper/6892-continual-learning-with-deep-generative-replay.pdf",
       "read": "§3/3.1與Figure1：generator/solver、舊solver配對生成輸入與混合loss。"
+    },
+    {
+      "id": "hw14-three-scenarios",
+      "title": "Three scenarios for continual learning",
+      "year": 2019,
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1904.07734",
+      "pdf": "sources/pdf/root-ml2023-hw14-three-scenarios.pdf",
+      "read": "第1–4頁全文；第2頁Table1、第3頁Split MNIST Table2、第4頁Permuted MNIST Table3逐項核對。"
     }
   ],
   "sections": [
     {
       "id": "old-task-after-five",
       "title": "學完第五種排列，第一種還認得嗎？",
-      "html": "<p>先讓模型看正常的手寫數字，再把同一張圖的 784 個像素換一種排法，接著換第三、第四、第五種。每次只拿目前任務的訓練資料更新模型。五輪任務結束後，再拿第一種排法來考它：原本會認的數字，還能答對多少？</p><figure><a href=\"assets/frames/VwiwRr1k8n8/00075.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00075.webp\" alt=\"助教影片中模型依序學習不同任務的箭頭\" loading=\"lazy\"></a><figcaption>任務依序到來，模型權重接著上一個任務繼續更新。這條時間順序就是 HW14 的實驗主線。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=75s\" target=\"_blank\" rel=\"noopener\">原片 1:15</a></figcaption></figure><p>這份作業沿同一個 MLP 比較 baseline、EWC、MAS、SI、RWalk、SCP。它們最常改動的地方，是在新任務的分類 loss 旁邊，加上「重要舊參數移動得越多，代價越大」的項目。我們會先把資料與訓練接起來，再用兩筆資料、兩次更新看清楚各種重要性怎麼算。</p><figure><a href=\"assets/frames/VwiwRr1k8n8/00105.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00105.webp\" alt=\"助教用兩條學習結果對照災難性遺忘與保留舊能力\" loading=\"lazy\"></a><figcaption>檢查新任務的成績，也把舊任務重新考一次。後半段會把每個時間點的分數保存成矩陣。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=105s\" target=\"_blank\" rel=\"noopener\">原片 1:45</a></figcaption></figure><p>已有 <a href=\"#/lesson/continual-learning-mechanisms\">持續學習的機制講義</a> 可以搭配看幾何直覺。本篇直接沿 <a href=\"https://speech.ee.ntu.edu.tw/~hylee/ml/2021-spring.php\">ML2021 官方 HW14 課表</a>、<a href=\"sources/pdf/ml2021-hw14.pdf\">34 頁投影片</a>與 <a href=\"sources/code/ml2021-hw14.ipynb\">42 cells 原始 Notebook</a> 實作。</p>",
+      "html": "<p>先讓模型看正常的手寫數字，再把同一張圖的 784 個像素換一種排法，接著換第三、第四、第五種。每次只拿目前任務的訓練資料更新模型。五輪任務結束後，再拿第一種排法來考它：原本會認的數字，還能答對多少？</p><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000078.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000078.webp\" alt=\"同一個模型依序學習三個任務\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>任務依序到來，模型接著上一個任務的權重繼續更新。這條時間順序是 HW14 的主線。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=78s\" target=\"_blank\" rel=\"noopener\">英文原片 1:18</a></figcaption></figure><p>這份作業沿同一個 MLP 比較 baseline、EWC、MAS、SI、RWalk、SCP。它們最常改動的地方，是在新任務的分類 loss 旁邊，加上「重要舊參數移動得越多，代價越大」的項目。我們會先把資料與訓練接起來，再用兩筆資料、兩次更新看清楚各種重要性怎麼算。</p><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000114.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000114.webp\" alt=\"學會第二任務後舊任務遺忘與保留的兩種結果\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>上排學到新任務後，第一個任務出錯；下排把新舊能力一起保留。每輪評量要把兩邊都看見。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=114s\" target=\"_blank\" rel=\"noopener\">英文原片 1:54</a></figcaption></figure><p>已有 <a href=\"#/lesson/continual-learning-mechanisms\">持續學習的機制講義</a> 可以搭配看幾何直覺。本篇直接沿 <a href=\"https://speech.ee.ntu.edu.tw/~hylee/ml/2021-spring.php\">ML2021 官方 HW14 課表</a>、<a href=\"sources/pdf/ml2021-hw14.pdf\">34 頁投影片</a>與 <a href=\"sources/code/ml2021-hw14.ipynb\">42 cells 原始 Notebook</a> 實作。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "three-ways-to-keep-knowledge",
+      "title": "舊知識可以留在哪裡？",
+      "html": "<p>模型學完新任務後，還要能處理先前遇過的任務。為了讓舊知識留得住，可以讓舊資料再出現、改變更新的代價，或替任務保留專用參數。原作業先用這三個方向整理持續學習方法。</p><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000054.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000054.webp\" alt=\"同一個模型同時處理三個任務的目標\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>三個勾都要留住。學到新任務後，舊任務仍然是評量的一部分。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=54s\" target=\"_blank\" rel=\"noopener\">英文原片 0:54</a></figcaption></figure><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000138.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000138.webp\" alt=\"持續學習方法分成 replay、regularization 與 parameter isolation 三家族\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>從舊資料、訓練目標、模型參數三個位置下手，就能讀懂這張方法地圖。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=138s\" target=\"_blank\" rel=\"noopener\">英文原片 2:18</a></figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"持續學習方法如何保存舊知識\" tabindex=\"0\"><table style=\"min-width:720px\"><thead><tr><th scope=\"col\">方向</th><th scope=\"col\">學新任務時做什麼</th><th scope=\"col\">作業圖中的例子</th></tr></thead><tbody><tr><td>Replay</td><td>讓舊樣本或生成的舊樣本再次參與學習；也可用記憶集限制更新方向。</td><td>iCaRL／ER 留樣本；DGR 生成樣本；GEM／A-GEM 用記憶梯度。</td></tr><tr><td>Regularization</td><td>在新任務 loss 旁加入保留舊參數或舊輸出的目標。</td><td>EWC、SI、MAS、RWalk 保護重要參數；LwF 保留舊模型的輸出。</td></tr><tr><td>Parameter isolation</td><td>用遮罩、路徑或新增網路容量，讓任務使用各自保留的參數。</td><td>圖中分成固定網路與動態架構兩支。</td></tr></tbody></table></div><p>HW14 固定同一個 MLP 的大小，逐一比較 baseline 與五種參數重要性方法。之後讀程式時，就沿著兩個問題追：<strong>重要性從哪裡來？它如何改變下一個任務的 loss？</strong>片尾另外提到的 iCaRL、LwF、GEM、DGR，會放回這張地圖比較。</p><p>方法分類與本次比較範圍見 <a href=\"sources/pdf/ml2021-hw14.pdf#page=6\">官方投影片第 6、9 頁</a>；各方法在同一套 train 介面中替換，原 <a href=\"sources/code/ml2021-hw14.ipynb\">Notebook 第 19–41 格</a>保留了完整實作。</p>",
       "kicker": ""
     },
     {
       "id": "same-digits-five-orders",
       "title": "五個任務，共用十個數字類別",
-      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/00225.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00225.webp\" alt=\"Permuted MNIST 的原圖與不同固定像素排列\" loading=\"lazy\"></a><figcaption>排列改變後，數字看起來像雜訊；標籤仍是原來的 0–9。每一種排列要固定套用到該任務所有圖片。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=225s\" target=\"_blank\" rel=\"noopener\">原片 3:45</a></figcaption></figure><p>Permuted MNIST 把一張 \\(28\\times28\\) 灰階圖攤成 784 維，再用固定索引重排。原碼實際建立五個任務：第一個保留原順序，後面四個用 NumPy seed 0 產生排列。五個任務重用相同 MNIST 基底圖片與標籤；變化的是輸入位置。</p><p>模型一直輸出十個 logits。這裡沒有把任務編號送進分類器，也沒有替每個任務換一個輸出 head。放進作業採用的三種情境分類，這是輸入分布改變、標籤空間維持相同的 domain-incremental 設定。</p><figure><a href=\"assets/frames/VwiwRr1k8n8/00162.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00162.webp\" alt=\"持續學習中三種情境的分類圖\" loading=\"lazy\"></a><figcaption>讀這張分類圖時，先問輸出類別有沒有增加，以及推論時是否提供任務身分。HW14 的五種排列都要回答同一組 0–9。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=162s\" target=\"_blank\" rel=\"noopener\">原片 2:42</a></figcaption></figure><p>原 Notebook 的早期文字有「五種 permutation 產生十個 tasks」的句子；後面的迴圈、助教畫面與保存輸出都跑五個任務。以下依實際執行的五個任務計算。</p>",
+      "html": "<figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000174.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000174.webp\" alt=\"三種排列下的零到九，像素位置改變而數字標籤維持\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>每一列使用自己的固定排列，欄位的數字標籤仍是 0–9。任務改變輸入的位置規則，答案空間保持十類。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=174s\" target=\"_blank\" rel=\"noopener\">英文原片 2:54</a></figcaption></figure><p>Permuted MNIST 把一張 \\(28\\times28\\) 灰階圖攤成 784 維，再用固定索引重排。原碼實際建立五個任務：第一個保留原順序，後面四個用 NumPy seed 0 產生排列。五個任務重用相同 MNIST 基底圖片與標籤；變化的是輸入位置。</p><p>模型一直輸出十個 logits。這裡沒有把任務編號送進分類器，也沒有替每個任務換一個輸出 head。放進作業採用的三種情境分類，這是輸入分布改變、標籤空間維持相同的 domain-incremental 設定。</p><p>原 Notebook 的早期文字有「五種 permutation 產生十個 tasks」的句子；後面的迴圈、助教畫面與保存輸出都跑五個任務。以下依實際執行的五個任務計算。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "same-digits-different-test-questions",
+      "title": "同樣一張數字圖，可以考三種問題",
+      "html": "<p>要判斷 continual learning 的情境，直接看考試時給模型哪些資訊、要求它回答什麼。以下都使用有不同像素排列的 MNIST，差別放在測試問題。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"Permuted MNIST 的三種持續學習情境\" tabindex=\"0\"><table style=\"min-width:850px\"><thead><tr><th scope=\"col\">情境</th><th scope=\"col\">測試時給的資訊</th><th scope=\"col\">模型要回答</th><th scope=\"col\">五份排列的例子</th></tr></thead><tbody><tr><td>Task-incremental</td><td>圖片，以及它來自哪個排列／任務。</td><td>已知任務後，判斷數字。</td><td>告知「這是第 3 種排列」，回答 0–9。</td></tr><tr><td>Domain-incremental</td><td>圖片；不提供任務 ID。</td><td>在共同的答案空間判斷數字。</td><td>五份排列共用 0–9 的十個輸出。HW14 採這個設定。</td></tr><tr><td>Class-incremental</td><td>圖片；不提供任務 ID。</td><td>辨認數字與其任務身分所對應的完整類別。</td><td>在此論文的 Permuted MNIST 設定，回答「第幾種排列的哪個數字」，五份排列對應 50 個類別。</td></tr></tbody></table></div><p>HW14 的 <code>forward(x)</code> 接到圖片後直接輸出十個 logits；<code>evaluate</code> 依數字標籤判對錯。外面的迴圈知道目前正在評第幾個 loader，這個編號沒有傳進模型。因此模型必須把各種排法都接回同一組數字答案。</p><p>這也說明了「有幾個 head」之外，還要看 task ID 實際流到哪裡。已知 task ID 可以拿來選輸出 head，也可以成為網路其他位置的輸入；情境的判準是測試時提供的資訊。</p><p>再換一個常見例子：Split MNIST 依序看 0／1、2／3 等成對數字。Task-incremental 先告知是哪一對，再選這一對中的數字；Domain-incremental 可以把每一對都對成共同的「第一類／第二類」；Class-incremental 則在所有已見數字中直接選答案。<a href=\"sources/pdf/root-ml2023-hw14-three-scenarios.pdf#page=2\">Three Scenarios for Continual Learning 第 2 頁 Table 1</a>列出定義，<a href=\"sources/pdf/root-ml2023-hw14-three-scenarios.pdf#page=3\">第 3 頁 Table 2</a>與<a href=\"sources/pdf/root-ml2023-hw14-three-scenarios.pdf#page=4\">第 4 頁 Table 3</a>分別展開這兩種資料的問法。</p>",
       "kicker": ""
     },
     {
       "id": "fixed-permutation",
       "title": "排列只抽一次，訓練與驗證共用",
-      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/00408.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00408.webp\" alt=\"助教以二十個格子示範位置重新排列\" loading=\"lazy\"></a><figcaption>每個舊位置恰好搬到一個新位置。換資料 split 時沿用同一份索引，才是在評量同一個任務。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=408s\" target=\"_blank\" rel=\"noopener\">原片 6:48</a></figcaption></figure><p>假設原向量是 \\([10,20,30,40]\\)，排列索引是 \\([2,0,3,1]\\)，輸入就變成 \\([30,10,40,20]\\)。使用 \\(\\operatorname{argsort}\\) 取得反排列，能把它排回原向量。這個小檢查很快就能抓到重複索引或遺漏位置。</p><pre><code>import numpy as np\nimport torch\n\nrng = np.random.RandomState(0)\npermutations = [torch.arange(784)]\npermutations += [\n    torch.from_numpy(rng.permutation(784)) for _ in range(4)\n]\n\npixels = torch.arange(784)\np = permutations[1]\nassert torch.equal(p.sort().values, torch.arange(784))\nassert torch.equal(pixels[p][torch.argsort(p)], pixels)\n\n# 同一個 task 的 train、valid、test 都用 p\ntrain_for_task = train_x[:, p]\nvalid_for_task = valid_x[:, p]\ntest_for_task = test_x[:, p]</code></pre><p>上段最後三行接的是已攤平並正規化的張量。原碼用 \\((x/255-0.1307)/0.3081\\)；這是每個像素共用的線性轉換，放在排列前後結果相同。若每張圖每次讀取都重新抽 permutation，任務就會變成隨機擾動輸入，與本作業的五個固定任務不同。</p>",
+      "html": "<figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000318.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000318.webp\" alt=\"二十個像素位置依一份 permutation 搬到新位置\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>中間列出輸出位置應取哪個原始索引。以第一列為例，依序取原位置 0、4、1、5 的像素。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=318s\" target=\"_blank\" rel=\"noopener\">英文原片 5:18</a></figcaption></figure><p>假設原向量是 \\([10,20,30,40]\\)，排列索引是 \\([2,0,3,1]\\)，輸入就變成 \\([30,10,40,20]\\)。使用 \\(\\operatorname{argsort}\\) 取得反排列，能把它排回原向量。這個小檢查很快就能抓到重複索引或遺漏位置。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"排列只抽一次，訓練與驗證共用：程式碼 1\"><code>import numpy as np\nimport torch\n\nrng = np.random.RandomState(0)\npermutations = [torch.arange(784)]\npermutations += [\n    torch.from_numpy(rng.permutation(784)) for _ in range(4)\n]\n\npixels = torch.arange(784)\np = permutations[1]\nassert torch.equal(p.sort().values, torch.arange(784))\nassert torch.equal(pixels[p][torch.argsort(p)], pixels)\n\n# 同一個 task 的 train、valid、test 都用 p\ntrain_for_task = train_x[:, p]\nvalid_for_task = valid_x[:, p]\ntest_for_task = test_x[:, p]</code></pre><p>上段最後三行接的是已攤平並正規化的張量。原碼用 \\((x/255-0.1307)/0.3081\\)；這是每個像素共用的線性轉換，放在排列前後結果相同。若每張圖每次讀取都重新抽 permutation，任務就會變成隨機擾動輸入，與本作業的五個固定任務不同。</p><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000354.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000354.webp\" alt=\"五份固定排列對應五個不同任務\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>每個任務保留一份固定排列；換成下一份排列時，才進入下一個任務。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=354s\" target=\"_blank\" rel=\"noopener\">英文原片 5:54</a></figcaption></figure>",
       "kicker": ""
     },
     {
       "id": "view-return",
       "title": "原碼回傳 (784, 1)，為什麼還能訓練？",
-      "html": "<p>原 Notebook cell 4 的最後兩行是：</p><pre><code>image.view(c, h, w)\nreturn image</code></pre><p><code>view</code> 會回傳重新解讀 shape 的張量；這行沒有接回變數。對單通道 MNIST，函式實際回傳 \\((784,1)\\)。附檔直接取出原函式執行，確認了這個 shape，也確認排列可精確反轉。</p><p>後面的 MLP 一進來就把整張圖 flatten，因此 \\((B,784,1)\\) 與 \\((B,1,28,28)\\) 都會得到 \\((B,784)\\)。如果接 CNN，就該把函式的影像 shape 寫清楚：</p><pre><code>def permute_image(image, permutation):\n    c, h, w = image.shape\n    assert c == 1\n    flat = image.reshape(-1)\n    return flat[permutation].reshape(c, h, w)</code></pre><p>這段針對 HW14 的單通道資料。附檔 <a href=\"experiments/continual_learning_workshop.py\">continual_learning_workshop.py</a> 直接在 \\((B,784)\\) 張量上套用排列，省去來回 reshape。</p>",
+      "html": "<p>原 Notebook cell 4 的最後兩行是：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"原碼回傳 (784, 1)，為什麼還能訓練？：程式碼 1\"><code>image.view(c, h, w)\nreturn image</code></pre><p><code>view</code> 會回傳重新解讀 shape 的張量；這行沒有接回變數。對單通道 MNIST，函式實際回傳 \\((784,1)\\)。附檔直接取出原函式執行，確認了這個 shape，也確認排列可精確反轉。</p><p>後面的 MLP 一進來就把整張圖 flatten，因此 \\((B,784,1)\\) 與 \\((B,1,28,28)\\) 都會得到 \\((B,784)\\)。如果接 CNN，就該把函式的影像 shape 寫清楚：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"原碼回傳 (784, 1)，為什麼還能訓練？：程式碼 2\"><code>def permute_image(image, permutation):\n    c, h, w = image.shape\n    assert c == 1\n    flat = image.reshape(-1)\n    return flat[permutation].reshape(c, h, w)</code></pre><p>這段針對 HW14 的單通道資料。附檔 <a href=\"experiments/continual_learning_workshop.py\">continual_learning_workshop.py</a> 直接在 \\((B,784)\\) 張量上套用排列，省去來回 reshape。</p>",
       "kicker": ""
     },
     {
       "id": "fixed-mlp",
       "title": "固定這個模型，先把參數量算好",
-      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/00451.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00451.webp\" alt=\"HW14 的四層 Linear 模型程式\" loading=\"lazy\"></a><figcaption>原碼使用 784→1024→512→256→10，前三層後接 ReLU；五個任務都沿用相同大小。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=451s\" target=\"_blank\" rel=\"noopener\">原片 7:31</a></figcaption></figure><p>輸入是 784 維，輸出是十個原始分數。<code>CrossEntropyLoss</code> 接受 logits，因此最後一層後面直接交給 loss。每個 Linear 都有 bias，參數數量是「輸入維度乘輸出維度，再加輸出維度」。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"HW14 MLP 參數\" tabindex=\"0\"><table style=\"min-width:540px\"><thead><tr><th>層</th><th>輸入 → 輸出</th><th>參數</th></tr></thead><tbody><tr><td>fc1</td><td>784 → 1024</td><td>803,840</td></tr><tr><td>fc2</td><td>1024 → 512</td><td>524,800</td></tr><tr><td>fc3</td><td>512 → 256</td><td>131,328</td></tr><tr><td>fc4</td><td>256 → 10</td><td>2,570</td></tr><tr><td>合計</td><td>四層皆含 bias</td><td>1,462,538</td></tr></tbody></table></div><p>單份 float32 權重是 5,850,152 bytes，約 5.58 MiB。重要性向量、舊權重快照也各需要同樣多的浮點數；方法增加的儲存成本，可以從這個基準往上加。Adam 的狀態與暫時梯度另外計算。</p><p>附檔使用 AST 從原 Notebook 取出 <code>Model</code> 定義，三組訓練共用同一份初始權重。輸入三張圖時已核對輸出 shape 是 \\((3,10)\\)。</p>",
+      "html": "<figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000366.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000366.webp\" alt=\"固定四層 MLP 的輸入與輸出維度\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>784 個像素依序經過 1024、512、256 個隱藏單元，最後輸出十個 logits。五個任務共用這個模型大小。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=366s\" target=\"_blank\" rel=\"noopener\">英文原片 6:06</a></figcaption></figure><p>輸入是 784 維，輸出是十個原始分數。<code>CrossEntropyLoss</code> 接受 logits，因此最後一層後面直接交給 loss。每個 Linear 都有 bias，參數數量是「輸入維度乘輸出維度，再加輸出維度」。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"HW14 MLP 參數\" tabindex=\"0\"><table style=\"min-width:540px\"><thead><tr><th scope=\"col\">層</th><th scope=\"col\">輸入 → 輸出</th><th scope=\"col\">參數</th></tr></thead><tbody><tr><td>fc1</td><td>784 → 1024</td><td>803,840</td></tr><tr><td>fc2</td><td>1024 → 512</td><td>524,800</td></tr><tr><td>fc3</td><td>512 → 256</td><td>131,328</td></tr><tr><td>fc4</td><td>256 → 10</td><td>2,570</td></tr><tr><td>合計</td><td>四層皆含 bias</td><td>1,462,538</td></tr></tbody></table></div><p>單份 float32 權重是 5,850,152 bytes，約 5.58 MiB。重要性向量、舊權重快照也各需要同樣多的浮點數；方法增加的儲存成本，可以從這個基準往上加。Adam 的狀態與暫時梯度另外計算。</p><p>附檔使用 AST 從原 Notebook 取出 <code>Model</code> 定義，三組訓練共用同一份初始權重。輸入三張圖時已核對輸出 shape 是 \\((3,10)\\)。</p>",
       "kicker": ""
     },
     {
       "id": "data-roles",
       "title": "重要性用哪些資料算？先把四個用途排好",
-      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/00342.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00342.webp\" alt=\"助教列出 permutation、dataloader、model、train 與 evaluate 的閱讀順序\" loading=\"lazy\"></a><figcaption>從資料流往下讀：哪一份 loader 送進 train，哪一份送進重要性估計，哪一份負責評量。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=342s\" target=\"_blank\" rel=\"noopener\">原片 5:42</a></figcaption></figure><p>原碼用完整 MNIST 的 60,000 張訓練圖與 10,000 張測試圖。變數 <code>test_size=8192</code> 指的是測試 batch size：10,000 張會拆成 8,192 與 1,808，兩批都會評量。</p><p>還有一條會直接影響實驗解讀的資料流：原 EWC、MAS、RWalk、SCP 在任務邊界，會把已見任務的 <strong>test loaders</strong> 傳進重要性估計。EWC、RWalk 在這裡讀取測試標籤；MAS、SCP 使用測試輸入。重現原輸出時，把這條資料路徑一起記錄。本篇新實際執行改成下面的分工：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"新實驗的資料分工\" tabindex=\"0\"><table style=\"min-width:620px\"><thead><tr><th>用途</th><th>每類</th><th>總數</th><th>取自哪裡</th></tr></thead><tbody><tr><td>訓練梯度</td><td>100</td><td>1,000</td><td>原 training split</td></tr><tr><td>重要性校準</td><td>10</td><td>100</td><td>上面 1,000 張中的固定子集</td></tr><tr><td>每輪驗證</td><td>20</td><td>200</td><td>原 training split 中另外保留的圖片</td></tr><tr><td>最後測試</td><td>50</td><td>500</td><td>原 test split</td></tr></tbody></table></div><p>train 與 valid 的原始圖片 ID 交集是 0；每個任務沿用同一批 ID，只換像素排列。五個任務的校準集都是各自訓練輸入的固定 100 張。資料 ID、四個隨機排列與逐輪 batch seed 全部存進 <a href=\"experiments/output/continual-learning-workshop/split-permutations.json\">split-permutations.json</a>。</p>",
+      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/00342.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00342.webp\" alt=\"助教列出 permutation、dataloader、model、train 與 evaluate 的閱讀順序\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>從資料流往下讀：哪一份 loader 送進 train，哪一份送進重要性估計，哪一份負責評量。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=342s\" target=\"_blank\" rel=\"noopener\">原片 5:42</a></figcaption></figure><p>原碼用完整 MNIST 的 60,000 張訓練圖與 10,000 張測試圖。變數 <code>test_size=8192</code> 指的是測試 batch size：10,000 張會拆成 8,192 與 1,808，兩批都會評量。</p><p>還有一條會直接影響實驗解讀的資料流：原 EWC、MAS、RWalk、SCP 在任務邊界，會把已見任務的 <strong>test loaders</strong> 傳進重要性估計。EWC、RWalk 在這裡讀取測試標籤；MAS、SCP 使用測試輸入。重現原輸出時，把這條資料路徑一起記錄。本篇新實際執行改成下面的分工：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"新實驗的資料分工\" tabindex=\"0\"><table style=\"min-width:620px\"><thead><tr><th scope=\"col\">用途</th><th scope=\"col\">每類</th><th scope=\"col\">總數</th><th scope=\"col\">取自哪裡</th></tr></thead><tbody><tr><td>訓練梯度</td><td>100</td><td>1,000</td><td>原 training split</td></tr><tr><td>重要性校準</td><td>10</td><td>100</td><td>上面 1,000 張中的固定子集</td></tr><tr><td>每輪驗證</td><td>20</td><td>200</td><td>原 training split 中另外保留的圖片</td></tr><tr><td>最後測試</td><td>50</td><td>500</td><td>原 test split</td></tr></tbody></table></div><p>train 與 valid 的原始圖片 ID 交集是 0；每個任務沿用同一批 ID，只換像素排列。五個任務的校準集都是各自訓練輸入的固定 100 張。資料 ID、四個隨機排列與逐輪 batch seed 全部存進 <a href=\"experiments/output/continual-learning-workshop/split-permutations.json\">split-permutations.json</a>。</p>",
       "kicker": ""
     },
     {
       "id": "three-training-times",
       "title": "一個 batch、一個 epoch、一個任務邊界",
-      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/00581.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00581.webp\" alt=\"每個任務的資料、模型與持續學習物件接到 train 的流程\" loading=\"lazy\"></a><figcaption>模型從上一個任務接著學；持續學習物件負責重要性、懲罰項，以及需要逐步更新的狀態。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=581s\" target=\"_blank\" rel=\"noopener\">原片 9:41</a></figcaption></figure><p>把三種時間尺度分開，程式就比較好接：</p><ol><li><strong>每個 batch：</strong>算目前任務的 CE，加上重要性懲罰，反傳並更新模型。SI 額外記錄這一步的梯度與實際位移。</li><li><strong>每個 epoch：</strong>重新評量所有已見任務，保留各任務的分數。</li><li><strong>每個任務結束：</strong>EWC 保存新的權重錨點與重要性；SI 將整段路徑貢獻結算進累積重要性，再清空這一任務的路徑。</li></ol><figure><a href=\"assets/frames/VwiwRr1k8n8/00275.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00275.webp\" alt=\"助教說明五個任務、每個任務十個 epochs\" loading=\"lazy\"></a><figcaption>作業設定是每個任務十輪。畫面上的約二十分鐘是當時示範環境的估計；附檔列出本次 CPU 小資料設定與實際更新次數。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=275s\" target=\"_blank\" rel=\"noopener\">原片 4:35</a></figcaption></figure><p>原 Notebook 每換任務會重新建立 Adam。這會清空一階與二階動量，但保留模型權重。本篇三組實驗沿用這個選擇；若要比較「保留 Adam 狀態」，把它當成一個獨立實驗變因，所有方法一起改。</p><p>原碼只在進入 <code>train</code> 時呼叫一次 <code>model.train()</code>。下面的驗證函式會恢復原本模式，而附檔也在每個 epoch 開頭明確切回訓練模式。</p>",
+      "html": "<p>把三種時間尺度分開，程式就比較好接：</p><ol><li><strong>每個 batch：</strong>算目前任務的 CE，加上重要性懲罰，反傳並更新模型。SI 額外記錄這一步的梯度與實際位移。</li><li><strong>每個 epoch：</strong>重新評量所有已見任務，保留各任務的分數。</li><li><strong>每個任務結束：</strong>EWC 保存新的權重錨點與重要性；SI 將整段路徑貢獻結算進累積重要性，再清空這一任務的路徑。</li></ol><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000204.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000204.webp\" alt=\"五任務每任務十個 epochs 與 Colab 副本操作\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>官方設定每任務十輪。使用 Colab 時先建立自己的 Drive 副本；畫面約二十分鐘是當時每方法的估計。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=204s\" target=\"_blank\" rel=\"noopener\">英文原片 3:24</a></figcaption></figure><p>原 Notebook 每換任務會重新建立 Adam。這會清空一階與二階動量，但保留模型權重。本篇三組實驗沿用這個選擇；若要比較「保留 Adam 狀態」，把它當成一個獨立實驗變因，所有方法一起改。</p><p>原碼只在進入 <code>train</code> 時呼叫一次 <code>model.train()</code>。下面的驗證函式會恢復原本模式，而附檔也在每個 epoch 開頭明確切回訓練模式。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "read-the-training-skeleton",
+      "title": "沿原碼跑一次：四個方法在哪裡被叫到？",
+      "html": "<p>把 <code>lll_object</code> 想成目前模型旁邊的記憶狀態：它知道上一次完成任務時的參數，也知道哪些參數值得保護。<code>train</code> 每一批向它要一個 penalty；到了任務邊界，再重新估重要性或把路徑結算。</p><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000498.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000498.webp\" alt=\"Task Data、Lifelong Class、Model 接到 train 與 evaluate 的原始流程\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>底部箭頭把訓練後的 Model 接回下一個任務；同一份模型權重一路走下去。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=498s\" target=\"_blank\" rel=\"noopener\">英文原片 8:18</a></figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"持續學習類別的四個呼叫位置\" tabindex=\"0\"><table style=\"min-width:820px\"><thead><tr><th scope=\"col\">呼叫</th><th scope=\"col\">發生的時機</th><th scope=\"col\">它處理什麼</th></tr></thead><tbody><tr><td><code>__init__</code></td><td>方法開始或完成一個任務後建立物件。</td><td>保存模型參考與參數錨點；初始 <code>[None]</code> 表示尚無完成的舊任務。</td></tr><tr><td><code>_calculate_importance</code></td><td>建構物件時。</td><td>EWC／MAS／SCP 從指定 loaders 估重要性；SI 結算路徑；RWalk 結合兩類訊號。</td></tr><tr><td><code>penalty(model)</code></td><td>每個訓練 batch 算 loss 時。</td><td>以目前權重與錨點的距離，算重要性加權二次代價。</td></tr><tr><td><code>update(model)</code></td><td>原 train 迴圈每批都有呼叫。</td><td>SI／RWalk 更新逐步路徑狀態；baseline、EWC、MAS、SCP 在這個方法中直接返回。</td></tr></tbody></table></div><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000576.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000576.webp\" alt=\"baseline 類別的初始化、重要性、penalty 與 update 方法\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>baseline 的重要性矩陣全為零；固定介面留下來，就能逐一換進其他估計方式。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=576s\" target=\"_blank\" rel=\"noopener\">英文原片 9:36</a></figcaption></figure><p>原 <code>train</code> 的 batch 順序如下。這裡保留原碼呼叫位置，後面的 SI 算例會把它與更新後累積的寫法對照。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"沿原碼跑一次：四個方法在哪裡被叫到？：程式碼 1\"><code>outputs = model(imgs)\nloss = objective(outputs, labels)\ntotal_loss = loss\nlll_loss = lll_object.penalty(model)\ntotal_loss += lll_lambda * lll_loss\nlll_object.update(model)\noptimizer.zero_grad()\ntotal_loss.backward()\noptimizer.step()</code></pre><p><code>lll_lambda</code> 在這個呼叫中就是外層傳入的 \\(\\lambda\\)。第一次任務的重要性為零，各方法都從一般分類訓練起步。任務完成後，原碼依已見任務的 test loaders 建立新的 regularizer，接著重建 Adam，模型權重則接著使用。資料用途與本篇新的 train／valid／test 切法已在前面列出。</p><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000636.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000636.webp\" alt=\"建構時估計重要性、train 時呼叫 penalty 與 update 的箭頭\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>建構物件時估重要性；訓練時取 penalty 與更新路徑。把這幾個時點接好，就能讀懂六組主迴圈。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=636s\" target=\"_blank\" rel=\"noopener\">英文原片 10:36</a></figcaption></figure><p>在 Colab 跟做原作業時，先把 <a href=\"https://colab.research.google.com/github/ga642381/ML2021-Spring/blob/main/HW14/HW14.ipynb\">官方 Notebook</a>複製到自己的 Drive，再依序執行 utility、資料視覺化、各方法。觀看第 1、2、3 個任務的數字圖，確認同一欄仍是同一個數字、每一列使用固定排列；之後才比較成績曲線。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "fifty-epochs-in-numbers",
+      "title": "五十輪訓練，實際做了 23,450 個 steps",
+      "html": "<p>「每個方法約二十分鐘」是影片當時的執行估計。跟著原碼重跑時，先看工作量：60,000 張訓練圖、batch size 128，最後 96 張仍會形成一批，所以每個 epoch 有 469 個 steps。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"官方 HW14 預設工作量\" tabindex=\"0\"><table style=\"min-width:720px\"><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">計算</th><th scope=\"col\">結果</th></tr></thead><tbody><tr><td>每個方法的訓練 steps</td><td>\\(5\\times10\\times\\lceil60000/128\\rceil\\)</td><td>23,450</td></tr><tr><td>每個方法的訓練圖片呈現</td><td>\\(5\\times10\\times60000\\)</td><td>3,000,000</td></tr><tr><td>每個方法的逐輪評量圖片呈現</td><td>\\(10\\times(1+2+3+4+5)\\times10000\\)</td><td>1,500,000</td></tr><tr><td>每個方法的逐輪評量 forward 批數</td><td>\\(10\\times(1+2+3+4+5)\\times2\\)</td><td>300</td></tr><tr><td>EWC／MAS／原 SCP 的任務邊界反傳批數</td><td>\\(2\\times(1+2+3+4+5)\\)</td><td>30</td></tr></tbody></table></div><p>最後一列來自原 test batch size 8,192：每個任務的 10,000 張圖分成 8,192 與 1,808 兩批。原程式連第五個任務結束後也會建立 regularizer，所以總共估 30 批；若只計會用來保護下一個任務的前四次邊界，則是 20 批。</p><p>SCP 原碼在每批把 100 個投影平均後，只做一次 backward。若改成每批各方向分別求梯度，沿同一份批次安排會變成 \\(30\\times100=3,000\\) 次梯度計算。後面會看這個順序如何改變數值。以上都是一個方法的工作量；完整原碼與計算表見 <a href=\"experiments/continual_learning_hw14_english2021.py\">英文版算例程式</a>和<a href=\"experiments/output/continual-learning-hw14-english2021/results.json\">實際執行結果</a>。</p>",
       "kicker": ""
     },
     {
       "id": "evaluate-and-restore",
       "title": "驗證把全部樣本算完，再恢復模型模式",
-      "html": "<p>原 cell 12 的 <code>evaluate</code> 會呼叫 <code>model.eval()</code>，結束後留下 eval 模式，而且仍啟用梯度追蹤。這個 MLP 只有 Linear 與 ReLU，train/eval 的輸出計算相同；加上 Dropout 或 BatchNorm 後，下一輪的行為就會受影響。</p><p>附檔使用這個完整介面：</p><pre><code>@torch.no_grad()\ndef evaluate(model, inputs, labels, batch_size=128):\n    was_training = model.training\n    model.eval()\n    count, correct, ce_sum = 0, 0, 0.0\n    try:\n        for begin in range(0, len(inputs), batch_size):\n            x = inputs[begin:begin + batch_size]\n            y = labels[begin:begin + batch_size]\n            logits = model(x)\n            ce_sum += F.cross_entropy(\n                logits, y, reduction=&quot;sum&quot;\n            ).item()\n            correct += int((logits.argmax(1) == y).sum())\n            count += len(y)\n    finally:\n        model.train(was_training)\n    return {\n        &quot;count&quot;: count,\n        &quot;accuracy&quot;: correct / count,\n        &quot;ce&quot;: ce_sum / count,\n    }</code></pre><p>搭配 <code>import torch</code> 與 <code>import torch.nn.functional as F</code>。200 張驗證圖會分成 128 與 72；CE 先逐樣本加總，最後除以 200。原版與修正版也各用一個小模型實際執行：原版回傳後 <code>training=False</code>、forward 期間梯度開啟；修正版回復 <code>training=True</code>、forward 期間梯度關閉。</p><p><code>eval()</code> 控制模型層的行為，<code>no_grad()</code> 控制梯度追蹤。重要性估計需要對輸出反傳，下一節會使用 eval 模式搭配啟用梯度。</p>",
+      "html": "<p>原 cell 12 的 <code>evaluate</code> 會呼叫 <code>model.eval()</code>，結束後留下 eval 模式，而且仍啟用梯度追蹤。這個 MLP 只有 Linear 與 ReLU，train/eval 的輸出計算相同；加上 Dropout 或 BatchNorm 後，下一輪的行為就會受影響。</p><p>附檔使用這個完整介面：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"驗證把全部樣本算完，再恢復模型模式：程式碼 1\"><code>@torch.no_grad()\ndef evaluate(model, inputs, labels, batch_size=128):\n    was_training = model.training\n    model.eval()\n    count, correct, ce_sum = 0, 0, 0.0\n    try:\n        for begin in range(0, len(inputs), batch_size):\n            x = inputs[begin:begin + batch_size]\n            y = labels[begin:begin + batch_size]\n            logits = model(x)\n            ce_sum += F.cross_entropy(\n                logits, y, reduction=&quot;sum&quot;\n            ).item()\n            correct += int((logits.argmax(1) == y).sum())\n            count += len(y)\n    finally:\n        model.train(was_training)\n    return {\n        &quot;count&quot;: count,\n        &quot;accuracy&quot;: correct / count,\n        &quot;ce&quot;: ce_sum / count,\n    }</code></pre><p>搭配 <code>import torch</code> 與 <code>import torch.nn.functional as F</code>。200 張驗證圖會分成 128 與 72；CE 先逐樣本加總，最後除以 200。原版與修正版也各用一個小模型實際執行：原版回傳後 <code>training=False</code>、forward 期間梯度開啟；修正版回復 <code>training=True</code>、forward 期間梯度關閉。</p><p><code>eval()</code> 控制模型層的行為，<code>no_grad()</code> 控制梯度追蹤。重要性估計需要對輸出反傳，下一節會使用 eval 模式搭配啟用梯度。</p>",
       "kicker": ""
     },
     {
       "id": "accuracy-matrix",
       "title": "平均分數旁邊，保存整張成績表",
-      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/00488.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00488.webp\" alt=\"助教投影片上的已見任務平均準確率公式\" loading=\"lazy\"></a><figcaption>學到第 k 個任務時，平均的是第 1 到第 k 個任務的分數。任務增加，平均的分母也跟著改變。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=488s\" target=\"_blank\" rel=\"noopener\">原片 8:08</a></figcaption></figure><p>令 \\(R_{k,j}\\) 表示「完成第 \\(k\\) 個任務後，在第 \\(j\\) 個任務的準確率」。本次每完成一個任務，就保存矩陣的下一列：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"成績矩陣的讀法\" tabindex=\"0\"><table style=\"min-width:560px\"><thead><tr><th>訓練進度</th><th>考任務 1</th><th>考任務 2</th><th>考任務 3</th></tr></thead><tbody><tr><td>學完任務 1</td><td>\\(R_{1,1}\\)</td><td>未量</td><td>未量</td></tr><tr><td>學完任務 2</td><td>\\(R_{2,1}\\)</td><td>\\(R_{2,2}\\)</td><td>未量</td></tr><tr><td>學完任務 3</td><td>\\(R_{3,1}\\)</td><td>\\(R_{3,2}\\)</td><td>\\(R_{3,3}\\)</td></tr></tbody></table></div><p>已見任務平均為：</p><p>\\[A_k=\\frac1k\\sum_{j=1}^{k}R_{k,j}.\\]</p><p>對角線是各任務剛學完的成績；沿同一欄往下看，是那個任務後來保留得如何。新任務剛加入時，\\(A_k\\) 的項目變多，曲線可能下跳。要找出是否忘記舊任務，直接檢查舊欄位的變化。</p><p>每個任務若有不同數量的樣本，平均任務準確率是「每任務等權」；把所有正確張數除以所有張數則是「每張圖等權」。本次每個任務都用相同 200 張 valid，因此兩者相等。</p>",
+      "html": "<figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000402.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000402.webp\" alt=\"第 k 個任務時對已見任務準確率取平均的公式\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>第 k 階段平均 k 個已見任務；要追舊任務在哪裡掉分，就把各項保留成矩陣。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=402s\" target=\"_blank\" rel=\"noopener\">英文原片 6:42</a></figcaption></figure><p>令 \\(R_{k,j}\\) 表示「完成第 \\(k\\) 個任務後，在第 \\(j\\) 個任務的準確率」。本次每完成一個任務，就保存矩陣的下一列：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"成績矩陣的讀法\" tabindex=\"0\"><table style=\"min-width:560px\"><thead><tr><th scope=\"col\">訓練進度</th><th scope=\"col\">考任務 1</th><th scope=\"col\">考任務 2</th><th scope=\"col\">考任務 3</th></tr></thead><tbody><tr><td>學完任務 1</td><td>\\(R_{1,1}\\)</td><td>未量</td><td>未量</td></tr><tr><td>學完任務 2</td><td>\\(R_{2,1}\\)</td><td>\\(R_{2,2}\\)</td><td>未量</td></tr><tr><td>學完任務 3</td><td>\\(R_{3,1}\\)</td><td>\\(R_{3,2}\\)</td><td>\\(R_{3,3}\\)</td></tr></tbody></table></div><p>已見任務平均為：</p><p>\\[A_k=\\frac1k\\sum_{j=1}^{k}R_{k,j}.\\]</p><p>對角線是各任務剛學完的成績；沿同一欄往下看，是那個任務後來保留得如何。新任務剛加入時，\\(A_k\\) 的項目變多，曲線可能下跳。要找出是否忘記舊任務，直接檢查舊欄位的變化。</p><p>每個任務若有不同數量的樣本，平均任務準確率是「每任務等權」；把所有正確張數除以所有張數則是「每張圖等權」。本次每個任務都用相同 200 張 valid，因此兩者相等。</p>",
       "kicker": ""
     },
     {
       "id": "one-penalty",
       "title": "先用兩個參數看懂保護力",
-      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/00735.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00735.webp\" alt=\"baseline 類別的 importance、penalty、update 三個方法\" loading=\"lazy\"></a><figcaption>同一個介面可以換不同重要性估計。baseline 把重要性設為零，所以懲罰項也等於零。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=735s\" target=\"_blank\" rel=\"noopener\">原片 12:15</a></figcaption></figure><p>先只看一個舊任務。舊權重是 \\(\\theta^\\star\\)，每個參數的重要性是 \\(\\Omega_i\\)，目前任務的目標寫成：</p><p>\\[\\mathcal L(\\theta)=\\mathcal L_{\\rm new}(\\theta)+\\lambda\\sum_i\\Omega_i(\\theta_i-\\theta_i^\\star)^2.\\]</p><p>取 \\(\\theta=(1,3)\\)、\\(\\theta^\\star=(0,1)\\)、\\(\\Omega=(2,0.5)\\)、\\(\\lambda=4\\)。懲罰是 \\(4[2(1)^2+0.5(2)^2]=16\\)，對兩個參數的梯度是：</p><p>\\[\\nabla_\\theta\\mathcal L_{\\rm penalty}=2\\lambda\\,\\Omega\\odot(\\theta-\\theta^\\star)=(16,8).\\]</p><p>梯度下降會把參數拉回錨點；位移與重要性都會影響拉力。比較兩種方法的保護強度時，把 \\(\\lambda\\)、\\(\\Omega\\) 的尺度與 CE 的 reduction 一起列出。原 Notebook 的 penalty 沒有寫 \\(1/2\\)，本篇沿用這個慣例。</p><figure><a href=\"assets/frames/VwiwRr1k8n8/00829.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00829.webp\" alt=\"持續學習類別與 train 之間的呼叫箭頭\" loading=\"lazy\"></a><figcaption>重要性計算、penalty 與 update 是三個不同呼叫點。尤其 update 放在哪裡，會直接改變 SI 與 RWalk 累積的量。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=829s\" target=\"_blank\" rel=\"noopener\">原片 13:49</a></figcaption></figure>",
+      "html": "<p>先只看一個舊任務。舊權重是 \\(\\theta^\\star\\)，每個參數的重要性是 \\(\\Omega_i\\)，目前任務的目標寫成：</p><p>\\[\\mathcal L(\\theta)=\\mathcal L_{\\rm new}(\\theta)+\\lambda\\sum_i\\Omega_i(\\theta_i-\\theta_i^\\star)^2.\\]</p><p>取 \\(\\theta=(1,3)\\)、\\(\\theta^\\star=(0,1)\\)、\\(\\Omega=(2,0.5)\\)、\\(\\lambda=4\\)。懲罰是 \\(4[2(1)^2+0.5(2)^2]=16\\)，對兩個參數的梯度是：</p><p>\\[\\nabla_\\theta\\mathcal L_{\\rm penalty}=2\\lambda\\,\\Omega\\odot(\\theta-\\theta^\\star)=(16,8).\\]</p><p>梯度下降會把參數拉回錨點；位移與重要性都會影響拉力。比較兩種方法的保護強度時，把 \\(\\lambda\\)、\\(\\Omega\\) 的尺度與 CE 的 reduction 一起列出。原 Notebook 的 penalty 沒有寫 \\(1/2\\)，本篇沿用這個慣例。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "how-lambda-freezes-a-direction",
+      "title": "保護加強後，哪個方向還學得動？",
+      "html": "<p>把新任務的最佳點放在 \\((2,2)\\)，舊錨點放在 \\((0,0)\\)，讓兩個參數的重要性是 \\((8,0.125)\\)。新任務想把兩個參數都推向 2，舊知識對第一個參數的拉力強得多。</p><p>\\[\\mathcal L(\\theta)=\\tfrac12\\|\\theta-(2,2)\\|^2+\\lambda[8\\theta_1^2+0.125\\theta_2^2].\\]</p><p>對每個座標微分並令它等於零：</p><p>\\[(\\theta_i-2)+2\\lambda\\Omega_i\\theta_i=0,\\qquad\\theta_i=\\frac{2}{1+2\\lambda\\Omega_i}.\\]</p><div class=\"table-scroll\" role=\"region\" aria-label=\"不同 lambda 的解析最佳點\" tabindex=\"0\"><table style=\"min-width:660px\"><thead><tr><th scope=\"col\">λ</th><th scope=\"col\">第一個參數 θ₁</th><th scope=\"col\">第二個參數 θ₂</th><th scope=\"col\">新任務 loss</th></tr></thead><tbody><tr><td>0</td><td>2.000000</td><td>2.000000</td><td>0.000000</td></tr><tr><td>0.1</td><td>0.769231</td><td>1.951220</td><td>0.758586</td></tr><tr><td>1</td><td>0.117647</td><td>1.600000</td><td>1.851626</td></tr><tr><td>10</td><td>0.012422</td><td>0.571429</td><td>2.995641</td></tr></tbody></table></div><figure><a href=\"assets/figures/continual-learning-hw14-english2021/lambda-tradeoff.png\"><img src=\"assets/figures/continual-learning-hw14-english2021/lambda-tradeoff.png\" alt=\"保護強度增加時兩個參數的最佳位置與二維軌跡\" loading=\"lazy\" width=\"1870\" height=\"714\"></a><figcaption>第一個參數的重要性高 64 倍，會更快靠回舊錨點；第二個參數仍有較多空間往新任務的最佳點移動。</figcaption></figure><p>\\(\\lambda=1\\) 時，第一個座標只移到 0.117647，第二個還能移到 1.6。這就是參數重要性要做的分工：把保護力集中在舊任務敏感的方向。若把重要性估得普遍過大，模型會連新任務需要的變動也一起壓住，後面 SCP 討論的 intransigence 就是在追這個問題。</p><p>這個二次函式例子由 <a href=\"notebooks/continual-learning-hw14-english2021.ipynb\">可執行 Notebook</a>直接求解，再以 autograd 檢查每個最佳點的總梯度；四組的最大殘差都小於 \\(10^{-12}\\)。</p>",
       "kicker": ""
     },
     {
       "id": "ewc-label-gradient",
       "title": "EWC：舊資料對哪個參數最敏感？",
-      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/00865.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00865.webp\" alt=\"EWC 投影片要求追蹤重要性函式及標籤使用\" loading=\"lazy\"></a><figcaption>沿原 cell 23 往下看，重要性來自標籤 loss 的梯度；接著才平方、累加。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=865s\" target=\"_blank\" rel=\"noopener\">原片 14:25</a></figcaption></figure><p>在舊任務訓練完成的權重 \\(\\theta^\\star\\) 上，拿一筆校準資料 \\((x_n,y_n)\\) 算 CE 梯度。如果某個參數對這筆資料的 loss 很敏感，它的梯度絕對值就大。把逐筆梯度平方後平均，得到 empirical Fisher 的對角估計：</p><p>\\[F_i^{\\rm emp}=\\frac1N\\sum_{n=1}^{N}\\left[\\frac{\\partial\\ell(x_n,y_n;\\theta^\\star)}{\\partial\\theta_i}\\right]^2.\\]</p><p>這裡的 \\(y_n\\) 是資料提供的標籤。若改成由模型分布抽 \\(y\\)，估計的會是另一個對模型標籤取期望的 Fisher 量。<a href=\"sources/pdf/hw14-ewc-1612.00796v2.pdf\">EWC 原論文的 Eq. 3</a> 用對角 Fisher 加權參數位移；本篇程式明確採用 ground-truth label 的 empirical 版本。</p><p>原碼先 <code>log_softmax</code> 再 <code>nll_loss</code>，與直接對 logits 用 cross entropy 對應。重要性計算時用 eval 模式，同時保留梯度追蹤；算完的 \\(F_i\\) 與錨點要 detach，之後訓練新任務只對目前權重反傳。</p>",
+      "html": "<figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000660.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000660.webp\" alt=\"EWC 要求追出重要性計算與標籤用途\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>沿 _calculate_importance 追到 NLL／CE 的梯度，就能找到 EWC 原碼的標籤依賴。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=660s\" target=\"_blank\" rel=\"noopener\">英文原片 11:00</a></figcaption></figure><p>在舊任務訓練完成的權重 \\(\\theta^\\star\\) 上，拿一筆校準資料 \\((x_n,y_n)\\) 算 CE 梯度。如果某個參數對這筆資料的 loss 很敏感，它的梯度絕對值就大。把逐筆梯度平方後平均，得到 empirical Fisher 的對角估計：</p><p>\\[F_i^{\\rm emp}=\\frac1N\\sum_{n=1}^{N}\\left[\\frac{\\partial\\ell(x_n,y_n;\\theta^\\star)}{\\partial\\theta_i}\\right]^2.\\]</p><p>這裡的 \\(y_n\\) 是資料提供的標籤。若改成由模型分布抽 \\(y\\)，估計的會是另一個對模型標籤取期望的 Fisher 量。<a href=\"sources/pdf/hw14-ewc-1612.00796v2.pdf\">EWC 原論文的 Eq. 3</a> 用對角 Fisher 加權參數位移；本篇程式明確採用 ground-truth label 的 empirical 版本。</p><p>原碼先 <code>log_softmax</code> 再 <code>nll_loss</code>，與直接對 logits 用 cross entropy 對應。重要性計算時用 eval 模式，同時保留梯度追蹤；算完的 \\(F_i\\) 與錨點要 detach，之後訓練新任務只對目前權重反傳。</p>",
       "kicker": ""
     },
     {
       "id": "ewc-cancel-pair",
       "title": "兩筆都很敏感，batch 梯度卻剛好是零",
-      "html": "<p>用最小的二分類 Linear：輸入 \\(x=1\\)，兩個權重都設為 0，所以兩類機率各是 \\(1/2\\)。第一筆標籤是 0，第二筆標籤是 1。對第一個權重，CE 梯度分別是 \\(-1/2\\) 與 \\(+1/2\\)。</p><p>逐筆平方再平均得到：</p><p>\\[\\frac{(-1/2)^2+(1/2)^2}{2}=\\frac14.\\]</p><p>先把兩筆 loss 平均、反傳一次，再平方，則得到：</p><p>\\[\\left(\\frac{-1/2+1/2}{2}\\right)^2=0.\\]</p><p>原 EWC 類別走第二條路。附檔直接呼叫原類別：batch size 1 時兩個權重的重要性都是 0.25；把相同兩筆合成 batch size 2，兩個都變成 0。換 batch size 會改變重要性估計，差異就出在這個運算順序。</p><pre><code>from experiments.continual_learning_workshop import empirical_fisher\n\n# model、calibration_x、calibration_y 已備好\nimportance = empirical_fisher(\n    model, calibration_x, calibration_y\n)\n# helper 每次取一筆：\n# gradient = autograd.grad(single_example_loss, parameters)\n# importance[name] += gradient.detach().square() / N</code></pre><p>逐例版本比較容易核對公式，也比較花反傳次數。本次每個舊任務只用固定 100 張訓練子集估計，讓這一步的成本保持可見。</p>",
+      "html": "<p>用最小的二分類 Linear：輸入 \\(x=1\\)，兩個權重都設為 0，所以兩類機率各是 \\(1/2\\)。第一筆標籤是 0，第二筆標籤是 1。對第一個權重，CE 梯度分別是 \\(-1/2\\) 與 \\(+1/2\\)。</p><p>逐筆平方再平均得到：</p><p>\\[\\frac{(-1/2)^2+(1/2)^2}{2}=\\frac14.\\]</p><p>先把兩筆 loss 平均、反傳一次，再平方，則得到：</p><p>\\[\\left(\\frac{-1/2+1/2}{2}\\right)^2=0.\\]</p><p>原 EWC 類別走第二條路。附檔直接呼叫原類別：batch size 1 時兩個權重的重要性都是 0.25；把相同兩筆合成 batch size 2，兩個都變成 0。換 batch size 會改變重要性估計，差異就出在這個運算順序。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"兩筆都很敏感，batch 梯度卻剛好是零：程式碼 1\"><code>from experiments.continual_learning_workshop import empirical_fisher\n\n# model、calibration_x、calibration_y 已備好\nimportance = empirical_fisher(\n    model, calibration_x, calibration_y\n)\n# helper 每次取一筆：\n# gradient = autograd.grad(single_example_loss, parameters)\n# importance[name] += gradient.detach().square() / N</code></pre><p>逐例版本比較容易核對公式，也比較花反傳次數。本次每個舊任務只用固定 100 張訓練子集估計，讓這一步的成本保持可見。</p>",
       "kicker": ""
     },
     {
@@ -224,37 +277,43 @@
     {
       "id": "mas-output-sensitivity",
       "title": "MAS：直接問輸出對參數有多敏感",
-      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/00899.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00899.webp\" alt=\"MAS 投影片詢問重要性估計是否使用標籤\" loading=\"lazy\"></a><figcaption>原 cell 27 讀模型輸出，平方後加總，再對參數反傳。標籤沒有參與這個估計。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=899s\" target=\"_blank\" rel=\"noopener\">原片 14:59</a></figcaption></figure><p>MAS 把觀察對象換成模型函數本身。用平方輸出範數的實作，可以寫成：</p><p>\\[s(x;\\theta)=\\|f(x;\\theta)\\|_2^2,\\qquad \\Omega_i=\\frac1N\\sum_n\\left|\\frac{\\partial s(x_n;\\theta)}{\\partial\\theta_i}\\right|.\\]</p><p>這裡的 \\(f\\) 沿 HW14 使用十個 logits。它不需要正確標籤，就能問「移動這個參數，模型輸出會變動多少」。訓練新數字分類任務時，CE 仍使用數字標籤；無標籤的是這一步重要性估計。</p><p><a href=\"sources/pdf/hw14-mas-1711.09601v4.pdf\">MAS 原論文 §4.1–4.3</a> 說明逐例敏感度與平方輸出範數的做法。原 Notebook 把一整批的平方範數先平均，再反傳取絕對值。接下來用一個參數看兩個順序差在哪裡。</p>",
+      "html": "<figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000690.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000690.webp\" alt=\"MAS 的重要性估計與是否使用標籤兩個閱讀問題\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>MAS 從輸出的變化估重要性；在原碼中追平方輸出範數的 backward，會看到這段計算只用到輸入。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=690s\" target=\"_blank\" rel=\"noopener\">英文原片 11:30</a></figcaption></figure><p>MAS 把觀察對象換成模型函數本身。用平方輸出範數的實作，可以寫成：</p><p>\\[s(x;\\theta)=\\|f(x;\\theta)\\|_2^2,\\qquad \\Omega_i=\\frac1N\\sum_n\\left|\\frac{\\partial s(x_n;\\theta)}{\\partial\\theta_i}\\right|.\\]</p><p>這裡的 \\(f\\) 沿 HW14 使用十個 logits。它不需要正確標籤，就能問「移動這個參數，模型輸出會變動多少」。訓練新數字分類任務時，CE 仍使用數字標籤；無標籤的是這一步重要性估計。</p><p><a href=\"sources/pdf/hw14-mas-1711.09601v4.pdf\">MAS 原論文 §4.1–4.3</a> 說明逐例敏感度與平方輸出範數的做法。原 Notebook 把一整批的平方範數先平均，再反傳取絕對值。接下來用一個參數看兩個順序差在哪裡。</p>",
       "kicker": ""
     },
     {
       "id": "mas-absolute-order",
       "title": "絕對值放在平均前面，結果從 0 變 2",
-      "html": "<p>設一個簡單模型 \\(f_w(x)=w x_1+x_2\\)，在 \\(w=0\\) 觀察兩筆輸入 \\((1,1)\\) 與 \\((1,-1)\\)。平方輸出對 \\(w\\) 的梯度分別是 \\(+2\\) 與 \\(-2\\)。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"MAS 的絕對值順序\" tabindex=\"0\"><table style=\"min-width:500px\"><thead><tr><th>運算</th><th>結果</th></tr></thead><tbody><tr><td>原碼：\\(\\left|(2-2)/2\\right|\\)</td><td>0</td></tr><tr><td>逐例：\\((|2|+|-2|)/2\\)</td><td>2</td></tr></tbody></table></div><p>附檔把這兩筆資料直接送進原 <code>mas</code> 類別，也送進 <code>mas_per_example</code>。兩個結果分別是 0 與 2。這個測試故意把 label 填成 99 與 −13，仍能完成重要性計算，因為這條路徑完全沒有讀 label。</p><p>若要調整模型或輸出正規化方式，記得重新觀察重要性的分布。logits 整體放大，平方輸出範數與其梯度的尺度也會改變，原本的 \\(\\lambda=0.1\\) 未必仍是同一份拉力。</p>",
+      "html": "<p>設一個簡單模型 \\(f_w(x)=w x_1+x_2\\)，在 \\(w=0\\) 觀察兩筆輸入 \\((1,1)\\) 與 \\((1,-1)\\)。平方輸出對 \\(w\\) 的梯度分別是 \\(+2\\) 與 \\(-2\\)。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"MAS 的絕對值順序\" tabindex=\"0\"><table style=\"min-width:500px\"><thead><tr><th scope=\"col\">運算</th><th scope=\"col\">結果</th></tr></thead><tbody><tr><td>原碼：\\(\\left|(2-2)/2\\right|\\)</td><td>0</td></tr><tr><td>逐例：\\((|2|+|-2|)/2\\)</td><td>2</td></tr></tbody></table></div><p>附檔把這兩筆資料直接送進原 <code>mas</code> 類別，也送進 <code>mas_per_example</code>。兩個結果分別是 0 與 2。這個測試故意把 label 填成 99 與 −13，仍能完成重要性計算，因為這條路徑完全沒有讀 label。</p><p>若要調整模型或輸出正規化方式，記得重新觀察重要性的分布。logits 整體放大，平方輸出範數與其梯度的尺度也會改變，原本的 \\(\\lambda=0.1\\) 未必仍是同一份拉力。</p>",
       "kicker": ""
     },
     {
       "id": "si-path",
       "title": "SI：把每一次幫忙降 loss 的位移記下來",
-      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/00925.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00925.webp\" alt=\"SI 投影片指出重要性來自每次更新中的 loss 變化\" loading=\"lazy\"></a><figcaption>SI 在訓練過程中累積貢獻；任務結束時再把路徑紀錄換成重要性。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=925s\" target=\"_blank\" rel=\"noopener\">原片 15:25</a></figcaption></figure><figure><a href=\"assets/frames/VwiwRr1k8n8/01000.webp\"><img src=\"assets/frames/VwiwRr1k8n8/01000.webp\" alt=\"SI 在新任務 loss 上加上由學習軌跡算出的重要性懲罰\" loading=\"lazy\"></a><figcaption>右邊的舊權重是上一個任務結束的位置；圈起來的重要性來自剛走過的訓練路徑。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=1000s\" target=\"_blank\" rel=\"noopener\">原片 16:40</a></figcaption></figure><p>在一次小更新中，loss 的一階變化是 \\(g^\\top\\Delta\\theta\\)。如果梯度為負、參數往正方向走，乘積是負的，表示這一步往降 loss 的方向移動。SI 因此累積：</p><p>\\[W_i\\leftarrow W_i-g_i\\,\\Delta\\theta_i.\\]</p><p>這裡的 \\(g_i\\) 取目前任務的分類 loss 梯度，\\(\\Delta\\theta_i\\) 取 optimizer 真正造成的位移。使用 Adam 時，位移受到動量與自適應分母影響；直接量更新前後權重差，就能跟上實際走法。</p><figure><a href=\"assets/frames/VwiwRr1k8n8/01135.webp\"><img src=\"assets/frames/VwiwRr1k8n8/01135.webp\" alt=\"SI 用梯度場的路徑積分分配各參數對 loss 變化的貢獻\" loading=\"lazy\"></a><figcaption>連續路徑積分對應總 loss 變化。程式用離散步驟的 −gradient × displacement 累加，下一節會算出它和有限步精確 loss 差的差距。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=1135s\" target=\"_blank\" rel=\"noopener\">原片 18:55</a></figcaption></figure>",
+      "html": "<figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000732.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000732.webp\" alt=\"SI 沿每次更新累積 loss 變化的提示\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>SI 的重要性從整段訓練路徑累積，更新步驟本身就是估計所需的資訊。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=732s\" target=\"_blank\" rel=\"noopener\">英文原片 12:12</a></figcaption></figure><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000756.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000756.webp\" alt=\"SI 從學習軌跡產生重要性並接到二次懲罰\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>重要性由學習軌跡產生，之後乘上參數離開舊錨點的位移平方。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=756s\" target=\"_blank\" rel=\"noopener\">英文原片 12:36</a></figcaption></figure><p>在一次小更新中，loss 的一階變化是 \\(g^\\top\\Delta\\theta\\)。如果梯度為負、參數往正方向走，乘積是負的，表示這一步往降 loss 的方向移動。SI 因此累積：</p><p>\\[W_i\\leftarrow W_i-g_i\\,\\Delta\\theta_i.\\]</p><p>這裡的 \\(g_i\\) 取目前任務的分類 loss 梯度，\\(\\Delta\\theta_i\\) 取 optimizer 真正造成的位移。使用 Adam 時，位移受到動量與自適應分母影響；直接量更新前後權重差，就能跟上實際走法。</p>",
       "kicker": ""
     },
     {
       "id": "si-two-step",
       "title": "兩步手算：0.4 加 0.324，才是 0.724",
-      "html": "<p>取 \\(\\ell(w)=\\tfrac12(w-2)^2\\)，從 \\(w=0\\) 用 SGD、learning rate 0.1 更新兩次。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"SI 兩次更新\" tabindex=\"0\"><table style=\"min-width:650px\"><thead><tr><th>步</th><th>更新前</th><th>梯度</th><th>更新後</th><th>本步貢獻</th></tr></thead><tbody><tr><td>1</td><td>0</td><td>−2</td><td>0.2</td><td>\\(-(-2)(0.2)=0.4\\)</td></tr><tr><td>2</td><td>0.2</td><td>−1.8</td><td>0.38</td><td>\\(-(-1.8)(0.18)=0.324\\)</td></tr></tbody></table></div><p>路徑和是 \\(W=0.724\\)，任務頭尾總位移是 \\(\\Delta=0.38\\)。原作業取 \\(\\epsilon=0.1\\)，重要性增量為：</p><p>\\[\\Omega_{\\rm add}=\\frac{0.724}{0.38^2+0.1}\\approx2.962357.\\]</p><figure><a href=\"assets/frames/VwiwRr1k8n8/01065.webp\"><img src=\"assets/frames/VwiwRr1k8n8/01065.webp\" alt=\"SI 用路徑貢獻除以頭尾位移平方加 epsilon\" loading=\"lazy\"></a><figcaption>分子量這段路徑上的貢獻，分母用頭尾總位移平方調整尺度；epsilon 讓很小的位移仍有穩定分母。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=1065s\" target=\"_blank\" rel=\"noopener\">原片 17:45</a></figcaption></figure><p>這兩步的精確 loss 是 \\(2\\to1.62\\to1.3122\\)，總下降 0.6878。離散的一階路徑和 0.724 多了 0.0362，恰好是此二次函數的兩步二階項 \\(0.5(0.2^2+0.18^2)\\)。步長越小，一階累加才越貼近連續積分。</p><p>本次 SI 在任務結算時，把每個參數的負路徑貢獻裁成 0，再除以 \\(\\Delta^2+0.1\\)，使保護係數保持非負。原 Notebook 直接累加未裁切的值。這組小訓練每個任務結算時，實際負值數量都是 0，因此裁切在這次資料上沒有改變結果。</p>",
+      "html": "<p>取 \\(\\ell(w)=\\tfrac12(w-2)^2\\)，從 \\(w=0\\) 用 SGD、learning rate 0.1 更新兩次。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"SI 兩次更新\" tabindex=\"0\"><table style=\"min-width:650px\"><thead><tr><th scope=\"col\">步</th><th scope=\"col\">更新前</th><th scope=\"col\">梯度</th><th scope=\"col\">更新後</th><th scope=\"col\">本步貢獻</th></tr></thead><tbody><tr><td>1</td><td>0</td><td>−2</td><td>0.2</td><td>\\(-(-2)(0.2)=0.4\\)</td></tr><tr><td>2</td><td>0.2</td><td>−1.8</td><td>0.38</td><td>\\(-(-1.8)(0.18)=0.324\\)</td></tr></tbody></table></div><p>路徑和是 \\(W=0.724\\)，任務頭尾總位移是 \\(\\Delta=0.38\\)。原作業取 \\(\\epsilon=0.1\\)，重要性增量為：</p><p>\\[\\Omega_{\\rm add}=\\frac{0.724}{0.38^2+0.1}\\approx2.962357.\\]</p><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000798.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000798.webp\" alt=\"SI 以路徑貢獻除以總位移平方與 epsilon\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>分子看沿路對下降的貢獻，分母看整段起點到終點的位移平方，再加 epsilon。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=798s\" target=\"_blank\" rel=\"noopener\">英文原片 13:18</a></figcaption></figure><p>這兩步的精確 loss 是 \\(2\\to1.62\\to1.3122\\)，總下降 0.6878。離散的一階路徑和 0.724 多了 0.0362，恰好是此二次函數的兩步二階項 \\(0.5(0.2^2+0.18^2)\\)。步長越小，一階累加才越貼近連續積分。</p><p>本次 SI 在任務結算時，把每個參數的負路徑貢獻裁成 0，再除以 \\(\\Delta^2+0.1\\)，使保護係數保持非負。原 Notebook 直接累加未裁切的值。這組小訓練每個任務結算時，實際負值數量都是 0，因此裁切在這次資料上沒有改變結果。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "si-two-parameters-one-descent",
+      "title": "損失下降了，兩個參數各做了多少？",
+      "html": "<p>一個 loss 同時受到很多參數影響。SI 的做法是沿學習路徑，把每個參數的梯度與實際位移相乘，累積它對下降的貢獻。英文影片把這件事寫成路徑積分：</p><p>\\[\\mathcal L(\\theta_T)-\\mathcal L(\\theta_0)=\\int_0^T\\nabla\\mathcal L(\\theta_t)\\cdot d\\theta_t=-\\sum_i\\omega_i.\\]</p><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000840.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000840.webp\" alt=\"SI 將總損失變化寫成各參數沿路徑梯度積分的總和\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>梯度與位移的內積可以拆成每個參數的一項；SI 因而能在訓練過程中逐步累積每個參數的貢獻。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=840s\" target=\"_blank\" rel=\"noopener\">英文原片 14:00</a></figcaption></figure><p>用兩個參數看一次完整計算。取 \\(\\mathcal L=\\frac12(\\theta_1-2)^2+2(\\theta_2+1)^2\\)，從 \\((0,0)\\) 開始，SGD learning rate 為 0.1。梯度是 \\((\\theta_1-2,\\;4(\\theta_2+1))\\)。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"SI 雙參數兩步更新\" tabindex=\"0\"><table style=\"min-width:810px\"><thead><tr><th scope=\"col\">step</th><th scope=\"col\">更新前梯度</th><th scope=\"col\">實際位移</th><th scope=\"col\">更新後參數</th><th scope=\"col\">本步 −g⊙Δθ</th></tr></thead><tbody><tr><td>1</td><td>(−2, 4)</td><td>(0.2, −0.4)</td><td>(0.2, −0.4)</td><td>(0.4, 1.6)</td></tr><tr><td>2</td><td>(−1.8, 2.4)</td><td>(0.18, −0.24)</td><td>(0.38, −0.64)</td><td>(0.324, 0.576)</td></tr></tbody></table></div><p>兩步加總後，\\(W=(0.724,\\,2.176)\\)。整段位移是 \\(\\Delta=(0.38,-0.64)\\)，取 \\(\\epsilon=0.1\\)，得到：</p><p>\\[\\Omega_1=\\frac{0.724}{0.38^2+0.1}=2.962357,\\qquad\\Omega_2=\\frac{2.176}{0.64^2+0.1}=4.270016.\\]</p><p>第二個參數在這段路徑累積較多下降貢獻；結算時還會除以整段位移平方。分母中的 \\(\\epsilon\\) 讓位移很小時仍有穩定的尺度。</p><figure><a href=\"assets/figures/continual-learning-hw14-english2021/si-two-parameters.png\"><img src=\"assets/figures/continual-learning-hw14-english2021/si-two-parameters.png\" alt=\"兩步 SGD 路徑與兩個參數各自累積的 SI 貢獻\" loading=\"lazy\" width=\"1870\" height=\"714\"></a><figcaption>左圖是實際更新的位置，右圖把兩步的貢獻疊起來。第一個參數累積 0.724，第二個累積 2.176。</figcaption></figure><p>這裡 loss 從 \\(4\\to2.34\\to1.5714\\)，精確下降 \\(2.4286\\)；離散的 \\(W_1+W_2=2.9\\)。差額來自有限步長：這個二次函式的 Hessian 是 \\(\\operatorname{diag}(1,4)\\)，每一步都滿足</p><p>\\[\\mathcal L_{\\rm before}-\\mathcal L_{\\rm after}=-g^\\top\\Delta\\theta-\\tfrac12\\Delta\\theta^\\top H\\Delta\\theta.\\]</p><p>兩步的二次修正是 \\(0.34+0.1314=0.4714\\)，因此 \\(2.9-0.4714=2.4286\\)。把 learning rate 改成 0.05，可以在附檔看到位移縮小後的差額。這也把原圖的連續路徑積分接回我們實際執行的一步一步更新。</p>",
       "kicker": ""
     },
     {
       "id": "si-after-step",
       "title": "update 放早一步，最後一次移動就漏掉了",
-      "html": "<p>原 <code>train</code> cell 10 的順序是：先算 loss，接著呼叫 <code>lll_object.update(model)</code>，再清梯度、反傳、<code>optimizer.step()</code>。SI 的 update 因此讀到「前一次」留在 <code>p.grad</code> 的梯度，配上前一次權重位移。</p><p>沿上面的兩步例子，第一次 update 沒有梯度可記；第二次 update 記到第一步的 0.4。第二步做完就結束任務，0.324 還沒記進去，原碼留下的 \\(W\\) 是 0.4，重要性約 1.636661。若整個任務只有一個 batch，原版甚至還沒建立 <code>weight_W</code> buffer，下一次結算會出現實際測試的 <code>'Linear' object has no attribute 'weight_W'</code>。</p><p>附檔把紀錄放到 step 後，並在反傳總 loss 前，另外取得未加懲罰的 task gradient：</p><pre><code>optimizer.zero_grad(set_to_none=True)\ntask_loss = F.cross_entropy(model(x), y)\nbefore = snapshot(model)\ntask_gradients = torch.autograd.grad(\n    task_loss, tuple(model.parameters()), retain_graph=True\n)\n\ntotal = task_loss + lam * regularizer.penalty(model)\ntotal.backward()\noptimizer.step()\nregularizer.record(model, before, task_gradients)\n\n# 任務結束後才結算，並開始下一段 path\nregularizer.consolidate(model)</code></pre><p><code>snapshot</code>、<code>SIAfterStep</code> 都在附檔，<code>record</code> 使用 no_grad 更新紀錄。原 SI 與 RWalk 的 <code>update</code> 都有相同的延後紀錄情況；附檔已各自直接呼叫原類別驗證。</p>",
+      "html": "<p>原 <code>train</code> cell 10 的順序是：先算 loss，接著呼叫 <code>lll_object.update(model)</code>，再清梯度、反傳、<code>optimizer.step()</code>。SI 的 update 因此讀到「前一次」留在 <code>p.grad</code> 的梯度，配上前一次權重位移。</p><p>沿上面的兩步例子，第一次 update 沒有梯度可記；第二次 update 記到第一步的 0.4。第二步做完就結束任務，0.324 還沒記進去，原碼留下的 \\(W\\) 是 0.4，重要性約 1.636661。若整個任務只有一個 batch，原版甚至還沒建立 <code>weight_W</code> buffer，下一次結算會出現實際測試的 <code>'Linear' object has no attribute 'weight_W'</code>。</p><p>附檔把紀錄放到 step 後，並在反傳總 loss 前，另外取得未加懲罰的 task gradient：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"update 放早一步，最後一次移動就漏掉了：程式碼 1\"><code>optimizer.zero_grad(set_to_none=True)\ntask_loss = F.cross_entropy(model(x), y)\nbefore = snapshot(model)\ntask_gradients = torch.autograd.grad(\n    task_loss, tuple(model.parameters()), retain_graph=True\n)\n\ntotal = task_loss + lam * regularizer.penalty(model)\ntotal.backward()\noptimizer.step()\nregularizer.record(model, before, task_gradients)\n\n# 任務結束後才結算，並開始下一段 path\nregularizer.consolidate(model)</code></pre><p><code>snapshot</code>、<code>SIAfterStep</code> 都在附檔，<code>record</code> 使用 no_grad 更新紀錄。原 SI 與 RWalk 的 <code>update</code> 都有相同的延後紀錄情況；附檔已各自直接呼叫原類別驗證。</p>",
       "kicker": ""
     },
     {
       "id": "rwalk-two-signals",
       "title": "RWalk：局部敏感度，加上訓練路徑",
-      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/01258.webp\"><img src=\"assets/frames/VwiwRr1k8n8/01258.webp\" alt=\"RWalk 投影片提示從前面兩種方法找出相似處\" loading=\"lazy\"></a><figcaption>原碼同時出現梯度平方估計與沿路徑累積的 W，分別接回 EWC 與 SI 的閱讀線索。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=1258s\" target=\"_blank\" rel=\"noopener\">原片 20:58</a></figcaption></figure><p>原 cell 35 的 RWalk 把兩個訊號放進保護係數：一個是 \\(F_i\\)，另一個是累積路徑 score。它在任務邊界用下面的比例形成新 score，再與舊 score 各取一半：</p><p>\\[s_i=\\frac{W_i}{0.5F_i\\Delta_i^2+0.1},\\qquad \\Omega_i\\leftarrow0.5\\Omega_i+0.5s_i.\\]</p><p>penalty 再用 \\(F_i+\\Omega_i\\) 乘上參數位移平方。原碼的 \\(W_i\\) 紀錄順序與上一節 SI 相同，會延後一步；它的 \\(F_i\\) 還有另一個值得實際追的迴圈。</p><p><a href=\"sources/pdf/hw14-rwalk-1801.10112v3.pdf\">RWalk 論文 §4.1–4.2</a> 的 EWC++ 是沿訓練 iteration 更新 Fisher EMA；路徑 score 按區間估計、把負值裁為 0，並對 Fisher 與 score 做各自的尺度正規化。HW14 類別採用的是任務結束後重讀 loaders 的版本。照原碼回答程式問題時，沿實際的迴圈與分母追值。</p>",
+      "html": "<figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000882.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000882.webp\" alt=\"RWalk 的重要性與 update 並用前兩種方法訊號的提示\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>RWalk 把 Fisher 與路徑貢獻放在同一個保護項；讀原碼時分別追它們的累積位置。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=882s\" target=\"_blank\" rel=\"noopener\">英文原片 14:42</a></figcaption></figure><p>原 cell 35 的 RWalk 把兩個訊號放進保護係數：一個是 \\(F_i\\)，另一個是累積路徑 score。它在任務邊界用下面的比例形成新 score，再與舊 score 各取一半：</p><p>\\[s_i=\\frac{W_i}{0.5F_i\\Delta_i^2+0.1},\\qquad \\Omega_i\\leftarrow0.5\\Omega_i+0.5s_i.\\]</p><p>penalty 再用 \\(F_i+\\Omega_i\\) 乘上參數位移平方。原碼的 \\(W_i\\) 紀錄順序與上一節 SI 相同，會延後一步；它的 \\(F_i\\) 還有另一個值得實際追的迴圈。</p><p><a href=\"sources/pdf/hw14-rwalk-1801.10112v3.pdf\">RWalk 論文 §4.1–4.2</a> 的 EWC++ 是沿訓練 iteration 更新 Fisher EMA；路徑 score 按區間估計、把負值裁為 0，並對 Fisher 與 score 做各自的尺度正規化。HW14 類別採用的是任務結束後重讀 loaders 的版本。照原碼回答程式問題時，沿實際的迴圈與分母追值。</p>",
       "kicker": ""
     },
     {
@@ -264,69 +323,87 @@
       "kicker": ""
     },
     {
+      "id": "scp-geometry-of-preservation",
+      "title": "SCP 想保留一團輸出，讓新任務還學得進去",
+      "html": "<p>把保護力加大，舊任務的敏感方向會比較難被改動；若連新任務需要的方向也被鎖得太緊，就會出現新任務學不進去的 intransigence。英文影片介紹 SCP 時，先從這個學習困難切入。</p><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000924.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000924.webp\" alt=\"SCP 以輸出分布距離處理 intransigence 與重要性過度估計的動機\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>保住舊能力的同時，還要留下學新任務的空間。SCP 從「希望保留什麼輸出性質」重新看這個取捨。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=924s\" target=\"_blank\" rel=\"noopener\">英文原片 15:24</a></figcaption></figure><p>接著看原圖的三組座標。每一點是舊任務輸入經過網路後的 response／representation；左邊先轉成機率，中間看向量範數，右邊看整團點的分布。</p><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000960.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000960.webp\" alt=\"EWC 的 KL、MAS 的 L2 範數變化與 SCP 的輸出分布對照\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>EWC 對照每筆 softmax 機率；MAS 圖中關注每筆 response 的 L2 範數變化；SCP 比較同一舊任務輸入所形成的整體 response 分布。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=960s\" target=\"_blank\" rel=\"noopener\">英文原片 16:00</a></figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"SCP 原圖比較的三種保留條件\" tabindex=\"0\"><table style=\"min-width:820px\"><thead><tr><th scope=\"col\">觀點</th><th scope=\"col\">前後比較什麼</th><th scope=\"col\">什麼變動容易被看見</th></tr></thead><tbody><tr><td>EWC 的機率觀點</td><td>舊任務同一個輸入，在新舊模型下的條件類別機率，以 KL 描述。</td><td>同一張圖對各類別分配的機率改變。</td></tr><tr><td>MAS 的輸出敏感度</td><td>每筆 response 的範數如何隨參數變動；原作業估計時使用平方 L2 範數。</td><td>輸出向量的長度改變；梯度指出哪些參數會影響這個量。</td></tr><tr><td>SCP 的分布觀點</td><td>把舊任務各輸入形成的 response 視為一個分布，比較新舊兩個分布。</td><td>整團輸出的形狀、位置或各處的機率質量改變。</td></tr></tbody></table></div><p>SCP 原文用「同一個 mode 內的移動」解釋空間從哪裡來：一些樣本可以在同一團點裡換位置，整體分布仍相近，模型就有機會利用這些變動適應新任務。這裡直接比較前後 response；正式訓練會把保留量在舊參數附近近似成加權二次懲罰，再交給重要性 \\(\\Omega\\) 去限制更新。</p><p>這張圖的縱橫軸都在輸出／表徵空間。讀它時，問的是「哪些輸出變動會被懲罰」，接下來再透過梯度回到參數。原文的 <a href=\"sources/pdf/hw14-scp-author-manuscript.pdf#page=4\">Figure 1 與 EWC 說明</a>、<a href=\"sources/pdf/hw14-scp-author-manuscript.pdf#page=5\">MAS 說明</a>、<a href=\"sources/pdf/hw14-scp-author-manuscript.pdf#page=7\">§3.3 的同一 mode 討論</a>可以一起對照。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "same-output-cloud-different-pairs",
+      "title": "交換、旋轉、平移：三種保留量各看見什麼",
+      "html": "<p>用兩筆舊輸出 \\(z(x_1)=(2,0)\\)、\\(z(x_2)=(4,1)\\) 做具體比較。兩筆都選類別 0；softmax 機率分別約為 \\((0.8808,0.1192)\\) 與 \\((0.9526,0.0474)\\)。我們讓新輸出保持原樣、互換、旋轉 90 度，或每個座標都加 1。</p><figure><a href=\"assets/figures/continual-learning-hw14-english2021/response-clouds.png\"><img src=\"assets/figures/continual-learning-hw14-english2021/response-clouds.png\" alt=\"兩筆 response 在保持、互換、旋轉與平移四種條件下的位置\" loading=\"lazy\" width=\"1700\" height=\"1360\"></a><figcaption>圓圈是舊 response，叉號是新 response，箭頭連接同一筆輸入。互換後圓圈與叉號仍佔據同一組位置，但兩筆輸入對應的位置交換了。</figcaption></figure><p>接著直接算三個量。第一欄是兩筆 \\(\\mathrm{KL}(p_{\\rm old}\\|p_{\\rm new})\\) 的平均；第二欄是每筆平方範數變化的絕對值平均；第三欄先選四個單位方向，把新舊點雲投影成一維，再積分 CDF 的平方差。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"四種 response 變化的實算結果\" tabindex=\"0\"><table style=\"min-width:800px\"><thead><tr><th scope=\"col\">變化</th><th scope=\"col\">平均 KL</th><th scope=\"col\">平均 |平方範數變化|</th><th scope=\"col\">四方向 CDF 平方差積分平均</th></tr></thead><tbody><tr><td>保持原樣</td><td>0</td><td>0</td><td>0</td></tr><tr><td>互換兩筆輸出</td><td>0.0358885244</td><td>13</td><td>0</td></tr><tr><td>旋轉 90°</td><td>3.0509546617</td><td>0</td><td>2.0972718241</td></tr><tr><td>每個座標加 1</td><td>0</td><td>9</td><td>0.4267766953</td></tr></tbody></table></div><p>互換時，兩個輸出位置與各自一半的機率質量都保留下來，分布距離為零；同一筆輸入的機率與長度卻改變了。這個例子中兩筆仍選類別 0，對應前面「同一群裡可以移動」的直覺。</p><p>旋轉保持每筆向量長度，所以平方範數的變化為零；點雲的位置和分類機率會變。平移 \\((1,1)\\) 則讓每筆 logits 都加上相同常數，softmax 的分子分母一起乘上 \\(e\\)，機率完全相同；向量長度和點雲位置跟著移動。三種觀察量就這樣對不同的變動產生反應。</p><figure><a href=\"assets/figures/continual-learning-hw14-english2021/preservation-observables.png\"><img src=\"assets/figures/continual-learning-hw14-english2021/preservation-observables.png\" alt=\"四種條件在 KL、平方範數變化與四方向 CDF 平方積分上的比較\" loading=\"lazy\" width=\"2040\" height=\"765\"></a><figcaption>每張子圖有自己的量與刻度。互換在分布欄為零，旋轉在範數欄為零，平移在 KL 欄為零。</figcaption></figure><p>把第三欄展開。對單位方向 \\(\\xi\\)，投影 \\(u=\\xi^\\top z\\)，CDF \\(F_\\xi(t)\\) 表示投影值小於等於 \\(t\\) 的機率。選</p><p>\\[\\xi_1=(1,0),\\quad \\xi_2=(0,1),\\quad \\xi_3=(1,1)/\\sqrt2,\\quad \\xi_4=(1,-1)/\\sqrt2,\\]</p><p>並計算</p><p>\\[Q_4=\\frac14\\sum_{\\ell=1}^4\\int_{\\mathbb R}[F_{{\\rm old},\\xi_\\ell}(t)-F_{{\\rm new},\\xi_\\ell}(t)]^2\\,dt.\\]</p><p>\\(Q_4\\) 是四個選定方向的平方距離平均，對應 \\(SC_2^2\\) 的有限方向近似量。原文 \\(SC_2\\) 的定義最外層有平方根，訓練 regularizer 使用 \\(SC_2^2\\)；見 <a href=\"sources/pdf/hw14-scp-author-manuscript.pdf#page=7\">Eq. 13–14</a>。</p><p>沿第一個方向，平移例從 \\([2,4]\\) 變成 \\([3,5]\\)。CDF 只在 \\([2,3)\\)、\\([4,5)\\) 相差 0.5，兩段的長度都是 1，因此積分為 \\(1(0.5)^2+1(0.5)^2=0.5\\)。其餘三個方向依序得到 \\(0.5,\\;1/\\sqrt2,\\;0\\)，平均就是 0.4267766953。</p><figure><a href=\"assets/figures/continual-learning-hw14-english2021/cdf-shift-integral.png\"><img src=\"assets/figures/continual-learning-hw14-english2021/cdf-shift-integral.png\" alt=\"一維平移例的兩個 CDF 與平方差面積\" loading=\"lazy\" width=\"1870\" height=\"680\"></a><figcaption>CDF 平方差只有兩塊高度 0.25、寬度 1 的面積，合計 0.5；這一欄算完後，再對四個方向取平均。</figcaption></figure><p>附檔以所有投影端點切開實數線，在每個區間計算常數 CDF 差。你可以直接改兩筆輸出的位置，觀察哪一個量先改變；完整四方向結果與新舊 argmax 都放在 <a href=\"experiments/output/continual-learning-hw14-english2021/results.json\">response_geometry 輸出</a>。</p>",
+      "kicker": ""
+    },
+    {
       "id": "scp-response-directions",
       "title": "SCP：先取平均輸出，再沿不同方向看敏感度",
-      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/01402.webp\"><img src=\"assets/frames/VwiwRr1k8n8/01402.webp\" alt=\"SCP 圖比較逐樣本輸出距離與輸出分布變化\" loading=\"lazy\"></a><figcaption>這張圖把閱讀焦點放到輸出分布。實作時，要進一步確認平均、投影與梯度平方各在哪一層迴圈。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=1402s\" target=\"_blank\" rel=\"noopener\">原片 23:22</a></figcaption></figure><p>在作者的 <a href=\"sources/pdf/hw14-scp-author-manuscript.pdf\">接受稿 Algorithm 1</a>，先用一組校準輸入 \\(x_1,\\ldots,x_N\\) 算平均 response：</p><p>\\[\\bar f(\\theta)=\\frac1N\\sum_n f(x_n;\\theta).\\]</p><p>再抽 \\(L\\) 個單位方向 \\(\\xi_l\\)，看每個投影 \\(\\rho_l=\\xi_l^\\top\\bar f(\\theta)\\) 對參數的敏感度。完整矩陣會平均梯度的外積；存對角線時，公式是：</p><p>\\[\\Omega_i=\\frac1L\\sum_{l=1}^{L}\\left(\\frac{\\partial \\rho_l}{\\partial\\theta_i}\\right)^2.\\]</p><p>這個順序有兩個不同的平均：<strong>對資料先取平均 response，是 Algorithm 1 的步驟；對投影方向則逐方向求梯度、平方，再平均。</strong>估計過程讀取輸入與模型 response，不讀 label。</p><figure><a href=\"assets/slides/ml2021-hw14/notebook-cell-038-scp.png\"><img src=\"assets/slides/ml2021-hw14/notebook-cell-038-scp.png\" alt=\"原 Notebook 引用的 SCP Algorithm 1，逐投影累加梯度外積\" loading=\"lazy\"></a><figcaption>原 Notebook cell 38 引用的 Algorithm 1。第 3–7 行沿每個投影方向更新矩陣；附檔保留對角線，因此累加的是逐參數梯度平方。</figcaption></figure>",
+      "html": "<figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000900.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000900.webp\" alt=\"SCP 的原論文與重要性估計是否需要標籤\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>SCP 從網路 response 的投影求重要性，估計這一段使用輸入與模型輸出。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=900s\" target=\"_blank\" rel=\"noopener\">英文原片 15:00</a></figcaption></figure><p>在作者的 <a href=\"sources/pdf/hw14-scp-author-manuscript.pdf\">接受稿 Algorithm 1</a>，先用一組校準輸入 \\(x_1,\\ldots,x_N\\) 算平均 response：</p><p>\\[\\bar f(\\theta)=\\frac1N\\sum_n f(x_n;\\theta).\\]</p><p>再抽 \\(L\\) 個單位方向 \\(\\xi_l\\)，看每個投影 \\(\\rho_l=\\xi_l^\\top\\bar f(\\theta)\\) 對參數的敏感度。完整矩陣會平均梯度的外積；存對角線時，公式是：</p><p>\\[\\Omega_i=\\frac1L\\sum_{l=1}^{L}\\left(\\frac{\\partial \\rho_l}{\\partial\\theta_i}\\right)^2.\\]</p><p>這個順序有兩個不同的平均：<strong>對資料先取平均 response，是 Algorithm 1 的步驟；對投影方向則逐方向求梯度、平方，再平均。</strong>估計過程讀取輸入與模型 response，不讀 label。</p><figure><a href=\"assets/slides/ml2021-hw14/notebook-cell-038-scp.png\"><img src=\"assets/slides/ml2021-hw14/notebook-cell-038-scp.png\" alt=\"原 Notebook 引用的 SCP Algorithm 1，逐投影累加梯度外積\" loading=\"lazy\" width=\"1656\" height=\"642\"></a><figcaption>原 Notebook cell 38 引用的 Algorithm 1。第 3–7 行沿每個投影方向更新矩陣；附檔保留對角線，因此累加的是逐參數梯度平方。</figcaption></figure>",
       "kicker": ""
     },
     {
       "id": "scp-opposite-directions",
       "title": "方向先加在一起，正反投影會互相消掉",
-      "html": "<p>原 <code>scp</code> cell 39 的註解描述逐投影反傳；實際執行則把所有投影加起來除以 \\(L\\)，只反傳一次，最後取梯度絕對值。可以把它寫成：</p><p>\\[\\Omega_i^{\\rm code}=\\left|\\frac{\\partial}{\\partial\\theta_i}\\left(\\frac1L\\sum_l\\rho_l\\right)\\right|.\\]</p><p>讓模型的平均輸出是 \\((w_1,w_2)\\)，取兩個單位方向 \\(\\xi_1=(1,0)\\)、\\(\\xi_2=(-1,0)\\)。兩個投影就是 \\(w_1\\) 與 \\(-w_1\\)。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"SCP 兩個相反方向\" tabindex=\"0\"><table style=\"min-width:610px\"><thead><tr><th>步驟</th><th>對第一個權重的結果</th></tr></thead><tbody><tr><td>原碼：先平均投影，再取 \\(|\\nabla|\\)</td><td>0</td></tr><tr><td>Algorithm 1 對角線：\\((1^2+(-1)^2)/2\\)</td><td>1</td></tr></tbody></table></div><p>附檔固定這兩個方向直接測原類別，得到重要性 \\((0,0)\\)；逐投影平方版本得到 \\((1,0)\\)。這個手工配對是用來暴露運算順序；一般隨機方向也會產生不同程度的抵消。</p><pre><code>model.eval()\nresponse = model(calibration_x).mean(0)\ndirection_rng = torch.Generator(device=response.device).manual_seed(2021)\ndirections = torch.randn(\n    100, response.numel(), generator=direction_rng,\n    device=response.device, dtype=response.dtype\n)\ndirections = F.normalize(directions, p=2, dim=1)\n\nparameters = tuple(model.parameters())\nimportance = [torch.zeros_like(p) for p in parameters]\n\nfor i, direction in enumerate(directions):\n    gradients = torch.autograd.grad(\n        direction @ response, parameters,\n        retain_graph=i &lt; len(directions) - 1\n    )\n    for out, gradient in zip(importance, gradients):\n        out.add_(gradient.detach().square() / len(directions))</code></pre><p>這段以 eval 模式估計重要性，保留參數梯度。固定 seed 2021 抽 100 個方向，放在與 response 相同的 device、dtype，再正規化成單位向量。原作業 \\(L=100\\)：沿這個逐方向版本會做 100 次梯度計算，原碼合併版本做一次。選演算法時，把重要性定義與反傳成本一起記下來。</p>",
+      "html": "<p>原 <code>scp</code> cell 39 的最外層逐一走過已見任務的 loaders，再走過各 batch。<strong>每個 batch 都先取自己的平均 response</strong>，重新抽 \\(L\\) 個單位方向，把該批所有投影平均後只反傳一次，取梯度絕對值。各批最後依 batch 數 \\(B\\) 等權平均：</p><p>\\[\\bar z_b=\\frac1{|b|}\\sum_{x\\in b}f_\\theta(x),\\qquad\\rho_{b\\ell}=\\xi_{b\\ell}^{\\top}\\bar z_b,\\]</p><p>\\[\\Omega_i^{\\rm code}=\\frac1B\\sum_{b=1}^B\\left|\\frac{\\partial}{\\partial\\theta_i}\\left(\\frac1L\\sum_{\\ell=1}^L\\rho_{b\\ell}\\right)\\right|.\\]</p><p>因此 8,192 張的大批與 1,808 張的尾批各佔同樣的一份權重。原註解描述逐投影反傳，實際執行走的是上式；上一節 Algorithm 1 的寫法則先對選定校準資料取平均 response，再對每個方向分別求梯度平方。</p><p>讓模型的平均輸出是 \\((w_1,w_2)\\)，取兩個單位方向 \\(\\xi_1=(1,0)\\)、\\(\\xi_2=(-1,0)\\)。兩個投影就是 \\(w_1\\) 與 \\(-w_1\\)。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"SCP 兩個相反方向\" tabindex=\"0\"><table style=\"min-width:610px\"><thead><tr><th scope=\"col\">步驟</th><th scope=\"col\">對第一個權重的結果</th></tr></thead><tbody><tr><td>原碼：先平均投影，再取 \\(|\\nabla|\\)</td><td>0</td></tr><tr><td>Algorithm 1 對角線：\\((1^2+(-1)^2)/2\\)</td><td>1</td></tr></tbody></table></div><p>附檔固定這兩個方向直接測原類別，得到重要性 \\((0,0)\\)；逐投影平方版本得到 \\((1,0)\\)。這個手工配對是用來暴露運算順序；一般隨機方向也會產生不同程度的抵消。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"方向先加在一起，正反投影會互相消掉：程式碼 1\"><code>model.eval()\nresponse = model(calibration_x).mean(0)\ndirection_rng = torch.Generator(device=response.device).manual_seed(2021)\ndirections = torch.randn(\n    100, response.numel(), generator=direction_rng,\n    device=response.device, dtype=response.dtype\n)\ndirections = F.normalize(directions, p=2, dim=1)\n\nparameters = tuple(model.parameters())\nimportance = [torch.zeros_like(p) for p in parameters]\n\nfor i, direction in enumerate(directions):\n    gradients = torch.autograd.grad(\n        direction @ response, parameters,\n        retain_graph=i &lt; len(directions) - 1\n    )\n    for out, gradient in zip(importance, gradients):\n        out.add_(gradient.detach().square() / len(directions))</code></pre><p>這段以 eval 模式估計重要性，保留參數梯度。固定 seed 2021 抽 100 個方向，放在與 response 相同的 device、dtype，再正規化成單位向量。原作業 \\(L=100\\)：沿這個逐方向版本會做 100 次梯度計算，原碼合併版本做一次。重要性的運算順序與梯度計算次數會一起改變。</p>",
       "kicker": ""
     },
     {
       "id": "three-orders-side-by-side",
       "title": "三個零：它們到底抵消了什麼？",
-      "html": "<figure><a href=\"assets/experiments/continual-learning-workshop/importance-order.png\"><img src=\"assets/experiments/continual-learning-workshop/importance-order.png\" alt=\"EWC、MAS、SCP 原碼順序與參考順序的三組數值長條圖\" loading=\"lazy\"></a><figcaption>三組都是直接呼叫原 Notebook 類別，再與明確定義的估計比較。EWC：0 對 0.25；MAS：0 對 2；SCP：0 對 1。每張圖顯示一個指定參數的重要性。</figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"重要性估計的觀察對象\" tabindex=\"0\"><table style=\"min-width:700px\"><thead><tr><th>方法</th><th>用來估計的量</th><th>本作業估計時讀 label？</th><th>本次核對重點</th></tr></thead><tbody><tr><td>EWC</td><td>標籤 CE 梯度平方</td><td>是</td><td>每例平方，再按例平均</td></tr><tr><td>MAS</td><td>平方輸出範數的敏感度</td><td>否</td><td>每例取絕對值，再平均</td></tr><tr><td>SI</td><td>task 梯度 × 實際更新位移</td><td>是，透過分類 loss</td><td>step 後記錄最後一次位移</td></tr><tr><td>RWalk</td><td>Fisher 與路徑 score</td><td>是</td><td>衰減時機、score 尺度</td></tr><tr><td>SCP</td><td>平均 response 的投影梯度</td><td>否</td><td>每方向平方，再平均</td></tr></tbody></table></div><p>「不讀標籤」描述的是表中的重要性估計；新任務的數字分類訓練仍用 CE 與標籤。把這張表和原 class 放在旁邊，沿 <code>mean</code>、<code>backward</code>、<code>abs</code>、<code>square</code> 的先後順序讀，常能比只看方法名稱更快找到差異。</p>",
+      "html": "<figure><a href=\"assets/experiments/continual-learning-workshop/importance-order.png\"><img src=\"assets/experiments/continual-learning-workshop/importance-order.png\" alt=\"EWC、MAS、SCP 原碼順序與參考順序的三組數值長條圖\" loading=\"lazy\" width=\"1785\" height=\"680\"></a><figcaption>三組都是直接呼叫原 Notebook 類別，再與明確定義的估計比較。EWC：0 對 0.25；MAS：0 對 2；SCP：0 對 1。每張圖顯示一個指定參數的重要性。</figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"重要性估計的觀察對象\" tabindex=\"0\"><table style=\"min-width:700px\"><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">用來估計的量</th><th scope=\"col\">本作業估計時讀 label？</th><th scope=\"col\">本次核對重點</th></tr></thead><tbody><tr><td>EWC</td><td>標籤 CE 梯度平方</td><td>是</td><td>每例平方，再按例平均</td></tr><tr><td>MAS</td><td>平方輸出範數的敏感度</td><td>否</td><td>每例取絕對值，再平均</td></tr><tr><td>SI</td><td>task 梯度 × 實際更新位移</td><td>是，透過分類 loss</td><td>step 後記錄最後一次位移</td></tr><tr><td>RWalk</td><td>Fisher 與路徑 score</td><td>是</td><td>衰減時機、score 尺度</td></tr><tr><td>SCP</td><td>平均 response 的投影梯度</td><td>否</td><td>每方向平方，再平均</td></tr></tbody></table></div><p>「不讀標籤」描述的是表中的重要性估計；新任務的數字分類訓練仍用 CE 與標籤。把這張表和原 class 放在旁邊，沿 <code>mean</code>、<code>backward</code>、<code>abs</code>、<code>square</code> 的先後順序讀，常能比只看方法名稱更快找到差異。</p>",
       "kicker": ""
     },
     {
       "id": "run-the-small-study",
       "title": "把三組小訓練跑起來",
-      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/00507.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00507.webp\" alt=\"助教影片中五種排列的 MNIST 圖像網格\" loading=\"lazy\"></a><figcaption>同一張基底圖在五個任務的樣子。附檔先固定圖片 ID，再把五份 permutation 套上去。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=507s\" target=\"_blank\" rel=\"noopener\">原片 8:27</a></figcaption></figure><p>從專案根目錄執行：</p><pre><code>python experiments/continual_learning_workshop.py</code></pre><p>程式使用本地 <code>sources/data/mnist/</code> 的四個 IDX gzip 檔，以 PyTorch 讀原始像素；模型類別取自附存的官方 Notebook。完整可讀的輸出在 <a href=\"experiments/output/continual-learning-workshop/checks.json\">checks.json</a>，模型與 SI 狀態在 <a href=\"experiments/output/continual-learning-workshop/si-checkpoint.pt\">si-checkpoint.pt</a>。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"三組小訓練共同設定\" tabindex=\"0\"><table style=\"min-width:680px\"><thead><tr><th>項目</th><th>設定</th></tr></thead><tbody><tr><td>資料</td><td>1,000 train / 200 valid / 500 test；每類等量</td></tr><tr><td>任務</td><td>原順序 + 四個固定排列</td></tr><tr><td>初始化</td><td>三組共用 torch seed 2021 的同一份 state_dict</td></tr><tr><td>訓練</td><td>每任務 10 epochs；batch 128；尾批 104 也更新</td></tr><tr><td>optimizer</td><td>Adam，learning rate 0.0001；每個任務重設</td></tr><tr><td>batch 順序</td><td>每任務、每輪有固定 seed，三組完全相同</td></tr><tr><td>選用權重</td><td>固定保留第 10 輪；valid 僅記錄，未做 early stopping</td></tr><tr><td>方法</td><td>baseline λ=0；逐例／逐 task EWC λ=100；step 後 SI λ=1、ε=0.1</td></tr><tr><td>計算量</td><td>每輪 8 updates；每組 400 updates、50,000 次樣本呈現</td></tr></tbody></table></div><p>「50,000 次呈現」來自 \\(1{,}000\\times10\\times5\\)，基底訓練圖片共有 1,000 張。EWC 另外在前四個任務結束時，各用 100 張訓練子集估重要性。三組學完第一個任務後，逐參數最大差異都是 0，確認此時沒有舊任務懲罰把比較起點帶偏。</p><p>本次環境是 CPU、2 threads、PyTorch 2.15.0。三個 arm 的訓練、逐輪驗證及重要性處理，分別約 7.21、11.27、13.26 秒；完整程式含算例與作圖約 35.09 秒。原始結果保存 150 筆逐輪紀錄與 211 項通過檢查。</p><p>要把前面的片段接到同一個模型，可以先在專案根目錄執行下面的初始化。之後的 <code>x</code>、<code>y</code> 就是目前任務的一批資料。</p><pre><code>import copy\nimport torch\nimport torch.nn.functional as F\nfrom experiments.continual_learning_workshop import (\n    load_source, load_idx, fixed_split, normalize_images,\n    snapshot, empirical_fisher, SIAfterStep,\n)\n\nimages = load_idx(&quot;train-images-idx3-ubyte.gz&quot;)\nlabels = load_idx(&quot;train-labels-idx1-ubyte.gz&quot;).long()\ntrain_ids, valid_ids = fixed_split(labels, 100, 20, 2021)\ntrain_x = normalize_images(images[train_ids])\ntrain_y = labels[train_ids]\nvalid_x = normalize_images(images[valid_ids])\nvalid_y = labels[valid_ids]\ntest_images = load_idx(&quot;t10k-images-idx3-ubyte.gz&quot;)\ntest_labels = load_idx(&quot;t10k-labels-idx1-ubyte.gz&quot;).long()\ntest_ids, _ = fixed_split(test_labels, 50, 0, 2022)\ntest_x = normalize_images(test_images[test_ids])\n\n_, source = load_source()\ntorch.manual_seed(2021)\nmodel = source[&quot;Model&quot;]()\noptimizer = torch.optim.Adam(model.parameters(), lr=1e-4)\nregularizer = SIAfterStep(model)\nlam = 1.0\nx, y = train_x[:8], train_y[:8]\ncalibration_x, calibration_y = x, y</code></pre>",
+      "html": "<figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000414.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000414.webp\" alt=\"訓練前視覺化前三種像素排列與每類數字\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>先看同一欄的數字如何隨排列改變，再開始比較方法。固定排列的資料流程應在每組實驗共用。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=414s\" target=\"_blank\" rel=\"noopener\">英文原片 6:54</a></figcaption></figure><p>從專案根目錄執行：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"把三組小訓練跑起來：程式碼 1\"><code>python experiments/continual_learning_workshop.py</code></pre><p>程式使用本地 <code>sources/data/mnist/</code> 的四個 IDX gzip 檔，以 PyTorch 讀原始像素；模型類別取自附存的官方 Notebook。完整可讀的輸出在 <a href=\"experiments/output/continual-learning-workshop/checks.json\">checks.json</a>，模型與 SI 狀態在 <a href=\"experiments/output/continual-learning-workshop/si-checkpoint.pt\">si-checkpoint.pt</a>。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"三組小訓練共同設定\" tabindex=\"0\"><table style=\"min-width:680px\"><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">設定</th></tr></thead><tbody><tr><td>資料</td><td>1,000 train / 200 valid / 500 test；每類等量</td></tr><tr><td>任務</td><td>原順序 + 四個固定排列</td></tr><tr><td>初始化</td><td>三組共用 torch seed 2021 的同一份 state_dict</td></tr><tr><td>訓練</td><td>每任務 10 epochs；batch 128；尾批 104 也更新</td></tr><tr><td>optimizer</td><td>Adam，learning rate 0.0001；每個任務重設</td></tr><tr><td>batch 順序</td><td>每任務、每輪有固定 seed，三組完全相同</td></tr><tr><td>選用權重</td><td>固定保留第 10 輪；valid 僅記錄，未做 early stopping</td></tr><tr><td>方法</td><td>baseline λ=0；逐例／逐 task EWC λ=100；step 後 SI λ=1、ε=0.1</td></tr><tr><td>計算量</td><td>每輪 8 updates；每組 400 updates、50,000 次樣本呈現</td></tr></tbody></table></div><p>「50,000 次呈現」來自 \\(1{,}000\\times10\\times5\\)，基底訓練圖片共有 1,000 張。EWC 另外在前四個任務結束時，各用 100 張訓練子集估重要性。三組學完第一個任務後，逐參數最大差異都是 0，確認此時沒有舊任務懲罰把比較起點帶偏。</p><p>本次環境是 CPU、2 threads、PyTorch 2.15.0。三個 arm 的訓練、逐輪驗證及重要性處理，分別約 7.21、11.27、13.26 秒；完整程式含算例與作圖約 35.09 秒。原始結果保存 150 筆逐輪紀錄與 211 項通過檢查。</p><p>要把前面的片段接到同一個模型，可以先在專案根目錄執行下面的初始化。之後的 <code>x</code>、<code>y</code> 就是目前任務的一批資料。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"把三組小訓練跑起來：程式碼 2\"><code>import copy\nimport torch\nimport torch.nn.functional as F\nfrom experiments.continual_learning_workshop import (\n    load_source, load_idx, fixed_split, normalize_images,\n    snapshot, empirical_fisher, SIAfterStep,\n)\n\nimages = load_idx(&quot;train-images-idx3-ubyte.gz&quot;)\nlabels = load_idx(&quot;train-labels-idx1-ubyte.gz&quot;).long()\ntrain_ids, valid_ids = fixed_split(labels, 100, 20, 2021)\ntrain_x = normalize_images(images[train_ids])\ntrain_y = labels[train_ids]\nvalid_x = normalize_images(images[valid_ids])\nvalid_y = labels[valid_ids]\ntest_images = load_idx(&quot;t10k-images-idx3-ubyte.gz&quot;)\ntest_labels = load_idx(&quot;t10k-labels-idx1-ubyte.gz&quot;).long()\ntest_ids, _ = fixed_split(test_labels, 50, 0, 2022)\ntest_x = normalize_images(test_images[test_ids])\n\n_, source = load_source()\ntorch.manual_seed(2021)\nmodel = source[&quot;Model&quot;]()\noptimizer = torch.optim.Adam(model.parameters(), lr=1e-4)\nregularizer = SIAfterStep(model)\nlam = 1.0\nx, y = train_x[:8], train_y[:8]\ncalibration_x, calibration_y = x, y</code></pre>",
       "kicker": ""
     },
     {
       "id": "read-real-matrices",
       "title": "EWC 多保留了任務 1，也少拿了任務 5 的兩題",
-      "html": "<figure><a href=\"assets/experiments/continual-learning-workshop/validation-matrices.png\"><img src=\"assets/experiments/continual-learning-workshop/validation-matrices.png\" alt=\"三種方法在五個任務完成後的驗證準確率矩陣\" loading=\"lazy\"></a><figcaption>列是已完成的訓練任務，欄是被考的任務；數字單位是百分比。空白區域是這次沒有量測的未來任務。三組最上面的 86.0 相同。</figcaption></figure><p>先看最後一列，每個任務都有 200 張驗證圖：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"第五任務結束的驗證成績\" tabindex=\"0\"><table style=\"min-width:700px\"><thead><tr><th>方法</th><th>任務1</th><th>任務2</th><th>任務3</th><th>任務4</th><th>任務5</th><th>平均</th></tr></thead><tbody><tr><td>baseline</td><td>76.5%</td><td>80.5%</td><td>83.5%</td><td>87.5%</td><td>86.5%</td><td>82.9%</td></tr><tr><td>EWC</td><td>82.5%</td><td>84.0%</td><td>83.5%</td><td>85.5%</td><td>85.5%</td><td>84.2%</td></tr><tr><td>SI</td><td>76.5%</td><td>80.5%</td><td>83.5%</td><td>87.5%</td><td>86.5%</td><td>82.9%</td></tr></tbody></table></div><p>EWC 的任務 1 從基線 153/200 提高到 165/200，多答對 12 張；任務 2 多 7 張。任務 4 少 4 張，任務 5 少 2 張，五個任務合計多 13 張，平均增加 1.3 個百分點。這是這組固定資料、固定初始化與 \\(\\lambda=100\\) 的實際取捨。</p><p>SI 的最後一列和基線相同，但中途矩陣略有差異。最後一輪，EWC 的平均 CE 是 0.318889、總 loss 是 0.568984，加權保護項約 0.250095；SI 分別是 0.248241、0.248602，保護項約 0.00036035。在這個設定，SI 加上的拉力很小。下一次若調它的 \\(\\lambda\\)，可以同時追這三欄與舊任務成績，觀察係數改動實際帶來多少效果。</p>",
+      "html": "<figure><a href=\"assets/experiments/continual-learning-workshop/validation-matrices.png\"><img src=\"assets/experiments/continual-learning-workshop/validation-matrices.png\" alt=\"三種方法在五個任務完成後的驗證準確率矩陣\" loading=\"lazy\" width=\"2380\" height=\"765\"></a><figcaption>列是已完成的訓練任務，欄是被考的任務；數字單位是百分比。空白區域是這次沒有量測的未來任務。三組最上面的 86.0 相同。</figcaption></figure><p>先看最後一列，每個任務都有 200 張驗證圖：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"第五任務結束的驗證成績\" tabindex=\"0\"><table style=\"min-width:700px\"><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">任務1</th><th scope=\"col\">任務2</th><th scope=\"col\">任務3</th><th scope=\"col\">任務4</th><th scope=\"col\">任務5</th><th scope=\"col\">平均</th></tr></thead><tbody><tr><td>baseline</td><td>76.5%</td><td>80.5%</td><td>83.5%</td><td>87.5%</td><td>86.5%</td><td>82.9%</td></tr><tr><td>EWC</td><td>82.5%</td><td>84.0%</td><td>83.5%</td><td>85.5%</td><td>85.5%</td><td>84.2%</td></tr><tr><td>SI</td><td>76.5%</td><td>80.5%</td><td>83.5%</td><td>87.5%</td><td>86.5%</td><td>82.9%</td></tr></tbody></table></div><p>EWC 的任務 1 從基線 153/200 提高到 165/200，多答對 12 張；任務 2 多 7 張。任務 4 少 4 張，任務 5 少 2 張，五個任務合計多 13 張，平均增加 1.3 個百分點。這是這組固定資料、固定初始化與 \\(\\lambda=100\\) 的實際取捨。</p><p>SI 的最後一列和基線相同，但中途矩陣略有差異。最後一輪，EWC 的平均 CE 是 0.318889、總 loss 是 0.568984，加權保護項約 0.250095；SI 分別是 0.248241、0.248602，保護項約 0.00036035。在這個設定，SI 加上的拉力很小。下一次若調它的 \\(\\lambda\\)，可以同時追這三欄與舊任務成績，觀察係數改動實際帶來多少效果。</p>",
       "kicker": ""
     },
     {
       "id": "bwt-forgetting",
       "title": "BWT 的基準是剛學完；forgetting 的基準是曾經最好",
-      "html": "<p>完成 \\(K\\) 個任務後，BWT 比較每個舊任務「現在」與「剛學完」：</p><p>\\[\\operatorname{BWT}=\\frac1{K-1}\\sum_{j=1}^{K-1}(R_{K,j}-R_{j,j}).\\]</p><p>這裡的 forgetting 則比較現在與先前各任務結束時量到的最佳成績：</p><p>\\[F_K=\\frac1{K-1}\\sum_{j=1}^{K-1}\\left(\\max_{j\\le l&lt;K}R_{l,j}-R_{K,j}\\right).\\]</p><p>兩個量都先以比例算，乘 100 後用百分點解讀。先用三個任務的手算矩陣：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"三任務指標手算\" tabindex=\"0\"><table style=\"min-width:530px\"><thead><tr><th>完成任務</th><th>任務1</th><th>任務2</th><th>任務3</th></tr></thead><tbody><tr><td>1</td><td>90%</td><td>10%</td><td>10%</td></tr><tr><td>2</td><td>95%</td><td>85%</td><td>10%</td></tr><tr><td>3</td><td>65%</td><td>90%</td><td>80%</td></tr></tbody></table></div><p>最終平均是 \\((65+90+80)/3=78.333\\%\\)。BWT 是 \\([(65-90)+(90-85)]/2=-10\\) 個百分點；forgetting 是 \\([(95-65)+(85-90)]/2=12.5\\) 個百分點。第二個舊任務後來更好，它的 forgetting 項是 −5；本篇公式保留這個負值。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"本次三組矩陣的指標\" tabindex=\"0\"><table style=\"min-width:650px\"><thead><tr><th>方法</th><th>平均準確率</th><th>BWT（百分點）</th><th>forgetting（百分點）</th></tr></thead><tbody><tr><td>baseline</td><td>82.9%</td><td>−4.375</td><td>4.375</td></tr><tr><td>EWC</td><td>84.2%</td><td>−2.375</td><td>2.625</td></tr><tr><td>SI</td><td>82.9%</td><td>−4.500</td><td>4.500</td></tr></tbody></table></div><p>EWC 任務 1 曾從 86% 改善到 87%，所以它的最佳舊成績高於對角線，兩個指標的絕對值會有差異。基準公式分別對照 <a href=\"https://papers.nips.cc/paper/7225-gradient-episodic-memory-for-continual-learning.pdf\">GEM §2</a> 與 <a href=\"sources/pdf/hw14-rwalk-1801.10112v3.pdf\">RWalk §3</a>。</p><p>若要算 forward transfer，就要另量每個新任務開始學之前的成績，以及隨機初始化在該任務的基準。本次保存的三角矩陣用來算 retention 與 BWT；接著擴實驗時，把這兩組評量加入。</p>",
+      "html": "<p>完成 \\(K\\) 個任務後，BWT 比較每個舊任務「現在」與「剛學完」：</p><p>\\[\\operatorname{BWT}=\\frac1{K-1}\\sum_{j=1}^{K-1}(R_{K,j}-R_{j,j}).\\]</p><p>這裡的 forgetting 則比較現在與先前各任務結束時量到的最佳成績：</p><p>\\[F_K=\\frac1{K-1}\\sum_{j=1}^{K-1}\\left(\\max_{j\\le l&lt;K}R_{l,j}-R_{K,j}\\right).\\]</p><p>兩個量都先以比例算，乘 100 後用百分點解讀。先用三個任務的手算矩陣：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"三任務指標手算\" tabindex=\"0\"><table style=\"min-width:530px\"><thead><tr><th scope=\"col\">完成任務</th><th scope=\"col\">任務1</th><th scope=\"col\">任務2</th><th scope=\"col\">任務3</th></tr></thead><tbody><tr><td>1</td><td>90%</td><td>10%</td><td>10%</td></tr><tr><td>2</td><td>95%</td><td>85%</td><td>10%</td></tr><tr><td>3</td><td>65%</td><td>90%</td><td>80%</td></tr></tbody></table></div><p>最終平均是 \\((65+90+80)/3=78.333\\%\\)。BWT 是 \\([(65-90)+(90-85)]/2=-10\\) 個百分點；forgetting 是 \\([(95-65)+(85-90)]/2=12.5\\) 個百分點。第二個舊任務後來更好，它的 forgetting 項是 −5；本篇公式保留這個負值。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"本次三組矩陣的指標\" tabindex=\"0\"><table style=\"min-width:650px\"><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">平均準確率</th><th scope=\"col\">BWT（百分點）</th><th scope=\"col\">forgetting（百分點）</th></tr></thead><tbody><tr><td>baseline</td><td>82.9%</td><td>−4.375</td><td>4.375</td></tr><tr><td>EWC</td><td>84.2%</td><td>−2.375</td><td>2.625</td></tr><tr><td>SI</td><td>82.9%</td><td>−4.500</td><td>4.500</td></tr></tbody></table></div><p>EWC 任務 1 曾從 86% 改善到 87%，所以它的最佳舊成績高於對角線，兩個指標的絕對值會有差異。基準公式分別對照 <a href=\"https://papers.nips.cc/paper/7225-gradient-episodic-memory-for-continual-learning.pdf\">GEM §2</a> 與 <a href=\"sources/pdf/hw14-rwalk-1801.10112v3.pdf\">RWalk §3</a>。</p><p>若要算 forward transfer，就要另量每個新任務開始學之前的成績，以及隨機初始化在該任務的基準。本次保存的三角矩陣用來算 retention 與 BWT；接著擴實驗時，把這兩組評量加入。</p>",
       "kicker": ""
     },
     {
       "id": "curves-and-heldout",
       "title": "曲線一下掉很多，先看平均裡加進了誰",
-      "html": "<figure><a href=\"assets/experiments/continual-learning-workshop/training-and-retention.png\"><img src=\"assets/experiments/continual-learning-workshop/training-and-retention.png\" alt=\"左側逐輪已見任務平均驗證曲線與右側最後五任務測試成績\" loading=\"lazy\"></a><figcaption>左圖每十輪換一個任務，平均的項目也增加；右圖是在五個任務全部訓練結束後，對原 test split 的固定 500 張基底圖片套五種排列評量。</figcaption></figure><p>以基線為例，第十輪只考任務 1，準確率是 86%。第十一輪開始學任務 2，任務 1 是 85.5%、新任務是 49%，平均就變成 \\((85.5+49)/2=67.25\\%\\)。這次曲線下降 18.75 個百分點，其中舊任務本身只下降 0.5 個百分點。保存各任務欄位，才能看清楚平均數裡發生了什麼。</p><p>五個任務全部完成後，再取原 test split 中每類 50 張、共 500 張圖片評量：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"最後測試結果\" tabindex=\"0\"><table style=\"min-width:700px\"><thead><tr><th>方法</th><th>任務1</th><th>任務2</th><th>任務3</th><th>任務4</th><th>任務5</th><th>平均</th></tr></thead><tbody><tr><td>baseline</td><td>73.4%</td><td>75.0%</td><td>80.6%</td><td>83.8%</td><td>84.6%</td><td>79.48%</td></tr><tr><td>EWC</td><td>79.4%</td><td>77.6%</td><td>79.4%</td><td>80.4%</td><td>83.4%</td><td>80.04%</td></tr><tr><td>SI</td><td>73.2%</td><td>75.0%</td><td>80.4%</td><td>84.0%</td><td>84.6%</td><td>79.44%</td></tr></tbody></table></div><p>EWC 在這批測試上的改善仍集中於前兩個任務，後面幾個任務付出代價。若下一輪目標是「最早任務至少保留 80%」，就以任務 1 的驗證分數檢查條件；若目標是平均效能，則用 \\(A_5\\) 排序，並列出最新任務分數。</p><figure><a href=\"assets/frames/VwiwRr1k8n8/01310.webp\"><img src=\"assets/frames/VwiwRr1k8n8/01310.webp\" alt=\"SCP 投影片用不願接受新知的角色說明 intransigence\" loading=\"lazy\"></a><figcaption>保護舊參數太強，也可能讓新任務難以學進去。讀實驗時，把舊任務保留與新任務適應一起看。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=1310s\" target=\"_blank\" rel=\"noopener\">原片 21:50</a></figcaption></figure><p>RWalk 論文把 intransigence 定義成：當前任務的成績與一個能接觸所有已見任務資料、共同訓練的參考模型之間的差。本次表格直接報告最新任務準確率；要量論文的 intransigence，下一個實驗需再訓練那個 joint reference。</p>",
+      "html": "<figure><a href=\"assets/experiments/continual-learning-workshop/training-and-retention.png\"><img src=\"assets/experiments/continual-learning-workshop/training-and-retention.png\" alt=\"左側逐輪已見任務平均驗證曲線與右側最後五任務測試成績\" loading=\"lazy\" width=\"2040\" height=\"765\"></a><figcaption>左圖每十輪換一個任務，平均的項目也增加；右圖是在五個任務全部訓練結束後，對原 test split 的固定 500 張基底圖片套五種排列評量。</figcaption></figure><p>以基線為例，第十輪只考任務 1，準確率是 86%。第十一輪開始學任務 2，任務 1 是 85.5%、新任務是 49%，平均就變成 \\((85.5+49)/2=67.25\\%\\)。這次曲線下降 18.75 個百分點，其中舊任務本身只下降 0.5 個百分點。保存各任務欄位，才能看清楚平均數裡發生了什麼。</p><p>五個任務全部完成後，再取原 test split 中每類 50 張、共 500 張圖片評量：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"最後測試結果\" tabindex=\"0\"><table style=\"min-width:700px\"><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">任務1</th><th scope=\"col\">任務2</th><th scope=\"col\">任務3</th><th scope=\"col\">任務4</th><th scope=\"col\">任務5</th><th scope=\"col\">平均</th></tr></thead><tbody><tr><td>baseline</td><td>73.4%</td><td>75.0%</td><td>80.6%</td><td>83.8%</td><td>84.6%</td><td>79.48%</td></tr><tr><td>EWC</td><td>79.4%</td><td>77.6%</td><td>79.4%</td><td>80.4%</td><td>83.4%</td><td>80.04%</td></tr><tr><td>SI</td><td>73.2%</td><td>75.0%</td><td>80.4%</td><td>84.0%</td><td>84.6%</td><td>79.44%</td></tr></tbody></table></div><p>EWC 在這批測試上的改善仍集中於前兩個任務，後面幾個任務付出代價。若下一輪目標是「最早任務至少保留 80%」，就以任務 1 的驗證分數檢查條件；若目標是平均效能，則用 \\(A_5\\) 排序，並列出最新任務分數。</p><figure><a href=\"assets/frames/VwiwRr1k8n8/01310.webp\"><img src=\"assets/frames/VwiwRr1k8n8/01310.webp\" alt=\"SCP 投影片用不願接受新知的角色說明 intransigence\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>保護舊參數太強，也可能讓新任務難以學進去。讀實驗時，把舊任務保留與新任務適應一起看。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=1310s\" target=\"_blank\" rel=\"noopener\">原片 21:50</a></figcaption></figure><p>RWalk 論文把 intransigence 定義成：當前任務的成績與一個能接觸所有已見任務資料、共同訓練的參考模型之間的差。本次表格直接報告最新任務準確率；要量論文的 intransigence，下一個實驗需再訓練那個 joint reference。</p>",
       "kicker": ""
     },
     {
       "id": "original-saved-curves",
       "title": "回頭讀原 Notebook 的六條保存曲線",
-      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/00294.webp\"><img src=\"assets/frames/VwiwRr1k8n8/00294.webp\" alt=\"助教列出的六種方法清單\" loading=\"lazy\"></a><figcaption>原作業提供 baseline、EWC、MAS、SI、RWalk、SCP 六組程式。讀保存曲線時，和各 class 的實際運算一起看。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=294s\" target=\"_blank\" rel=\"noopener\">原片 4:54</a></figcaption></figure><figure><a href=\"assets/experiments/continual-learning-workshop/source-saved-histories.png\"><img src=\"assets/experiments/continual-learning-workshop/source-saved-histories.png\" alt=\"原 HW14 Notebook 保存的六組各五十點平均準確率曲線\" loading=\"lazy\"></a><figcaption>這張圖從官方 Notebook 的 stream 輸出逐值重畫，未重新訓練。每條有 50 點，縱軸是當時已見任務的平均準確率。</figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"原 Notebook 的保存輸出\" tabindex=\"0\"><table style=\"min-width:520px\"><thead><tr><th>原 class</th><th>λ</th><th>最後平均準確率</th></tr></thead><tbody><tr><td>baseline</td><td>0</td><td>83.720%</td></tr><tr><td>ewc</td><td>100</td><td>91.094%</td></tr><tr><td>mas</td><td>0.1</td><td>95.094%</td></tr><tr><td>si</td><td>1</td><td>90.428%</td></tr><tr><td>rwalk</td><td>100</td><td>93.986%</td></tr><tr><td>scp</td><td>100</td><td>92.624%</td></tr></tbody></table></div><p>這六組結果來自原來的資料流與各 class 版本：重要性估計會讀已見任務的 test loaders，每個方法另建模型，原碼沒有固定模型與 batch 的 PyTorch seed。表裡 MAS 是最高的保存結果；要重新比較方法，沿本篇的共同初始權重、固定資料與分開校準／驗證設定再跑。</p><p>原輸出只保存每輪的任務平均值。若想回答「SCP 的任務 1 最後剩多少」，重新跑時就在 evaluate 之後保存 <code>validation_by_task</code> 與 \\(R\\) 矩陣；一個平均值容納了多種可能的各任務分數。</p>",
+      "html": "<figure><a href=\"assets/frames/ITmtJoy2PfA/frame-000234.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-000234.webp\" alt=\"baseline、EWC、MAS、SI、RWalk、SCP 的原作業比較範圍\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>六條保存曲線對應這六組原作業設定，五種保護方法沿同一個固定 MLP 比較。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=234s\" target=\"_blank\" rel=\"noopener\">英文原片 3:54</a></figcaption></figure><figure><a href=\"assets/experiments/continual-learning-workshop/source-saved-histories.png\"><img src=\"assets/experiments/continual-learning-workshop/source-saved-histories.png\" alt=\"原 HW14 Notebook 保存的六組各五十點平均準確率曲線\" loading=\"lazy\" width=\"1870\" height=\"765\"></a><figcaption>這張圖從官方 Notebook 的 stream 輸出逐值重畫，未重新訓練。每條有 50 點，縱軸是當時已見任務的平均準確率。</figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"原 Notebook 的保存輸出\" tabindex=\"0\"><table style=\"min-width:520px\"><thead><tr><th scope=\"col\">原 class</th><th scope=\"col\">λ</th><th scope=\"col\">最後平均準確率</th></tr></thead><tbody><tr><td>baseline</td><td>0</td><td>83.720%</td></tr><tr><td>ewc</td><td>100</td><td>91.094%</td></tr><tr><td>mas</td><td>0.1</td><td>95.094%</td></tr><tr><td>si</td><td>1</td><td>90.428%</td></tr><tr><td>rwalk</td><td>100</td><td>93.986%</td></tr><tr><td>scp</td><td>100</td><td>92.624%</td></tr></tbody></table></div><p>這六組結果來自原來的資料流與各 class 版本：重要性估計會讀已見任務的 test loaders，每個方法另建模型，原碼沒有固定模型與 batch 的 PyTorch seed。表裡 MAS 是最高的保存結果；要重新比較方法，沿本篇的共同初始權重、固定資料與分開校準／驗證設定再跑。</p><p>原輸出只保存每輪的任務平均值。若想回答「SCP 的任務 1 最後剩多少」，重新跑時就在 evaluate 之後保存 <code>validation_by_task</code> 與 \\(R\\) 矩陣；一個平均值容納了多種可能的各任務分數。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "follow-the-english-notebook",
+      "title": "把講義裡的數字自己跑一次",
+      "html": "<p><a href=\"notebooks/continual-learning-hw14-english2021.ipynb\">HW14 英文版練習 Notebook</a>把這篇的原碼與新算例接在一起。你可以從像素排列與固定 MLP 開始，接著計算 \\(\\lambda\\) 的解析最佳點、SI 雙參數兩步路徑、三種輸出保留量，再讀原作業保存的曲線與本篇先前實跑的成績矩陣。</p><p>Notebook 的原碼反例會直接載入官方類別，因此 EWC 的梯度抵消、MAS 的絕對值順序、SCP 的投影合併，以及 SI／RWalk 的更新時點，都會在執行結果裡出現。新算例用 float64 計算，原作業類別則沿其 tensor 設定執行。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"把講義裡的數字自己跑一次：程式碼 1\"><code>.qa/torch-env/Scripts/python.exe experiments/continual_learning_hw14_english2021.py</code></pre><p>這條指令會重算新例子、執行 29 項原碼算例核對，並輸出五張圖到 <code>assets/figures/continual-learning-hw14-english2021</code>。數字位於 <a href=\"experiments/output/continual-learning-hw14-english2021/results.json\">results.json</a>，可直接對照本篇表格。</p><p>想看步長的影響，將 <code>si_two_parameters(learning_rate=.05)</code> 和原來的 0.1 比較；想看保護強度，就把 <code>lambda_tradeoff(lambdas=(.5,))</code> 的最佳點放回圖上。Notebook 已把這兩個改值放進可執行格子。</p><p>三組完整的小資料訓練則沿前面的 <a href=\"experiments/continual_learning_workshop.py\">continual_learning_workshop.py</a> 執行。它們的訓練設定、150 個 epoch 紀錄與原始成績矩陣保存在 <a href=\"experiments/output/continual-learning-workshop/checks.json\">既有實跑結果</a>；在 Notebook 裡讀到的這一段，標題與檔案路徑都會指出它來自哪次實驗。</p><p>這份 Notebook 共 32 格，其中 16 格程式碼，已逐格執行，內嵌 7 張圖。後段包含改 learning rate 與 \\(\\lambda\\) 的結果，方便接著試自己的數值。</p>",
       "kicker": ""
     },
     {
       "id": "checkpoint-more-than-model",
       "title": "換任務或續訓，把重要性也一起存",
-      "html": "<p>持續學習的狀態散在幾個地方。只存目前權重，再從頭建立 regularizer，下一步的保護項會改變。附檔 SI checkpoint 保存：</p><ul><li>模型的 <code>state_dict</code>。</li><li>Adam 的動量與步數。</li><li>SI 的 <code>anchor</code>、累積 <code>importance</code>、當前 <code>path</code> 與 epsilon。</li><li>目前任務位置、訓練設定、圖片 ID／permutation 檔案位置與 Torch RNG。</li></ul><pre><code>payload = torch.load(\n    &quot;experiments/output/continual-learning-workshop/si-checkpoint.pt&quot;,\n    map_location=&quot;cpu&quot;, weights_only=True\n)\nmodel.load_state_dict(payload[&quot;model&quot;])\noptimizer.load_state_dict(payload[&quot;optimizer&quot;])\nregularizer.__dict__.update(\n    copy.deepcopy(payload[&quot;regularizer&quot;])\n)\ntorch.set_rng_state(payload[&quot;torch_rng&quot;])</code></pre><p>接這段前，先用相同 <code>Model</code>、<code>Adam</code> 與 <code>SIAfterStep(model)</code> 建立物件，並 <code>import copy</code>。EWC 則需要另外保存它的各 task banks；這些 Python 物件的張量字典不會自動出現在模型的 <code>state_dict</code>。</p><p>實際執行在五任務結束後保存 SI，重載到新模型，再讓原模型與重載模型各接相同兩個 64 張固定 batch。兩步總 loss 都是 0.0935872048、0.1054366305；續訓後模型權重與 SI path 的最大差異均為 0。這兩步是重載核對，沒有算進前面的 400 updates 或成績表。</p><p>如果要在 epoch 中途續訓，再保存目前 batch offset 或 sampler 狀態，並恢復資料增強使用的 NumPy／Python RNG。這次 batch 順序已由固定 seed 預先產生，模型也沒有 Dropout，重載比較使用明確指定的同兩批資料。</p>",
+      "html": "<p>持續學習的狀態散在幾個地方。只存目前權重，再從頭建立 regularizer，下一步的保護項會改變。附檔 SI checkpoint 保存：</p><ul><li>模型的 <code>state_dict</code>。</li><li>Adam 的動量與步數。</li><li>SI 的 <code>anchor</code>、累積 <code>importance</code>、當前 <code>path</code> 與 epsilon。</li><li>目前任務位置、訓練設定、圖片 ID／permutation 檔案位置與 Torch RNG。</li></ul><pre tabindex=\"0\" role=\"region\" aria-label=\"換任務或續訓，把重要性也一起存：程式碼 1\"><code>payload = torch.load(\n    &quot;experiments/output/continual-learning-workshop/si-checkpoint.pt&quot;,\n    map_location=&quot;cpu&quot;, weights_only=True\n)\nmodel.load_state_dict(payload[&quot;model&quot;])\noptimizer.load_state_dict(payload[&quot;optimizer&quot;])\nregularizer.__dict__.update(\n    copy.deepcopy(payload[&quot;regularizer&quot;])\n)\ntorch.set_rng_state(payload[&quot;torch_rng&quot;])</code></pre><p>接這段前，先用相同 <code>Model</code>、<code>Adam</code> 與 <code>SIAfterStep(model)</code> 建立物件，並 <code>import copy</code>。EWC 則需要另外保存它的各 task banks；這些 Python 物件的張量字典不會自動出現在模型的 <code>state_dict</code>。</p><p>實際執行在五任務結束後保存 SI，重載到新模型，再讓原模型與重載模型各接相同兩個 64 張固定 batch。兩步總 loss 都是 0.0935872048、0.1054366305；續訓後模型權重與 SI path 的最大差異均為 0。這兩步是重載核對，沒有算進前面的 400 updates 或成績表。</p><p>如果要在 epoch 中途續訓，再保存目前 batch offset 或 sampler 狀態，並恢復資料增強使用的 NumPy／Python RNG。這次 batch 順序已由固定 seed 預先產生，模型也沒有 Dropout，重載比較使用明確指定的同兩批資料。</p>",
       "kicker": ""
     },
     {
       "id": "other-memory-choices",
       "title": "Quiz 裡另外四種方法，各自把舊知識放在哪裡？",
-      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/01482.webp\"><img src=\"assets/frames/VwiwRr1k8n8/01482.webp\" alt=\"HW14 Quiz 的方法與情境範圍\" loading=\"lazy\"></a><figcaption>除了六組程式，原作業還把 iCaRL、LwF、GEM、DGR 與三種情境列為閱讀範圍。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=1482s\" target=\"_blank\" rel=\"noopener\">原片 24:42</a></figcaption></figure><p>參數重要性是本篇主線。再把另外四種方法接上來，可以用「保留的東西」快速理解它們：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"四種持續學習方法\" tabindex=\"0\"><table style=\"min-width:700px\"><thead><tr><th>方法</th><th>保留什麼</th><th>新任務到來時怎麼用</th></tr></thead><tbody><tr><td><a href=\"https://arxiv.org/html/1611.07725v2\">iCaRL</a></td><td>每類一小組 exemplar 圖片，加上學到的表徵</td><td>以舊例與蒸餾維持表徵，分類時比較輸入特徵與各類 exemplar 平均特徵的距離。總圖片預算 K 固定，類別增多時每類留下的例子減少。</td></tr><tr><td><a href=\"https://arxiv.org/pdf/1606.09282v3\">LwF</a></td><td>舊模型在新任務輸入上的輸出</td><td>先記下新圖片經舊模型得到的舊任務分數；訓練新任務時，一起貼近這些舊輸出。與 HW13 的蒸餾接得起來。</td></tr><tr><td><a href=\"https://papers.nips.cc/paper/7225-gradient-episodic-memory-for-continual-learning.pdf\">GEM</a></td><td>舊任務的小型帶標籤記憶集</td><td>量目前梯度與各舊記憶集梯度的內積；有衝突時投影目前梯度，讓小步更新下的舊記憶 loss 一階變化不增加。</td></tr><tr><td><a href=\"https://papers.nips.cc/paper/6892-continual-learning-with-deep-generative-replay.pdf\">DGR</a></td><td>能生成舊輸入的 generator，以及舊 solver</td><td>用舊 generator 產生輸入，交給舊 solver 配對目標；把這些配對與目前真實資料混合，更新新的 generator 與 solver。</td></tr></tbody></table></div><p>iCaRL 的 nearest-mean 分類用正規化後的特徵與類別原型；模型表徵更新後，原型也用保留的圖片重新計算。LwF 的蒸餾則是在<strong>新任務輸入</strong>上詢問舊模型。這兩個輸入來源在實驗設計時很值得明寫。</p><p>情境的閱讀線索也一起記：task-incremental 在推論時知道任務身分，可以選對應 head 或候選類別；domain-incremental 維持標籤空間，輸入分布隨任務改變；class-incremental 持續加入類別，推論要在已見類別間辨認。HW14 沿五種排列保留十個數字輸出。</p><p>想計算 GEM 的梯度投影或比較 replay 的儲存預算，接 <a href=\"#/lesson/continual-learning-mechanisms\">持續學習機制</a>；想把蒸餾寫成 loss，接 <a href=\"#/lesson/network-compression-workshop\">HW13 蒸餾實作</a>。</p>",
+      "html": "<figure><a href=\"assets/frames/VwiwRr1k8n8/01482.webp\"><img src=\"assets/frames/VwiwRr1k8n8/01482.webp\" alt=\"HW14 Quiz 的方法與情境範圍\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>除了六組程式，原作業還把 iCaRL、LwF、GEM、DGR 與三種情境列為閱讀範圍。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=1482s\" target=\"_blank\" rel=\"noopener\">原片 24:42</a></figcaption></figure><p>參數重要性是本篇主線。再把另外四種方法接上來，可以用「保留的東西」快速理解它們：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"四種持續學習方法\" tabindex=\"0\"><table style=\"min-width:700px\"><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">保留什麼</th><th scope=\"col\">新任務到來時怎麼用</th></tr></thead><tbody><tr><td><a href=\"https://arxiv.org/html/1611.07725v2\">iCaRL</a></td><td>每類一小組 exemplar 圖片，加上學到的表徵</td><td>以舊例與蒸餾維持表徵，分類時比較輸入特徵與各類 exemplar 平均特徵的距離。總圖片預算 K 固定，類別增多時每類留下的例子減少。</td></tr><tr><td><a href=\"https://arxiv.org/pdf/1606.09282v3\">LwF</a></td><td>舊模型在新任務輸入上的輸出</td><td>先記下新圖片經舊模型得到的舊任務分數；訓練新任務時，一起貼近這些舊輸出。與 HW13 的蒸餾接得起來。</td></tr><tr><td><a href=\"https://papers.nips.cc/paper/7225-gradient-episodic-memory-for-continual-learning.pdf\">GEM</a></td><td>舊任務的小型帶標籤記憶集</td><td>量目前梯度與各舊記憶集梯度的內積；有衝突時投影目前梯度，讓小步更新下的舊記憶 loss 一階變化不增加。</td></tr><tr><td><a href=\"https://papers.nips.cc/paper/6892-continual-learning-with-deep-generative-replay.pdf\">DGR</a></td><td>能生成舊輸入的 generator，以及舊 solver</td><td>用舊 generator 產生輸入，交給舊 solver 配對目標；把這些配對與目前真實資料混合，更新新的 generator 與 solver。</td></tr></tbody></table></div><p>iCaRL 的 nearest-mean 分類用正規化後的特徵與類別原型；模型表徵更新後，原型也用保留的圖片重新計算。LwF 的蒸餾則是在<strong>新任務輸入</strong>上詢問舊模型。這兩個輸入來源在實驗設計時很值得明寫。</p><p>情境的閱讀線索也一起記：task-incremental 在推論時知道任務身分，可以選對應 head 或候選類別；domain-incremental 維持標籤空間，輸入分布隨任務改變；class-incremental 持續加入類別，推論要在已見類別間辨認。HW14 沿五種排列保留十個數字輸出。</p><p>想計算 GEM 的梯度投影或比較 replay 的儲存預算，接 <a href=\"#/lesson/continual-learning-mechanisms\">持續學習機制</a>；想把蒸餾寫成 loss，接 <a href=\"#/lesson/network-compression-workshop\">HW13 蒸餾實作</a>。</p>",
       "kicker": ""
     },
     {
       "id": "next-comparison",
-      "title": "下一輪改一個設定，留下能回答問題的紀錄",
-      "html": "<p>完成這一輪後，最有資訊的延伸是用同一份資料計畫改一個選擇，再回到完整矩陣判讀：</p><ul><li><strong>調保護強度：</strong>固定模型與重要性定義，改 \\(\\lambda\\)，一起保存 CE、加權 penalty、舊任務欄位與最新任務分數。</li><li><strong>調校準預算：</strong>對 EWC 比較每任務 10、100 張逐例估計，記重要性分布、額外反傳次數與 \\(A_5\\)。</li><li><strong>調任務順序：</strong>沿同一組 permutation 重排出場次序，把矩陣欄位對回同一個任務身分，再比較保留。</li><li><strong>調 optimizer 邊界：</strong>比較每任務重設 Adam 與保留動量；同時保留 regularizer 狀態，才能知道改動來自哪裡。</li></ul><p>每次至少存下原始圖片 ID、permutation、模型初始化、batch 順序、loss reduction、重要性公式、任務邊界處理與 \\(R\\) 矩陣。接著用下面十二題，把這一輪最容易改錯的運算順序再走一次。</p><details><summary>2021 年的交件與計分規則</summary><p>當時 HW14 在 NTU COOL 作答，共 25 道選擇題：基礎概念與資料 4 題，五種重要性方法各 3 題共 15 題，其他方法與情境 6 題。每題 0.4 分，多選題須選出全部正確選項。</p><figure><a href=\"assets/frames/VwiwRr1k8n8/01542.webp\"><img src=\"assets/frames/VwiwRr1k8n8/01542.webp\" alt=\"助教說明每題零點四分與多選全對的計分規則\" loading=\"lazy\"></a><figcaption>這是 2021 年原作業的計分頁。此頁下方的十二題是依本篇算例另寫的練習。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=1542s\" target=\"_blank\" rel=\"noopener\">原片 25:42</a></figcaption></figure><p>原截止時間為 2021/07/02 23:59，採最後一次提交，不收遲交。助教另說明，截止前 NTU COOL 顯示的答案與分數尚未按最終標準公布。</p><figure><a href=\"assets/frames/VwiwRr1k8n8/01608.webp\"><img src=\"assets/frames/VwiwRr1k8n8/01608.webp\" alt=\"HW14 原始提交頁與二〇二一年截止日期\" loading=\"lazy\"></a><figcaption>歷年交件資訊保留在此，方便對照影片與官方投影片。 <a href=\"https://www.youtube.com/watch?v=VwiwRr1k8n8&amp;t=1608s\" target=\"_blank\" rel=\"noopener\">原片 26:48</a></figcaption></figure></details>",
+      "title": "下一輪改一個設定，看保留與適應如何改變",
+      "html": "<p>完成這一輪後，最有資訊的延伸是用同一份資料計畫改一個選擇，再回到完整矩陣判讀：</p><ul><li><strong>調保護強度：</strong>固定模型與重要性定義，改 \\(\\lambda\\)，一起保存 CE、加權 penalty、舊任務欄位與最新任務分數。</li><li><strong>調校準預算：</strong>對 EWC 比較每任務 10、100 張逐例估計，記重要性分布、額外反傳次數與 \\(A_5\\)。</li><li><strong>調任務順序：</strong>沿同一組 permutation 重排出場次序，把矩陣欄位對回同一個任務身分，再比較保留。</li><li><strong>調 optimizer 邊界：</strong>比較每任務重設 Adam 與保留動量；同時保留 regularizer 狀態，才能知道改動來自哪裡。</li></ul><p>每次至少存下原始圖片 ID、permutation、模型初始化、batch 順序、loss reduction、重要性公式、任務邊界處理與 \\(R\\) 矩陣。接著用下面三十二題，把資料、運算順序與幾何觀點再走一次。</p><details><summary>2021 年的交件與計分規則</summary><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-001020.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-001020.webp\" alt=\"HW14二十五題分成基礎四題、方法十五題、其他方法與情境六題\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>五種重要性方法各三題，共十五題；再加基礎四題、其他方法與情境六題，合計二十五題。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=1020s\" target=\"_blank\" rel=\"noopener\">英文原片 17:00</a></figcaption></figure><p>當時 HW14 在 NTU COOL 作答，共 25 道選擇題：基礎概念與資料 4 題，五種重要性方法各 3 題共 15 題，其他方法與情境 6 題。每題 0.4 分，多選題須選出全部正確選項。</p><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-001086.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-001086.webp\" alt=\"每題零點四分與多選題全部選對的歷年計分規則\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>2021 年作業每題 0.4 分，多選題選出全部正確選項才得分。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=1086s\" target=\"_blank\" rel=\"noopener\">英文原片 18:06</a></figcaption></figure><p>原截止時間為 2021/07/02 23:59，截止前可多次作答，採最後一次提交，不收遲交。助教另說明，截止前 NTU COOL 顯示的答案與分數尚未按最終標準公布。</p><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-001134.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-001134.webp\" alt=\"2021年七月二日晚間十一點五十九截止與採最後一次提交\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>原作業採截止前最後一次提交，不收遲交；這裡保留當年的作答時程。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=1134s\" target=\"_blank\" rel=\"noopener\">英文原片 18:54</a></figcaption></figure><figure><a href=\"assets/frames/ITmtJoy2PfA/frame-001152.webp\"><img src=\"assets/frames/ITmtJoy2PfA/frame-001152.webp\" alt=\"原作業提供Colab程式與NTU COOL作答入口\" loading=\"lazy\" width=\"1920\" height=\"1080\"></a><figcaption>程式從官方 Colab 開始，歷年題目在 NTU COOL。現在讀原碼時，可以依前面的題型分配逐一檢查概念。 <a href=\"https://www.youtube.com/watch?v=ITmtJoy2PfA&amp;t=1152s\" target=\"_blank\" rel=\"noopener\">英文原片 19:12</a></figcaption></figure><p><a href=\"sources/pdf/ml2021-hw14.pdf#page=34\">投影片第 34 頁</a>列出當年的提問管道：NTU COOL 討論區，以及 <code>ntu-ml-2021spring-ta@googlegroups.com</code>，信件主旨以 <code>[HW14]</code> 開頭。當年的助教時段是週一 19:00–21:00 線上、週五 13:30–14:20 線上，以及週五上課期間。</p></details>",
       "kicker": ""
     }
   ],
@@ -334,45 +411,45 @@
     {
       "question": "Permuted MNIST 的同一個任務，train 與 valid 的像素排列應怎麼設定？",
       "options": [
-        "先抽一份排列，兩個 split 共用",
         "每張圖讀取時重新抽排列",
         "train 固定，valid 每輪重抽",
+        "先抽一份排列，兩個 split 共用",
         "把標籤也依像素排列重新排序"
       ],
-      "answer": 0,
+      "answer": 2,
       "explanation": "一個 task 對應一個固定輸入重排規則。train 與 valid 沿用同一份 permutation，數字標籤維持 0–9。"
     },
     {
       "question": "取 \\(\\theta=(1,3)\\)、錨點 \\((0,1)\\)、重要性 \\((2,0.5)\\)、\\(\\lambda=4\\)。對 \\(\\lambda\\sum_i\\Omega_i(\\theta_i-\\theta_i^\\star)^2\\) 反傳，梯度是多少？",
       "options": [
+        "(4, 8)",
         "(8, 4)",
         "(16, 8)",
-        "(4, 8)",
         "(16, 16)"
       ],
-      "answer": 1,
+      "answer": 2,
       "explanation": "梯度是 \\(2\\lambda\\Omega\\odot(\\theta-\\theta^\\star)\\)，即 \\(8(2,1)=(16,8)\\)。此式沒有 \\(1/2\\) 係數。"
     },
     {
       "question": "二分類零權重模型對同一個參數的兩筆 CE 梯度是 −0.5 與 +0.5。逐例平方平均與先平均再平方，依序是多少？",
       "options": [
-        "0、0.25",
-        "0.5、0",
         "0.25、0",
-        "0.25、0.25"
+        "0.25、0.25",
+        "0、0.25",
+        "0.5、0"
       ],
-      "answer": 2,
+      "answer": 0,
       "explanation": "逐例平方平均是 \\((0.25+0.25)/2=0.25\\)；平均梯度為 0，再平方仍為 0。原 EWC 的 batch-size 反例就是這個抵消。"
     },
     {
       "question": "三筆資料對某參數的梯度是 −0.5、−1、−1.5。每例等權的梯度平方平均是多少？",
       "options": [
-        "\\(45/32\\)",
-        "1",
         "\\(3/2\\)",
-        "\\(7/6\\)"
+        "1",
+        "\\(7/6\\)",
+        "\\(45/32\\)"
       ],
-      "answer": 3,
+      "answer": 2,
       "explanation": "\\((0.25+1+2.25)/3=7/6\\)。原碼把前兩筆合成一批、最後一筆一批，再把兩個平均梯度平方等權平均，會得到 \\(45/32=1.40625\\)。"
     },
     {
@@ -380,8 +457,8 @@
       "options": [
         "2",
         "0",
-        "4",
-        "1"
+        "1",
+        "4"
       ],
       "answer": 0,
       "explanation": "\\((|2|+|-2|)/2=2\\)。如果先平均有正負號的梯度，才取絕對值，會得到 0。"
@@ -389,31 +466,31 @@
     {
       "question": "SI 兩步的梯度與實際位移是 (−2, 0.2)、(−1.8, 0.18)。完整路徑 W 是多少？",
       "options": [
+        "0.6878",
         "0.4",
         "0.724",
-        "0.6878",
         "−0.724"
       ],
-      "answer": 1,
+      "answer": 2,
       "explanation": "依 \\(W\\leftarrow W-g\\Delta w\\)，兩步貢獻為 0.4 與 0.324，合計 0.724。原碼的 update 時機會少記最後的 0.324；0.6878 是該有限步例子的精確 loss 下降量。"
     },
     {
       "question": "原 RWalk 每進一個 loader 先乘 0.6，各 batch 再加 \\(0.4g^2/2\\)。兩個 loader 的 \\(g^2\\) 是 0.25、2.25。照這個順序最後是多少？",
       "options": [
-        "0.32",
-        "0.5",
+        "1.25",
         "0.48",
-        "1.25"
+        "0.5",
+        "0.32"
       ],
-      "answer": 2,
+      "answer": 1,
       "explanation": "第一份先得到 \\(0.4(0.25)/2=0.05\\)；第二份先把它乘 0.6，再加 \\(0.4(2.25)/2=0.45\\)，合計 0.48。交換兩個 loader 的順序會得到 0.32。"
     },
     {
       "question": "SCP 兩個投影對某參數的梯度是 +1 與 −1。Algorithm 1 的對角重要性取逐投影平方平均，結果是多少？",
       "options": [
-        "0",
-        "2",
         "0.5",
+        "2",
+        "0",
         "1"
       ],
       "answer": 3,
@@ -422,46 +499,266 @@
     {
       "question": "三任務成績矩陣的已學欄位依序為 [90]、[95,85]、[65,90,80]（%）。最終 BWT 與 forgetting（保留負值）是多少百分點？",
       "options": [
-        "−10、12.5",
-        "−12.5、10",
+        "10、−12.5",
         "−10、10",
-        "10、−12.5"
+        "−10、12.5",
+        "−12.5、10"
       ],
-      "answer": 0,
+      "answer": 2,
       "explanation": "BWT 以對角線為基準：\\([(65-90)+(90-85)]/2=-10\\)。forgetting 以前面量到的最好成績為基準：\\([(95-65)+(85-90)]/2=12.5\\)。"
     },
     {
       "question": "第十輪只評任務 1 得 86%；第十一輪任務 1 得 85.5%、新任務 2 得 49%。已見任務平均下降的主要原因是什麼？",
       "options": [
-        "舊任務本身下降了 18.75 個百分點",
-        "新任務加入平均，且目前成績只有 49%",
         "valid 圖片數從 200 變成 49",
-        "模型輸出類別從 10 變成 20"
+        "模型輸出類別從 10 變成 20",
+        "舊任務本身下降了 18.75 個百分點",
+        "新任務加入平均，且目前成績只有 49%"
       ],
-      "answer": 1,
+      "answer": 3,
       "explanation": "新平均是 \\((85.5+49)/2=67.25\\%\\)。平均下降 18.75 個百分點，舊任務本身從 86% 到 85.5%，下降 0.5 個百分點。"
     },
     {
       "question": "本篇新的 EWC 實際執行，重要性校準資料從哪裡取？",
       "options": [
-        "全部原 test 圖片與標籤",
-        "每輪 valid 裡答錯的圖片",
+        "最後測試成績最好的那個任務",
         "每個任務訓練集中的固定 100 張",
-        "最後測試成績最好的那個任務"
+        "每輪 valid 裡答錯的圖片",
+        "全部原 test 圖片與標籤"
       ],
-      "answer": 2,
+      "answer": 1,
       "explanation": "每個 task 從固定 1,000 張訓練圖中取每類 10 張、共 100 張估重要性。200 張 valid 記成績，原 test split 的 500 張在五任務結束後評量。"
     },
     {
       "question": "要從 SI checkpoint 接著做同一段更新，除了模型權重，哪一組狀態最完整？",
       "options": [
-        "只存最新準確率與 λ",
-        "只存 permutation，不存 optimizer",
         "只存模型層數與任務數",
-        "optimizer、anchor、importance、path、資料進度與 RNG"
+        "只存 permutation，不存 optimizer",
+        "optimizer、anchor、importance、path、資料進度與 RNG",
+        "只存最新準確率與 λ"
+      ],
+      "answer": 2,
+      "explanation": "Adam 的動量、SI 的保護錨點與累積量都會影響下一步；資料順序與 RNG 則決定接下來看到的輸入。本篇固定兩步重載核對的權重與 path 最大差異皆為 0。"
+    },
+    {
+      "question": "HW14 用同一個固定大小 MLP 比較 EWC、MAS、SI、RWalk、SCP，主要改動放在哪裡？",
+      "options": [
+        "估計舊參數的重要性，將保護項加進新任務 loss",
+        "只在測試時改變 argmax",
+        "每個任務都新增一整個 MLP",
+        "每一批都重新打亂標籤"
+      ],
+      "answer": 0,
+      "explanation": "五種方法沿固定模型比較，在分類 loss 旁加入重要性加權的參數位移懲罰；baseline 的重要性為零。"
+    },
+    {
+      "question": "原 Notebook 換到下一個任務時，模型權重與 Adam 狀態如何處理？",
+      "options": [
+        "固定所有模型權重，只更新 Adam 的 learning rate",
+        "兩者都從零重設",
+        "重新初始化模型，但保留 Adam 的一階動量",
+        "保留模型權重，重新建立 Adam"
       ],
       "answer": 3,
-      "explanation": "Adam 的動量、SI 的保護錨點與累積量都會影響下一步；資料順序與 RNG 則決定接下來看到的輸入。本篇固定兩步重載核對的權重與 path 最大差異皆為 0。"
+      "explanation": "各方法先建立一個模型，再依序學五個任務。每個任務完成後，原碼建立新的 regularizer 與 Adam；權重持續沿用，Adam 動量重新開始。"
+    },
+    {
+      "question": "原設定每任務 60,000 張圖、batch size 128、10 個 epochs，共 5 個任務。每個方法總共有多少個訓練 steps？",
+      "options": [
+        "23,400",
+        "30,000",
+        "50",
+        "23,450"
+      ],
+      "answer": 3,
+      "explanation": "60,000/128 有 468 個完整 batch 與 96 張尾批，因此每輪 469 個 steps，5×10×469=23,450。"
+    },
+    {
+      "question": "原 test loader 的 batch size 是 8,192，而 test 有 10,000 張。evaluate 會處理多少張？",
+      "options": [
+        "只處理 128 張",
+        "只處理第一批 8,192 張",
+        "每一任務隨機保留 1,808 張",
+        "10,000 張，分為 8,192 與 1,808 兩批"
+      ],
+      "answer": 3,
+      "explanation": "evaluate 迴圈走完 loader，累加每批答對數與總樣本數。test_size 在這份原碼是 DataLoader 的 batch size。"
+    },
+    {
+      "question": "固定 MLP 784→1024→512→256→10，每層都有 bias。總參數量是多少？",
+      "options": [
+        "803,840",
+        "1,462,538",
+        "7,312,690",
+        "1,460,736"
+      ],
+      "answer": 1,
+      "explanation": "四層依序有 803,840、524,800、131,328、2,570 個參數，合計 1,462,538；五個任務共用同一份模型參數。"
+    },
+    {
+      "question": "HW14 測試時只傳圖片給模型，五種排列共用 0–9 的十個輸出。這對應哪一種情境？",
+      "options": [
+        "測試時已告知任務 ID 的 Task-incremental learning",
+        "每輪重新建立一個分類模型",
+        "要求輸出排列與數字組合的 Class-incremental learning",
+        "Domain-incremental learning"
+      ],
+      "answer": 3,
+      "explanation": "共同的十類答案空間維持不變，測試時沒有 task ID。外層評量迴圈知道 loader 身分，但這個編號沒有傳給 forward。"
+    },
+    {
+      "question": "依 Three Scenarios 的 Permuted MNIST Class-incremental 設定，有 5 種排列，每種都有 0–9，完整答案空間有幾類？",
+      "options": [
+        "2",
+        "50",
+        "10",
+        "5"
+      ],
+      "answer": 1,
+      "explanation": "這個設定把排列身分與數字一起作為答案，5×10=50。Task-incremental 先提供排列身分；Domain-incremental 則共用十個數字答案。"
+    },
+    {
+      "question": "取 \\(\\mathcal L=\\frac12\\|\\theta-(2,2)\\|^2+\\lambda(8\\theta_1^2+0.125\\theta_2^2)\\)。\\(\\lambda=1\\) 的最佳點約是多少？",
+      "options": [
+        "(2, 2)",
+        "(0.117647, 1.6)",
+        "(0.5, 0.5)",
+        "(1.6, 0.117647)"
+      ],
+      "answer": 1,
+      "explanation": "微分得 \\(\\theta_i=2/(1+2\\lambda\\Omega_i)\\)。第一座標為 \\(2/17\\)，第二座標為 \\(2/1.25=1.6\\)。"
+    },
+    {
+      "question": "SI 雙參數例子第一步貢獻 (0.4,1.6)，第二步貢獻 (0.324,0.576)。整段 W 是多少？",
+      "options": [
+        "(0.38, −0.64)",
+        "(2.9, 2.9)",
+        "(0.724, 2.176)",
+        "(0.724, 0.6878)"
+      ],
+      "answer": 2,
+      "explanation": "SI 對每個參數分別累加 −g×實際位移；兩步相加得到 (0.724,2.176)。"
+    },
+    {
+      "question": "SI 第二個參數的 \\(W=2.176\\)，整段位移 \\(\\Delta=-0.64\\)，\\(\\epsilon=0.1\\)。這次重要性貢獻約是多少？",
+      "options": [
+        "4.270016",
+        "5.3125",
+        "2.276",
+        "−3.4"
+      ],
+      "answer": 0,
+      "explanation": "\\(\\Omega=2.176/(0.64^2+0.1)=2.176/0.5096\\approx4.270016\\)。分母使用位移平方。"
+    },
+    {
+      "question": "SI 雙參數例子 W 總和為 2.9，精確 loss 下降為 2.4286。有限步長的二次修正是多少？",
+      "options": [
+        "0.724",
+        "0.4714",
+        "5.3286",
+        "2.176"
+      ],
+      "answer": 1,
+      "explanation": "每步精確下降等於 −gᵀΔθ 減去 ½ΔθᵀHΔθ。兩步二次項是 0.34 與 0.1314，合計 0.4714。"
+    },
+    {
+      "question": "把兩筆 response (2,0)、(4,1) 互換，在本篇三種觀察量中，哪一項為零？",
+      "options": [
+        "四方向 CDF 平方差積分平均",
+        "平均平方範數變化的絕對值",
+        "平均逐筆 KL",
+        "兩筆各自的 response 位移長度"
+      ],
+      "answer": 0,
+      "explanation": "交換後整體仍是相同兩點，各佔一半機率；分布相同。逐筆 KL 約 0.0358885，平均絕對平方範數變化為 13。"
+    },
+    {
+      "question": "把兩筆 response 一起旋轉 90 度，本篇哪個量維持不變？",
+      "options": [
+        "每筆 argmax 類別",
+        "每筆 softmax 機率",
+        "整體點雲在座標中的位置",
+        "每筆 response 的 L2 範數"
+      ],
+      "answer": 3,
+      "explanation": "正交旋轉保留向量長度，因此平均絕對平方範數變化為零。本例的機率、點雲位置與 argmax 都改變。"
+    },
+    {
+      "question": "同一筆 logits 的每個座標都加 1，softmax 機率會怎麼變？",
+      "options": [
+        "保持相同，因此逐筆 KL 為零",
+        "第一個類別機率固定變成 1",
+        "每個類別機率都增加 1",
+        "機率全部變成平均分配"
+      ],
+      "answer": 0,
+      "explanation": "softmax 分子與分母都多乘 e，比例保持相同。本篇平移例的平方範數與 response 分布仍會改變。"
+    },
+    {
+      "question": "一維舊投影 [2,4]，新投影 [3,5]。兩個經驗 CDF 的平方差積分是多少？",
+      "options": [
+        "1",
+        "0.5",
+        "0.25",
+        "2"
+      ],
+      "answer": 1,
+      "explanation": "差異只在 [2,3) 與 [4,5)，兩段長度各 1，CDF 差各 0.5；積分為 2×1×0.5²=0.5。"
+    },
+    {
+      "question": "四個投影方向的 CDF 平方差積分為 \\(0.5,0.5,1/\\sqrt2,0\\)。直接取平均得到 0.4267767，對應本篇哪個量？",
+      "options": [
+        "四方向的 \\(SC_2^2\\) 近似量",
+        "每個參數的 Fisher 對角線",
+        "已開平方根的 \\(SC_2\\)",
+        "每筆 KL 的平均"
+      ],
+      "answer": 0,
+      "explanation": "先平均平方差積分得到 \\(Q_4=(1+1/\\sqrt2)/4\\)。若要用同四方向寫距離尺度，再取 \\(\\sqrt{Q_4}\\approx0.6532815\\)。"
+    },
+    {
+      "question": "原 SCP 的一個 loader 分成 8,192 與 1,808 兩批。對重要性加總時，這兩批的權重如何安排？",
+      "options": [
+        "只用第一批",
+        "以 8,192：1,808 的樣本數加權",
+        "先把全部 10,000 張的 response 合成一個全域平均再反傳",
+        "各批 mean response 各算一次梯度，再依 batch 數等權平均"
+      ],
+      "answer": 3,
+      "explanation": "原碼每批取 mean_vec，當批平均 L 個投影、反傳一次、取梯度絕對值，再除以全部 loaders 的 batch 數。"
+    },
+    {
+      "question": "原 HW14 的 update(model) 在哪些方法中會逐步更新路徑狀態？",
+      "options": [
+        "EWC 與 MAS",
+        "baseline 與 SCP",
+        "SI 與 RWalk",
+        "六種方法都會累積同一條路徑"
+      ],
+      "answer": 2,
+      "explanation": "SI 與 RWalk 的 update 會使用梯度與位移累積 W；其餘方法在這個介面直接返回。"
+    },
+    {
+      "question": "MAS 與 SCP 的重要性估計不讀標籤；它們在 HW14 新任務的分類訓練如何使用標籤？",
+      "options": [
+        "新任務的 CE 仍使用真實數字標籤",
+        "只在第一個 epoch 使用標籤",
+        "整段訓練都完全不使用標籤",
+        "只把標籤用來決定 permutation"
+      ],
+      "answer": 0,
+      "explanation": "重要性估計由輸出敏感度或投影求得；新任務分類 loss 由 logits 和真實 target 計算。兩條計算路徑在 total_loss 合併。"
+    },
+    {
+      "question": "LwF 在沒有保存舊訓練圖片的設定下，如何提供舊任務的保留目標？",
+      "options": [
+        "依舊任務標籤重新畫出完全相同的訓練圖片",
+        "把新任務輸入交給舊模型，保留其舊任務輸出作為蒸餾目標",
+        "只用最新模型的 argmax 當所有任務標籤",
+        "替每個參數抽一個隨機重要性"
+      ],
+      "answer": 1,
+      "explanation": "Learning without Forgetting 用新任務的輸入取得舊模型輸出，將保留舊輸出的目標與新任務監督一起訓練。"
     }
   ],
   "related": [
@@ -473,6 +770,6 @@
     "continual-learning-qa-2021",
     "rotated-mnist-mas-workshop-2023"
   ],
-  "updated": "2026-11-10",
+  "updated": "2026-11-20",
   "subtitle": ""
 }

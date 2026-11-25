@@ -1,0 +1,537 @@
+{
+  "id": "transformer-next-token-2024",
+  "title": "Transformer 怎麼接下一個字：從切詞、向量一路走到生成與快取",
+  "topic": "推論與架構",
+  "summary": "沿著 2024 第 10 講，把一句文字如何變成下一個 token 的機率算清楚。包含原課 attention 動畫、多頭與 FFN、完整生成流程，以及可重跑的 BPE、加權和、兩層 KV cache 與長度成本實驗。",
+  "level": "基礎",
+  "minutes": 100,
+  "prerequisites": [],
+  "routes": [
+    "foundations",
+    "local-llm",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "keywords": [
+    "2024",
+    "第10講",
+    "Transformer",
+    "文字接龍",
+    "Tokenizer",
+    "BPE",
+    "Embedding",
+    "Attention",
+    "FFN",
+    "KV cache",
+    "長上下文"
+  ],
+  "sources": [
+    {
+      "id": "uhNsUCb2fJI",
+      "title": "2024 第10講：今日的語言模型是如何做文字接龍的 — 淺談 Transformer",
+      "url": "https://www.youtube.com/watch?v=uhNsUCb2fJI",
+      "year": 2024,
+      "kind": "video",
+      "pdf": "sources/pdf/genai2024-0503-transformer.pdf",
+      "read": "完整 creator 繁中字幕 816 cues，00:00–38:15.153；全部 154 張候選原幀接觸表。另保留 29:02 後僅影片出現的生成、快取、平方成本與研究方向。逐段範圍與選圖見 sources/notes/20261120-transformer-next-token-2024-reading.json。"
+    },
+    {
+      "id": "genai2024-0503-transformer",
+      "title": "第10講官方投影片",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/genai/2024-spring-course-data/0503/0503_transformer.pdf",
+      "year": 2024,
+      "kind": "slides",
+      "pdf": "sources/pdf/genai2024-0503-transformer.pdf",
+      "read": "PDF 全部 27 頁；與原片動畫及口頭更正交叉閱讀。",
+      "label": "投影片 PDF"
+    },
+    {
+      "id": "genai2024-0503-transformer-pptx",
+      "title": "第10講官方 PowerPoint 與備註",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/genai/2024-spring-course-data/0503/0503_transformer.pptx",
+      "year": 2024,
+      "kind": "slides",
+      "read": "27 張投影片文字、全部 7 張非空白備註；備註中的 Old plan 視為備課草稿。",
+      "label": "投影片 PPTX"
+    },
+    {
+      "id": "attention-2017-transformer2024",
+      "title": "Attention Is All You Need",
+      "url": "https://arxiv.org/abs/1706.03762",
+      "year": 2017,
+      "kind": "paper",
+      "pdf": "sources/pdf/linear-attention-mamba-attention-1706.03762v7.pdf",
+      "read": "PDF 第 3–5 頁：Q/K/V、縮放點積、多頭串接與輸出投影、逐位置 FFN、因果遮罩、殘差及位置。"
+    },
+    {
+      "id": "hf-bpe-transformer2024",
+      "title": "Hugging Face LLM Course：Byte-Pair Encoding tokenization",
+      "url": "https://huggingface.co/learn/llm-course/en/chapter6/5",
+      "kind": "code",
+      "read": "BPE 由語料統計相鄰符號頻率並逐步合併的算法說明。"
+    },
+    {
+      "id": "hf-cache-transformer2024",
+      "title": "Hugging Face Transformers：Caching",
+      "url": "https://huggingface.co/docs/transformers/main/cache_explanation",
+      "kind": "code",
+      "read": "自回歸生成與每一層分別保存既有 Key、Value 的機制。"
+    },
+    {
+      "id": "transformer2024-numeric-lab",
+      "title": "可重跑算例：BPE、注意力、兩層 KV cache 與機率",
+      "url": "experiments/transformer_next_token_2024_follow_along.ipynb",
+      "kind": "code",
+      "read": "19 cells；11 個 code cells 依序執行並保存輸出，無 error output。對應 experiments/transformer_next_token_2024.py 與 results/transformer-next-token-2024/results.json。"
+    },
+    {
+      "id": "streamingllm-transformer2024",
+      "title": "Efficient Streaming Language Models with Attention Sinks",
+      "url": "https://arxiv.org/abs/2309.17453v4",
+      "year": 2023,
+      "kind": "paper",
+      "pdf": "sources/papers/genai2024-2309.17453v4.pdf",
+      "read": "PDF 第 1 頁摘要與引言，用於原課研究方向的機制說明。"
+    },
+    {
+      "id": "infini-attention-transformer2024",
+      "title": "Leave No Context Behind: Infini-attention",
+      "url": "https://arxiv.org/abs/2404.07143v1",
+      "year": 2024,
+      "kind": "paper",
+      "pdf": "sources/papers/genai2024-2404.07143v1.pdf",
+      "read": "PDF 第 1 頁摘要與引言，用於原課研究方向的機制說明。"
+    },
+    {
+      "id": "alibi-transformer2024",
+      "title": "Train Short, Test Long: ALiBi",
+      "url": "https://arxiv.org/abs/2108.12409v1",
+      "year": 2021,
+      "kind": "paper",
+      "pdf": "sources/papers/genai2024-2108.12409v1.pdf",
+      "read": "PDF 第 1 頁摘要與引言，用於原課研究方向的機制說明。"
+    },
+    {
+      "id": "rope-transformer2024",
+      "title": "RoFormer: Rotary Position Embedding",
+      "url": "https://arxiv.org/abs/2104.09864v1",
+      "year": 2021,
+      "kind": "paper",
+      "pdf": "sources/papers/genai2024-2104.09864v1.pdf",
+      "read": "PDF 第 1 頁摘要與引言，用於原課研究方向的機制說明。"
+    },
+    {
+      "id": "position-interpolation-transformer2024",
+      "title": "Extending Context Window via Position Interpolation",
+      "url": "https://arxiv.org/abs/2306.15595v1",
+      "year": 2023,
+      "kind": "paper",
+      "pdf": "sources/papers/genai2024-2306.15595v1.pdf",
+      "read": "PDF 第 1 頁摘要與引言，用於原課研究方向的機制說明。"
+    },
+    {
+      "id": "mamba-transformer2024",
+      "title": "Mamba: Linear-Time Sequence Modeling with Selective State Spaces",
+      "url": "https://arxiv.org/abs/2312.00752",
+      "year": 2023,
+      "kind": "paper",
+      "read": "原始論文網頁摘要，確認選擇性狀態空間與線性序列擴展。"
+    },
+    {
+      "id": "jamba-transformer2024",
+      "title": "Jamba: A Hybrid Transformer-Mamba Language Model",
+      "url": "https://arxiv.org/abs/2403.19887",
+      "year": 2024,
+      "kind": "paper",
+      "read": "原始論文網頁摘要，確認 Transformer/Mamba 交錯與部分層 MoE。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "next-token-task",
+      "title": "把「下一個字」拆成一個能學習的問題",
+      "html": "<p>輸入「人工智」，接著常見的是「慧」；輸入「床前明月」，下一個字可能是「光」。語言模型要做的是：讀完目前這段文字，替詞彙表裡每個候選 token 算出下一個出現的機率。取出一個 token、接回原文，再算一次，就能逐步產生一段回答。</p><p>老師也舉「不要忘了今天來開」接「會」。這些「前文 → 下一個 token」配對可以從文字資料裡切出來，拿來調整一個有許多可學參數的函數。<strong>Transformer 是這個函數的一種內部設計。</strong>訓練資料告訴它什麼接法常出現，網路的結構決定它如何使用前文。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-000105.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-000105.webp\" alt=\"前文與下一個 token 的訓練配對\" width=\"1278\" height=\"720\" fetchpriority=\"high\"></a><figcaption>左邊的前文送入同一個模型，右邊是希望它提高機率的下一個 token。模型反覆看到配對，參數便隨預測誤差更新。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=105s\" target=\"_blank\" rel=\"noopener\">原片 1:45</a>）</figcaption></figure><p>這篇會把一趟計算走完，再回頭看連續生成：文字 → token ID → 向量 → 上下文融合 → 詞彙表機率 → 新 token。後面的數字算例都能在附的 notebook 改輸入重跑。</p>"
+    },
+    {
+      "id": "architecture-history",
+      "title": "文字接龍早就存在，Transformer 換了內部的計算方法",
+      "html": "<p>原課先把歷史拉開：早期的 n-gram 依有限長度的詞組統計接續；後來用前饋神經網路、循環神經網路（RNN）學習；再到 Transformer。這些方法都能被放進「讀前文，預測下一個」的任務裡，差別在如何記住與混合前文資訊。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-000180.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-000180.webp\" alt=\"n-gram、前饋網路、RNN 與 Transformer 的演進\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>沿時間看的是語言模型的內部結構。GPT 名稱中的 T 指 Transformer；先理解接龍任務，就能把後續各種架構放回同一張地圖。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=180s\" target=\"_blank\" rel=\"noopener\">原片 3:00</a>）</figcaption></figure><p>原始 Transformer 論文在 2017 年用於機器翻譯，有 encoder 與 decoder。這講把重心放在生成語言模型需要的流程：拿到左邊的文字，逐步接出右邊。讀到後面的因果遮罩時，這個方向會直接變成計算規則。</p>"
+    },
+    {
+      "id": "five-parts",
+      "title": "先認五個工作站，再逐個走進去",
+      "html": "<p>Tokenizer 決定文字被切成哪些單位；Input embedding 把每個單位轉成向量；Attention 讓各位置讀取其他位置的資訊；Feed-forward network（FFN）加工每個位置已經拿到的資訊；Output layer 把最後的向量變成下一個 token 的機率。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-000285.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-000285.webp\" alt=\"Tokenizer、embedding、attention、FFN 與 output 的總覽\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>圖中一串小方塊是一串 token 的向量。Attention 與 FFN 可以堆很多次；到最上方才變成詞彙表中的各種候選機率。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=285s\" target=\"_blank\" rel=\"noopener\">原片 4:45</a>）</figcaption></figure><p>可以先追著「同一個位置的向量」走：它一開始只知道 token 身分與位置，接著逐層帶入可見前文，最後用來預測下一個 token。向量長度是模型的設計選擇；句子的 token 數可以改變。</p>"
+    },
+    {
+      "id": "tokenizer-unit",
+      "title": "Token 是模型的閱讀單位，切法不必等於一個英文單字",
+      "html": "<p>原課把 <code>introduction of generative ai</code> 示意切成 <code>int / roduction / of / gener / ative / ai</code>。詞彙表裡可以同時有完整單字、單字片段、符號與其他編碼單位；每個項目都有自己的 ID。模型實際吃進去的是這些 ID 對應的向量。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-000345.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-000345.webp\" alt=\"introduction of generative ai 的示意切詞\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>introduction 被切成兩塊，generative 也被切成兩塊。從這裡開始，圖上的一個位置就對應一個 token。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=345s\" target=\"_blank\" rel=\"noopener\">原片 5:45</a>）</figcaption></figure><p>切詞會影響序列長度。同一句話切得越碎，後面要處理的位置越多；某個少見字也可能被拆成多塊。不同 tokenizer 的詞彙表與規則不同，中文、英文、數字也可能有不同的切分結果。遇到實際模型時，直接用它附的 tokenizer 檢查最清楚。</p>"
+    },
+    {
+      "id": "bpe-frozen",
+      "title": "BPE 怎麼長出詞彙表？先合併常一起出現的片段",
+      "html": "<p>老師提到 Byte-Pair Encoding（BPE）：從較小的單位開始，在語料裡統計相鄰片段，把常見的一對合成新單位，重複進行。頻繁出現的片段就有機會成為一個 token。實際 tokenizer 還會有預處理、空白與位元組等規則；先抓住「用語料頻率決定哪些片段值得合起來」這個動作。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-000495.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-000495.webp\" alt=\"BPE 切詞與固定 tokenizer\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>Tokenizer 先決定字串對應哪串 ID。語言模型訓練時，這套切分規則通常已固定；後面 embedding 與網路權重才隨 loss 更新。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=495s\" target=\"_blank\" rel=\"noopener\">原片 8:15</a>）</figcaption></figure><p>這裡有兩個時間點：<strong>建立 tokenizer 時可以從語料學合併規則；訓練這個語言模型時，既定 tokenizer 不隨每一次反向傳播改切法。</strong>如果它今天把同一段文字切成六個 token，模型的訓練目標就依這六個位置建立。</p><h3>自己合併一次</h3><p>附的算例使用 <code>cat×4、cats×2、car×3、cars×1</code>。先以字元切開，共 33 個 token；<code>c+a</code> 在所有 10 個詞裡出現，合併後剩 23 個。接著 <code>ca+t</code> 出現 6 次，合併後剩 17 個；再把出現 4 次的 <code>ca+r</code> 合起來，剩 13 個。對新字 <code>cart</code> 套同一套規則，得到 <code>car / t</code>。這是本篇自製小語料，三次合併與每一步數量都保存在實驗輸出。</p>"
+    },
+    {
+      "id": "tokenizer-demo",
+      "title": "65 tokens、373 characters：用畫面看出單位的差別",
+      "html": "<p>2024 課堂用 OpenAI 當時的 tokenizer 頁面示範：一段英文顯示 <strong>65 tokens、373 characters</strong>。不同底色就是切分邊界。許多完整單字各佔一塊，較長的 <code>probabilistic</code> 被拆開；數字 <code>1980</code> 也出現 <code>198 / 0</code> 的分界。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-000540.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-000540.webp\" alt=\"2024 tokenizer 示範的 65 tokens 與 373 characters\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>先看下方顏色交界，再對照上面的原句。計數差異來自 token 可包含多個字元，且部分單字與數字又會拆成多塊。這組數字對應畫面中的當時模型與輸入。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=540s\" target=\"_blank\" rel=\"noopener\">原片 9:00</a>）</figcaption></figure><p>因此「這段文字有幾個字」和「送進模型有幾個位置」要各自數。後面算 attention 成本時，使用的是切詞後的 token 數。</p>"
+    },
+    {
+      "id": "embedding-meaning",
+      "title": "先把 token 變成向量，讓相似用法有機會靠近",
+      "html": "<p>Input embedding 替每個 token 準備一個固定長度的數字向量。原課用 dog、cat、rabbit 的群聚說明：如果模型常在相似語境使用這些詞，它們的表示可能形成有關聯的結構。run、jump 是另一組，flower、tree 又是一組。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-000690.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-000690.webp\" alt=\"動物、動作與植物的向量示意\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>這張二維圖方便人看相近與相遠。實際 embedding 通常有更多維；圖中位置是教學示意。投影片動物群中的 dot，老師口頭更正為 dog。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=690s\" target=\"_blank\" rel=\"noopener\">原片 11:30</a>）</figcaption></figure><p>先把向量想成一張可調整的資料卡。卡上的每個數字都會參與後續運算，模型因為要把下一個 token 猜好，逐漸改出有用的卡片內容。讀者不必替第一維指定「動物程度」、第二維指定「速度」；訓練會共同決定這些座標怎麼用。</p>"
+    },
+    {
+      "id": "embedding-table",
+      "title": "Embedding table 怎麼學？同一個 token 先查同一列",
+      "html": "<p>假設詞彙表有 V 個 token，模型向量長度是 d，embedding table 就有 V 列、每列 d 個數。某個 token 的 ID 是 i，就取出第 i 列。這個查表動作把離散 ID 接到可做加減乘法的連續向量上。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-000795.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-000795.webp\" alt=\"從 token ID 查出可訓練的 embedding\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>每個 token 各自對應一串數字。這些數字是模型參數的一部分，會收到預測誤差傳回的梯度。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=795s\" target=\"_blank\" rel=\"noopener\">原片 13:15</a>）</figcaption></figure><p>訓練開始時可以先給一組初始數值，之後更新 embedding table 及其他網路參數。某個輸入向量影響了下一個 token 的機率，loss 就會沿著這條計算路徑回傳，改動相關的數字。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-000825.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-000825.webp\" alt=\"bank 在不同句子中先取得同一個輸入向量\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>bank 表示銀行或河岸時，若 tokenizer 給它相同 ID，查表取得的初始向量就相同。接下來需要句子的上下文幫它分辨用法。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=825s\" target=\"_blank\" rel=\"noopener\">原片 13:45</a>）</figcaption></figure><p>例如 <code>river bank</code> 和 <code>central bank</code>，bank 左邊的訊息不同；後面的 attention 可以讓兩個 bank 長出不同的上下文表示。</p>"
+    },
+    {
+      "id": "position",
+      "title": "相同詞也會站在不同位置，把位置資訊一起加進來",
+      "html": "<p>只有 token 的查表向量，還少了順序。原課的做法是替每個位置準備一個同樣長度的向量，和 token embedding 逐座標相加：<code>xᵢ = token_embedding(tokenᵢ) + position_embedding(i)</code>。相同 token 出現在第一格、第五格，就會帶著不同的位置信息進入後續網路。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-000945.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-000945.webp\" alt=\"token embedding 加上 position embedding\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>圖中每個位置都加上一個位置向量，兩者長度一致，逐項相加後仍是一個相同長度的向量。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=945s\" target=\"_blank\" rel=\"noopener\">原片 15:45</a>）</figcaption></figure><p>老師說明位置向量可以學習，也可以事先設計。原始 Transformer 使用不同頻率的正弦、餘弦位置編碼；這是位置訊息的設計。後來的模型也有其他注入位置的方式，例如旋轉 Q、K 的 RoPE，閱讀相應架構時再追它如何改變注意力分數。</p>"
+    },
+    {
+      "id": "contextualize",
+      "title": "Attention 讓「果」帶進它這一次出現的上下文",
+      "html": "<p>「蘋果電腦」與「來吃蘋果」裡的「果」，一個談公司或產品，一個談食物。老師先用這個例子說明 contextual embedding：同一個 token 的向量，經過上下文處理後，可以隨它這次出現的句子改變。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001005.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001005.webp\" alt=\"蘋果電腦與來吃蘋果的上下文表示\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>圖中相同 token 起初可以有相同查表向量，經 attention 後的向量會帶入可見的周圍訊息。先理解「向量會隨語境改變」，後面再決定它能讀哪些位置。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1005s\" target=\"_blank\" rel=\"noopener\">原片 16:45</a>）</figcaption></figure><p>這裡先談一般 self-attention。用在左到右文字生成時，稍後的因果遮罩會限制可見範圍：「蘋果電腦」中的「果」當下只能看「蘋果」，要到處理「腦」時，最後位置才已看完整段。理解一個例子時，先問目前是哪個位置、哪些字已經可見。</p><p>對 <code>river bank</code> 與 <code>central bank</code>，bank 的前文已經不同，所以左到右模型也能在這個位置區分兩種語境。</p>"
+    },
+    {
+      "id": "attention-origin",
+      "title": "2017 年的關鍵：用 attention 負責序列間的資訊交換",
+      "html": "<p>Attention 在 Transformer 之前就已出現在序列模型裡。老師用 <em>Attention Is All You Need</em> 的標題開玩笑：研究者把原先搭配的 RNN 拿掉，讓 attention 成為處理序列關係的主體，配合逐位置網路等元件，就形成 Transformer。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001080.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001080.webp\" alt=\"Attention Is All You Need 與 Transformer\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>這張圖把注意力放到架構中心。原始論文的翻譯模型同時有 encoder、decoder；本講接下來追的是語言生成需要的向量運算。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1080s\" target=\"_blank\" rel=\"noopener\">原片 18:00</a>）</figcaption></figure><p>它的直覺是讓每個位置依內容挑選要讀取的資訊。位置很多時，某個詞可以直接對遠處的詞打分數；下一個位置也能用自己需要的關係，另外算一組分數。</p>"
+    },
+    {
+      "id": "one-vector-per-position",
+      "title": "輸入五個向量，attention 也交回五個向量",
+      "html": "<p>原課接著用五個顏色向量做動畫。先固定數量：輸入五個位置，attention 交回五個位置；每個輸出向量都是為了更新對應位置的表示。它會參考所有允許讀取的位置，把相關內容混進來。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001140.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001140.webp\" alt=\"五個輸入向量對應五個 attention 輸出\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>上下兩排的位置數相同。現在先挑第三個位置來算，等它算完，再以同樣規則處理其他位置。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1140s\" target=\"_blank\" rel=\"noopener\">原片 19:00</a>）</figcaption></figure><p>要區分兩件運算：第一步問「這個位置該讀誰、讀多少」，得到注意力權重；第二步把被讀取的內容乘上權重後加總，得到新向量。權重是一組數，輸出仍是一個向量。</p>"
+    },
+    {
+      "id": "qkv",
+      "title": "Query 問問題，Key 用來比對，Value 提供要混入的內容",
+      "html": "<p>老師用可學習的函數 f 表示兩個向量之間的相關程度。把這個箭頭展開成常見實作，就是先對輸入做三種線性投影：<code>qᵢ = xᵢW_Q</code>、<code>kⱼ = xⱼW_K</code>、<code>vⱼ = xⱼW_V</code>。Query 是這個位置用來尋找線索的表示；Key 是各位置提供比對的表示；Value 是選中後實際混入的內容。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001200.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001200.webp\" alt=\"第三個位置與五個位置分別計算相關分數\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>固定第三個位置，逐一和其他位置比對。可學參數決定要以哪些特徵衡量相關，而每句話的內容會帶來不同分數。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1200s\" target=\"_blank\" rel=\"noopener\">原片 20:00</a>）</figcaption></figure><p>一個常見 head 的計算是：</p><p>\\[\\begin{aligned}s_{ij}&=\\frac{q_i\\cdot k_j}{\\sqrt{d_k}}\\\\[0.4em]a_{ij}&=\\frac{\\exp(s_{ij})}{\\sum_{r\\in\\mathcal V_i}\\exp(s_{ir})}\\\\[0.4em]o_i&=\\sum_{j\\in\\mathcal V_i}a_{ij}v_j\\end{aligned}\\]</p><p>\\(\\mathcal V_i\\) 是位置 i 允許讀取的 Key 集合，\\(d_k\\) 是 Key 向量的維度。先得到分數，再用 softmax 轉成非負、總和為 1 的權重，最後對 Values 做加權和。老師的圖先把這些步驟收在「相關性」與「加權平均」裡；這個公式讓你可以親手算。</p><p>實作常把一個 token 放在矩陣的一列，算 <code>softmax(QKᵀ / √dₖ + mask)V</code>。這種排法每一列是一個 Query 的權重；稍後原課矩陣的圖採另一個方向，讀圖時會明確標出。</p>"
+    },
+    {
+      "id": "third-query",
+      "title": "第三個位置：把 0、0.1、0.5、0、0.4 乘回內容",
+      "html": "<p>現在固定第三個位置。原課動畫由左到右給出 <strong>[0, 0.1, 0.5, 0, 0.4]</strong>：第三個位置拿自己的內容最多，也讀第五個位置；第二個位置提供少量內容。五個權重加起來是 1。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001230.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001230.webp\" alt=\"第三個位置對五個來源的權重\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>沿五條線讀左至右的數字：0、0.1、0.5、0、0.4。第三個位置讀取自己是合法且常見的情況。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1230s\" target=\"_blank\" rel=\"noopener\">原片 20:30</a>）</figcaption></figure><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001260.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001260.webp\" alt=\"第三個位置的向量加權和\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>每個來源向量乘以各自權重，再逐座標相加。注意力輸出是一個混合後的新向量，位置數仍維持五個。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1260s\" target=\"_blank\" rel=\"noopener\">原片 21:00</a>）</figcaption></figure><p>把圖中的色塊換成本篇自製二維 Values：<code>v₁=[1,0]、v₂=[0,2]、v₃=[2,1]、v₄=[−1,1]、v₅=[1,3]</code>。第三個位置輸出是 <code>0v₁+0.1v₂+0.5v₃+0v₄+0.4v₅=[1.4,1.9]</code>。第一維來自 <code>0+0+1+0+0.4</code>，第二維來自 <code>0+0.2+0.5+0+1.2</code>。同一組權重會用在向量的每個座標。</p><p>原圖用 0 表示沒有讀取。以有限分數直接做 softmax，未遮罩的位置會得到正數；畫面中的整數與一位小數是簡化示意。因果遮罩排除的位置則可以得到精確的 0。</p>"
+    },
+    {
+      "id": "fourth-query",
+      "title": "換到第四個位置，要重新算它自己的讀取比例",
+      "html": "<p>第四個位置的 Query 不同，和各 Key 比對後得到另一組權重。原課由左到右是 <strong>[0.3, 0, 0, 0.3, 0.4]</strong>。所以 attention 會依「誰正在讀」產生不同的資訊混合。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001305.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001305.webp\" alt=\"第四個位置的注意力權重\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>這次第一、第四、第五個來源分別提供 0.3、0.3、0.4。每個 Query 都有自己的分配。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1305s\" target=\"_blank\" rel=\"noopener\">原片 21:45</a>）</figcaption></figure><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001320.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001320.webp\" alt=\"第四個位置得到自己的加權輸出\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>完成第四個位置後，仍要把其餘位置同樣算完，才得到整排 contextual embeddings。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1320s\" target=\"_blank\" rel=\"noopener\">原片 22:00</a>）</figcaption></figure><p>沿用上一節的 Values，輸出是 <code>0.3[1,0]+0.3[−1,1]+0.4[1,3]=[0.4,1.5]</code>。兩個 Query 面對同一批 Values，因為權重不同，第三、第四位置的輸出就不同。</p>"
+    },
+    {
+      "id": "matrix-orientation",
+      "title": "把全部 Query 放進一張表：先認哪個方向是一組權重",
+      "html": "<p>原課把每個位置對每個位置的關係排成矩陣。這張圖下方是目前要更新的位置（Query），左邊是被讀取的位置（Key／Value），所以<strong>固定一欄、由上往下讀</strong>，才是一個 Query 對全部來源的權重。例如第三欄正是 <code>[0,0.1,0.5,0,0.4]</code>。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001350.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001350.webp\" alt=\"原課以欄表示 Query 的注意力矩陣\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>第三欄與前面的第三位置動畫相符。圖中第二欄合計 1.3，第五欄合計 0.9；這兩欄的數字作示意閱讀。真正 softmax 後，同一 Query 的完整權重必須加成 1。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1350s\" target=\"_blank\" rel=\"noopener\">原片 22:30</a>）</figcaption></figure><p>原圖保留這組數字，方便你回看影片時逐項對上。自己實作時則以 softmax 計算所有權重：若程式採 <code>QKᵀ</code>，每列是 Query，就沿列正規化；若畫圖轉置成原課的方向，就沿欄檢查總和。<strong>選定方向後，把 Query、Key 的軸標清楚。</strong></p><p>一個可重算的小例子：分數 <code>[2,1,0]</code> 減掉最大值後變成 <code>[0,−1,−2]</code>，取指數得到約 <code>[1,0.3679,0.1353]</code>，除以總和 1.5032，權重約 <code>[0.6652,0.2447,0.0900]</code>。這裡每個分數都有限，所以三個權重都大於 0，總和為 1。</p>"
+    },
+    {
+      "id": "causal-mask",
+      "title": "做文字接龍時，只讓每個位置讀自己與左邊",
+      "html": "<p>訓練時，整句文字已經在資料裡。如果要用前半句預測下一個 token，就得把後面的答案擋住。因果遮罩（causal mask）允許位置 i 讀取 <code>j≤i</code> 的來源：左邊加上自己；右邊的位置在 softmax 前設成負無限大，權重就變成 0。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001410.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001410.webp\" alt=\"第三個位置的因果注意力遮罩\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>第三個位置只留下前三個來源。原課在這張示意圖重新配置為 [0,0.3,0.7,0,0]，用來說明可見範圍。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1410s\" target=\"_blank\" rel=\"noopener\">原片 23:30</a>）</figcaption></figure><p>如果要從先前的 <code>[0,0.1,0.5,0,0.4]</code> 保留原有比例，只遮掉未來，再重新正規化，剩下的總和是 0.6，因此會得到 <code>[0,1/6,5/6,0,0]</code>。原圖的 0.3／0.7 是另一組示意配分，計算時要選定自己採用的那一組。</p><p>圖上的因果示意權重 <code>[0,0.3,0.7,0,0]</code> 乘上前面的二維 Values，得到 <code>[1.4,1.3]</code>。這個例子、按原比例重算的規則，以及真正由 Q、K 算 softmax 的兩層模型，都可在 notebook 分別查看。</p><p>為什麼可以看自己？位置 i 的輸入 token 已經在前文裡，而它的輸出要預測位置 i+1。訓練可以一次處理整句的很多位置，但每個位置各自遵守同一條左到右規則。</p>"
+    },
+    {
+      "id": "multi-head",
+      "title": "多頭注意力：同一段文字，用幾套不同的比對方式讀",
+      "html": "<p>dog 和 cat 可以因「都是動物」相關，dog 和 bark 也可以因「動物與動作」相關。老師用這兩種關係解釋 multi-head attention：如果只有一套讀取方式，所有關係得擠在同一組權重；多個 head 則各有自己的 Q、K、V 投影，能同時形成不同的加權結果。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001485.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001485.webp\" alt=\"兩個 head 對同一位置產生不同權重\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>同一批輸入經不同參數，第三個位置就能得到不同的讀取比例。圖中的第二個 head 由左到右是 [0,0.3,0.4,0.3,0]。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1485s\" target=\"_blank\" rel=\"noopener\">原片 24:45</a>）</figcaption></figure><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001530.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001530.webp\" alt=\"多個 head 的輸出交給後續處理\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>每個位置會收到來自各 head 的輸出。原課用彩色小向量示意它們被匯整，後續網路再處理這些資訊。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1530s\" target=\"_blank\" rel=\"noopener\">原片 25:30</a>）</figcaption></figure><p>沿用自製 Values，第二個 head 的示意加權和是 <code>0.3[0,2]+0.4[2,1]+0.3[−1,1]=[0.5,1.3]</code>。因此第三個位置現在同時拿到第一個 head 的 <code>[1.4,1.9]</code> 與第二個的 <code>[0.5,1.3]</code>。</p><p>這組手算先共用 Values，方便專心看權重改變。實際 multi-head 也會讓各 head 有各自的 Value 投影。常見做法是把各 head 輸出串接，再乘輸出矩陣 <code>W_O</code>，接回模型的向量寬度；之後才進入 FFN。每個 head 會學到什麼關係，要從訓練後的行為去看，動物／動作是幫助理解的例子。Head 數量則由架構決定。</p>"
+    },
+    {
+      "id": "ffn-and-blocks",
+      "title": "Attention 交換資訊，FFN 在每個位置加工資訊",
+      "html": "<p>Attention 把其他位置的內容混進來後，FFN 對每個位置的向量各自做非線性轉換。同一層的各位置共用一套 FFN 參數，因此句子變長時，它仍可以逐位置套用同一個函數。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001605.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001605.webp\" alt=\"attention 後的逐位置前饋網路\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>垂直追一個位置：它先收到 attention 的混合資訊，再經過 FFN。各位置平行使用相同的 FFN。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1605s\" target=\"_blank\" rel=\"noopener\">原片 26:45</a>）</figcaption></figure><p>原始 Transformer 的 FFN 是兩個線性轉換，中間放 ReLU：<code>FFN(x)=ReLU(xW₁+b₁)W₂+b₂</code>。常見設計先把寬度放大，再投影回來；非線性讓它能組合出更複雜的特徵。實際 block 也有殘差連接與正規化，幫助訊息與梯度沿深層網路傳遞。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001665.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001665.webp\" alt=\"attention 與 FFN 一組組往上堆\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>老師提醒，大家常把整個 block 稱為一個 layer；這一個 layer 內部已經包含好幾項運算。下一層 attention 讀到的是上一層更新後的表示。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1665s\" target=\"_blank\" rel=\"noopener\">原片 27:45</a>）</figcaption></figure><p>堆第二層時，某個位置手上的向量已經帶著第一層讀到的上下文。再算一次關係、再混合、再加工，表示就能逐層改變。討論「模型有幾層」時，先看架構圖的 layer 指的是這種 block，還是單一線性運算。</p>"
+    },
+    {
+      "id": "output-layer",
+      "title": "最後一個位置的向量，怎麼變成下一個 token 的機率？",
+      "html": "<p>整串向量通過許多 block 後，取最後一個位置的表示 h，先做線性轉換，得到詞彙表大小的一串分數（logits），再做 softmax。詞彙表若有 V 個候選，這一步就交出 V 個機率。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001710.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001710.webp\" alt=\"最後位置經線性轉換與 softmax 預測下一個 token\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>最後一個位置已讀到目前所有可見前文。原投影片寫成 Linear Transformer，老師在 28:13–28:21 口頭改為 Linear Transform；這裡是輸出線性轉換。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1710s\" target=\"_blank\" rel=\"noopener\">原片 28:30</a>）</figcaption></figure><p>用一個三 token 的自製詞彙表來算：候選是「論、課、！」；<code>h=[1,2]</code>，輸出矩陣兩列是 <code>[1,0,−1]</code> 與 <code>[0.5,0.5,0.5]</code>，所以 logits 為 <code>[2,1,0]</code>。softmax 得到 <code>[0.665241,0.244728,0.090031]</code>。</p><figure><a href=\"assets/experiments/transformer-next-token-2024/next-token-softmax.png\"><img src=\"assets/experiments/transformer-next-token-2024/next-token-softmax.png\" width=\"900\" height=\"570\" alt=\"三個 logits 轉成下一個 token 的機率\" loading=\"lazy\"></a><figcaption>本篇程式實算。圖中 token A、B、C 分別對應算例的「論、課、！」；所有機率加起來為 1。</figcaption></figure><p>若訓練資料的下一個 token 是「論」，這個位置的負對數似然為 <code>−ln(0.665241)≈0.407606</code>。提高正確 token 的機率，會降低這個 loss；梯度從輸出層一路傳回前面的 block 與 embedding。推論時則依解碼規則選出一個 token，可以選最大機率，也可以按分布抽樣。</p>"
+    },
+    {
+      "id": "generation-loop",
+      "title": "產生 W₁ 後，把 W₁ 接回去，再產生 W₂",
+      "html": "<p>影片 29 分鐘後開始把整個架構跑成連續生成。使用者輸入先切成一串 token，模型以最後位置的輸出分布選出第一個回覆 token W₁。接著前文變成「原輸入 + W₁」，用它預測 W₂；再把 W₂ 接回去，繼續預測 W₃。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001800.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001800.webp\" alt=\"使用者輸入接出 W1、W2 的自回歸流程\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>每一輪只把剛選出的 token 接到右邊，下一輪的條件就多了一個已知 token。箭頭一路向右延伸，直到產生結束標記或到達設定的長度。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1800s\" target=\"_blank\" rel=\"noopener\">原片 30:00</a>）</figcaption></figure><p>輸出 token 的 ID 會經同一張 embedding table 轉成下一輪的新輸入向量，並帶上它的位置資訊。模型的參數在這段一般推論過程中保持固定；改變的是前文與各層計算出的狀態。</p><p>因此一段回答的機率可以依序拆成各步條件機率：<code>P(W₁,W₂,…|輸入)=P(W₁|輸入)×P(W₂|輸入,W₁)×…</code>。後面的選擇依賴前面已選出的內容；較早生成的錯字或錯誤敘述，也會成為後續的條件。</p>"
+    },
+    {
+      "id": "prefill",
+      "title": "第一輪先把整段前文走過每一層",
+      "html": "<p>收到完整 prompt 時，模型先處理這些既有位置。這一階段常叫 prefill：所有 prompt token 在每一層都要產生表示、算 Q/K/V、依因果遮罩讀取前文，再做後續轉換。最後一個位置的輸出用來選第一個回覆 token。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001860.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001860.webp\" alt=\"第一次計算整段 prompt 的向量狀態\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>第一次看見這段前文時，各位置的狀態都要建立。因果遮罩讓第 i 個位置只依賴它之前及當下的輸入。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1860s\" target=\"_blank\" rel=\"noopener\">原片 31:00</a>）</figcaption></figure><p>此時會建立能留待後續使用的資料。下一個 token 加進來後，先問：舊位置原本看過的內容有改變嗎？對標準因果模型，答案是沒有。舊位置仍只看自己與左邊，所以可以沿用先前算好的結果。</p>"
+    },
+    {
+      "id": "kv-cache",
+      "title": "KV cache 能成立，是因為新 token 不會改寫舊位置的視野",
+      "html": "<p>老師把下一輪算圖裡已經做過的部分留住，只補新位置。落到常見實作，保存的是<strong>每一層、既有位置的 Key 與 Value</strong>。新 token 進到某一層時，只替它算新的 Q、K、V，把新 K/V 接到該層 cache，再讓這個新 Query 讀取全部已知 Keys、混合對應 Values。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001905.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001905.webp\" alt=\"下一輪沿用舊位置，只計算新位置\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>舊前文的結果已經存在，新 token 沿著自己的垂直路徑通過各層。每一層都需要自己那份 K/V，因為不同層處理的表示不同。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1905s\" target=\"_blank\" rel=\"noopener\">原片 31:45</a>）</figcaption></figure><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-001935.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-001935.webp\" alt=\"因果方向省去舊位置指向未來的重算\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>如果舊位置需要讀新增的右方 token，它的輸出就會改變，後面各層也跟著變。因果遮罩排除了這些連線，舊前文才可以持續沿用。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=1935s\" target=\"_blank\" rel=\"noopener\">原片 32:15</a>）</figcaption></figure><p>把長度五的前文接成長度六，這次只算第六個 Query 對六個 Keys 的分數。舊位置的 Queries 已經完成它們當時的工作，下一步主要需要的是能讓新 Query 讀取的 K/V。長度再增加時，新位置仍會讀到更長的 cache，因此每步的讀取工作也會增加。</p><p>Cache 換來較少重算，也佔用記憶體。普通多頭注意力保存的 K/V 數量會隨層數、head 數、向量維度、batch 與前文長度增加；在部署時就會看到長對話把 cache 越堆越大。</p>"
+    },
+    {
+      "id": "cache-experiment",
+      "title": "親手比較：加第六個 token，舊五個位置變了多少？",
+      "html": "<p>附的 notebook 用 NumPy 建一個兩層、每層兩個 head 的小模型。模型寬度是 4，每個 head 寬度 2，FFN 中間寬度 6；使用 pre-LayerNorm、殘差連接，關掉隨機 dropout，固定種子 2024。六個輸入向量由本篇指定，先跑前五個，再接第六個。</p><figure><a href=\"assets/experiments/transformer-next-token-2024/causal-prefix-cache.png\"><img src=\"assets/experiments/transformer-next-token-2024/causal-prefix-cache.png\" width=\"1950\" height=\"600\" alt=\"因果遮罩、雙向注意力與舊位置變化的實驗\" loading=\"lazy\"></a><figcaption>左、中兩圖每列是一個 Query；左圖未來位置權重為 0。右圖顯示加第六個 token 後，兩層模型舊位置表示的 L2 變化：因果模型各位置都是 0，雙向模型則改變。</figcaption></figure><p>先看完整重算的結果：因果模型兩層的舊五個位置，最大逐座標差異都為 <strong>0</strong>；雙向模型第一層、第二層則分別約 <strong>0.24053、0.27079</strong>。右圖畫的是每個位置的 L2 距離，和這裡的最大單一座標差是兩種觀察尺度。</p><p>再比較新位置：用兩層 K/V cache 逐層算第六個 token，與把六個位置全部重算的因果結果相比，第一層差 0，第二層最大差約 <code>1.11×10⁻¹⁶</code>，落在浮點運算的精度範圍。每層 K、V 的形狀都變成 <code>[2 heads,6 positions,2 dimensions]</code>。</p><p>你可以把 <code>causal=True</code> 換成雙向規則，或改第六個輸入向量，再追舊位置的差異。這樣會直接看到快取條件是怎麼從資訊流方向長出來的。程式中的小網路使用指定參數做前向計算，適合逐項追數字。</p>"
+    },
+    {
+      "id": "quadratic-cost",
+      "title": "從 5 個位置到 10 萬個位置：兩兩比對會放大得很快",
+      "html": "<p>一個 head 有 n 個 Queries、n 個 Keys，完整矩陣就有 <code>n²</code> 個配對。因果遮罩只允許下三角含對角線的 <code>n(n+1)/2</code> 個位置，數量仍隨長度平方成長。老師用十萬 token 提醒：長上下文把這張矩陣放大到非常大的規模。</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-002085.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-002085.webp\" alt=\"長上下文的兩兩 attention 計算\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>沿一個 Query 看，它要和很多 Keys 比對；整段 prefill 有很多 Queries，兩個維度一起增加。每一層、每個 head 都有自己的計算。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=2085s\" target=\"_blank\" rel=\"noopener\">原片 34:45</a>）</figcaption></figure><table><caption>每一層、每個 head 的 Query–Key 配對數</caption><thead><tr><th scope=\"col\">目前長度 n</th><th scope=\"col\">完整矩陣 n²</th><th scope=\"col\">因果有效配對 n(n+1)/2</th><th scope=\"col\">快取後的一個新 Query</th></tr></thead><tbody><tr><th scope=\"row\">5</th><td>25</td><td>15</td><td>5</td></tr><tr><th scope=\"row\">1,000</th><td>1,000,000</td><td>500,500</td><td>1,000</td></tr><tr><th scope=\"row\">10,000</th><td>100,000,000</td><td>50,005,000</td><td>10,000</td></tr><tr><th scope=\"row\">100,000</th><td>10,000,000,000</td><td>5,000,050,000</td><td>100,000</td></tr></tbody></table><p>表的最後一欄是另一個階段：已有 K/V cache，只新增當前位置時，這一個 Query 對 n 個 Keys 做比對，配對數隨 n 線性增加。第一次處理整段 prompt，和每次續寫一個 token，要分開計算成本。</p><figure><a href=\"assets/experiments/transformer-next-token-2024/pair-counts.png\"><img src=\"assets/experiments/transformer-next-token-2024/pair-counts.png\" width=\"1050\" height=\"675\" alt=\"完整前文、因果有效配對與單步快取的配對數\" loading=\"lazy\"></a><figcaption>程式依表中的公式畫出雙對數圖。藍、橘兩條線隨長度平方增加；綠線代表一個 cached decode Query 的線性增加。這裡比較運算配對數，實際時間還取決於矩陣運算、記憶體讀寫及實作。</figcaption></figure><p>兩層、兩個 head 的六 token 小實驗也可直接核對：完整分數格數是 <code>6²×2×2=144</code>，因果有效格數是 <code>21×2×2=84</code>；只補第六個 Query，則是 <code>6×2×2=24</code> 個配對。</p>"
+    },
+    {
+      "id": "research-directions",
+      "title": "老師最後留下四個研究問題，各自在改哪一段？",
+      "html": "<p>原片 35 分鐘後把架構連到 2024 當時的研究。前面已經知道成本從哪裡來，就能問得更具體：能否更快算 attention？能否在固定記憶體裡持續讀很長的串流？短序列訓練後，能否讀更長的序列？整個序列模型還有哪些架構選擇？</p><figure><a href=\"assets/frames/uhNsUCb2fJI/frame-002130.webp\"><img src=\"assets/frames/uhNsUCb2fJI/frame-002130.webp\" alt=\"2024 課堂的 attention 與長序列研究方向\" width=\"1278\" height=\"720\" loading=\"lazy\"></a><figcaption>四條線分別動到 attention 計算、記憶方式、位置外推，以及整體序列架構。下表逐一對上圖中的論文。（<a href=\"https://www.youtube.com/watch?v=uhNsUCb2fJI&amp;t=2130s\" target=\"_blank\" rel=\"noopener\">原片 35:30</a>）</figcaption></figure><table><thead><tr><th scope=\"col\">課堂問題</th><th scope=\"col\">圖中方向</th><th scope=\"col\">抓住哪個機制</th></tr></thead><tbody><tr><th scope=\"row\">如何更快算 attention</th><td><a href=\"https://youtu.be/vHoAq1IT_og\" target=\"_blank\" rel=\"noopener\">老師的 attention 架構回顧</a></td><td>追計算與儲存方式；可接著讀站內的線性 attention、FlashAttention 講義。</td></tr><tr><th scope=\"row\">持續讀長串流</th><td><a href=\"https://arxiv.org/abs/2309.17453\" target=\"_blank\" rel=\"noopener\">StreamingLLM</a></td><td>保留開頭少量 attention sink 的 K/V，加上近期視窗，使有限 cache 能持續運作。遠處內容若已離開保存範圍，就依此記憶策略處理。</td></tr><tr><th scope=\"row\">把遠處內容壓進記憶</th><td><a href=\"https://arxiv.org/abs/2404.07143\" target=\"_blank\" rel=\"noopener\">Infini-attention</a></td><td>把局部因果 attention 與長期線性 attention、壓縮記憶放入同一個 block，以有界的記憶儲存處理長輸入。</td></tr><tr><th scope=\"row\">Train short, test long</th><td><a href=\"https://arxiv.org/abs/2108.12409\" target=\"_blank\" rel=\"noopener\">ALiBi</a></td><td>在 Query–Key 分數上加入與距離成比例的偏置，讓位置距離直接影響讀取分數。</td></tr><tr><th scope=\"row\">延伸既有 RoPE 模型</th><td><a href=\"https://arxiv.org/abs/2306.15595\" target=\"_blank\" rel=\"noopener\">Position Interpolation</a>；<a href=\"https://arxiv.org/abs/2104.09864\" target=\"_blank\" rel=\"noopener\">RoPE</a></td><td>RoPE 用旋轉帶入位置關係；Position Interpolation 把較長序列的位置索引縮放到原先訓練的位置範圍，再微調。</td></tr><tr><th scope=\"row\">其他序列模型</th><td><a href=\"https://arxiv.org/abs/2312.00752\" target=\"_blank\" rel=\"noopener\">Mamba</a>；<a href=\"https://arxiv.org/abs/2403.19887\" target=\"_blank\" rel=\"noopener\">Jamba</a></td><td>Mamba 以輸入相關的選擇性狀態空間更新，決定資訊如何保留或遺忘；Jamba 交錯 Transformer 與 Mamba 層，並在部分層使用 MoE。</td></tr></tbody></table><p>「讀取串流可以一直延續」時，要追它保存的是哪些狀態；「位置可以拉長」時，要看超出原訓練長度後，任務表現是否維持。這兩個問題能幫你理解每篇長上下文方法真正改了什麼。表中的機制依原課所列論文摘要補入；它們是 2024 課堂的研究地圖。</p>"
+    },
+    {
+      "id": "run-and-trace",
+      "title": "打開 notebook，從一個數字追到整段生成",
+      "html": "<p><a href=\"experiments/transformer_next_token_2024_follow_along.ipynb\" download>下載完整跟讀 notebook</a>，或查看 <a href=\"experiments/transformer_next_token_2024.py\">Python 算例</a> 與 <a href=\"experiments/results/transformer-next-token-2024/results.json\">實際執行數字</a>。Notebook 已保存 11 個程式儲存格的輸出，依序跑完會重新產生三張圖。</p><p>在專案根目錄執行：</p><pre><code>python experiments/transformer_next_token_2024.py</code></pre><p>環境需要 NumPy 與 Matplotlib。程式先跑 BPE 合併與原課權重的加權和，再建立兩層 attention 小模型，比較因果／雙向輸出與 K/V cache，最後計算下一個 token 的分布和長度成本。</p><ol><li>把 BPE 語料中的 <code>car</code> 次數提高，觀察第二次合併會不會改變。</li><li>把第三個位置對第五個來源的權重改小，並使總和仍為 1，手算後比較輸出向量。</li><li>更改第六個輸入向量，觀察因果模型的舊位置與雙向模型的舊位置。</li><li>把輸出 logits 全部加上 100，確認 softmax 分布保持相同；再只增加一個 logit，觀察機率競爭。</li><li>把前文長度翻倍，比較 prefill 的平方配對數與 cached decode 的單步線性配對數。</li></ol><p>做完後，回頭沿一個 token 走一次：它有自己的 ID、查表向量與位置資訊；每個 attention block 讓它讀取允許的前文，FFN 轉換這些表示；最後的線性層與 softmax 交出下一步機率。新 token 接回來後，每層 K/V cache 讓已處理的前文繼續被讀取。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "Tokenizer 把一段文字切成 12 個 token。把 embedding 寬度從 256 改成 512，位置數會怎麼變？",
+      "options": [
+        "仍是 12 個位置，每個位置向量變長",
+        "變成 24 個位置",
+        "只剩 6 個位置"
+      ],
+      "answer": 0,
+      "explanation": "Tokenizer 決定位置數，embedding 寬度決定每個位置有幾個座標。兩者在這一步各自控制一個維度。"
+    },
+    {
+      "question": "BPE 小語料 cat×4、cats×2、car×3、cars×1 先以字元切分，共 33 個 token。合併 c+a 後有幾個？",
+      "options": [
+        "23",
+        "29",
+        "10"
+      ],
+      "answer": 0,
+      "explanation": "10 個詞各有一次相鄰 c、a，每合併一次少一個 token，所以 33−10=23。"
+    },
+    {
+      "question": "同一個已固定的 tokenizer 與 embedding table，讀到 river bank 和 central bank 時，bank 的初始查表向量如何取得？",
+      "options": [
+        "先讀完整句意再選銀行或河岸專用 ID",
+        "若 bank 對應相同 ID，就先查同一列，後續再融合前文",
+        "每次隨機選一列"
+      ],
+      "answer": 1,
+      "explanation": "輸入 embedding 依 ID 查表。不同的左方上下文會在 attention 等後續運算中改變 bank 的 contextual representation。"
+    },
+    {
+      "question": "把相同 token 放在第 1 與第 5 個位置，採 token embedding 加 position embedding，進入第一層的向量可能如何？",
+      "options": [
+        "一定相同",
+        "token 查表部分相同，位置部分可以不同",
+        "長度一定不同"
+      ],
+      "answer": 1,
+      "explanation": "兩者仍使用相同向量寬度；加上的位置向量不同，就能讓同一個 token 在不同位置具有不同輸入。"
+    },
+    {
+      "question": "位置 3 做因果 self-attention，能讀哪些 Keys？",
+      "options": [
+        "只有位置 1、2",
+        "位置 1、2、3",
+        "所有位置，但右邊權重較小"
+      ],
+      "answer": 1,
+      "explanation": "位置 3 的輸入已知，它的輸出用來預測位置 4；因此自己與前面都可見，右邊權重被 mask 設成 0。"
+    },
+    {
+      "question": "Query 3 的權重是 [0,0.1,0.5,0,0.4]，Values 為 [1,0]、[0,2]、[2,1]、[−1,1]、[1,3]，輸出是多少？",
+      "options": [
+        "[1.4,1.9]",
+        "[0.4,1.5]",
+        "[1.4,1.3]"
+      ],
+      "answer": 0,
+      "explanation": "第一維是 0.5×2+0.4×1=1.4；第二維是 0.1×2+0.5×1+0.4×3=1.9。"
+    },
+    {
+      "question": "沿用上一題 Values，Query 4 的權重 [0.3,0,0,0.3,0.4] 得到什麼？",
+      "options": [
+        "[1.4,1.9]",
+        "[0.4,1.5]",
+        "[0.5,1.3]"
+      ],
+      "answer": 1,
+      "explanation": "第一維 0.3×1+0.3×(−1)+0.4×1=0.4；第二維 0.3×0+0.3×1+0.4×3=1.5。"
+    },
+    {
+      "question": "原課總矩陣中，左側是來源 Key，下方是 Query。要檢查一個 Query 的權重總和，應沿哪個方向？",
+      "options": [
+        "固定一欄，由上往下加",
+        "固定一列，由左往右加",
+        "只加對角線"
+      ],
+      "answer": 0,
+      "explanation": "原圖採 Key 為列、Query 為欄。程式若採 QKᵀ 的常見方向，則是 Query 為列；看軸標籤才能決定 softmax 的方向。"
+    },
+    {
+      "question": "原課總矩陣第二欄合計 1.3。若把它當作一個 Query 的完整 softmax 權重，計算應如何處理？",
+      "options": [
+        "直接拿 1.3 當機率總和",
+        "依真實分數做 softmax，使同一 Query 的權重總和為 1",
+        "只保留最大權重，其他刪掉"
+      ],
+      "answer": 1,
+      "explanation": "原圖該欄是示意數字。有效 softmax 權重由指數分數除以同一 Query 的分母，總和必為 1。"
+    },
+    {
+      "question": "原權重 [0,0.1,0.5,0,0.4] 只保留前三個來源，依原比例重新正規化，會得到什麼？",
+      "options": [
+        "[0,0.3,0.7,0,0]",
+        "[0,1/6,5/6,0,0]",
+        "[0,0.1,0.5,0,0]"
+      ],
+      "answer": 1,
+      "explanation": "剩餘權重總和為 0.6，0.1÷0.6=1/6，0.5÷0.6=5/6。原課遮罩圖的 0.3／0.7 是重新指定的示意配分。"
+    },
+    {
+      "question": "為什麼常把未來位置的分數在 softmax 前設為負無限大？",
+      "options": [
+        "因為 exp(−∞)=0，該位置權重變成 0",
+        "因為 Query 會變成零向量",
+        "因為 FFN 的參數會減少"
+      ],
+      "answer": 0,
+      "explanation": "mask 改的是分數可見範圍；被排除的位置不參與 Value 加權和。"
+    },
+    {
+      "question": "兩個 head 對同一句話可能分別形成不同的關係。實作上哪個部分讓它們能不同？",
+      "options": [
+        "各 head 的 Q/K/V 投影參數",
+        "每個 head 一定讀不同的語言",
+        "所有 head 的權重必須相同"
+      ],
+      "answer": 0,
+      "explanation": "不同的投影讓各 head 使用不同表示計算相似度與內容。學到的關係取決於訓練。"
+    },
+    {
+      "question": "多頭輸出常見的接續順序是什麼？",
+      "options": [
+        "各 head 輸出串接，經 W_O 投影，再接後續 block 運算",
+        "先把 token ID 相加，再做 tokenizer",
+        "把各 head 視為彼此獨立的完整模型"
+      ],
+      "answer": 0,
+      "explanation": "串接保留各 head 的不同資訊，W_O 把組合映回模型向量寬度；後面再有殘差、正規化與 FFN 等架構運算。"
+    },
+    {
+      "question": "同一層 FFN 如何處理 20 個位置？",
+      "options": [
+        "每個位置各用一套完全不同的參數",
+        "每個位置分別經過同一套非線性轉換",
+        "把 20 個 token 刪成一個"
+      ],
+      "answer": 1,
+      "explanation": "FFN 沿位置共用參數，個別處理向量。跨位置混合由 attention 先帶進來。"
+    },
+    {
+      "question": "輸出 logits 是 [2,1,0]，softmax 約是多少？",
+      "options": [
+        "[2/3,1/3,0]",
+        "[0.6652,0.2447,0.0900]",
+        "[1,0,0]"
+      ],
+      "answer": 1,
+      "explanation": "先取 exp，再除以總和；穩定算法可先減最大值，得到 [0,−1,−2] 後計算。"
+    },
+    {
+      "question": "正確 token 的機率是 0.665241，負對數似然 loss 約是多少？",
+      "options": [
+        "0.407606",
+        "0.665241",
+        "1.503214"
+      ],
+      "answer": 0,
+      "explanation": "使用自然對數，−ln(0.665241)≈0.407606。提高正確 token 的機率會降低這項 loss。"
+    },
+    {
+      "question": "模型已生成 W₁，下一輪要預測 W₂，前文如何設定？",
+      "options": [
+        "只保留 W₁",
+        "原輸入接上 W₁",
+        "把 W₁ 當成新的模型參數"
+      ],
+      "answer": 1,
+      "explanation": "自回歸生成讓已選出的 token 成為後續條件。實作可透過 cache 保存原前文狀態。"
+    },
+    {
+      "question": "標準因果模型加第六個 token 後，為什麼前五個位置的狀態可以沿用？",
+      "options": [
+        "前五個位置的可見輸入範圍沒有改變",
+        "softmax 一定輸出相同的均勻分布",
+        "第六個 token 不需要 embedding"
+      ],
+      "answer": 0,
+      "explanation": "舊位置只讀自己與左邊，新增的右方位置被遮住。每一層的舊表示因此保持不變。"
+    },
+    {
+      "question": "一般逐 token 生成時，KV cache 主要保存什麼？",
+      "options": [
+        "只存第一層的 token ID",
+        "每一層既有位置的 Key 和 Value",
+        "所有可能未來答案"
+      ],
+      "answer": 1,
+      "explanation": "新位置在每一層都要讀該層的前文 Keys／Values，因此各層有各自 cache。"
+    },
+    {
+      "question": "兩層、每層兩個 head，前文含新位置共 6 個 token。只補新 Query，要做幾個 Query–Key 配對？",
+      "options": [
+        "24",
+        "84",
+        "144"
+      ],
+      "answer": 0,
+      "explanation": "每層每 head 有 6 個配對，乘上 2 層與 2 heads 得 24。84 是整段因果有效配對，144 是完整矩陣格數。"
+    },
+    {
+      "question": "n=100,000 時，每層每 head 的完整 n×n 矩陣有幾格？",
+      "options": [
+        "100,000",
+        "100,000,000",
+        "10,000,000,000"
+      ],
+      "answer": 2,
+      "explanation": "100,000²=10,000,000,000。因果有效配對則為 100,000×100,001÷2=5,000,050,000。"
+    },
+    {
+      "question": "長度從 n 增加為 2n，完整 prefill 配對數與一個 cached decode Query 的配對數各如何變化？",
+      "options": [
+        "約 4 倍與 2 倍",
+        "都是 4 倍",
+        "都是 2 倍"
+      ],
+      "answer": 0,
+      "explanation": "完整矩陣按 n² 成長；一個新 Query 只對 n 個 Keys 打分，按 n 成長。"
+    },
+    {
+      "question": "StreamingLLM 與 Position Interpolation 各自關注什麼機制？",
+      "options": [
+        "前者保留 attention sink 與近期 cache；後者縮放 RoPE 模型的位置索引",
+        "兩者都只改 tokenizer",
+        "兩者都把每個 head 刪掉"
+      ],
+      "answer": 0,
+      "explanation": "前者調整持續串流的記憶保留方式；後者協助既有位置表示處理較長序列。"
+    },
+    {
+      "question": "看完原課的「一層 Transformer」示意，應怎麼理解 layer 這個詞？",
+      "options": [
+        "一定只指一個矩陣乘法",
+        "常指含 attention、FFN 等運算的一個 block，要看架構的定義",
+        "等於一個 token"
+      ],
+      "answer": 1,
+      "explanation": "老師特別提醒 block 內已經有多個操作。讀模型層數時，先看它以什麼單位計數。"
+    }
+  ],
+  "related": [
+    "attention-basics",
+    "transformer-generation",
+    "kv-cache",
+    "position-encoding",
+    "long-context",
+    "linear-attention-mamba"
+  ],
+  "updated": "2026-11-20"
+}

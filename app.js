@@ -5,13 +5,25 @@
   const production = window.PRODUCTION || {videos: [], items: [], courses: [], summary: {total: 0, complete: 0, started: 0, unstarted: 0, remaining: 0}};
   const byId = new Map(lessons.map(lesson => [lesson.id, lesson]));
   const ready = lessons.filter(lesson => lesson.status === 'ready');
-  const topicOrder = ['基礎與訓練', '推論與架構', '模型訓練與調整', 'Agent與評估', '影像生成', '語音與語言', '深入專題', '數學'];
-  const topics = [...new Set(lessons.map(lesson => lesson.topic).filter(Boolean))].sort((a, b) => topicOrder.indexOf(a) - topicOrder.indexOf(b));
+  const topics = ['基礎與訓練', '推論與架構', '模型訓練與調整', 'Agent與強化學習', '影像生成', '語音與語言', '進階專題', '線性代數', '電路學', '作業與實作'];
   const routeDefs = [
   {
     "id": "local-llm",
     "title": "看懂本機模型與推論",
     "lessonIds": [
+      "prompt-design-2024",
+      "prompt-decomposition-tools-2024",
+      "agent-collaboration-2024",
+      "llm-pretraining-2024",
+      "llm-instruction-tuning-2024",
+      "llm-rlhf-2024",
+      "transformer-next-token-2024",
+      "llm-interpretability-2024",
+      "chatgpt-misconceptions-2023",
+      "chatgpt-pretraining-2023",
+      "chatgpt-research-questions-2023",
+      "pretrain-alignment",
+      "chatgpt-midjourney-text-adventure-2023",
       "genai-principles-2025",
       "genai-breakthroughs-2025-spring",
       "genai-fundamentals-2025-workshop",
@@ -25,6 +37,8 @@
       "llm-bias-measurement-2023",
       "llm-prompt-hacking-2024",
       "nlp-adversarial-attacks-2022",
+      "nlp-generators-defenses-2022",
+      "nlp-imitation-backdoors-2022",
       "llm-anatomy-workshop",
       "ai-brain-science-2025",
       "llm-neuron-explanations-2023",
@@ -84,7 +98,6 @@
       "agent-tool-loop",
       "self-reflection-agents-2023",
       "agent-runtime",
-      "agent-collaboration-2024",
       "generative-agents-village-2023",
       "eigenvalues",
       "diagonalization"
@@ -94,10 +107,15 @@
     "id": "coding-agent",
     "title": "設計與改善 Coding Agent",
     "lessonIds": [
+      "genai-generalist-2024",
+      "prompt-design-2024",
+      "prompt-decomposition-tools-2024",
+      "agent-collaboration-2024",
       "ml2026-course-guide",
       "genai2024-hw3-api-apps",
       "ai-hypnosis-workshop-2024",
       "agent-principles-2024",
+      "llm-agent-survey-2023",
       "agent-tool-loop",
       "tool-use-webgpt-toolformer-2023",
       "self-reflection-agents-2023",
@@ -119,7 +137,6 @@
       "reasoning-scaling",
       "test-time-scaling-workshop",
       "reasoning-efficiency",
-      "agent-collaboration-2024",
       "agent-collaboration",
       "contrastive-decoding",
       "self-correction",
@@ -138,14 +155,34 @@
       "breakout-dqn-hw2018",
       "sparse-reward-curriculum-2018",
       "imitation-learning",
-      "reinforcement-learning-advanced-ta-2020"
+      "reinforcement-learning-advanced-ta-2020",
+      "mlds2017-a3c",
+      "mlds2017-imitation-bc-irl",
+      "mlds2017-imitation-gail",
+      "mlds2017-imitation-transfer-skills",
+      "mlds2017-qlearning-ddpg"
     ]
   },
   {
     "id": "train-small-model",
     "title": "訓練與調整小模型",
     "lessonIds": [
+      "llm-pretraining-2024",
+      "llm-instruction-tuning-2024",
+      "llm-rlhf-2024",
+      "transformer-next-token-2024",
+      "llm-interpretability-2024",
       "ml2026-course-guide",
+      "ml2021-course-guide",
+      "ml2020-course-guide",
+      "ml2020-course-rules",
+      "pytorch-tutorial-2020",
+      "ml2020-hw2-classification",
+      "ml2020-hw3-cnn",
+      "ml2020-hw4-rnn",
+      "ml2020-hw5-explainable-ai",
+      "explainable-ai-ta-2020",
+      "ml2023-course-guide",
       "ml2022-course-guide",
       "learning-three-decisions-2023",
       "ml-problem",
@@ -165,7 +202,10 @@
       "pokemon-learning-theory",
       "training-neural-networks-2025",
       "neural-network-modeling",
+      "mlds2017-hw0-mnist",
       "keras-mnist-workshop-2017",
+      "mlds2017-fall-a0-fashion",
+      "mlds2017-fall-a1-phoneme",
       "keras-mini-batch-2016",
       "keras-training-demos-2017",
       "why-deep-2016",
@@ -180,9 +220,29 @@
       "adaptive-optimizers",
       "optimization-ta-workshop-2020",
       "backpropagation",
+      "neural-network-basic-ideas-fall-2015",
+      "gradient-descent-and-training-fall-2015",
+      "backpropagation-fall-2015",
+      "relu-maxout-and-cross-entropy-fall-2015",
+      "adagrad-and-momentum-fall-2015",
+      "regularization-and-dropout-fall-2015",
+      "recurrent-neural-networks-memory-fall-2015",
+      "training-recurrent-neural-networks-fall-2015",
+      "structured-learning-introduction-fall-2015",
+      "structured-linear-model-fall-2015",
+      "structured-support-vector-machine-fall-2015",
+      "rbm-inference-learning-2015",
+      "deep-belief-pretraining-2015",
+      "sequence-labeling-fall-2015",
+      "hidden-information-fall-2015",
+      "graphical-model-factor-mrf-fall-2015",
+      "gibbs-sampling-practice-fall-2015",
+      "gibbs-sampling-theory-fall-2015",
       "computational-graph-2017",
+      "mlds2017-tensorflow-introduction",
       "fully-connected-rnn-2017",
       "cnn-pooling-2017",
+      "mlds2017-tensorflow-cnn",
       "language-modeling-2017",
       "highway-grid-lstm-2017",
       "stationary-points-2018",
@@ -190,6 +250,9 @@
       "loss-surface-geometry-2018",
       "generalization-capability-2018",
       "generalization-indicator-2018",
+      "homework1-presentations-liu-wu-2018",
+      "homework1-presentations-mao-wang-lin-2018",
+      "homework1-presentations-huang-tsai-hsu-2018",
       "activation-functions",
       "deep-network-training-2018",
       "learning-to-learn-2018",
@@ -206,6 +269,11 @@
       "asr-overview-2020",
       "phoneme-classification-workshop",
       "normalization",
+      "batch-normalization-2017",
+      "selu-2017",
+      "capsule-2017",
+      "hyperparameter-search-2017",
+      "interesting-facts-2017",
       "regularization-dropout",
       "cnn",
       "voice-conversion-workshop-2020",
@@ -213,12 +281,16 @@
       "voice-conversion-disentanglement-2020",
       "voice-conversion-cyclegan-stargan-2020",
       "breakout-dqn-hw2018",
+      "hw4-pong-preprocess-pysc2-2018",
+      "hw4-pong-policy-dqn-2018",
+      "hw4-dqn-actor-critic-2018",
       "spatial-transformer-2017",
       "image-classification-workshop",
       "image-representation-workshop-2023",
       "mygo-image-classification-workshop",
       "llm-anatomy-workshop",
       "interpretability",
+      "explainable-ml-2019",
       "ai-brain-science-2025",
       "llm-neuron-explanations-2023",
       "generative-model-interpretability-workshop",
@@ -228,14 +300,24 @@
       "unsupervised-hw9-2020",
       "autoencoder-anomaly",
       "anomaly-detection-decisions-2019",
+      "machine-learning-next-step-2019",
       "anomaly-detection-workshop",
+      "anomaly-centroids-pca-workshop-2020",
+      "anomaly-detection-ta-2020",
       "face-anomaly-latent-workshop-2023",
       "adversarial-examples",
+      "adversarial-attack-2019",
+      "adversarial-attack-ta-2020",
+      "ml2020-hw6-adversarial",
       "adversarial-attack-workshop",
       "transfer-and-jpeg-attack-workshop-2022",
       "momentum-diversity-attack-workshop-2023",
       "nlp-adversarial-attacks-2022",
+      "nlp-generators-defenses-2022",
+      "nlp-imitation-backdoors-2022",
       "attention-basics",
+      "transformer-2019",
+      "transformer-variants-2020",
       "attention-applications",
       "transformer-generation",
       "gemma-observation-workshop-2025",
@@ -243,8 +325,10 @@
       "seq2seq-training-decoding",
       "non-autoregressive-generation-2020",
       "gated-rnn-sequence-generation-2017",
+      "mlds2017-fall-a2-caption",
       "recursive-network-2018",
       "seq2seq-2018",
+      "homework2-presentations-2018",
       "seq2seq-hw8-2020",
       "attention-based-model-2018",
       "seq2seq-rnn-attention-2017",
@@ -265,10 +349,12 @@
       "speaker-verification-2020",
       "nlp-tasks-2020",
       "word-embedding-2016",
+      "mlds2017-tensorflow-word2vec",
       "elmo-bert-gpt-2019",
       "bert-introduction-finetuning-2020",
       "bert-family-2020",
       "bert-workshop-2020",
+      "advancedtips-qa-2017",
       "question-answering-foundations-2020",
       "question-answering-advanced-2020",
       "dialogue-state-tracking-2020",
@@ -304,15 +390,21 @@
       "graph-neural-network-ta",
       "transfer-learning-2016",
       "domain-adaptation",
+      "domain-adaptation-ta-2020",
+      "ml2020-hw12-transfer",
+      "domain-adaptation-applications-ta-2020",
       "domain-adaptation-workshop",
       "domain-adaptation-feature-report-2022",
       "domain-adaptation-feature-report-2023",
       "meta-learning",
+      "meta-learning-map-ta-2020",
+      "meta-learning-methods-ta-2020",
       "maml-2019",
       "lstm-learned-optimizer-2019",
       "metric-meta-learning-2019",
       "train-test-rnn-meta-2019",
       "meta-learning-workshop",
+      "ml2020-hw13-meta",
       "meta-learning-report-workshop-2023",
       "llm-learning-journey-2025",
       "pretrain-alignment",
@@ -338,8 +430,13 @@
       "finetuning-forgetting-2025-workshop",
       "finetuning-forgetting-workshop",
       "continual-learning-qa-2021",
+      "continual-learning-regularization-2019",
       "continual-learning-mechanisms",
+      "continual-learning-evaluation-2019",
+      "continual-learning-expansion-2019",
       "continual-learning-workshop",
+      "ml2020-hw14-lifelong",
+      "lifelong-learning-ta-2020",
       "rotated-mnist-mas-workshop-2023",
       "model-editing",
       "model-editing-workshop",
@@ -352,6 +449,11 @@
       "reinforcement-basics",
       "pong-policy-gradient-hw2018",
       "actor-critic",
+      "mlds2017-a3c",
+      "mlds2017-imitation-bc-irl",
+      "mlds2017-imitation-gail",
+      "mlds2017-imitation-transfer-skills",
+      "mlds2017-qlearning-ddpg",
       "a3c-ddpg-2018",
       "sparse-reward-shaping",
       "sparse-reward-curriculum-2018",
@@ -382,11 +484,36 @@
       "vae",
       "vae-loss-and-sampling-workshop-2022",
       "gan",
+      "gan-foundations-2017",
+      "improved-gan-2017",
+      "gan-energy-based-2017",
+      "gan-ensemble-2017",
+      "gan-video-generation-2017",
+      "gan-structured-learning-2017-fall",
+      "mlds2017-hw3-anime",
+      "mlds2017-fall-a4-comics",
+      "seqgan-chatbot-2017",
+      "seqgan-unsupervised-2017-fall",
+      "mlds2017-hw4-chatbot",
+      "gan-quick-review-2019",
+      "anime-face-translation-2017",
+      "gan-evaluation-2017",
+      "gan-attention-scaling-ta-2020",
+      "gan-single-image-semantic-ta-2020",
+      "gan-illustration-reuse-ta-2020",
       "gan-f-divergence-2018",
       "gan-wasserstein",
+      "gan-stacking-ensemble-2018",
+      "gan-representation-learning-2018",
       "gan-evaluation-conditional",
       "gan-cycle-consistency",
+      "gan-unsupervised-conditional-2018",
+      "hw3-srresnet-stargan-2018",
+      "hw3-conditional-loss-photostyle-2018",
+      "hw3-gray-colorizer-2018",
+      "gan-evaluation-2018",
       "gan-workshop",
+      "ml2020-hw11-gan",
       "normalizing-flow",
       "diffusion-basics",
       "diffusion-objective",
@@ -400,16 +527,69 @@
       "flow-matching",
       "flow-matching-workshop",
       "genai-breakthroughs-2025-spring",
-      "least-squares-workshop"
+      "least-squares-workshop",
+      "mlds2017-htc-project",
+      "mlds2017-htc-hand",
+      "mlds2017-htc-medical",
+      "backpropagation-2017-fall",
+      "word-representation-sequence-2017-fall",
+      "fall2017-recursive-structure",
+      "fall2017-rnn-language-modeling",
+      "fall2017-gated-sequence-generation",
+      "fall2017-deeprl-foundations",
+      "critic-dqn-2017-fall",
+      "policy-gradient-a3c-2017-fall",
+      "ddpg-planning-2017-fall",
+      "word-embeddings-2017-fall",
+      "glove-word-evaluation-2017-fall",
+      "convolution-spatial-transformer-2017-fall",
+      "highway-grid-lstm-2017-fall",
+      "pointer-memory-networks-2017-fall",
+      "mlds2015-fall-hw2-rnn-speech",
+      "mlds2015-fall-hw3-structured-acoustic-model",
+      "visual-question-answering-fall-2015",
+      "language-modeling-fall-2015",
+      "speech-foundation-representations-2023",
+      "speech-foundation-generation-2023",
+      "unsupervised-speech-recognition-synthesis-2020",
+      "meta-learning-low-resource-asr-2020",
+      "worse-wer-better-bleu-2020",
+      "asr-word-embedding-2020",
+      "adversarial-spoofing-defense-2020",
+      "interrupted-cascaded-pit-2020",
+      "speech-foundation-whisper-usm-2023"
     ]
   },
   {
     "id": "foundations",
     "title": "機器學習基礎",
     "lessonIds": [
+      "genai-generalist-2024",
+      "prompt-design-2024",
+      "prompt-decomposition-tools-2024",
+      "agent-collaboration-2024",
+      "llm-pretraining-2024",
+      "llm-instruction-tuning-2024",
+      "llm-rlhf-2024",
+      "transformer-next-token-2024",
+      "llm-interpretability-2024",
       "ml2026-course-guide",
+      "ml2021-course-guide",
+      "ml2020-course-guide",
+      "ml2020-course-rules",
+      "pytorch-tutorial-2020",
+      "ml2020-hw2-classification",
+      "ml2020-hw3-cnn",
+      "ml2020-hw4-rnn",
+      "explainable-ai-ta-2020",
+      "ml2023-course-guide",
       "ml2022-course-guide",
       "genai-ml2025-course-guide",
+      "chatgpt-misconceptions-2023",
+      "chatgpt-pretraining-2023",
+      "chatgpt-research-questions-2023",
+      "pretrain-alignment",
+      "chatgpt-midjourney-text-adventure-2023",
       "genai-principles-2025",
       "genai-breakthroughs-2025-spring",
       "genai-fundamentals-2025-workshop",
@@ -421,7 +601,7 @@
       "image-video-generation-2024",
       "generative-world-models-2024",
       "agent-principles-2024",
-      "agent-collaboration-2024",
+      "llm-agent-survey-2023",
       "agent-planning-2025",
       "llm-planning-execution-2023",
       "learning-three-decisions-2023",
@@ -444,7 +624,10 @@
       "pokemon-learning-theory",
       "training-neural-networks-2025",
       "neural-network-modeling",
+      "mlds2017-hw0-mnist",
       "keras-mnist-workshop-2017",
+      "mlds2017-fall-a0-fashion",
+      "mlds2017-fall-a1-phoneme",
       "keras-mini-batch-2016",
       "keras-training-demos-2017",
       "why-deep-2016",
@@ -456,6 +639,7 @@
       "generalization-validation",
       "linear-algebra-introduction-2016",
       "colab-linear-algebra-tutorial-2021",
+      "linear-algebra-course-guide-2021",
       "vectors-matrices-products-2016",
       "span-linear-combinations-2016",
       "linear-independence-solutions-2016",
@@ -514,9 +698,29 @@
       "gradient-descent-geometry-2016",
       "adaptive-optimizers",
       "backpropagation",
+      "neural-network-basic-ideas-fall-2015",
+      "gradient-descent-and-training-fall-2015",
+      "backpropagation-fall-2015",
+      "relu-maxout-and-cross-entropy-fall-2015",
+      "adagrad-and-momentum-fall-2015",
+      "regularization-and-dropout-fall-2015",
+      "recurrent-neural-networks-memory-fall-2015",
+      "training-recurrent-neural-networks-fall-2015",
+      "structured-learning-introduction-fall-2015",
+      "structured-linear-model-fall-2015",
+      "structured-support-vector-machine-fall-2015",
+      "rbm-inference-learning-2015",
+      "deep-belief-pretraining-2015",
+      "sequence-labeling-fall-2015",
+      "hidden-information-fall-2015",
+      "graphical-model-factor-mrf-fall-2015",
+      "gibbs-sampling-practice-fall-2015",
+      "gibbs-sampling-theory-fall-2015",
       "computational-graph-2017",
+      "mlds2017-tensorflow-introduction",
       "fully-connected-rnn-2017",
       "cnn-pooling-2017",
+      "mlds2017-tensorflow-cnn",
       "language-modeling-2017",
       "highway-grid-lstm-2017",
       "stationary-points-2018",
@@ -539,12 +743,20 @@
       "asr-overview-2020",
       "phoneme-classification-workshop",
       "normalization",
+      "batch-normalization-2017",
+      "selu-2017",
+      "capsule-2017",
+      "hyperparameter-search-2017",
+      "interesting-facts-2017",
       "regularization-dropout",
       "cnn",
       "voice-conversion-workshop-2020",
       "voice-conversion-disentanglement-2020",
       "statistical-voice-conversion-2019",
       "breakout-dqn-hw2018",
+      "hw4-pong-preprocess-pysc2-2018",
+      "hw4-pong-policy-dqn-2018",
+      "hw4-dqn-actor-critic-2018",
       "spatial-transformer-2017",
       "image-classification-workshop",
       "image-representation-workshop-2023",
@@ -562,18 +774,24 @@
       "unsupervised-hw9-2020",
       "autoencoder-anomaly",
       "anomaly-detection-decisions-2019",
+      "machine-learning-next-step-2019",
       "anomaly-detection-workshop",
+      "anomaly-centroids-pca-workshop-2020",
+      "anomaly-detection-ta-2020",
       "adversarial-examples",
+      "adversarial-attack-2019",
       "adversarial-attack-workshop",
       "transfer-and-jpeg-attack-workshop-2022",
       "llm-anatomy-workshop",
       "gemma-observation-workshop-2025",
       "interpretability",
+      "explainable-ml-2019",
       "ai-brain-science-2025",
       "llm-neuron-explanations-2023",
       "generative-model-interpretability-workshop",
       "explainable-ai-workshop",
       "word-embedding-2016",
+      "mlds2017-tensorflow-word2vec",
       "elmo-bert-gpt-2019",
       "self-supervised",
       "self-supervised-ta-2020",
@@ -592,19 +810,29 @@
       "graph-neural-network-ta",
       "transfer-learning-2016",
       "domain-adaptation",
+      "domain-adaptation-ta-2020",
+      "ml2020-hw12-transfer",
       "domain-adaptation-workshop",
       "domain-adaptation-feature-report-2022",
       "domain-adaptation-feature-report-2023",
       "continual-learning-qa-2021",
+      "continual-learning-regularization-2019",
       "continual-learning-mechanisms",
+      "continual-learning-evaluation-2019",
+      "continual-learning-expansion-2019",
       "continual-learning-workshop",
+      "ml2020-hw14-lifelong",
+      "lifelong-learning-ta-2020",
       "rotated-mnist-mas-workshop-2023",
       "meta-learning",
+      "meta-learning-map-ta-2020",
+      "meta-learning-methods-ta-2020",
       "maml-2019",
       "lstm-learned-optimizer-2019",
       "metric-meta-learning-2019",
       "train-test-rnn-meta-2019",
       "meta-learning-workshop",
+      "ml2020-hw13-meta",
       "meta-learning-report-workshop-2023",
       "reinforcement-learning-2016",
       "policy-gradient-supplement-2018",
@@ -612,6 +840,11 @@
       "reinforcement-basics",
       "pong-policy-gradient-hw2018",
       "actor-critic",
+      "mlds2017-a3c",
+      "mlds2017-imitation-bc-irl",
+      "mlds2017-imitation-gail",
+      "mlds2017-imitation-transfer-skills",
+      "mlds2017-qlearning-ddpg",
       "a3c-ddpg-2018",
       "sparse-reward-shaping",
       "sparse-reward-curriculum-2018",
@@ -620,11 +853,15 @@
       "reinforcement-learning-report-2022",
       "reinforcement-learning-advanced-ta-2020",
       "gated-rnn-sequence-generation-2017",
+      "mlds2017-fall-a2-caption",
       "recursive-network-2018",
       "seq2seq-2018",
+      "homework2-presentations-2018",
       "seq2seq-hw8-2020",
       "attention-based-model-2018",
       "attention-basics",
+      "transformer-2019",
+      "transformer-variants-2020",
       "attention-applications",
       "transformer-generation",
       "training-transformer-workshop",
@@ -641,7 +878,34 @@
       "gpt4o-speech-dialogue-2024",
       "eigenvalues",
       "diagonalization",
-      "determinants"
+      "determinants",
+      "advancedtips-qa-2017",
+      "backpropagation-2017-fall",
+      "word-representation-sequence-2017-fall",
+      "fall2017-recursive-structure",
+      "fall2017-rnn-language-modeling",
+      "fall2017-gated-sequence-generation",
+      "fall2017-deeprl-foundations",
+      "critic-dqn-2017-fall",
+      "policy-gradient-a3c-2017-fall",
+      "ddpg-planning-2017-fall",
+      "word-embeddings-2017-fall",
+      "glove-word-evaluation-2017-fall",
+      "convolution-spatial-transformer-2017-fall",
+      "highway-grid-lstm-2017-fall",
+      "pointer-memory-networks-2017-fall",
+      "mlds2017-fall-htc-guest-report",
+      "peihao-su-guest-report-2017-fall",
+      "visual-question-answering-fall-2015",
+      "speech-foundation-representations-2023",
+      "speech-foundation-generation-2023",
+      "unsupervised-speech-recognition-synthesis-2020",
+      "meta-learning-low-resource-asr-2020",
+      "worse-wer-better-bleu-2020",
+      "asr-word-embedding-2020",
+      "adversarial-spoofing-defense-2020",
+      "interrupted-cascaded-pit-2020",
+      "speech-foundation-whisper-usm-2023"
     ]
   },
   {
@@ -650,6 +914,7 @@
     "lessonIds": [
       "linear-algebra-introduction-2016",
       "colab-linear-algebra-tutorial-2021",
+      "linear-algebra-course-guide-2021",
       "vectors-matrices-products-2016",
       "span-linear-combinations-2016",
       "linear-independence-solutions-2016",
@@ -721,6 +986,7 @@
     "id": "generation",
     "title": "影像生成",
     "lessonIds": [
+      "genai-generalist-2024",
       "cnn",
       "voice-conversion-workshop-2020",
       "voice-conversion-disentanglement-2020",
@@ -730,15 +996,38 @@
       "anomaly-detection-decisions-2019",
       "anomaly-detection-workshop",
       "face-anomaly-latent-workshop-2023",
+      "chatgpt-midjourney-text-adventure-2023",
       "image-generation-model-families-2023",
       "vae",
       "vae-loss-and-sampling-workshop-2022",
       "gan",
+      "gan-foundations-2017",
+      "improved-gan-2017",
+      "gan-energy-based-2017",
+      "gan-ensemble-2017",
+      "gan-video-generation-2017",
+      "gan-structured-learning-2017-fall",
+      "mlds2017-hw3-anime",
+      "mlds2017-fall-a4-comics",
+      "seqgan-chatbot-2017",
+      "seqgan-unsupervised-2017-fall",
+      "mlds2017-hw4-chatbot",
+      "gan-quick-review-2019",
+      "anime-face-translation-2017",
+      "gan-evaluation-2017",
+      "gan-attention-scaling-ta-2020",
+      "gan-single-image-semantic-ta-2020",
+      "gan-illustration-reuse-ta-2020",
       "gan-f-divergence-2018",
       "gan-wasserstein",
+      "gan-stacking-ensemble-2018",
+      "gan-representation-learning-2018",
       "gan-evaluation-conditional",
       "gan-cycle-consistency",
+      "gan-unsupervised-conditional-2018",
+      "gan-evaluation-2018",
       "gan-workshop",
+      "ml2020-hw11-gan",
       "normalizing-flow",
       "generation-strategies-2024",
       "non-autoregressive-generation-2020",
@@ -762,7 +1051,11 @@
       "diffusion-six-objects-workshop-2025",
       "flow-matching",
       "flow-matching-workshop",
-      "continuous-token-generation"
+      "continuous-token-generation",
+      "anomaly-detection-ta-2020",
+      "domain-adaptation-applications-ta-2020",
+      "rbm-inference-learning-2015",
+      "deep-belief-pretraining-2015"
     ]
   },
   {
@@ -775,6 +1068,7 @@
       "rnn",
       "sequence-labeling-2016",
       "gated-rnn-sequence-generation-2017",
+      "mlds2017-fall-a2-caption",
       "recursive-network-2018",
       "seq2seq-2018",
       "seq2seq-hw8-2020",
@@ -807,6 +1101,7 @@
       "bert-family-2020",
       "self-supervised-ta-2020",
       "bert-workshop-2020",
+      "advancedtips-qa-2017",
       "question-answering-foundations-2020",
       "question-answering-advanced-2020",
       "dialogue-state-tracking-2020",
@@ -839,10 +1134,133 @@
       "voice-conversion-disentanglement-2020",
       "voice-conversion-cyclegan-stargan-2020",
       "voice-conversion-workshop-2020",
-      "statistical-voice-conversion-2019"
+      "statistical-voice-conversion-2019",
+      "gan-quick-review-2019",
+      "mlds2017-fall-a1-phoneme",
+      "word-representation-sequence-2017-fall",
+      "fall2017-recursive-structure",
+      "fall2017-rnn-language-modeling",
+      "fall2017-gated-sequence-generation",
+      "word-embeddings-2017-fall",
+      "glove-word-evaluation-2017-fall",
+      "pointer-memory-networks-2017-fall",
+      "mlds2017-fall-htc-guest-report",
+      "peihao-su-guest-report-2017-fall",
+      "recurrent-neural-networks-memory-fall-2015",
+      "training-recurrent-neural-networks-fall-2015",
+      "mlds2015-fall-hw2-rnn-speech",
+      "mlds2015-fall-hw3-structured-acoustic-model",
+      "voicecraft-speech-editing-2024",
+      "meta-hokkien-speech-translation-2022",
+      "superb-speech-benchmark-2021",
+      "vqvc-plus-voice-conversion-2020",
+      "wg-wavenet-vocoder-2020",
+      "semanticodec-audio-tokens-2024",
+      "neural-speech-codecs-2024",
+      "universal-audio-foundation-2024",
+      "moshi-audio-language-models-2024"
     ]
   }
 ];
+
+  const routeGuides = {
+    foundations: {title: '機器學習基礎', prerequisite: '', steps: [
+      ['把問題交給模型', ['ml-problem', 'neural-network-modeling']],
+      ['看懂參數更新', ['backpropagation', 'gradient-optimization', 'adaptive-optimizers']],
+      ['判斷模型學得如何', ['generalization-validation', 'regularization-dropout', 'training-diagnosis']],
+      ['接到程式與架構', ['pytorch-training-loop', 'cnn', 'attention-basics']]
+    ]},
+    'linear-algebra': {title: '線性代數', prerequisite: '', steps: [
+      ['向量、方程與空間', ['vectors-matrices-products-2016', 'span-linear-combinations-2016', 'solving-linear-equations-2016', 'basis-dimension-2016']],
+      ['換一組座標看矩陣', ['matrix-inverse-2016', 'eigenvalues', 'diagonalization']],
+      ['投影與降維', ['orthogonal-projection', 'pca', 'svd-low-rank']]
+    ]},
+    'local-llm': {title: '語言模型與推論', prerequisite: 'foundations', steps: [
+      ['文字怎麼變成能力', ['genai-principles-2025', 'llm-pretraining-2024', 'llm-instruction-tuning-2024']],
+      ['走一遍 Transformer', ['attention-basics', 'transformer-generation', 'position-encoding']],
+      ['把推論跑得更快', ['kv-cache', 'flash-attention', 'long-context', 'linear-attention-mamba']],
+      ['推理與成本', ['reasoning-scaling', 'compression']]
+    ]},
+    'train-small-model': {title: '模型訓練與微調', prerequisite: 'foundations', steps: [
+      ['跑順訓練迴圈', ['pytorch-training-loop', 'training-diagnosis', 'adaptive-optimizers', 'normalization']],
+      ['控制泛化與資料', ['regularization-dropout', 'generalization-validation', 'training-transformer-workshop']],
+      ['微調與部署', ['pretrain-alignment', 'finetuning-workshop', 'finetuning-forgetting', 'compression', 'multi-gpu-training']]
+    ]},
+    'coding-agent': {title: 'Agent、RAG 與評估', prerequisite: 'local-llm', steps: [
+      ['從回答到採取行動', ['agent-tool-loop', 'agent-principles-2024']],
+      ['整理上下文與記憶', ['context-selection', 'rag-workshop', 'context-memory']],
+      ['把迴圈接成系統', ['agent-runtime', 'harness-feedback', 'agent-planning-2025']],
+      ['驗證與修正結果', ['evaluation-agent', 'self-correction', 'llm-evaluation-pitfalls-2025']]
+    ]},
+    generation: {title: '影像生成', prerequisite: 'foundations', steps: [
+      ['影像與潛在空間', ['cnn', 'autoencoder-2016', 'vae']],
+      ['兩種生成方式', ['gan', 'gan-wasserstein', 'diffusion-basics', 'diffusion-objective']],
+      ['抽樣與控制', ['diffusion-posterior', 'diffusion-sampling', 'flow-matching', 'diffusion-image-generation-workshop']]
+    ]},
+    speech: {title: '語音與語言', prerequisite: 'foundations', steps: [
+      ['表示聲音與序列', ['asr-overview-2020', 'rnn', 'seq2seq-rnn-attention-2017']],
+      ['從聲音辨識文字', ['hmm-foundations-ocw2016', 'asr-hmm-2020', 'asr-listen-attend-spell-2020', 'asr-ctc-transducers-2020']],
+      ['學聲音，再生成聲音', ['speech-representation', 'speech-model-evolution', 'speech-generation', 'speech-generation-workshop']]
+    ]},
+    reinforcement: {title: '強化學習', prerequisite: 'foundations', steps: [
+      ['回報與策略', ['reinforcement-basics', 'policy-gradient-supplement-2018']],
+      ['價值與動作', ['q-learning-dqn-2018', 'q-learning-continuous-actions-2018', 'actor-critic']],
+      ['把策略練起來', ['reinforcement-learning-workshop', 'imitation-learning', 'sparse-reward-shaping']]
+    ]},
+    circuits: {title: '電路學', prerequisite: '', steps: [
+      ['電流、電位與方程', ['circuit-variables-laws-2014', 'circuit-node-analysis-2014', 'circuit-mesh-analysis-2014']],
+      ['把網路換成好算的形式', ['circuit-equivalence-2014', 'circuit-superposition-2014', 'circuit-thevenin-norton-2014']],
+      ['受控源與回授', ['circuit-controlled-sources-2014', 'circuit-controlled-analysis-2014']]
+    ]}
+  };
+  for (const id of ['reinforcement', 'circuits']) {
+    const candidates = id === 'circuits' ? ready.filter(lesson => lesson.topic === '電路學') : ready.filter(lesson => /reinforcement|policy-gradient|q-learning|actor-critic|imitation|sparse-reward|deeprl/.test(lesson.id));
+    routeDefs.push({id, title: routeGuides[id].title, lessonIds: candidates.map(lesson => lesson.id)});
+  }
+  for (const definition of routeDefs) {
+    const guide = routeGuides[definition.id];
+    if (!guide) continue;
+    definition.title = guide.title;
+    definition.lessonIds = [...new Set([...guide.steps.flatMap(step => step[1]), ...definition.lessonIds])].filter(id => byId.has(id));
+  }
+  const mathLessonIds = new Set(routeDefs.find(route => route.id === 'linear-algebra')?.lessonIds || []);
+  const subjectDescriptions = {
+    '基礎與訓練': '回歸、分類、神經網路與模型診斷',
+    '推論與架構': 'Attention、Transformer、快取與推理',
+    '模型訓練與調整': '微調、遷移、壓縮與持續學習',
+    'Agent與強化學習': '工具、記憶、規劃、回報與評估',
+    '影像生成': 'Autoencoder、GAN、Diffusion 與 Flow',
+    '語音與語言': '辨識、合成、文字理解與序列模型',
+    '進階專題': '理論、圖模型、結構化學習與研究專題',
+    '線性代數': '向量、矩陣、特徵值、投影與降維',
+    '電路學': '基本定律、節點、網目與等效電路',
+    '作業與實作': '程式工具、歷年作業與專題'
+  };
+  function subjectOf(lesson) {
+    const topic = lesson.topic || '';
+    if (topic === '電路學') return '電路學';
+    if (mathLessonIds.has(lesson.id) || topic === '數學') return '線性代數';
+    if (/語音|語言|序列|文字生成/.test(topic)) return '語音與語言';
+    if (/Agent|強化/.test(topic)) return 'Agent與強化學習';
+    if (/影像生成|生成模型|生成式模型|電腦視覺/.test(topic)) return '影像生成';
+    if (/模型訓練|最佳化與泛化/.test(topic)) return '模型訓練與調整';
+    if (/推論與架構/.test(topic)) return '推論與架構';
+    if (/深入專題|圖模型|結構化|理論|量子/.test(topic)) return '進階專題';
+    if (/作業|專題實作|實作工具|Python/.test(topic)) return '作業與實作';
+    return '基礎與訓練';
+  }
+  const subjectLessons = topic => ready.filter(lesson => subjectOf(lesson) === topic);
+  const coreLessons = id => (routeGuides[id]?.steps || []).flatMap(step => step[1]).map(id => byId.get(id)).filter(lesson => lesson?.status === 'ready');
+  function routeCard(id) {
+    const definition = routeDefs.find(item => item.id === id);
+    const core = coreLessons(id);
+    const done = core.filter(lesson => state.completed[lesson.id]).length;
+    return `<li><a class="map-card" href="${href('route', id)}"><div><h3>${esc(definition.title)}</h3><span class="map-card-arrow" aria-hidden="true">↗</span></div><p>${routeGuides[id].steps.map(step => esc(step[0])).join(' · ')}</p><div class="map-card-meta"><span>${core.length} 篇核心</span><span>${done ? `已讀 ${done} 篇` : '從第一課開始'}</span></div><progress value="${done}" max="${core.length || 1}" aria-label="${esc(definition.title)}閱讀進度"></progress></a></li>`;
+  }
+  function subjectCards(level = 2) {
+    return `<ul class="subject-grid" role="list">${topics.filter(topic => subjectLessons(topic).length).map(topic => `<li><a href="${href('topic', topic)}"><h${level}>${esc(topic)}</h${level}><p>${esc(subjectDescriptions[topic])}</p><span>${subjectLessons(topic).length} 篇 ${icon('right')}</span></a></li>`).join('')}</ul>`;
+  }
+
   const main = document.getElementById('main');
   const searchInput = document.getElementById('global-search');
   const storageKey = 'hylee-study-notes-v1';
@@ -922,58 +1340,101 @@
     }
   }
   function setBreadcrumbs(items) {
-    document.getElementById('breadcrumbs').innerHTML = items.map((item, index) => `${index ? '<span aria-hidden="true">/</span>' : ''}${item.url ? `<a href="${esc(item.url)}">${esc(item.title)}</a>` : `<span class="current">${esc(item.title)}</span>`}`).join('');
+    document.getElementById('breadcrumbs').innerHTML = `<ol>${items.map((item, index) => `<li><a href="${esc(item.url || location.hash || '#/')}"${index === items.length - 1 ? ' aria-current="page"' : ''}>${esc(item.title)}</a></li>`).join('')}</ol>`;
+  }
+  function syncSidebar() {
+    const narrow = window.matchMedia('(max-width: 900px)').matches;
+    const open = narrow ? document.body.classList.contains('sidebar-open') : !document.body.classList.contains('sidebar-collapsed');
+    document.getElementById('sidebar').inert = !open;
+    document.getElementById('open-sidebar').setAttribute('aria-expanded', String(open));
+    document.querySelector('.workspace').inert = narrow && open;
   }
   function closeSidebar() {
     document.body.classList.remove('sidebar-open');
     if (window.innerWidth > 900) document.body.classList.add('sidebar-collapsed');
+    syncSidebar();
+    document.getElementById('open-sidebar').focus();
   }
   function openSidebar() {
     document.body.classList.remove('sidebar-collapsed');
     document.body.classList.add('sidebar-open');
+    syncSidebar();
+    document.getElementById('close-sidebar').focus();
   }
   function renderNavigation(active = 'home') {
-    const links = [{id: 'home', name: '首頁', url: '#/', icon: 'home'}, {id: 'topics', name: '主題', url: '#/topics', icon: 'book'}, {id: 'progress', name: '製作進度', url: '#/progress', icon: 'check'}, {id: 'sources', name: '來源', url: '#/sources', icon: 'link'}, {id: 'notes', name: '我的筆記', url: '#/notes', icon: 'note'}];
-    document.getElementById('primary-nav').innerHTML = links.map(item => `<a href="${item.url}" class="${active === item.id ? 'active' : ''}"${active === item.id ? ' aria-current="page"' : ''}>${icon(item.icon)}${item.name}</a>`).join('');
-    document.getElementById('sidebar-topics').innerHTML = `<p class="sidebar-label">主題列表</p>${topics.map(topic => {
-      const items = lessons.filter(lesson => lesson.topic === topic);
-      const expanded = currentLesson?.topic === topic;
-      return `<details class="topic-group"${expanded ? ' open' : ''}><summary>${icon('right')}${esc(topic)}</summary><ol>${items.map(lesson => `<li><a href="${lessonHref(lesson.id, currentRouteId)}" class="${currentLesson?.id === lesson.id ? 'active' : ''}"${currentLesson?.id === lesson.id ? ' aria-current="page"' : ''}>${state.completed[lesson.id] ? '<span class="check" aria-label="已讀完">✓</span>' : ''}<span>${esc(lesson.title)}</span>${lesson.status !== 'ready' ? '<span class="status-draft">待補</span>' : ''}</a></li>`).join('')}</ol></details>`;
-    }).join('')}`;
+    const links = [{id: 'home', name: '首頁', url: '#/', icon: 'home'}, {id: 'map', name: '學習地圖', url: '#/map', icon: 'link'}, {id: 'topics', name: '全部講義', url: '#/topics', icon: 'book'}, {id: 'courses', name: '歷年課程', url: '#/courses', icon: 'book'}, {id: 'notes', name: '我的筆記', url: '#/notes', icon: 'note'}];
+    document.getElementById('primary-nav').innerHTML = `<ul>${links.map(item => `<li><a href="${item.url}" class="${active === item.id ? 'active' : ''}"${active === item.id ? ' aria-current="page"' : ''}>${icon(item.icon)}${item.name}</a></li>`).join('')}</ul>`;
+    const currentTopic = currentLesson ? subjectOf(currentLesson) : '';
+    document.getElementById('sidebar-topics').innerHTML = `<p class="sidebar-label">主題</p><ul class="sidebar-subjects">${topics.filter(topic => subjectLessons(topic).length).map(topic => `<li><a href="${href('topic', topic)}"${currentTopic === topic ? ' class="active"' : ''}><span>${esc(topic)}</span><span class="sidebar-count">${subjectLessons(topic).length}</span></a></li>`).join('')}</ul><div class="sidebar-secondary"><a href="#/sources">原始素材</a><a href="#/progress">製作進度</a></div>`;
   }
   function listLessons(items, routeId = '') {
     if (!items.length) return '<p class="empty-state">這個主題的講義正在整理。</p>';
-    return `<ol class="lesson-list">${items.map((lesson, index) => `<li><a href="${lessonHref(lesson.id, routeId)}"><span class="lesson-number">${String(index + 1).padStart(2, '0')}</span><div><h2>${esc(lesson.title)}${lesson.status === 'draft' ? '<span class="status-draft">待補</span>' : ''}</h2>${lesson.summary ? `<p>${esc(lesson.summary)}</p>` : ''}<div class="lesson-meta"><span>${esc(lesson.topic || '')}</span>${lesson.minutes ? `<span>約 ${esc(lesson.minutes)} 分鐘</span>` : ''}${lesson.imageCount ? `<span>${lesson.imageCount} 張圖</span>` : ''}</div></div>${state.completed[lesson.id] ? `<span class="complete-check" aria-label="已讀完">${icon('check')}</span>` : '<span></span>'}</a></li>`).join('')}</ol>`;
+    return `<ol class="lesson-list">${items.map((lesson, index) => `<li><a href="${lessonHref(lesson.id, routeId)}"><span class="lesson-number">${String(index + 1).padStart(2, '0')}</span><div><h2>${esc(lesson.title)}${lesson.status === 'draft' ? '<span class="status-draft">待補</span>' : ''}</h2>${lesson.summary ? `<p>${esc(lesson.summary)}</p>` : ''}<div class="lesson-meta"><span>${esc(subjectOf(lesson))}</span>${lesson.minutes ? `<span>約 ${esc(lesson.minutes)} 分鐘</span>` : ''}${lesson.imageCount ? `<span>${lesson.imageCount} 張圖</span>` : ''}</div></div>${state.completed[lesson.id] ? `<span class="complete-check" aria-label="已讀完">${icon('check')}</span>` : '<span></span>'}</a></li>`).join('')}</ol>`;
   }
   function renderHome() {
-    renderNavigation('home');
-    setBreadcrumbs([{title: '首頁'}]);
+    renderNavigation('home'); setBreadcrumbs([{title: '首頁'}]);
     const last = byId.get(state.lastLesson);
-    const routes = routeDefs.filter(route => routeLessons(route.id).length);
-    const draftCount = lessons.length - ready.length;
-    main.innerHTML = `<div class="page"><h1>學習講義</h1><div class="home-stats"><div><strong>${format(ready.length)}</strong><span>篇可閱讀</span></div><div><strong>${format(production.summary?.total || (catalog.videos || []).length)}</strong><span>支影片來源</span></div><div><strong>${format((catalog.courses || []).length)}</strong><span>門課程來源</span></div></div>${last ? `<div class="continue-row"><div><small>繼續閱讀</small><a href="${lessonHref(last.id, state.lastRoute)}">${esc(last.title)}</a></div><a class="button-link" href="${lessonHref(last.id, state.lastRoute)}">接著讀 ${icon('right')}</a></div>` : ''}<section><div class="section-topline production-home-heading"><h2>影片製作進度</h2><a href="#/progress">查看全部 ${icon('right')}</a></div>${progressStats(production.summary)}<p class="production-home-remaining">剩 ${format(production.summary?.remaining || 0)} 支待完成</p></section><div class="home-columns"><section><h2>學習路線</h2>${routes.length ? `<ul class="plain-list">${routes.map(route => `<li><a href="${href('route', route.id)}"><span class="list-title">${esc(route.title)}</span><span class="list-count">${routeLessons(route.id).length} 篇 ${icon('right')}</span></a></li>`).join('')}</ul>` : '<p class="empty-state">講義正在整理。</p>'}</section><section><h2>主題</h2><ul class="plain-list">${topics.map(topic => `<li><a href="${href('topic', topic)}"><span class="list-title">${esc(topic)}</span><span class="list-count">${ready.filter(lesson => lesson.topic === topic).length} 篇 ${icon('right')}</span></a></li>`).join('')}</ul></section></div><section><h2>來源</h2><ul class="plain-list"><li><a href="#/sources"><div><span class="list-title">原始課程、影片與投影片</span><div class="list-detail">${format(production.summary?.total || (catalog.videos || []).length)} 支影片・${format((catalog.materials || []).length)} 份素材</div></div>${icon('right')}</a></li><li><a href="#/topics"><div><span class="list-title">講義</span><div class="list-detail">${ready.length} 篇可閱讀${draftCount ? `・${draftCount} 篇待補` : ''}</div></div>${icon('right')}</a></li></ul></section></div>`;
+    main.innerHTML = `<div class="page discovery-page"><header class="discovery-header"><h1>學習講義</h1><p>${format(ready.length)} 篇講義 · ${format(catalog.courses.length)} 門歷年課程</p></header>${last ? `<div class="continue-row"><div><small>繼續閱讀</small><a href="${lessonHref(last.id, state.lastRoute)}">${esc(last.title)}</a></div><a class="button-link" href="${lessonHref(last.id, state.lastRoute)}">接著讀 ${icon('right')}</a></div>` : ''}<div class="entry-grid"><a href="#/map"><span class="entry-icon">${icon('link')}</span><div><h2>學習地圖</h2><p>從核心課開始，接到你想深入的方向</p></div>${icon('right')}</a><a href="#/courses"><span class="entry-icon">${icon('book')}</span><div><h2>歷年課程</h2><p>按學期找講課、作業與助教補充</p></div>${icon('right')}</a></div><section><div class="section-topline"><h2>依主題閱讀</h2><a href="#/topic/all">全部 ${format(ready.length)} 篇 ${icon('right')}</a></div>${subjectCards(3)}</section></div>`;
   }
-  function renderTopics(topic = '') {
+  function renderMap() {
+    renderNavigation('map'); setBreadcrumbs([{title: '學習地圖'}]);
+    document.title = '學習地圖｜李宏毅・學習講義';
+    main.innerHTML = `<div class="page discovery-page"><header class="discovery-header"><h1>學習地圖</h1><p>每條路線先列核心課，延伸內容收在路線下方。</p></header><section class="map-stage"><div class="map-stage-heading"><span>01</span><h2>打好基礎</h2></div><ul class="map-cards" role="list">${['foundations', 'linear-algebra'].map(routeCard).join('')}</ul></section><section class="map-stage"><div class="map-stage-heading"><span>02</span><h2>選擇模型方向</h2></div><ul class="map-cards" role="list">${['local-llm', 'train-small-model', 'generation', 'speech'].map(routeCard).join('')}</ul></section><section class="map-stage"><div class="map-stage-heading"><span>03</span><h2>把模型接到任務</h2></div><ul class="map-cards" role="list">${['coding-agent', 'reinforcement'].map(routeCard).join('')}</ul></section><section class="map-stage"><div class="map-stage-heading"><h2>獨立課程</h2></div><ul class="map-cards" role="list">${routeCard('circuits')}</ul></section></div>`;
+  }
+  function renderTopics(topic = '', parameters = new URLSearchParams()) {
     renderNavigation('topics');
-    if (topic) {
-      setBreadcrumbs([{title: '主題', url: '#/topics'}, {title: topic}]);
-      main.innerHTML = `<div class="page"><div class="section-topline"><h1>${esc(topic)}</h1><span class="count">${ready.filter(lesson => lesson.topic === topic).length} 篇可閱讀</span></div>${listLessons(lessons.filter(lesson => lesson.topic === topic))}</div>`;
-    } else {
-      setBreadcrumbs([{title: '主題'}]);
-      main.innerHTML = `<div class="page"><h1>主題</h1>${topics.map(name => `<section><h2><a href="${href('topic', name)}">${esc(name)}</a></h2>${listLessons(lessons.filter(lesson => lesson.topic === name))}</section>`).join('') || '<p class="empty-state">講義正在整理。</p>'}</div>`;
+    if (!topic) {
+      setBreadcrumbs([{title: '全部講義'}]);
+      document.title = '全部講義｜李宏毅・學習講義';
+      main.innerHTML = `<div class="page discovery-page"><header class="discovery-header"><h1>全部講義</h1><p>${format(ready.length)} 篇，依內容整理為 ${topics.filter(topic => subjectLessons(topic).length).length} 個主題。</p></header>${subjectCards()}<a class="button-link all-lessons-link" href="#/topic/all">瀏覽全部講義 ${icon('right')}</a></div>`;
+      return;
     }
+    const title = topic === 'all' ? '全部講義' : topic;
+    setBreadcrumbs([{title: '全部講義', url: '#/topics'}, {title}]);
+    document.title = `${title}｜李宏毅・學習講義`;
+    const items = topic === 'all' ? ready : topics.includes(topic) ? subjectLessons(topic) : ready.filter(lesson => lesson.topic === topic);
+    const selected = parameters.get('read') || '';
+    main.innerHTML = `<div class="page"><header class="discovery-header"><h1>${esc(title)}</h1>${subjectDescriptions[topic] ? `<p>${esc(subjectDescriptions[topic])}</p>` : ''}</header><form class="filter-bar lesson-filters" id="lesson-filter-form"><div><label for="lesson-query">搜尋此目錄</label><input id="lesson-query" type="search" value="${esc(parameters.get('q') || '')}" placeholder="課名或概念"></div><div><label for="lesson-read">閱讀狀態</label><select id="lesson-read"><option value="">全部</option><option value="unread">未讀</option><option value="read">已讀完</option></select></div></form><p class="result-count" id="lesson-count" role="status"></p><div id="lesson-results"></div></div>`;
+    const query = document.getElementById('lesson-query');
+    const read = document.getElementById('lesson-read');
+    read.value = selected;
+    const update = () => {
+      const terms = query.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+      const filtered = items.filter(lesson => terms.every(term => [lesson.title, lesson.summary, ...(lesson.keywords || [])].join(' ').toLocaleLowerCase().includes(term)) && (!read.value || Boolean(state.completed[lesson.id]) === (read.value === 'read')));
+      document.getElementById('lesson-count').textContent = `${filtered.length} 篇講義`;
+      document.getElementById('lesson-results').innerHTML = filtered.length ? listLessons(filtered) : '<p class="empty-state">這個條件下沒有講義。</p>';
+      const params = new URLSearchParams();
+      if (query.value) params.set('q', query.value);
+      if (read.value) params.set('read', read.value);
+      history.replaceState(null, '', href('topic', topic) + (params.size ? '?' + params.toString() : ''));
+    };
+    let timer;
+    query.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(update, 150); });
+    read.addEventListener('change', update);
+    document.getElementById('lesson-filter-form').addEventListener('submit', event => { event.preventDefault(); clearTimeout(timer); update(); });
+    update();
   }
   function renderRoutePage(id) {
-    const route = routeDefs.find(item => item.id === id);
-    if (!route) { renderHome(); return; }
-    renderNavigation('topics');
-    setBreadcrumbs([{title: '首頁', url: '#/'}, {title: route.title}]);
-    main.innerHTML = `<div class="page"><h1>${esc(route.title)}</h1>${listLessons(routeLessons(id), id)}</div>`;
+    const definition = routeDefs.find(item => item.id === id);
+    const guide = routeGuides[id];
+    if (!definition || !guide) { renderMap(); return; }
+    renderNavigation('map');
+    setBreadcrumbs([{title: '學習地圖', url: '#/map'}, {title: definition.title}]);
+    document.title = `${definition.title}｜學習地圖`;
+    const core = coreLessons(id);
+    const coreIds = new Set(core.map(lesson => lesson.id));
+    const extended = routeLessons(id).filter(lesson => !coreIds.has(lesson.id));
+    const done = core.filter(lesson => state.completed[lesson.id]).length;
+    const next = core.find(lesson => !state.completed[lesson.id]) || core[0];
+    main.innerHTML = `<div class="page route-page"><header class="discovery-header"><h1>${esc(definition.title)}</h1><p>${core.length} 篇核心 · 已讀 ${done} 篇</p>${guide.prerequisite ? `<p class="route-prerequisite">先備：<a href="${href('route', guide.prerequisite)}">${esc(routeGuides[guide.prerequisite].title)}</a></p>` : ''}</header>${next ? `<a class="button-link button-primary route-start" href="${lessonHref(next.id, id)}">${done ? '接著讀' : '開始閱讀'} ${icon('right')}</a>` : ''}${guide.steps.map(([title, ids], index) => {
+      const items = ids.map(id => byId.get(id)).filter(lesson => lesson?.status === 'ready');
+      return items.length ? `<section class="route-step"><div class="map-stage-heading"><span>${String(index + 1).padStart(2, '0')}</span><h2>${esc(title)}</h2></div>${listLessons(items, id).replaceAll('<h2>', '<h3>').replaceAll('</h2>', '</h3>')}</section>` : '';
+    }).join('')}${extended.length ? `<section class="route-more"><h2>延伸閱讀</h2><div class="extension-groups">${topics.map(topic => { const items = extended.filter(lesson => subjectOf(lesson) === topic); return items.length ? `<details><summary>${esc(topic)}<span>${items.length} 篇</span></summary>${listLessons(items, id).replaceAll('<h2>', '<h3>').replaceAll('</h2>', '</h3>')}</details>` : ''; }).join('')}</div></section>` : ''}</div>`;
   }
   function sourceLinks(lesson) {
     const links = [];
     for (const source of lesson.sources || []) {
-      if (source.url && source.kind === 'video') links.push({url: source.url, label: links.some(item => item.kind === 'video') ? source.title : '原始影片', kind: 'video'});
+      if (source.url && source.kind === 'video') links.push({url: source.url, label: source.label || (links.some(item => item.kind === 'video') ? source.title : '原始影片'), kind: 'video'});
       else if (source.url && source.kind === 'slides') links.push({url: source.url, label: source.label || (source.year ? `${source.year} 投影片` : '投影片'), kind: 'slides'});
       if (source.pdf && source.kind !== 'paper' && source.kind !== 'assignment' && !(lesson.sources || []).some(item => item.kind === 'slides' && item.url)) links.push({url: source.pdf, label: '投影片', kind: 'pdf'});
     }
@@ -998,17 +1459,17 @@
     state.lastRoute = currentRouteId;
     saveState();
     renderNavigation('topics');
-    setBreadcrumbs(readingRoute ? [{title: '首頁', url: '#/'}, {title: readingRoute.title, url: href('route', readingRoute.id)}] : [{title: '主題', url: '#/topics'}, {title: lesson.topic || '講義', url: href('topic', lesson.topic || '')}]);
+    setBreadcrumbs(readingRoute ? [{title: '學習地圖', url: '#/map'}, {title: readingRoute.title, url: href('route', readingRoute.id)}, {title: lesson.title}] : [{title: '全部講義', url: '#/topics'}, {title: subjectOf(lesson), url: href('topic', subjectOf(lesson))}, {title: lesson.title}]);
     document.title = `${lesson.title}｜李宏毅・學習講義`;
     const prerequisites = (lesson.prerequisites || []).map(item => byId.get(item)).filter(Boolean);
     const related = (lesson.related || []).map(item => byId.get(item)).filter(Boolean);
-    const readingList = readingRoute ? routeLessons(readingRoute.id) : ready.filter(item => item.topic === lesson.topic);
+    const readingList = readingRoute ? routeLessons(readingRoute.id) : subjectLessons(subjectOf(lesson));
     const index = readingList.findIndex(item => item.id === id);
     const previous = readingList[index - 1];
     const next = readingList[index + 1];
     const sections = lesson.sections || [];
     const completeButton = () => `<button data-complete="${esc(id)}" aria-pressed="${Boolean(state.completed[id])}" class="${state.completed[id] ? '' : 'button-primary'}">${state.completed[id] ? '已讀完' : '標記讀完'}</button>`;
-    main.innerHTML = `<div class="reader-layout"><article class="reader"><header class="reader-header"><h1>${esc(lesson.title)}</h1><div class="source-links">${sourceLinks(lesson)}</div><div class="reading-meta">${lesson.minutes ? `約 ${esc(lesson.minutes)} 分鐘` : ''}${lesson.status === 'draft' ? '<span class="status-draft">待補</span>' : ''}</div></header>${prerequisites.length ? `<div class="lesson-prereqs"><span>先備知識</span>${prerequisites.map(item => `<a href="${lessonHref(item.id, currentRouteId)}">${esc(item.title)}</a>`).join('')}</div>` : ''}${sections.map(section => `<section id="section-${esc(section.id)}" data-section="${esc(section.id)}"><h2>${esc(section.title)}</h2>${section.html || ''}</section>`).join('')}${lesson.exercises?.length ? `<section id="section-exercises" data-section="exercises"><h2>練習</h2>${lesson.exercises.map((exercise, index) => `<div class="quiz" data-quiz="${index}"><h3>${index + 1}. ${esc(exercise.question)}</h3><div class="quiz-options">${exercise.options.map((option, optionIndex) => `<label><input type="radio" name="quiz-${index}" value="${optionIndex}"><span>${esc(option)}</span></label>`).join('')}</div><button data-check-quiz="${index}">查看解析</button><div class="quiz-answer" aria-live="polite"></div></div>`).join('')}</section>` : ''}${related.length ? `<section id="section-related"><h2>接著讀</h2><ul>${related.map(item => `<li><a href="${lessonHref(item.id, currentRouteId)}">${esc(item.title)}</a></li>`).join('')}</ul></section>` : ''}<details class="source-notes" id="lesson-sources"><summary>來源與閱讀範圍</summary><ol>${(lesson.sources || []).map(source => `<li>${external(source.url || source.pdf || '#', source.title || source.url)}${source.year ? `（${esc(source.year)}）` : ''}${source.read ? `<span class="source-read">${esc(source.read)}</span>` : ''}${source.pdf ? `<div><a href="${esc(source.pdf)}" target="_blank" rel="noopener">${source.kind === 'paper' ? '論文 PDF' : source.kind === 'assignment' ? '作業 PDF' : '投影片'}</a></div>` : ''}</li>`).join('')}</ol></details><div class="lesson-notes"><label for="lesson-note">我的筆記</label><textarea id="lesson-note" placeholder="寫下自己的理解、問題或實驗結果…" aria-describedby="note-status">${esc(state.notes[id] || '')}</textarea><span class="note-status" id="note-status" role="status"></span></div><div class="reader-end">${completeButton()}<a href="${href(readingRoute ? 'route' : 'topic', readingRoute?.id || lesson.topic || '')}">${readingRoute ? '回到路線' : '回到主題'}</a></div><nav class="lesson-pager" aria-label="上一篇與下一篇">${previous ? `<a href="${lessonHref(previous.id, currentRouteId)}"><small>上一篇</small>${esc(previous.title)}</a>` : '<span></span>'}${next ? `<a class="next" href="${lessonHref(next.id, currentRouteId)}"><small>下一篇</small>${esc(next.title)}</a>` : '<span></span>'}</nav></article><aside class="toc" aria-label="本文內容"><p>本文內容</p><ol>${sections.map(section => `<li><a href="${lessonHref(id, currentRouteId, section.id)}" data-scroll="${esc(section.id)}">${esc(section.title)}</a></li>`).join('')}${lesson.exercises?.length ? `<li><a href="${lessonHref(id, currentRouteId, 'exercises')}" data-scroll="exercises">練習</a></li>` : ''}</ol><div class="toc-progress"><span id="reading-bar"></span></div><small id="reading-progress"></small><div class="toc-actions">${completeButton()}<button data-scroll-notes>寫筆記</button></div></aside></div>`;
+    main.innerHTML = `<div class="reader-layout"><article class="reader"><header class="reader-header"><h1>${esc(lesson.title)}</h1><div class="source-links">${sourceLinks(lesson)}</div><div class="reading-meta">${lesson.minutes ? `約 ${esc(lesson.minutes)} 分鐘` : ''}${lesson.status === 'draft' ? '<span class="status-draft">待補</span>' : ''}</div></header>${prerequisites.length ? `<div class="lesson-prereqs"><span>先備知識</span>${prerequisites.map(item => `<a href="${lessonHref(item.id, currentRouteId)}">${esc(item.title)}</a>`).join('')}</div>` : ''}${sections.map(section => `<section id="section-${esc(section.id)}" data-section="${esc(section.id)}"><h2>${esc(section.title)}</h2>${section.html || ''}</section>`).join('')}${lesson.exercises?.length ? `<section id="section-exercises" data-section="exercises"><h2>練習</h2>${lesson.exercises.map((exercise, index) => `<div class="quiz" data-quiz="${index}"><h3>${index + 1}. ${esc(exercise.question)}</h3><div class="quiz-options">${exercise.options.map((option, optionIndex) => `<label><input type="radio" name="quiz-${index}" value="${optionIndex}"><span>${esc(option)}</span></label>`).join('')}</div><button data-check-quiz="${index}">查看解析</button><div class="quiz-answer" aria-live="polite"></div></div>`).join('')}</section>` : ''}${related.length ? `<section id="section-related"><h2>接著讀</h2><ul>${related.map(item => `<li><a href="${lessonHref(item.id, currentRouteId)}">${esc(item.title)}</a></li>`).join('')}</ul></section>` : ''}<details class="source-notes" id="lesson-sources"><summary>來源與閱讀範圍</summary><ol>${(lesson.sources || []).map(source => `<li>${external(source.retrieved_url || source.resolved_url || source.url || source.pdf || '#', source.title || source.url)}${source.year ? `（${esc(source.year)}）` : ''}${source.read ? `<span class="source-read">${esc(source.read)}</span>` : ''}${source.pdf ? `<div><a href="${esc(source.pdf)}" target="_blank" rel="noopener">${source.kind === 'paper' ? '論文 PDF' : source.kind === 'assignment' ? '作業 PDF' : '投影片'}</a></div>` : ''}</li>`).join('')}</ol></details><div class="lesson-notes"><label for="lesson-note">我的筆記</label><textarea id="lesson-note" placeholder="寫下自己的理解、問題或實驗結果…" aria-describedby="note-status">${esc(state.notes[id] || '')}</textarea><span class="note-status" id="note-status" role="status"></span></div><div class="reader-end">${completeButton()}<a href="${href(readingRoute ? 'route' : 'topic', readingRoute?.id || lesson.topic || '')}">${readingRoute ? '回到路線' : '回到主題'}</a></div><nav class="lesson-pager" aria-label="上一篇與下一篇">${previous ? `<a href="${lessonHref(previous.id, currentRouteId)}"><small>上一篇</small>${esc(previous.title)}</a>` : '<span></span>'}${next ? `<a class="next" href="${lessonHref(next.id, currentRouteId)}"><small>下一篇</small>${esc(next.title)}</a>` : '<span></span>'}</nav></article><aside class="toc" aria-label="本文內容"><p>本文內容</p><ol>${sections.map(section => `<li><a href="${lessonHref(id, currentRouteId, section.id)}" data-scroll="${esc(section.id)}">${esc(section.title)}</a></li>`).join('')}${lesson.exercises?.length ? `<li><a href="${lessonHref(id, currentRouteId, 'exercises')}" data-scroll="exercises">練習</a></li>` : ''}</ol><div class="toc-progress"><span id="reading-bar"></span></div><small id="reading-progress"></small><div class="toc-actions">${completeButton()}<button data-scroll-notes>寫筆記</button></div></aside></div>`;
     const tocList = main.querySelector('.toc ol');
     if (tocList && sections.length) {
       const mobileToc = document.createElement('details');
@@ -1020,6 +1481,12 @@
       if (!table.parentElement.classList.contains('table-scroll')) {
         const wrapper = document.createElement('div'); wrapper.className = 'table-scroll';
         table.parentNode.insertBefore(wrapper, table); wrapper.appendChild(table);
+      }
+      const region = table.parentElement;
+      region.tabIndex = 0;
+      region.setAttribute('role', 'region');
+      if (!region.hasAttribute('aria-label') && !region.hasAttribute('aria-labelledby')) {
+        region.setAttribute('aria-label', table.getAttribute('aria-label') || table.caption?.textContent || table.closest('section')?.querySelector('h2')?.textContent || '表格');
       }
     });
     main.querySelectorAll('a[target="_blank"]').forEach(anchor => anchor.rel = 'noopener noreferrer');
@@ -1039,6 +1506,7 @@
       });
     }
     if (window.LectureLabs) window.LectureLabs.mount(main);
+    focusScrollableContent(main);
     observer?.disconnect();
     if ('IntersectionObserver' in window) {
       observer = new IntersectionObserver(entries => {
@@ -1064,6 +1532,15 @@
       if (sectionId) document.getElementById(`section-${sectionId}`)?.closest('section[data-section]')?.scrollIntoView({block: 'start'});
       else window.scrollTo(0, Number(state.positions[id]) || 0);
       updateReadingProgress();
+    });
+  }
+  function focusScrollableContent(root) {
+    root.querySelectorAll('.katex-display, pre').forEach(region => {
+      region.tabIndex = 0;
+      region.setAttribute('role', 'region');
+      if (!region.hasAttribute('aria-label') && !region.hasAttribute('aria-labelledby')) {
+        region.setAttribute('aria-label', region.matches('pre') ? '程式碼' : '公式');
+      }
     });
   }
   function updateReadingProgress() {
@@ -1097,8 +1574,90 @@
     }).filter(result => result.match).sort((a, b) => b.score - a.score);
     main.innerHTML = `<div class="page"><h1>搜尋講義</h1>${terms.length ? `<p class="result-count">「${esc(query)}」找到 ${scored.length} 篇</p>${scored.length ? listLessons(scored.map(result => result.lesson)) : '<p class="empty-state">沒有相符講義。可以換成中文主題或英文名詞。</p>'}` : '<p class="empty-state">輸入課名、概念或正文中的關鍵字。</p>'}</div>`;
   }
+
+  const familyLabels = {'GenAI-ML': '生成式 AI 與機器學習', 'Generative AI': '生成式 AI', 'Machine Learning': '機器學習', MLDS: '深度學習與應用', DLHLP: '語音與語言處理', 'Linear Algebra': '線性代數', Circuit: '電路學'};
+  const courseName = course => `${familyLabels[course.family] || course.family || course.title} ${course.year || ''}${course.term === 'spring' ? ' 春' : course.term === 'fall' ? ' 秋' : ''}`;
+  const categoriesForRow = row => /(?:HW|Homework)\s*\d+\s*(?:Released|Due)\b/i.test(row.title || '') || (row.categories || []).includes('announcement') ? ['announcement'] : row.categories || [];
+  const rowsForCourse = id => (production.items || []).filter(row => (row.courses || []).includes(id));
+  const lessonsForRows = rows => unique(rows.flatMap(row => row.ready_lesson_ids || [])).map(id => byId.get(id)).filter(Boolean);
+  function renderCourses(parameters = new URLSearchParams()) {
+    renderNavigation('courses'); setBreadcrumbs([{title: '歷年課程'}]);
+    document.title = '歷年課程｜李宏毅・學習講義';
+    const years = unique(catalog.courses.map(course => getYear(course)).filter(Boolean)).sort((a,b) => b-a);
+    const families = unique(catalog.courses.map(course => course.family));
+    main.innerHTML = `<div class="page discovery-page"><header class="discovery-header"><h1>歷年課程</h1><p>每門課的講義、作業、助教補充與原始教材放在一起。</p></header><form class="filter-bar course-filters" id="course-filter-form"><div><label for="course-family">課系</label><select id="course-family"><option value="">全部課系</option>${families.map(family => `<option value="${esc(family)}">${esc(familyLabels[family] || family)}</option>`).join('')}</select></div><div><label for="course-year">年度</label><select id="course-year"><option value="">全部年度</option>${years.map(year => `<option value="${year}">${year}</option>`).join('')}</select></div><div><label for="course-query">搜尋課程</label><input id="course-query" type="search" placeholder="課名或年度" value="${esc(parameters.get('q') || '')}"></div></form><p class="result-count" id="course-count" role="status"></p><div id="course-results"></div></div>`;
+    const family = document.getElementById('course-family'), year = document.getElementById('course-year'), query = document.getElementById('course-query');
+    family.value = parameters.get('family') || ''; year.value = parameters.get('year') || '';
+    const update = () => {
+      const terms = query.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+      const filtered = catalog.courses.filter(course => (!family.value || course.family === family.value) && (!year.value || String(getYear(course)) === year.value) && terms.every(term => [courseName(course), course.title].join(' ').toLocaleLowerCase().includes(term)));
+      document.getElementById('course-count').textContent = `${filtered.length} 門課程`;
+      document.getElementById('course-results').innerHTML = filtered.length ? families.map(key => {
+        const courses = filtered.filter(course => course.family === key).sort((a,b) => getYear(b)-getYear(a) || String(b.term).localeCompare(String(a.term)));
+        return courses.length ? `<section class="course-family"><h2>${esc(familyLabels[key] || key)}</h2><ul class="course-grid" role="list">${courses.map(course => {
+          const rows = rowsForCourse(course.id); const count = lessonsForRows(rows).length;
+          const assignments = rows.filter(row => categoriesForRow(row).includes('assignment')).length;
+          const tutorials = rows.filter(row => categoriesForRow(row).includes('tutorial')).length;
+          return `<li><a class="course-card" href="${href('course', course.id)}"><div><h3>${course.year || ''}${course.term === 'spring' ? ' 春季' : course.term === 'fall' ? ' 秋季' : ''}</h3>${icon('right')}</div><p>${count} 篇講義</p><span>${assignments} 項作業 · ${tutorials} 項助教補充</span></a></li>`;
+        }).join('')}</ul></section>` : '';
+      }).join('') : '<p class="empty-state">沒有符合這個條件的課程。</p>';
+      const params = new URLSearchParams();
+      if (family.value) params.set('family', family.value);
+      if (year.value) params.set('year', year.value);
+      if (query.value) params.set('q', query.value);
+      history.replaceState(null, '', '#/courses' + (params.size ? '?' + params.toString() : ''));
+    };
+    let timer;
+    family.addEventListener('change', update); year.addEventListener('change', update);
+    query.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(update, 150); });
+    document.getElementById('course-filter-form').addEventListener('submit', event => { event.preventDefault(); clearTimeout(timer); update(); });
+    update();
+  }
+  function renderCourse(id, parameters = new URLSearchParams()) {
+    const course = courseById.get(id);
+    if (!course) { renderCourses(); return; }
+    const rows = rowsForCourse(id);
+    let selectedKind = parameters.get('kind') || '';
+    const categories = [['', '全部'], ['lecture', '講課'], ['assignment', '作業'], ['tutorial', '助教補充'], ['supplement', '補充教材'], ['course-information', '課程說明'], ['announcement', '課務公告']];
+    const countKind = key => key ? rows.filter(row => categoriesForRow(row).includes(key)).length : rows.length;
+    const available = categories.filter(([key]) => countKind(key));
+    renderNavigation('courses');
+    setBreadcrumbs([{title: '歷年課程', url: '#/courses'}, {title: courseName(course)}]);
+    document.title = `${courseName(course)}｜李宏毅・學習講義`;
+    main.innerHTML = `<div class="page course-page"><header class="discovery-header"><h1>${esc(courseName(course))}</h1><p>${lessonsForRows(rows).length} 篇講義 · ${rows.length} 項課程內容</p><div class="course-source-links">${external(course.url, '官方課程頁')}<a href="#/sources?type=materials&amp;course=${encodeURIComponent(id)}">投影片與素材 ${icon('right')}</a></div></header><div class="course-kind-filters" aria-label="課程內容篩選">${available.map(([key,label]) => `<button type="button" data-course-kind="${key}" aria-pressed="${key === selectedKind}">${label}<span>${countKind(key)}</span></button>`).join('')}</div><form id="course-row-search" class="course-row-search"><label for="course-row-query">搜尋這門課</label><input id="course-row-query" type="search" value="${esc(parameters.get('q') || '')}" placeholder="課題、HW 或關鍵字"></form><p class="result-count" id="course-row-count" role="status"></p><div id="course-rows"></div></div>`;
+    const query = document.getElementById('course-row-query');
+    const rowKind = row => ['announcement', 'assignment', 'tutorial', 'course-information', 'lecture', 'supplement'].find(kind => categoriesForRow(row).includes(kind)) || 'supplement';
+    const update = () => {
+      const terms = query.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+      const filtered = rows.filter(row => (!selectedKind || categoriesForRow(row).includes(selectedKind)) && terms.every(term => [row.title, row.number, row.section, ...lessonsForRows([row]).map(lesson => lesson.title)].join(' ').toLocaleLowerCase().includes(term)));
+      document.getElementById('course-row-count').textContent = `${filtered.length} 項課程內容`;
+      document.querySelectorAll('[data-course-kind]').forEach(button => button.setAttribute('aria-pressed', button.dataset.courseKind === selectedKind));
+      const groups = selectedKind ? [[selectedKind, categories.find(([key]) => key === selectedKind)?.[1] || '課程內容']] : categories.slice(1);
+      document.getElementById('course-rows').innerHTML = filtered.length ? groups.map(([key,label]) => {
+        const group = selectedKind ? filtered : filtered.filter(row => rowKind(row) === key);
+        return group.length ? `<section class="course-section"><h2>${label}</h2><ol class="course-row-list">${group.map((row,index) => {
+          const rowLessons = lessonsForRows([row]);
+          const links = unique((row.links || []).map(link => link.url)).filter(Boolean).map(url => (row.links || []).find(link => link.url === url));
+          return `<li><article><div class="course-row-heading"><span class="course-row-number">${esc(row.number || String(index + 1).padStart(2, '0'))}</span><div><h3>${esc(row.title)}</h3>${row.date ? `<p class="course-row-date">${esc(row.date)}</p>` : ''}</div></div>${rowLessons.length ? `<ul class="course-lesson-links">${rowLessons.map(lesson => `<li><a href="${lessonHref(lesson.id, '', row.lesson_sections?.[lesson.id] || '')}"><span>${esc(lesson.title)}</span>${state.completed[lesson.id] ? `<span class="complete-check" aria-label="已讀完">${icon('check')}</span>` : icon('right')}</a></li>`).join('')}</ul>` : `<p class="course-awaiting">${row.status === 'complete' ? '資料已收錄' : row.status === 'blocked' ? '待補原始教材' : '講義整理中'}</p>`}${links.length ? `<details class="course-originals"><summary>原始教材 <span>${links.length}</span></summary><ul>${links.map(link => `<li>${external(link.url, link.title || link.kind || '來源')}</li>`).join('')}</ul></details>` : ''}</article></li>`;
+        }).join('')}</ol></section>` : '';
+      }).join('') : '<p class="empty-state">沒有符合這個條件的課程內容。</p>';
+      const params = new URLSearchParams();
+      if (selectedKind) params.set('kind', selectedKind);
+      if (query.value) params.set('q', query.value);
+      history.replaceState(null, '', href('course', id) + (params.size ? '?' + params.toString() : ''));
+    };
+    let timer;
+    document.querySelectorAll('[data-course-kind]').forEach(button => button.addEventListener('click', () => { selectedKind = button.dataset.courseKind; update(); }));
+    query.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(update, 150); });
+    document.getElementById('course-row-search').addEventListener('submit', event => { event.preventDefault(); clearTimeout(timer); update(); });
+    update();
+  }
+
   let sourceView = {type: 'videos', year: '', course: '', query: '', limit: 80};
-  function renderSources() {
+  function renderSources(parameters = new URLSearchParams()) {
+    for (const key of ['type', 'year', 'course']) if (parameters.has(key)) sourceView[key] = parameters.get(key);
+    if (parameters.has('q')) sourceView.query = parameters.get('q');
+    sourceView.limit = 80;
     renderNavigation('sources'); setBreadcrumbs([{title: '來源'}]);
     const years = unique((catalog.courses || []).map(course => getYear(course)).filter(Boolean)).sort((a, b) => b - a);
     main.innerHTML = `<div class="page"><div class="section-topline"><h1>來源</h1><span class="count">${format((catalog.courses || []).length)} 門課程</span></div><div class="filter-bar"><label>類型<select id="source-type"><option value="videos">影片</option><option value="materials">投影片與素材</option><option value="courses">課程</option></select></label><label>年度<select id="source-year"><option value="">全部年度</option>${years.map(year => `<option value="${year}">${year}</option>`).join('')}</select></label><label>課程<select id="source-course"><option value="">全部課程</option>${(catalog.courses || []).map(course => `<option value="${esc(course.id)}">${esc(course.title || course.id)}</option>`).join('')}</select></label><label>搜尋來源<input id="source-query" type="search" placeholder="名稱或關鍵字…" value="${esc(sourceView.query)}"></label></div><div id="source-results"></div><details class="scope-details"><summary>收錄範圍與整理進度</summary><p>已收錄 ${production.summary?.total || (catalog.videos || []).length} 支影片、${(catalog.materials || []).length} 份素材；${ready.length} 篇主題講義可閱讀。</p><div id="source-scope"></div></details></div>`;
@@ -1158,25 +1717,26 @@
     return '#/progress' + (parameters.size ? '?' + parameters.toString() : '');
   }
   function countProgress(rows) {
-    const counts = {total: rows.length, complete: 0, started: 0, unstarted: 0, remaining: 0};
+    const counts = {total: rows.length, complete: 0, started: 0, unstarted: 0, pending: 0, blocked: 0, remaining: 0};
     for (const row of rows) {
       if (row.status === 'complete') counts.complete++;
       else if (['partial', 'in_progress'].includes(row.status)) counts.started++;
-      else counts.unstarted++;
+      else { counts.unstarted++; counts[row.status === 'blocked' ? 'blocked' : 'pending']++; }
     }
     counts.remaining = counts.total - counts.complete;
     return counts;
   }
   function progressStats(counts, interactive = false) {
+    const unstartedLabel = counts.pending ? (counts.blocked ? '未製作與素材待補' : '未製作') : '素材待補';
     const metrics = [
       ['', counts.total || 0, progressView.mode === 'items' && interactive ? '項課程內容' : '支影片'],
       ['complete', counts.complete || 0, '圖文完成'],
       ['started', counts.started || 0, '部分整理'],
-      ['unstarted', counts.unstarted || 0, '未製作'],
+      ['unstarted', counts.unstarted || 0, unstartedLabel],
     ];
     return '<div class="production-stats">' + metrics.map(([status, value, label]) => {
       const body = '<strong>' + format(value) + '</strong><span>' + label + '</span>';
-      return interactive ? '<a href="' + esc(progressUrl({status})) + '" class="' + (progressView.status === status ? 'selected' : '') + '">' + body + '</a>' : '<div>' + body + '</div>';
+      return interactive ? '<a href="' + esc(progressUrl({status})) + '" class="' + (progressView.status === status ? 'selected' : '') + '"' + (progressView.status === status ? ' aria-current="page"' : '') + '>' + body + '</a>' : '<div>' + body + '</div>';
     }).join('') + '</div>';
   }
   function renderProgress(parameters = new URLSearchParams()) {
@@ -1226,7 +1786,7 @@
       if (progressView.course === '__unassigned' && row.courses?.length) return false;
       if (progressView.course && progressView.course !== '__unassigned' && !row.courses?.includes(progressView.course)) return false;
       if (progressView.kind && !row.categories?.includes(progressView.kind)) return false;
-      const text = [row.title, row.id, row.note, row.section, ...(row.courses || []).map(id => courseById.get(id)?.title || id), ...(row.categories || []).map(kind => kindLabels[kind]), ...(row.links || []).map(link => [link.title, link.kind].join(' '))].join(' ').toLocaleLowerCase();
+      const text = [row.title, row.id, row.note, row.section, ...(row.courses || []).map(id => courseById.get(id)?.title || id), ...(row.categories || []).map(kind => kindLabels[kind]), ...(row.links || []).map(link => [link.title, link.kind].join(' ')), ...(row.remaining || []), ...(row.ready_lesson_ids || []).map(id => byId.get(id)?.title || '')].join(' ').toLocaleLowerCase();
       return terms.every(term => text.includes(term));
     });
     const counts = countProgress(scoped);
@@ -1259,9 +1819,14 @@
     let details = '';
     if (item) {
       const resourceLinks = (row.links || []).map(link => external(link.url, link.title || link.kind || '教材'));
-      details = (row.note ? '<p>' + esc(row.note) + '</p>' : '') +
-        (row.availability === 'no-public-link' ? '<p>官方頁面尚未提供公開連結。</p>' : '') +
-        (resourceLinks.length ? '<ul class="production-resources">' + resourceLinks.map(link => '<li>' + link + '</li>').join('') + '</ul>' : '');
+      const genericRemaining = ['尚未編寫講義', '完整資料待核對', '圖文待覆核'];
+      const specificRemaining = (row.remaining || []).filter(reason => !genericRemaining.includes(reason));
+      const remaining = specificRemaining.length ? specificRemaining : (row.remaining || []);
+      const note = remaining.reduce((text, reason) => text.replace(reason, ''), row.note || '').trim();
+      details = (note ? '<p>' + esc(note) + '</p>' : '') +
+        (row.availability === 'no-public-link' && !specificRemaining.length ? '<p>官方頁面尚未提供公開連結。</p>' : '') +
+        (resourceLinks.length ? '<ul class="production-resources">' + resourceLinks.map(link => '<li>' + link + '</li>').join('') + '</ul>' : '') +
+        (remaining.length ? '<p class="production-next">' + esc(remaining.join('；')) + '</p>' : '');
     } else {
       details = '<dl class="production-evidence"><dt>原始字幕</dt><dd>' + (row.subtitle_available ? '已取得' : row.subtitle_status === 'no_public_subtitle' ? '無公開字幕' : '尚未取得') + '</dd>' + (row.local_asr_available ? '<dt>本機轉錄</dt><dd>已取得</dd>' : '') + '<dt>完整講解</dt><dd>' + (row.source_complete ? '已核對' : '待核對') + '</dd><dt>講義內原片圖</dt><dd>' + format(row.frame_count || 0) + ' 張</dd><dt>圖文覆核</dt><dd>' + (row.reviewed ? '已覆核' : '待覆核') + '</dd></dl>' +
         (row.note ? '<p>' + esc(row.note) + '</p>' : '') +
@@ -1312,12 +1877,16 @@
     const parameters = new URLSearchParams(queryString);
     document.title = '李宏毅・學習講義';
     document.body.classList.remove('sidebar-open');
+    syncSidebar();
     if (kind === 'lesson') renderLesson(id, parameters.get('section') || '', parameters.get('route') || '');
     else {
       if (kind === 'topics') renderTopics();
-      else if (kind === 'topic') renderTopics(id);
+      else if (kind === 'topic') renderTopics(id, parameters);
+      else if (kind === 'map') renderMap();
+      else if (kind === 'courses') renderCourses(parameters);
+      else if (kind === 'course') renderCourse(id, parameters);
       else if (kind === 'route') renderRoutePage(id);
-      else if (kind === 'sources') renderSources();
+      else if (kind === 'sources') renderSources(parameters);
       else if (kind === 'progress') renderProgress(parameters);
       else if (kind === 'notes') renderNotes();
       else if (kind === 'search') renderSearch(parameters.get('q') || '');
@@ -1331,7 +1900,9 @@
   document.getElementById('close-image').innerHTML = icon('close');
   document.getElementById('open-sidebar').addEventListener('click', openSidebar);
   document.getElementById('close-sidebar').addEventListener('click', closeSidebar);
-  document.getElementById('sidebar-backdrop').addEventListener('click', () => document.body.classList.remove('sidebar-open'));
+  document.getElementById('sidebar-backdrop').addEventListener('click', closeSidebar);
+  window.addEventListener('resize', syncSidebar);
+  syncSidebar();
   const imageDialog = document.getElementById('image-dialog');
   const imageViewport = document.getElementById('image-viewport');
   const imageSizeButton = document.getElementById('toggle-image-size');
@@ -1345,7 +1916,7 @@
   document.getElementById('close-image').addEventListener('click', () => imageDialog.close());
   document.addEventListener('keydown', event => {
     if (event.key === '/' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) { event.preventDefault(); searchInput.focus(); }
-    if (event.key === 'Escape') document.body.classList.remove('sidebar-open');
+    if (event.key === 'Escape' && document.body.classList.contains('sidebar-open')) closeSidebar();
   });
   document.getElementById('global-search-form').addEventListener('submit', event => {
     event.preventDefault();
@@ -1385,7 +1956,12 @@
       const selected = container.querySelector('input:checked');
       if (!selected) { toast('請先選擇答案'); return; }
       const correct = Number(selected.value) === Number(question.answer);
-      container.querySelector('.quiz-answer').innerHTML = `<div class="quiz-feedback ${correct ? 'correct' : 'incorrect'}"><p><strong>${correct ? '答對了。' : `正確答案：${esc(question.options[question.answer].replace(/。$/, ''))}。`}</strong> ${esc(question.explanation)}</p></div>`;
+      const sectionId = question.section_id || question.section;
+      const relatedSection = currentLesson.sections.find(section => section.id === sectionId);
+      const sectionLink = relatedSection ? `<p><a data-scroll="${esc(relatedSection.id)}" href="${esc(lessonHref(currentLesson.id, currentRouteId, relatedSection.id))}">回到相關段落</a></p>` : '';
+      const optionExplanation = Array.isArray(question.option_explanations) ? question.option_explanations[Number(selected.value)] : '';
+      const feedbackExplanation = optionExplanation || question.explanation || '';
+      container.querySelector('.quiz-answer').innerHTML = `<div class="quiz-feedback ${correct ? 'correct' : 'incorrect'}"><p><strong>${correct ? '答對了。' : `正確答案：${esc(question.options[question.answer].replace(/。$/, ''))}。`}</strong> ${esc(feedbackExplanation).replace(/\r?\n/g, '<br>')}</p>${sectionLink}</div>`;
       if (window.renderMathInElement) {
         window.renderMathInElement(container.querySelector('.quiz-answer'), {
           delimiters: [{left: '$', right: '$', display: true}, {left: '\\[', right: '\\]', display: true}, {left: '\\(', right: '\\)', display: false}],
@@ -1393,6 +1969,7 @@
           strict: 'ignore',
         });
       }
+      focusScrollableContent(container.querySelector('.quiz-answer'));
       return;
     }
     const imageLink = event.target.closest('.reader figure a');
@@ -1408,7 +1985,7 @@
       const videoSource = Array.from(figure?.querySelectorAll('a[href]') || []).find(link => {
         const url = new URL(link.href, location.href);
         return ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'].includes(url.hostname)
-          || /\.mp4(?:\/index\.html)?$/i.test(url.pathname);
+          || /\.(?:mp4|webm)(?:\/index\.html)?$/i.test(url.pathname);
       });
       const expandedVideo = document.getElementById('expanded-video');
       document.getElementById('expanded-video-wrap').hidden = !videoSource;

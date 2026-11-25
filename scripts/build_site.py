@@ -131,19 +131,25 @@ def build(strict=False):
         catalog.setdefault(key, [])
     lesson_by_video = {}
     lesson_by_url = {}
+    lesson_by_material_id = {}
+    material_ids = {material['id'] for material in catalog['materials']}
     for lesson in lessons:
         for source in lesson.get('sources', []):
             url = source.get('url', '')
             identifier = video_id(url)
             if identifier:
                 lesson_by_video.setdefault(identifier, []).append(lesson['id'])
-            if url:
+            if source.get('id') in material_ids:
+                lesson_by_material_id.setdefault(source['id'], []).append(lesson['id'])
+            elif url:
                 lesson_by_url.setdefault(url, []).append(lesson['id'])
     for video in catalog['videos']:
         identifier = video.get('video_id') or video_id(video.get('url', ''))
         video['lesson_ids'] = list(dict.fromkeys(lesson_by_video.get(identifier, [])))
     for material in catalog['materials']:
-        material['lesson_ids'] = list(dict.fromkeys(lesson_by_url.get(material.get('url', ''), [])))
+        material['lesson_ids'] = list(dict.fromkeys(
+            lesson_by_material_id.get(material['id'], []) +
+            lesson_by_url.get(material.get('url', ''), [])))
     production = build_progress(ROOT, catalog, lessons)
     warnings.extend(production['warnings'])
     now = datetime.now(timezone.utc).isoformat(timespec='seconds')

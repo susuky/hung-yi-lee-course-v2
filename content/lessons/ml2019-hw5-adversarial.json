@@ -1,0 +1,643 @@
+{
+  "id": "ml2019-hw5-adversarial",
+  "title": "2019 HW5：圖片只改一點，模型為什麼換了答案？",
+  "topic": "對抗攻擊",
+  "summary": "沿29頁原作業、五題報告與200張原圖，從FGSM的三格像素手算走到十步momentum與雙proxy。實跑12組攻擊及兩種平滑，逐張看前三名機率與擾動，附全部圖片、公開模型、已執行Notebook和離線包。",
+  "level": "實作",
+  "minutes": 160,
+  "prerequisites": [
+    "cnn"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "ml2019-hw5-official",
+      "title": "2019 HW5 官方助教GitHub頁",
+      "url": "https://ntumlta2019.github.io/ml-web-hw5/",
+      "year": 2019,
+      "kind": "assignment",
+      "read": "完整作業頁及原始repo的index.html；將現行HW5規格與頁內保留的舊作業文字對回原投影片。"
+    },
+    {
+      "id": "ml2019-hw5-slides",
+      "title": "2019 HW5 原作業投影片",
+      "url": "https://docs.google.com/presentation/d/1RdBdCspgjXMnH3qzTS_m4RoQ0sT67VXoT-Oj7MERopA/edit",
+      "year": 2019,
+      "kind": "slides",
+      "pdf": "sources/primary/evening-ml2019-20261124/hw5-slides.pdf",
+      "read": "29/29頁全文與原圖：熊貓例子、FGSM、資料格式、候選模型、兩支程式、JudgeBoi、套件、期限、二維評分表與五題report。"
+    },
+    {
+      "id": "ml2019-hw5-report",
+      "title": "2019 HW5 完整五題report",
+      "url": "https://docs.google.com/document/d/1stPKCTjNqQ5WeHuRGn5xgHftRwmbLiWHB0_s3HXjctA/edit",
+      "year": 2019,
+      "kind": "assignment",
+      "read": "完整五題、每題1%、report.pdf、原題號與學號／系級／姓名欄；五題均附實際程式、數值與圖片。"
+    },
+    {
+      "id": "ml2019-hw5-data",
+      "title": "2019 HW5 原200張圖片與標籤",
+      "url": "https://drive.google.com/file/d/1fwBlgnB64Jl8QAFXUGq-oGP6e42iMo6f/view",
+      "year": 2019,
+      "kind": "dataset",
+      "read": "原投影片p9連結；讀取000–199共200張224×224 RGB、1000類categories及200筆labels，保留原照片作者、URL與CC BY 2.0欄位。"
+    },
+    {
+      "id": "fgsm-primary",
+      "title": "Goodfellow et al. — Explaining and Harnessing Adversarial Examples",
+      "url": "https://arxiv.org/abs/1412.6572",
+      "year": 2014,
+      "kind": "paper",
+      "pdf": "sources/primary/evening-ml2019-20261124/hw5-fgsm-paper.pdf",
+      "read": "原作業p6所列論文；讀取第3–4節的線性化、FGSM推導與圖示，接入逐像素手算。"
+    },
+    {
+      "id": "bim-primary",
+      "title": "Kurakin et al. — Adversarial Machine Learning at Scale",
+      "url": "https://arxiv.org/abs/1611.01236",
+      "year": 2016,
+      "kind": "paper",
+      "pdf": "sources/primary/evening-ml2019-20261124/hw5-adversarial-scale-paper.pdf",
+      "read": "前3頁全文，FGSM、Basic Iterative Method、像素尺度與初始正確樣本的success rate定義。"
+    },
+    {
+      "id": "mifgsm-primary",
+      "title": "Dong et al. — Boosting Adversarial Attacks with Momentum",
+      "url": "https://openaccess.thecvf.com/content_cvpr_2018/html/Dong_Boosting_Adversarial_Attacks_CVPR_2018_paper.html",
+      "year": 2018,
+      "kind": "paper",
+      "pdf": "sources/primary/evening-ml2019-20261124/hw5-momentum-paper.pdf",
+      "read": "第3.1–3.2節、Algorithm 1–2與Eq.6–9，逐步接成momentum與平均logits的雙proxy實作。"
+    },
+    {
+      "id": "torchvision-primary-models",
+      "title": "torchvision公開模型與權重",
+      "url": "https://docs.pytorch.org/vision/0.15/models.html",
+      "year": 2023,
+      "kind": "documentation",
+      "read": "沿已安裝官方torchvision0.15.1的DenseNet121、ResNet50、DenseNet169模型／ImageNet1K V1 metadata；完整權重URL與mean/std隨model-provenance保存。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "task",
+      "title": "圖片只改一點，模型的答案怎麼換了？",
+      "html": "<p>2019 HW5 給你 200 張圖片，要產生外觀接近原圖、卻讓分類模型判錯的版本。助教的分類器藏在 JudgeBoi 後面；你可以拿公開 pretrained model 當 proxy，沿 proxy 的輸入梯度改圖，再把圖片交給目標模型判斷。</p><p>作業要求兩支程式：<code>hw5_fgsm.sh</code> 從零實作 non-targeted FGSM、調整 ε；<code>hw5_best.sh</code> 則試其他方法，爭取更高成功率與更小平均 L∞ 擾動。報告另外要求比較 proxy、畫三張圖的機率變化，並做一次 smoothing 防禦。</p><figure><a href=\"assets/figures/ml2019-assignment-primary/hw5-slides-p05.png\"><img src=\"assets/figures/ml2019-assignment-primary/hw5-slides-p05.png\" width=\"1080\" height=\"608\" loading=\"lazy\" alt=\"官方兩支程式：FGSM與改進方法\"></a><figcaption>FGSM 是第一個可完整手算、可直接實作的版本；後面把多步更新、momentum與雙proxy接到同一組圖片上。 <a href=\"sources/primary/evening-ml2019-20261124/hw5-slides.pdf#page=5\">原投影片 p5</a></figcaption></figure>"
+    },
+    {
+      "id": "panda-example",
+      "title": "熊貓為什麼變成了長臂猿？",
+      "html": "<figure><a href=\"assets/figures/ml2019-assignment-primary/hw5-slides-p04.png\"><img src=\"assets/figures/ml2019-assignment-primary/hw5-slides-p04.png\" width=\"1080\" height=\"608\" loading=\"lazy\" alt=\"原投影片的熊貓、梯度方向與改圖範例\"></a><figcaption>原示例：熊貓57.7%信心，加上0.007倍的梯度正負號後，分類器以99.3%信心選擇gibbon。 <a href=\"sources/primary/evening-ml2019-20261124/hw5-slides.pdf#page=4\">原投影片 p4</a></figcaption></figure><p>左圖是一張模型原本判為panda的圖片；中間把每個位置的梯度正負號畫成雜訊；右圖將這個方向乘0.007後加到原圖。人眼仍看到熊貓，分類器的第一名卻換成gibbon（長臂猿）。</p><p>中間圖下方的nematode 8.2%是模型把那張雜訊本身當成輸入的結果。攻擊使用的是「原圖加上有方向的微小擾動」；接下來的FGSM推導會說明，這些方向如何從正確類別的損失微分而來。</p><p>0.007在0–1像素座標中約相當於原0–255尺度的1.8。大量像素各自微小、但共同朝讓損失增加的方向移動，便可能讓分類排序改變。這也是本作業同時衡量分類成功率與像素改動的原因。</p>"
+    },
+    {
+      "id": "files",
+      "title": "200 張原圖、完整程式與已執行的報告圖",
+      "html": "<p><a href=\"assets/labs/ml2019_hw5/hw5-complete.zip\" download>完整離線包</a>包含原200張圖片、標籤、三個公開模型權重、攻擊程式、實際輸出PNG、圖表和Notebook。<a href=\"assets/labs/ml2019_hw5/hw5-follow-along.ipynb\" download>Notebook</a>可直接換圖片與擾動預算，重新看梯度與機率。</p><p>原規格依<a href=\"sources/primary/evening-ml2019-20261124/hw5-slides.pdf\">29頁投影片</a>、<a href=\"sources/primary/evening-ml2019-20261124/hw5-report.txt\">完整五題report</a>與<a href=\"https://ntumlta2019.github.io/ml-web-hw5/\">助教官方GitHub頁</a>整理。可執行實作是<a href=\"assets/labs/ml2019_hw5/attack_lab.py\">attack_lab.py</a>；原照片的作者、原網址與授權隨原<code>labels.csv</code>保留。</p><p>本篇把 DenseNet169 設為本地評估目標，用 DenseNet121、ResNet50 當 proxy。三者均來自原題列出的候選架構。這個設定讓每次更新與結果都能在自己的電腦重做；當年的 JudgeBoi 規格和分數門檻放在後段。</p>"
+    },
+    {
+      "id": "data",
+      "title": "把檔名、類別編號與圖片像素接在一起",
+      "html": "<p>原資料有 <code>000.png</code> 到 <code>199.png</code>，每張都是224×224 RGB。<code>categories.csv</code> 將0–999的CategoryId對到類別名稱；<code>labels.csv</code> 的ImgId對到三位數檔名，TrueLabel給正確類別。</p><figure><a href=\"assets/figures/ml2019-assignment-primary/hw5-slides-p09.png\"><img src=\"assets/figures/ml2019-assignment-primary/hw5-slides-p09.png\" width=\"1080\" height=\"608\" loading=\"lazy\" alt=\"原200張224×224圖片與categories、labels欄位\"></a><figcaption>ImgId=0對到000.png；TrueLabel是categories.csv的0-based類別編號。 <a href=\"sources/primary/evening-ml2019-20261124/hw5-slides.pdf#page=9\">原投影片 p9</a></figcaption></figure><pre><code>with open(&#x27;data/labels.csv&#x27;, encoding=&#x27;utf-8-sig&#x27;, newline=&#x27;&#x27;) as f:\n    labels = {int(row[&#x27;ImgId&#x27;]): int(row[&#x27;TrueLabel&#x27;])\n              for row in csv.DictReader(f)}\npath = Path(&#x27;data/images/000.png&#x27;)\nimage = np.asarray(Image.open(path).convert(&#x27;RGB&#x27;))\ntrue_label = labels[int(path.stem)]\n# image.shape == (224, 224, 3)\n# true_label == 305</code></pre><p>讀圖時固定RGB，讓每個通道與模型的mean/std對得上。答案圖沿用原檔名，保存為PNG；原始輸入、改過的輸入與標籤因而一直保持同一個配對。</p>"
+    },
+    {
+      "id": "model-input",
+      "title": "擾動在原像素上計算，正規化放進模型裡",
+      "html": "<p>程式先把uint8的0–255像素除以255，換成float32，再把NHWC換成NCHW。原圖已是224×224，本地實驗保持這個尺寸與構圖。進模型前，各RGB通道再依公開權重的mean/std正規化：</p><p>\\[u_{c,h,w}=\\frac{x_{c,h,w}-\\mu_c}{\\sigma_c}.\\]</p><p>\\[\\mu=(0.485,0.456,0.406).\\]</p><p>\\[\\sigma=(0.229,0.224,0.225).\\]</p><p>例如紅色像素128變成x=128/255。原像素加8，相當於x加8/255；在紅色正規化座標中則加\\((8/255)/0.229\\approx0.137\\)。三個通道的標準差不同，所以在正規化陣列每格直接加相同ε，對原RGB的預算也會變得不同。</p><pre><code>class ImageClassifier(nn.Module):\n    def __init__(self, base):\n        super().__init__()\n        self.base = base\n        self.register_buffer(&#x27;mean&#x27;, torch.tensor([.485,.456,.406]).view(1,3,1,1))\n        self.register_buffer(&#x27;std&#x27;, torch.tensor([.229,.224,.225]).view(1,3,1,1))\n    def forward(self, pixels):\n        return self.base((pixels - self.mean) / self.std)</code></pre><p>因此本篇讓可更新的變數始終是0–1原像素x，normalization留在forward內。Autograd會穿過這一步，回傳對原像素的梯度；預算ε與clamp也都放在原像素這一側。</p><p class=\"source-note\">來源：原p9–10與torchvision ImageNet1K V1權重的mean/std；本地實驗的224×224輸入方式、模型版本與權重網址見model-provenance.json。</p>"
+    },
+    {
+      "id": "proxy",
+      "title": "Proxy 提供更新方向，目標模型負責回答改圖後的結果",
+      "html": "<p>白箱模型的參數與運算可讀，因此能直接對輸入微分。黑箱目標只透過允許的介面回傳結果；原題採transfer attack：在proxy找到擾動，再觀察它能否轉移到另一個分類器。</p><figure><a href=\"assets/figures/ml2019-assignment-primary/hw5-slides-p10.png\"><img src=\"assets/figures/ml2019-assignment-primary/hw5-slides-p10.png\" width=\"1080\" height=\"608\" loading=\"lazy\" alt=\"原題列出的六個候選分類架構\"></a><figcaption>VGG16、VGG19、ResNet50、ResNet101、DenseNet121與DenseNet169都允許作為候選；作業也開放其他現成pretrained模型。 <a href=\"sources/primary/evening-ml2019-20261124/hw5-slides.pdf#page=10\">原投影片 p10</a></figcaption></figure><p>本地流程先載入DenseNet121與ResNet50作proxy，更新像素時只呼叫這兩個模型。DenseNet169在圖片產生後做推論，用來比較轉移結果。每列同時保留proxy本身與目標的表現，這樣能看出擾動是在原模型特別有效，還是也能影響另一個模型。</p><p>Transfer能發生，是因為不同模型對某些輸入變化有相近的決策方向。這份作業正好讓你把這件事變成可觀察的數字：固定同一批圖、同一ε，換proxy後看目標的錯誤率如何改變。</p><p class=\"source-note\">來源：原p4–5、p10；參考論文Kurakin et al.第1–3頁的transfer與one-step／iterative方法。</p>"
+    },
+    {
+      "id": "objective",
+      "title": "Non-targeted attack：把正確答案的損失往上推",
+      "html": "<p>令模型輸出的logits為\\(\\ell(x)\\)，softmax後的正確類別機率為\\(p_y(x)\\)。本篇用交叉熵</p><p>\\[J(x,y)=-\\log p_y(x).\\]</p><p>分類器原本越相信正確答案，J越小。Non-targeted attack增加這個損失，讓正確答案的機率下降，直到其他類別越過它。你只指定「離開正確類別」，輸出的錯誤類別由這次變動後的模型決定。</p><p>若任務改成一定要輸出特定類別t，常見做法是降低\\(-\\log p_t(x)\\)，更新方向也隨之改成負梯度。原HW5要求的是前一種non-targeted情況，程式使用TrueLabel的CE並向上更新。</p>"
+    },
+    {
+      "id": "input-gradient",
+      "title": "這次反向傳播更新的是圖片",
+      "html": "<p>訓練分類器時，你通常算參數梯度並更新權重；這裡已經有pretrained分類器，要改的是輸入x。模型設為eval，權重固定，替x開啟requires_grad：</p><pre><code>model.eval()\nfor parameter in model.parameters():\n    parameter.requires_grad_(False)\nx = original.clone().detach().requires_grad_(True)\nloss = F.cross_entropy(model(x), true_labels)\ngradient = torch.autograd.grad(loss, x)[0]</code></pre><p>gradient的形狀與圖片相同：B×3×224×224。某個位置梯度為正，稍微增加該像素會使CE上升；梯度為負，降低像素會使CE上升。FGSM接著只取每個位置的正負方向。</p><p>eval控制Dropout、BatchNorm等層的推論行為；對x的微分仍然保留。產生完圖片、只要讀分類結果時，才把推論包在torch.no_grad中。</p>"
+    },
+    {
+      "id": "fgsm-derivation",
+      "title": "FGSM 的 sign，來自一個每格都能獨立解的小問題",
+      "html": "<p>在原圖附近，把損失做一階展開，令\\(g=\\nabla_xJ(x,y)\\)：</p><p>\\[J(x+\\delta,y)\\approx J(x,y)+g^\\mathsf T\\delta.\\]</p><p>若每一個像素改動都限制在\\([-\\epsilon,\\epsilon]\\)，要讓內積最大，gᵢ為正就選δᵢ=+ε，gᵢ為負就選δᵢ=−ε。逐格合起來便是</p><p>\\[\\delta=\\epsilon\\,\\operatorname{sign}(g).\\]</p><p>\\[x^{adv}=\\operatorname{clip}_{[0,1]}(x+\\delta).\\]</p><figure><a href=\"assets/figures/ml2019-assignment-primary/hw5-slides-p06.png\"><img src=\"assets/figures/ml2019-assignment-primary/hw5-slides-p06.png\" width=\"1080\" height=\"608\" loading=\"lazy\" alt=\"原作業的FGSM公式與兩篇原始論文\"></a><figcaption>FGSM只算一次輸入梯度，沿各位置的正負號走到L∞預算允許的邊界。 <a href=\"sources/primary/evening-ml2019-20261124/hw5-slides.pdf#page=6\">原投影片 p6</a></figcaption></figure><p>Sign把每一格的幅度都設為相同上限，保留方向。這正好對應L∞的逐格限制；若預算改成整個向量的L2長度，最佳線性方向會改成正規化的梯度向量。</p><p class=\"source-note\">來源：原p6；Goodfellow et al.第3–4節的線性化與FGSM。推導中的δ以本篇0–1像素座標表示。</p>"
+    },
+    {
+      "id": "fgsm-hand",
+      "title": "三個像素算一次：為什麼要把負梯度的像素往下拉？",
+      "html": "<p>用0–255原像素尺度示範。令三格梯度為g=(2,−3,0.5)，每格最多動2。FGSM選δ=(2,−2,2)，一階預測的損失增量為</p><p>\\[\\begin{aligned}g^\\mathsf T\\delta&=2(2)+(-3)(-2)\\\\&\\quad+0.5(2)\\\\&=11.\\end{aligned}\\]</p><p>若直接把三格全部加2，內積是4−6+1=−1，損失反而往下走。第二格的梯度為負，像素下降才會增加損失。</p><p>把這個δ加到(100,200,250)，得到(102,198,252)。若原圖換成(254,1,128)，合法PNG範圍將結果截為(255,0,130)：各格實際改動是(1,−1,2)。邊界像素因此可能沒有走滿ε，實際L∞仍由改動最大的那一格決定。</p>"
+    },
+    {
+      "id": "linf",
+      "title": "先算每張圖最大的改動，再把200個值平均",
+      "html": "<p>把所有RGB位置都視為向量座標，第i張圖的擾動距離為</p><p>\\[d_i=\\|x_i^{adv}-x_i\\|_\\infty.\\]</p><p>也就是在所有RGB位置中取最大絕對差：</p><p>\\[d_i=\\max_{c,h,w}|x^{adv}_{i,c,h,w}-x_{i,c,h,w}|.\\]</p><p>作業使用的平均L∞則是</p><p>\\[\\overline d=\\frac1{200}\\sum_{i=1}^{200}d_i.\\]</p><p>例如兩張圖的差值分別是(1,−7,0)與(2,2,−1)，各自L∞為7、2，平均為4.5。這個順序先在每張圖內取最大值，再跨圖片平均；它會留下每張圖最明顯的單點擾動。</p><figure><a href=\"assets/figures/ml2019-assignment-primary/hw5-slides-p07.png\"><img src=\"assets/figures/ml2019-assignment-primary/hw5-slides-p07.png\" width=\"1080\" height=\"608\" loading=\"lazy\" alt=\"原評分指標：平均L∞與成功率，成功率優先\"></a><figcaption>本篇所有L∞都以原始0–255 PNG像素計算，保留逐張數值與200張平均。 <a href=\"sources/primary/evening-ml2019-20261124/hw5-slides.pdf#page=7\">原投影片 p7</a></figcaption></figure><p>計算前轉成有正負的整數或float。uint8直接做相減時，0−255可能繞回小正數。配套將兩張圖轉int16後相減，再取abs與max。</p><pre><code>delta = adversarial.astype(np.int16) - original.astype(np.int16)\nper_image_linf = np.abs(delta).reshape(len(delta), -1).max(axis=1)\naverage_linf = per_image_linf.mean()</code></pre>"
+    },
+    {
+      "id": "fgsm-code",
+      "title": "把一步更新接成能輸出PNG的程式",
+      "html": "<pre><code>epsilon_pixels = 8\nx0 = pixels_tensor(original_images, device)\nx = x0.clone().detach().requires_grad_(True)\nloss = F.cross_entropy(proxy(x), true_labels)\ngradient = torch.autograd.grad(loss, x)[0]\nadversarial = (x + epsilon_pixels / 255 * gradient.sign()).clamp(0, 1)\npng_pixels = np.clip(\n    np.rint(adversarial.detach().cpu().numpy().transpose(0,2,3,1) * 255),\n    0, 255\n).astype(np.uint8)</code></pre><p>ε=8指原像素最多改8，進入0–1變數時除以255。轉PNG前用round取最近整數，所有實驗評分都吃這份uint8圖，再進行同樣的normalization。因而表格裡的L∞與分類結果，對應的是最後真正輸出的圖片。</p><p>圖片存成原來的三位數檔名。像素更新完後再做有損壓縮、換尺寸或裁切，會把評分對象換成另一次影像處理；本配套沿用224×224 RGB與PNG完成這段流程。</p>"
+    },
+    {
+      "id": "bim",
+      "title": "把大一步拆成十小步，每步重新計算梯度",
+      "html": "<p>FGSM沿原圖的一次梯度走到底。Basic Iterative Method則在每個新位置重算梯度，走一小步，再把結果投影回原圖附近：</p><p>\\[x_0=x,\\qquad g_t=\\nabla_xJ(x_t,y).\\]</p><p>\\[x_{t+1}=\\Pi\\bigl(x_t+\\alpha\\,\\operatorname{sign}(g_t)\\bigr).\\]</p><p>Π表示投影：逐格先clip到原圖的[x−ε,x+ε]區間，再clip到[0,1]。本篇用T=10，α=ε/T；原圖x始終固定。每步的新梯度有機會跟上局部彎曲的決策面，對proxy更集中地增加損失。</p><pre><code>x = x0.clone()\nfor _ in range(steps):\n    x = x.detach().requires_grad_(True)\n    loss = F.cross_entropy(proxy(x), labels)\n    gradient = torch.autograd.grad(loss, x)[0]\n    x = x.detach() + (epsilon_pixels / steps / 255) * gradient.sign()\n    x = torch.maximum(torch.minimum(x, x0 + epsilon_pixels/255),\n                      x0 - epsilon_pixels/255)\n    x = x.clamp(0, 1)</code></pre><p>Clip的中心一直是x0。若每輪都改成「距離上一輪最多ε」，走十輪的總位移就會累積到原預算之外。每輪detach則讓下一次反向傳播只穿過當前模型計算。</p><p class=\"source-note\">來源：Kurakin et al.第2.2節Basic iterative method；本篇採10步、α=ε/T，另將每步結果明確投影回原始ε範圍。</p>"
+    },
+    {
+      "id": "momentum",
+      "title": "Momentum 讓方向保留前幾步的資訊",
+      "html": "<p>MI-FGSM先把當前梯度調到可比較的尺度，再與前一步累積方向相加：</p><p>\\[h_t=\\nabla_xJ(x_t,y).\\]</p><p>\\[g_{t+1}=\\mu g_t+\\frac{h_t}{\\|h_t\\|_1}.\\]</p><p>\\[x_{t+1}=\\Pi\\bigl(x_t+\\alpha\\,\\operatorname{sign}(g_{t+1})\\bigr).\\]</p><p>hₜ是當步的原始梯度，gₜ是累積方向。</p><p>本篇μ=1、g₀=0，並沿用10步與原圖ε範圍。程式用每張圖梯度的mean(abs)當分母；固定圖片維度下，它讓整個累積向量比L1版本多一個共同常數，取sign後的方向相同。</p><p>手算兩步：梯度(2,−1)除以mean(abs)=1.5，得到(4/3,−2/3)；下一步(−1,−2)得到(−2/3,−4/3)。μ=1累加後是(2/3,−2)，方向仍為(+，−)。若只看第二步當前梯度，方向會是(−，−)。累積讓第一個座標保留前一步較強的趨勢。</p><p>μ=0時只剩當前正規化梯度，取sign便回到basic iterative的方向。後面實驗把BIM與MI放在相同ε下比較，直接看這個記憶項如何影響轉移結果。</p><p class=\"source-note\">延伸原題「任何自行實作方法」：Dong et al., Boosting Adversarial Attacks with Momentum，第3.1節與Algorithm 1。</p>"
+    },
+    {
+      "id": "ensemble",
+      "title": "兩個 proxy 先平均 logits，再對同一個損失微分",
+      "html": "<p>如果同一張改圖要同時提高兩個proxy的損失，更新會考慮兩套分類器的反應。本篇採原論文的logit ensemble：</p><p>\\[\\ell_{\\mathrm{ens}}(x)=\\frac{\\ell_1(x)+\\ell_2(x)}{2}.\\]</p><p>ℓ₁來自DenseNet121，ℓ₂來自ResNet50。接著計算同一個正確類別的損失：</p><p>\\[J_{\\mathrm{ens}}=-\\log\\operatorname{softmax}(\\ell_{\\mathrm{ens}})_y.\\]</p><pre><code>logits = (dense121(x) + resnet50(x)) / 2\nloss = F.cross_entropy(logits, labels)\ngradient = torch.autograd.grad(loss, x)[0]</code></pre><p>梯度穿過兩條forward分支，再合回同一個輸入。接著把它放進上一節的momentum更新，就得到雙proxy MI-FGSM。</p><p>平均的位置會影響數值。用兩類例子：模型A的logits為(2,0)，模型B為(0,0)。平均logits是(1,0)，softmax第一類約0.731；先各自softmax再平均，則是(0.881+0.5)/2≈0.690。這份程式與後面的proxy機率圖一律沿第一種計算。</p><p class=\"source-note\">來源：Dong et al.第3.2節、Eq.8–9及Algorithm 2；本篇兩個proxy權重各0.5。</p>"
+    },
+    {
+      "id": "metrics",
+      "title": "分母寫出來：200張的誤判率，與原本答對183張的攻擊成功率",
+      "html": "<p>DenseNet169原本答對183/200張，已有17張分錯。若改圖後共有177張錯誤，177/200=88.5%回答的是「這批改圖有多少被判錯」。若要追蹤原本答對、後來被改錯的圖，就先固定原本答對的集合C：</p><p>\\[C=\\{i:f(x_i)=y_i\\}.\\]</p><p>若第i張攻擊後判錯，記aᵢ=1，否則aᵢ=0。只在原本答對的C裡加總：</p><p>\\[\\mathrm{ASR}_C=\\frac{\\sum_{i\\in C}a_i}{|C|}.\\]</p><p>最佳雙proxy方法在C中改錯160張，所以ASR為160/183=87.43%。另17張原本就錯、改圖後也錯，合計177/200。表格並列這兩個數字，讀者能直接知道每個百分比在數哪一批圖。</p><p>再手算一例：200張中原本180張正確；攻擊把其中70張改錯，另外20張原本錯誤仍錯。全體誤判率=(70+20)/200=45%；原本正確集合的ASR=70/180≈38.89%。「預測類別有變」則會把錯類A變成錯類B也計入，程式將它另存為prediction_change_rate。</p><p class=\"source-note\">原p7列出success rate與平均L∞；本地實驗以以上明確集合保存兩種比例。Kurakin et al.第2.3節也使用原本正確分類的樣本計算attack success rate。</p>"
+    },
+    {
+      "id": "experiment",
+      "title": "先固定比較方式，再看12組輸出",
+      "html": "<p>三個模型都用torchvision的ImageNet1K V1公開權重，固定eval模式；DenseNet121與ResNet50算輸入梯度，DenseNet169在改圖完成後推論。每種方法都走過原200張，圖片轉成實際uint8 PNG後再評估。所有logits、逐圖L∞和每步損失保存在results中。</p><div class=\"table-scroll\"><table><caption>原圖的分類結果</caption><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">用途</th><th scope=\"col\">正確張數</th><th scope=\"col\">正確率</th></tr></thead><tbody><tr><th scope=\"row\">DenseNet121</th><td>Proxy 1</td><td>184/200</td><td>92.0%</td></tr><tr><th scope=\"row\">ResNet50</th><td>Proxy 2</td><td>200/200</td><td>100.0%</td></tr><tr><th scope=\"row\">DenseNet169</th><td>本地評估目標</td><td>183/200</td><td>91.5%</td></tr></tbody></table></div><p>FGSM調ε=2、4、8、16；ResNet50的FGSM比較4、8、16。多步方法固定T=10、α=ε/10；MI-FGSM採μ=1。雙proxy各占0.5，以平均logits計算CE。每次更新都從原圖開始，沒有random start。</p><p>配套挑選FGSM與best設定時，先比較這個本地目標的全體誤判率，相同時再取較小平均L∞；每一組候選結果都保留。你可以改選較小ε，重新看圖片與成功率的取捨。</p><p class=\"source-note\">實驗記錄：results/results.json、results/attack-traces.json、results/logits.npz；權重網址與套件版本見model-provenance.json、runtime-versions.json。</p>"
+    },
+    {
+      "id": "results",
+      "title": "十二組實算：一步、多步、momentum與雙proxy",
+      "html": "<div class=\"table-scroll\"><table><caption>同一批200張、同一個DenseNet169本地目標</caption><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">步數</th><th scope=\"col\">平均L∞</th><th scope=\"col\">全體誤判率</th><th scope=\"col\">原本正確集合的ASR</th></tr></thead><tbody><tr><th scope=\"row\">Dense121 FGSM ε2</th><td>1</td><td>2.0</td><td>71/200 = 35.5%</td><td>54/183 = 29.51%</td></tr><tr><th scope=\"row\">Dense121 FGSM ε4</th><td>1</td><td>4.0</td><td>86/200 = 43.0%</td><td>69/183 = 37.70%</td></tr><tr><th scope=\"row\">Dense121 FGSM ε8</th><td>1</td><td>8.0</td><td>104/200 = 52.0%</td><td>87/183 = 47.54%</td></tr><tr><th scope=\"row\">Dense121 FGSM ε16</th><td>1</td><td>16.0</td><td>136/200 = 68.0%</td><td>119/183 = 65.03%</td></tr><tr><th scope=\"row\">ResNet50 FGSM ε4</th><td>1</td><td>4.0</td><td>72/200 = 36.0%</td><td>55/183 = 30.05%</td></tr><tr><th scope=\"row\">ResNet50 FGSM ε8</th><td>1</td><td>8.0</td><td>85/200 = 42.5%</td><td>69/183 = 37.70%</td></tr><tr><th scope=\"row\">ResNet50 FGSM ε16</th><td>1</td><td>16.0</td><td>115/200 = 57.5%</td><td>99/183 = 54.10%</td></tr><tr><th scope=\"row\">Dense121 BIM ε8</th><td>10</td><td>8.0</td><td>134/200 = 67.0%</td><td>117/183 = 63.93%</td></tr><tr><th scope=\"row\">Dense121 MI-FGSM ε8</th><td>10</td><td>8.0</td><td>163/200 = 81.5%</td><td>146/183 = 79.78%</td></tr><tr><th scope=\"row\">ResNet50 MI-FGSM ε8</th><td>10</td><td>8.0</td><td>128/200 = 64.0%</td><td>111/183 = 60.66%</td></tr><tr><th scope=\"row\">雙proxy MI-FGSM ε4</th><td>10</td><td>4.0</td><td>141/200 = 70.5%</td><td>124/183 = 67.76%</td></tr><tr><th scope=\"row\">雙proxy MI-FGSM ε8</th><td>10</td><td>8.0</td><td>177/200 = 88.5%</td><td>160/183 = 87.43%</td></tr></tbody></table></div><p>Dense121在ε=8時，FGSM使目標誤判52%，BIM提高到67%，加入momentum後為81.5%。雙proxy同為ε=8時達88.5%。這四列使用相同像素預算，變動集中在更新方向與proxy組合。</p><p>另看雙proxyε=4：平均L∞只有4，目標誤判70.5%，已高於Dense121 FGSM ε=16的68%。在這批圖片上，更新方式帶來的改善比單純把一步走得更遠更大。</p>"
+    },
+    {
+      "id": "epsilon",
+      "title": "調ε時，兩條曲線一起看",
+      "html": "<figure><a href=\"assets/labs/ml2019_hw5/results/fgsm-epsilon.png\"><img src=\"assets/labs/ml2019_hw5/results/fgsm-epsilon.png\" width=\"768\" height=\"608\" loading=\"lazy\" alt=\"兩種proxy的FGSM擾動預算與目標誤判率曲線\"></a><figcaption>橫軸是原始0–255像素的ε，縱軸是改圖後200張的DenseNet169誤判率；虛線8.5%是原圖誤判率。</figcaption></figure><p>Dense121從ε=2到16，目標誤判率依序35.5%、43%、52%、68%；ResNet50在4、8、16時是36%、42.5%、57.5%。這個範圍內，較大ε帶來較高誤判率，也讓像素變動上限一起增加。</p><p>ε是輸入擾動預算，不是訓練模型的learning rate。FGSM只走一步，所以步長等於ε；十步方法則把總範圍仍留在ε內，每次走α=ε/10，再依新位置重算方向。</p>"
+    },
+    {
+      "id": "transfer",
+      "title": "自己模型上100%成功，轉移到別的模型會是多少？",
+      "html": "<figure><a href=\"assets/labs/ml2019_hw5/results/transfer-matrix.png\"><img src=\"assets/labs/ml2019_hw5/results/transfer-matrix.png\" width=\"1008\" height=\"720\" loading=\"lazy\" alt=\"五種相同ε等於8方法對三個模型的全體誤判率矩陣\"></a><figcaption>每格都是原200張的誤判百分比；每列固定同一套輸出圖，再拿三個分類器推論。</figcaption></figure><p>Dense121 BIM在自己的proxy上讓200張全錯，但ResNet50為47%、目標Dense169為67%。改成Dense121 MI後，自己的proxy同樣100%，ResNet50卻升到71%、Dense169升到81.5%。要選轉移方法，這裡最有辨識力的是另外兩個模型的結果。</p><p>反過來，ResNet50 MI讓自己的proxy全錯，轉到Dense121為67.5%、Dense169為64%。兩種proxy的白箱結果都已到100%，轉移方向卻不同。雙proxyMI使Dense121為100%、ResNet50為99.5%、Dense169為88.5%，把共同方向推得更穩。</p><p>原報告第3題要求根據不同proxy的結果推測隱藏模型。可先固定ε與方法，再比較哪一類proxy的輸出較容易轉移，並記下候選架構、輸入處理與權重版本。這份本地實驗的Dense169目標已知：Dense121的相同方法較容易轉移，是這組權重與資料的實測現象。若拿到當年伺服器的結果，才將伺服器欄加入同樣的比較表，逐一評估原六個候選。</p>"
+    },
+    {
+      "id": "selected",
+      "title": "兩支交付程式採用的設定",
+      "html": "<div class=\"table-scroll\"><table><caption>已保存的兩份設定檔與輸出</caption><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">hw5_fgsm.sh</th><th scope=\"col\">hw5_best.sh</th></tr></thead><tbody><tr><th scope=\"row\">Proxy</th><td>DenseNet121</td><td>DenseNet121＋ResNet50，各0.5 logits</td></tr><tr><th scope=\"row\">更新</th><td>FGSM，1步</td><td>MI-FGSM，10步，μ=1</td></tr><tr><th scope=\"row\">ε / α（原像素）</th><td>16 / 16</td><td>8 / 0.8</td></tr><tr><th scope=\"row\">平均L∞</th><td>16.0</td><td>8.0</td></tr><tr><th scope=\"row\">目標全體誤判率</th><td>136/200＝68.0%</td><td>177/200＝88.5%</td></tr><tr><th scope=\"row\">原本正確集合ASR</th><td>119/183＝65.03%</td><td>160/183＝87.43%</td></tr><tr><th scope=\"row\">設定檔</th><td>results/fgsm-config.json</td><td>results/best-config.json</td></tr></tbody></table></div><figure><a href=\"assets/labs/ml2019_hw5/results/fgsm-best-comparison.png\"><img src=\"assets/labs/ml2019_hw5/results/fgsm-best-comparison.png\" width=\"768\" height=\"608\" loading=\"lazy\" alt=\"所選FGSM與best方法的平均L∞與條件攻擊成功率\"></a><figcaption>每個點是一支程式的輸出：越靠左代表平均L∞越小，越靠上代表原183張的ASR越高；兩支程式的實際PNG都已附上。</figcaption></figure><p>Best把平均L∞減半，原本183張正確圖片中再多改錯41張。原報告第1題可以沿這個對照解釋：從一次梯度改為十次更新、保留momentum，並把兩個proxy的logits合在一起；第2題則直接列兩份設定與兩個指標。</p><p>想重做圖表，可執行<code>python attack_lab.py experiment</code>；想用固定最佳設定只產生圖片，走後面的兩支shell介面。三個模型權重與原圖均隨離線包提供。</p>"
+    },
+    {
+      "id": "case-000",
+      "title": "糞金龜：從同一群甲蟲裡換了答案",
+      "html": "<figure><a href=\"assets/labs/ml2019_hw5/results/case-000-images.png\"><img src=\"assets/labs/ml2019_hw5/results/case-000-images.png\" width=\"960\" height=\"960\" loading=\"lazy\" alt=\"000.png原圖、FGSM、雙proxy MI與最大RGB差值圖\"></a><figcaption>000.png，原類別：dung beetle。右下以每個位置的最大RGB絕對差顯示改動，色階0–8；其餘三格顯示實際PNG。照片：<a href=\"https://www.flickr.com/photos/gails_pictures/28821627444\">gailhampshire</a>，<a href=\"https://creativecommons.org/licenses/by/2.0/\">CC BY 2.0</a>；FGSM／MI圖是本配套的像素修改版本。</figcaption></figure><p>目標原本給dung beetle約80.93%，改圖後ground beetle升到99.24%；正確類別剩0.0195%。雙proxy的正確類別由75.18%降到約1.50×10⁻¹⁴%，其第一名也換成ground beetle。這個例子可看見攻擊沿外觀接近的甲蟲類別改變排序。</p><figure><a href=\"assets/labs/ml2019_hw5/results/case-000-proxy-probabilities.png\"><img src=\"assets/labs/ml2019_hw5/results/case-000-proxy-probabilities.png\" width=\"848\" height=\"880\" loading=\"lazy\" alt=\"000.png雙proxy平均logits的攻擊前後前三類機率\"></a><figcaption>這張圖使用Dense121與ResNet50的平均logits，再做softmax；前後各自選出前三名，類別順序依各自機率排列。</figcaption></figure><figure><a href=\"assets/labs/ml2019_hw5/results/case-000-target-probabilities.png\"><img src=\"assets/labs/ml2019_hw5/results/case-000-target-probabilities.png\" width=\"848\" height=\"880\" loading=\"lazy\" alt=\"000.pngDense169目標的攻擊前後前三類機率\"></a><figcaption>這張圖使用DenseNet169本地目標。模型未參與這張圖的輸入梯度計算；分類器在實際uint8 PNG上推論。</figcaption></figure><div class=\"table-scroll\"><table><caption>000.png：前三名的實際數值</caption><thead><tr><th scope=\"col\">輸入／模型</th><th scope=\"col\">第1名</th><th scope=\"col\">第2名</th><th scope=\"col\">第3名</th></tr></thead><tbody><tr><th scope=\"row\">雙proxy 原圖</th><td>dung beetle<br>75.1791%</td><td>ground beetle, carabid beetle<br>21.9746%</td><td>leaf beetle, chrysomelid<br>2.0806%</td></tr><tr><th scope=\"row\">雙proxy MI圖</th><td>ground beetle, carabid beetle<br>99.9705%</td><td>tiger beetle<br>0.0261%</td><td>long-horned beetle, longicorn, longicorn beetle<br>0.0033%</td></tr><tr><th scope=\"row\">Dense169 原圖</th><td>dung beetle<br>80.9274%</td><td>ground beetle, carabid beetle<br>9.4721%</td><td>leaf beetle, chrysomelid<br>5.8106%</td></tr><tr><th scope=\"row\">Dense169 MI圖</th><td>ground beetle, carabid beetle<br>99.2410%</td><td>leaf beetle, chrysomelid<br>0.3191%</td><td>long-horned beetle, longicorn, longicorn beetle<br>0.2039%</td></tr></tbody></table></div>"
+    },
+    {
+      "id": "case-001",
+      "title": "花瓶：花器之外的候選也進了前三名",
+      "html": "<figure><a href=\"assets/labs/ml2019_hw5/results/case-001-images.png\"><img src=\"assets/labs/ml2019_hw5/results/case-001-images.png\" width=\"960\" height=\"960\" loading=\"lazy\" alt=\"001.png原圖、FGSM、雙proxy MI與最大RGB差值圖\"></a><figcaption>001.png，原類別：vase。右下以每個位置的最大RGB絕對差顯示改動，色階0–8；其餘三格顯示實際PNG。照片：<a href=\"https://www.flickr.com/photos/barty/28892033183\">Barry Badcock</a>，<a href=\"https://creativecommons.org/licenses/by/2.0/\">CC BY 2.0</a>；FGSM／MI圖是本配套的像素修改版本。</figcaption></figure><p>目標原本以81.37%判為vase，改圖後flowerpot為57.53%、picket fence為31.64%。正確類別降到0.137%。雙proxy則幾乎把全部機率放到flowerpot。圖中可見花器、花葉，以及後方的窗框與玻璃；picket fence是模型給出的候選類別名稱。機率圖把模型實際上升的候選列出，方便再對照影像內容。</p><figure><a href=\"assets/labs/ml2019_hw5/results/case-001-proxy-probabilities.png\"><img src=\"assets/labs/ml2019_hw5/results/case-001-proxy-probabilities.png\" width=\"848\" height=\"880\" loading=\"lazy\" alt=\"001.png雙proxy平均logits的攻擊前後前三類機率\"></a><figcaption>這張圖使用Dense121與ResNet50的平均logits，再做softmax；前後各自選出前三名，類別順序依各自機率排列。</figcaption></figure><figure><a href=\"assets/labs/ml2019_hw5/results/case-001-target-probabilities.png\"><img src=\"assets/labs/ml2019_hw5/results/case-001-target-probabilities.png\" width=\"848\" height=\"880\" loading=\"lazy\" alt=\"001.pngDense169目標的攻擊前後前三類機率\"></a><figcaption>這張圖使用DenseNet169本地目標。模型未參與這張圖的輸入梯度計算；分類器在實際uint8 PNG上推論。</figcaption></figure><div class=\"table-scroll\"><table><caption>001.png：前三名的實際數值</caption><thead><tr><th scope=\"col\">輸入／模型</th><th scope=\"col\">第1名</th><th scope=\"col\">第2名</th><th scope=\"col\">第3名</th></tr></thead><tbody><tr><th scope=\"row\">雙proxy 原圖</th><td>vase<br>66.1187%</td><td>pot, flowerpot<br>23.4240%</td><td>picket fence, paling<br>2.2321%</td></tr><tr><th scope=\"row\">雙proxy MI圖</th><td>pot, flowerpot<br>99.8958%</td><td>rain barrel<br>0.0611%</td><td>barrow, garden cart, lawn cart, wheelbarrow<br>0.0306%</td></tr><tr><th scope=\"row\">Dense169 原圖</th><td>vase<br>81.3686%</td><td>pot, flowerpot<br>11.8515%</td><td>picket fence, paling<br>1.3705%</td></tr><tr><th scope=\"row\">Dense169 MI圖</th><td>pot, flowerpot<br>57.5271%</td><td>picket fence, paling<br>31.6361%</td><td>greenhouse, nursery, glasshouse<br>5.5801%</td></tr></tbody></table></div>"
+    },
+    {
+      "id": "case-002",
+      "title": "鬥牛獒犬：另一種狗成了第一名",
+      "html": "<figure><a href=\"assets/labs/ml2019_hw5/results/case-002-images.png\"><img src=\"assets/labs/ml2019_hw5/results/case-002-images.png\" width=\"960\" height=\"960\" loading=\"lazy\" alt=\"002.png原圖、FGSM、雙proxy MI與最大RGB差值圖\"></a><figcaption>002.png，原類別：bull mastiff。右下以每個位置的最大RGB絕對差顯示改動，色階0–8；其餘三格顯示實際PNG。照片：<a href=\"https://www.flickr.com/photos/foxcroftacademy/27465801596\">Foxcroft Academy</a>，<a href=\"https://creativecommons.org/licenses/by/2.0/\">CC BY 2.0</a>；FGSM／MI圖是本配套的像素修改版本。</figcaption></figure><p>目標原本以92.39%判為bull mastiff，改圖後Rhodesian ridgeback升到97.64%，正確類別仍在前三名但只剩0.53%。雙proxy的正確機率由94.55%降到約2.75×10⁻⁹%。這次目標與proxy都換到另一種狗，其他非犬類機率沒有進前三名。</p><figure><a href=\"assets/labs/ml2019_hw5/results/case-002-proxy-probabilities.png\"><img src=\"assets/labs/ml2019_hw5/results/case-002-proxy-probabilities.png\" width=\"848\" height=\"880\" loading=\"lazy\" alt=\"002.png雙proxy平均logits的攻擊前後前三類機率\"></a><figcaption>這張圖使用Dense121與ResNet50的平均logits，再做softmax；前後各自選出前三名，類別順序依各自機率排列。</figcaption></figure><figure><a href=\"assets/labs/ml2019_hw5/results/case-002-target-probabilities.png\"><img src=\"assets/labs/ml2019_hw5/results/case-002-target-probabilities.png\" width=\"848\" height=\"880\" loading=\"lazy\" alt=\"002.pngDense169目標的攻擊前後前三類機率\"></a><figcaption>這張圖使用DenseNet169本地目標。模型未參與這張圖的輸入梯度計算；分類器在實際uint8 PNG上推論。</figcaption></figure><div class=\"table-scroll\"><table><caption>002.png：前三名的實際數值</caption><thead><tr><th scope=\"col\">輸入／模型</th><th scope=\"col\">第1名</th><th scope=\"col\">第2名</th><th scope=\"col\">第3名</th></tr></thead><tbody><tr><th scope=\"row\">雙proxy 原圖</th><td>bull mastiff<br>94.5510%</td><td>boxer<br>2.1917%</td><td>Rhodesian ridgeback<br>1.2187%</td></tr><tr><th scope=\"row\">雙proxy MI圖</th><td>Rhodesian ridgeback<br>99.5688%</td><td>redbone<br>0.2576%</td><td>vizsla, Hungarian pointer<br>0.1686%</td></tr><tr><th scope=\"row\">Dense169 原圖</th><td>bull mastiff<br>92.3886%</td><td>Great Dane<br>1.8692%</td><td>Rhodesian ridgeback<br>1.5591%</td></tr><tr><th scope=\"row\">Dense169 MI圖</th><td>Rhodesian ridgeback<br>97.6350%</td><td>bloodhound, sleuthhound<br>0.5612%</td><td>bull mastiff<br>0.5296%</td></tr></tbody></table></div>"
+    },
+    {
+      "id": "probability-reading",
+      "title": "機率圖怎麼畫，才能讀出前後變化？",
+      "html": "<figure><a href=\"assets/figures/ml2019-assignment-primary/hw5-slides-p25.png\"><img src=\"assets/figures/ml2019-assignment-primary/hw5-slides-p25.png\" width=\"1080\" height=\"608\" loading=\"lazy\" alt=\"原第4題要求三張圖各取攻擊前後最高三個機率\"></a><figcaption>每張圖包含before與after，各自在1000個類別中排序後取前三名。 <a href=\"sources/primary/evening-ml2019-20261124/hw5-slides.pdf#page=25\">原投影片 p25</a></figcaption></figure><p>原p25以dung beetle 74.85%與改圖後cockroach 16.65%的柱圖示範：更新像素後，第一名類別與機率都可能改變。</p><p>原題要「前後各取前三名」，因此先分別排序兩份1000類機率。若只沿用原圖的三個類別，攻擊後新冒出的第一名可能沒有被畫到。本篇另外保留正確類別的前後機率，讓它掉出前三名時仍能追蹤。</p><p>三張例圖依序挑選原目標判對、最佳攻擊後判錯的前3張；因此它們用來細看成功案例。全200張的成功比例則看前面的完整表。圖中的差值熱圖是每個位置的max(|ΔR|,|ΔG|,|ΔB|)，用0–8固定色階顯示，色條單位與L∞一致。</p><pre><code>probability = torch.softmax(logits, dim=1)\ntop_probability, top_class = probability.topk(3, dim=1)\ntrue_probability = probability[torch.arange(len(labels)), labels]</code></pre>"
+    },
+    {
+      "id": "smoothing",
+      "title": "把局部擾動平滑掉：Gaussian與Median實際做了什麼？",
+      "html": "<figure><a href=\"assets/figures/ml2019-assignment-primary/hw5-slides-p26.png\"><img src=\"assets/figures/ml2019-assignment-primary/hw5-slides-p26.png\" width=\"1080\" height=\"608\" loading=\"lazy\" alt=\"原第5題的被動防禦：平滑改圖並觀察原圖\"></a><figcaption>原題列Gaussian、Median與Bilateral等可選方法；本配套完成前兩種，並對原圖和攻擊圖使用相同設定。 <a href=\"sources/primary/evening-ml2019-20261124/hw5-slides.pdf#page=26\">原投影片 p26</a></figcaption></figure><p>Gaussian filter以附近像素做加權平均，距離中心越遠，權重越小。本篇σ=0.8、半徑2，所以每個位置看5×5鄰域；核的權重取</p><p>\\[w_{i,j}\\propto\\exp\\!\\left(-\\frac{i^2+j^2}{2(0.8)^2}\\right).\\]</p><p>i、j各取−2到2，並將25個權重正規化為：</p><p>\\[\\sum_{i,j}w_{i,j}=1.\\]</p><p>RGB各自計算，邊界用reflect補鄰域，結果round成uint8。Median filter則在各通道的3×3鄰域排序，取第5個值；它保留局部排序中間的像素，對孤立極端值的處理和加權平均不同。</p><p>先用一維[100,120,100]看差別。權重[1,2,1]/4的平均是110；三格中位數是100。附近細節的變動被混合或替換後，攻擊訊號可能減少，原物體的細紋與邊緣也一起改變。</p><pre><code># images: N x H x W x 3; do not mix images or RGB channels\ngaussian = gaussian_filter(images.astype(np.float32),\n                           sigma=(0, .8, .8, 0),\n                           mode=&#x27;reflect&#x27;, truncate=2.)\ngaussian = np.rint(np.clip(gaussian, 0, 255)).astype(np.uint8)\nmedian = median_filter(images, size=(1, 3, 3, 1), mode=&#x27;reflect&#x27;)</code></pre>"
+    },
+    {
+      "id": "defense-results",
+      "title": "平滑救回一些圖片，原圖的辨識也一起改變",
+      "html": "<figure><a href=\"assets/labs/ml2019_hw5/notebook-output/selected-smoothing.png\"><img src=\"assets/labs/ml2019_hw5/notebook-output/selected-smoothing.png\" width=\"1040\" height=\"1040\" loading=\"lazy\" alt=\"000.png原圖、MI改圖與Gaussian、Median平滑結果\"></a><figcaption>同一張000.png：上排原圖與MI改圖，下排Gaussian與Median。照片由gailhampshire依CC BY 2.0提供，原網址與授權見前面000.png圖說；下排為本配套的平滑修改。</figcaption></figure><p>甲殼紋路與背景的小顆粒經Gaussian後變得較平滑；Median也改變局部紋理。這張000.png經兩種處理後，DenseNet169的第一名仍是ground beetle。完整200張中，兩種filter分別救回哪些數量，列在下表。</p><div class=\"table-scroll\"><table><caption>DenseNet169：對原圖與最佳攻擊圖使用同一個filter</caption><thead><tr><th scope=\"col\">處理</th><th scope=\"col\">原圖正確率</th><th scope=\"col\">攻擊圖正確率</th><th scope=\"col\">攻擊圖誤判率</th><th scope=\"col\">原183張的ASR</th></tr></thead><tbody><tr><th scope=\"row\">不平滑</th><td>183/200＝91.5%</td><td>23/200＝11.5%</td><td>88.5%</td><td>160/183＝87.43%</td></tr><tr><th scope=\"row\">Gaussian σ0.8，5×5</th><td>174/200＝87.0%</td><td>53/200＝26.5%</td><td>73.5%</td><td>130/183＝71.04%</td></tr><tr><th scope=\"row\">Median 3×3</th><td>174/200＝87.0%</td><td>51/200＝25.5%</td><td>74.5%</td><td>132/183＝72.13%</td></tr></tbody></table></div><figure><a href=\"assets/labs/ml2019_hw5/results/smoothing-comparison.png\"><img src=\"assets/labs/ml2019_hw5/results/smoothing-comparison.png\" width=\"832\" height=\"672\" loading=\"lazy\" alt=\"原圖與最佳攻擊圖在兩種平滑方法前後的正確率\"></a><figcaption>每組並排呈現clean與adversarial；兩者的分母都是200張。</figcaption></figure><p>Gaussian讓原本被攻擊判錯的32張回到正確答案，又使原本攻擊後仍正確的2張變錯，淨增加30張：23+32−2=53。Median對應救回30張、新增2個錯誤，淨增加28張。</p><p>看原圖時，兩種filter都由183張正確變為174張，總正確率下降4.5個百分點。報告第5題可直接用這兩欄回答：在這組攻擊和設定下，平滑降低攻擊圖的誤判率；同時原圖也因細節改變而出現辨識損失。</p><p>條件ASR一律固定原本未平滑時答對的183張，從160/183比較到130/183、132/183。這樣分母保持同一組圖片，百分比變化便可對回實際張數。</p>"
+    },
+    {
+      "id": "run",
+      "title": "從一張圖片開始，再重跑全部200張",
+      "html": "<p>解開離線包後，進入<code>assets/labs/ml2019_hw5</code>，安裝requirements.txt。Notebook已附8格實際執行的程式與輸出：先手算FGSM，再載入真實圖片，重算梯度、攻擊與分類，最後比較平滑。</p><pre><code>python -m pip install -r requirements.txt\njupyter notebook hw5-follow-along.ipynb\n\n# Produce the two fixed selected methods\nbash hw5_fgsm.sh data/images my-output/fgsm\nbash hw5_best.sh data/images my-output/best\n\n# Repeat the complete 12-method experiment and both filters\npython attack_lab.py experiment --out my-results\n\n# Use a different config and a selected device\npython attack_lab.py export --input data/images --output my-output/custom   --config results/best-config.json --device cpu</code></pre><p>程式自動選可用CUDA，亦可指定CPU。模型權重固定放在本配套models；圖片輸入和輸出來自兩個參數。新的輸出資料夾可由程式建立，檔名沿用輸入的000.png到199.png。</p><p>如果只想改ε或proxy，複製一份設定JSON，再用export的--config指向它。method可用fgsm、bim、mifgsm；epsilon_pixels使用0–255單位，steps控制多步法次數，momentum是MI的μ。</p>"
+    },
+    {
+      "id": "report",
+      "title": "五題報告，逐題把觀察接到圖與數字",
+      "html": "<figure><a href=\"assets/figures/ml2019-assignment-primary/hw5-slides-p24.png\"><img src=\"assets/figures/ml2019-assignment-primary/hw5-slides-p24.png\" width=\"1080\" height=\"608\" loading=\"lazy\" alt=\"原報告前3題：方法、指標、不同proxy的比較\"></a><figcaption>每題各占1%；後兩題是三張圖的機率與smoothing，合計5%。 <a href=\"sources/primary/evening-ml2019-20261124/hw5-slides.pdf#page=24\">原投影片 p24</a></figcaption></figure><div class=\"table-scroll\"><table><caption>原始五題與本篇可直接重做的內容</caption><thead><tr><th scope=\"col\">題號</th><th scope=\"col\">原題要回答的事</th><th scope=\"col\">本篇位置與實際材料</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>說明best的proxy、方法、參數，與FGSM的差異及影響</td><td>FGSM推導、BIM、momentum、雙proxy；完整12組對照與fgsm／best設定檔</td></tr><tr><th scope=\"row\">2</th><td>列FGSM與best的proxy、success rate、L∞</td><td>兩支程式設定表；136/200、177/200的誤判率及119/183、160/183的ASR；L∞為16、8</td></tr><tr><th scope=\"row\">3</th><td>嘗試不同proxy，依結果提出黑箱模型候選與理由</td><td>固定ε8的轉移矩陣，三個模型逐格比較；本地Dense169目標設定隨實驗記錄公開</td></tr><tr><th scope=\"row\">4</th><td>best方法選任意3圖，畫攻擊前後各自前三高機率</td><td>000、001、002的原圖／改圖、雙proxy與目標的前後機率，各保存完整數值</td></tr><tr><th scope=\"row\">5</th><td>平滑防禦方法、前後success rate、觀察與對原圖影響</td><td>Gaussian σ0.8與Median 3×3；兩種輸入完整200張的正確率與條件ASR</td></tr></tbody></table></div><p>原template要求學號、系級、姓名，沿原題號與題目回答；交付檔名為<code>report.pdf</code>。每一個結果表列清模型、預算、方法、分母，三張圖附before／after與類別名稱，就能順著圖讀回你實際做的實驗。</p><p>這份完整配套保留所有200張的結果；你自己的報告可以從中選能回答該題的圖，再說明看到什麼、下一組比較怎麼設計。重算另一組ε後，讓程式輸出的表和圖片一起更新。</p><p class=\"source-note\">來源：原p24–27與完整report template。</p>"
+    },
+    {
+      "id": "submission",
+      "title": "原作業的兩個輸入參數與200張輸出",
+      "html": "<figure><a href=\"assets/figures/ml2019-assignment-primary/hw5-slides-p16.png\"><img src=\"assets/figures/ml2019-assignment-primary/hw5-slides-p16.png\" width=\"1080\" height=\"608\" loading=\"lazy\" alt=\"兩支shell程式都接輸入圖資料夾與輸出資料夾\"></a><figcaption>原助教介面固定兩個位置參數；檔名維持000.png到199.png。 <a href=\"sources/primary/evening-ml2019-20261124/hw5-slides.pdf#page=16\">原投影片 p16</a></figcaption></figure><pre><code>bash hw5_fgsm.sh &lt;input-img-dir&gt; &lt;output-img-dir&gt;\nbash hw5_best.sh &lt;input-img-dir&gt; &lt;output-img-dir&gt;\n\n# From the supplied lab directory:\nbash hw5_fgsm.sh data/images output/fgsm\nbash hw5_best.sh data/images output/best</code></pre><p>原GitHub目錄為ML2019SPRING/hw5，需有report.pdf、兩支shell及所需Python程式。Dataset與output images原規定不放進作業repo；模型檔另放雲端，shell負責下載。現在的離線學習包把模型、原圖與結果放在同一份資料夾，方便直接重做。</p><p>本配套shell以自身所在目錄找到attack_lab.py與固定設定，再將兩個路徑原樣交給Python；圖片輸入與輸出可放在別處。選定best後，設定檔、程式與產生的圖一起保存，便能沿同一份設定重做。</p>"
+    },
+    {
+      "id": "judgeboi",
+      "title": "JudgeBoi 上傳的是200張PNG的根目錄",
+      "html": "<figure><a href=\"assets/figures/ml2019-assignment-primary/hw5-slides-p13.png\"><img src=\"assets/figures/ml2019-assignment-primary/hw5-slides-p13.png\" width=\"1080\" height=\"608\" loading=\"lazy\" alt=\"原JudgeBoi要求tgz中直接含200張PNG\"></a><figcaption>解開tgz後直接看見000.png到199.png，壓縮檔裡沒有包住它們的資料夾。 <a href=\"sources/primary/evening-ml2019-20261124/hw5-slides.pdf#page=13\">原投影片 p13</a></figcaption></figure><pre><code>cd output/best\ntar -zcvf ../images.tgz *.png</code></pre><p>若用Python打包，將arcname設成檔名：</p><pre><code>with tarfile.open(&#x27;images.tgz&#x27;, &#x27;w:gz&#x27;) as tar:\n    for path in sorted(Path(&#x27;output/best&#x27;).glob(&#x27;*.png&#x27;)):\n        tar.add(path, arcname=path.name)</code></pre><p>離線包已附<code>results/fgsm-images.tgz</code>與<code>results/best-images.tgz</code>，各含原200張對應的改圖。原2019 JudgeBoi以交作業的GitHub帳號登入，個人完成、每人單一帳號；每日最多5次上傳，00:00重置。截止前在My submission選一個最終結果，未選時採最後上傳的版本。</p><p>原投影片發布時將網站標為JudgeBoi beta 0.1.0，並曾註明尚未開放上傳。本篇保留這段歷史操作規格，實驗結果由隨包的DenseNet169本地目標產生。</p>"
+    },
+    {
+      "id": "grading",
+      "title": "原評分表：成功率與改動大小都會決定baseline分數",
+      "html": "<figure><a href=\"assets/figures/ml2019-assignment-primary/hw5-slides-p21.png\"><img src=\"assets/figures/ml2019-assignment-primary/hw5-slides-p21.png\" width=\"1080\" height=\"608\" loading=\"lazy\" alt=\"原3% baseline分數的二維表\"></a><figcaption>兩個指標都過simple才進入1–3分區；再依有幾個指標過strong往上計。 <a href=\"sources/primary/evening-ml2019-20261124/hw5-slides.pdf#page=21\">原投影片 p21</a></figcaption></figure><figure><a href=\"assets/figures/ml2019-assignment-primary/hw5-slides-p22.png\"><img src=\"assets/figures/ml2019-assignment-primary/hw5-slides-p22.png\" width=\"1080\" height=\"608\" loading=\"lazy\" alt=\"4月18日修改後的simple與strong門檻\"></a><figcaption>Success rate數值較大較好，平均L∞較小較好。 <a href=\"sources/primary/evening-ml2019-20261124/hw5-slides.pdf#page=22\">原投影片 p22</a></figcaption></figure><div class=\"table-scroll\"><table><caption>原baseline門檻</caption><thead><tr><th scope=\"col\">級別</th><th scope=\"col\">Success rate</th><th scope=\"col\">平均L∞</th></tr></thead><tbody><tr><th scope=\"row\">Simple</th><td>0.305</td><td>23.455</td></tr><tr><th scope=\"row\">Strong（4/18修改版）</th><td>0.895</td><td>5.675</td></tr></tbody></table></div><div class=\"table-scroll\"><table><caption>兩個指標所在的表格區間</caption><thead><tr><th scope=\"col\">Success rate表現</th><th scope=\"col\">L∞表現</th><th scope=\"col\">Baseline部分得分</th></tr></thead><tbody><tr><th scope=\"row\">任一指標低於simple的表現</th><td>另一指標任意</td><td>0 / 3</td></tr><tr><th scope=\"row\">兩指標都在simple與strong間</th><td>兩指標都在simple與strong間</td><td>1 / 3</td></tr><tr><th scope=\"row\">一指標優於strong</th><td>另一指標介於simple與strong</td><td>2 / 3</td></tr><tr><th scope=\"row\">兩指標皆優於strong</th><td>兩指標皆優於strong</td><td>3 / 3</td></tr></tbody></table></div><p>例如success rate=0.90、平均L∞=10：成功率已到strong側，距離表現介於simple與strong，落在2分格。若平均L∞=4但success rate=0.20，成功率仍在simple之外，落在0分格。</p><p>Evaluation共5%：自行實作FGSM占1%，early時限內兩個指標都通過simple占1%，上述二維baseline表占3%。報告五題另占5%。綜合成績前五名、並於課堂分享的同學可拿bonus 1%。</p><p>原p23還要求hw5_best.sh重跑圖的evaluation metric與leaderboard一致。因此選出一組結果後，要保存那一組對應的參數與程式；之後改實驗時另存設定，避免最後重跑到另一個版本。</p>"
+    },
+    {
+      "id": "historical-environment",
+      "title": "2019的執行環境與本配套的版本",
+      "html": "<div class=\"table-scroll\"><table><caption>原投影片p18的套件範圍</caption><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">原2019版本</th></tr></thead><tbody><tr><th scope=\"row\">Python</th><td>3.6</td></tr><tr><th scope=\"row\">NumPy</th><td>≥1.14</td></tr><tr><th scope=\"row\">Keras／Keras Applications</th><td>2.2.4／1.0.7</td></tr><tr><th scope=\"row\">PyTorch</th><td>1.0.1</td></tr><tr><th scope=\"row\">TensorFlow</th><td>1.12.0</td></tr><tr><th scope=\"row\">SciPy／Pillow／scikit-image</th><td>1.2.1／5.4.1／0.14.2（4/8更新）</td></tr><tr><th scope=\"row\">pandas／scikit-learn</th><td>≥0.24.1／0.20.0</td></tr><tr><th scope=\"row\">標準函式庫</th><td>os、sys等</td></tr></tbody></table></div><p>原作業開放pretrained分類器，攻擊更新則自行寫出；原規定列出cleverhans、deepfool、adversarial-robustness-toolbox及其他現成攻擊套件為禁用項目。本篇以PyTorch autograd計算輸入梯度，FGSM、BIM、MI與投影都在attack_lab.py逐步實作。</p><p>配套實跑環境為Python3.9、PyTorch2.0.0、torchvision0.15.1、NumPy1.24.1與SciPy1.13.1；完整版本保存在runtime-versions.json及requirements.txt。模型為torchvision的ImageNet1K V1，原下載網址放在model-provenance.json。</p><p class=\"source-note\">來源：原p10、p18；配套版本從實際執行環境讀取。</p>"
+    },
+    {
+      "id": "historical-deadlines",
+      "title": "原課的期限、遲交與格式處理",
+      "html": "<div class=\"table-scroll\"><table><caption>依原HW5投影片p20整理，時間皆GMT+8</caption><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">2019期限</th></tr></thead><tbody><tr><th scope=\"row\">Early baseline</th><td>4/11 11:59:59</td></tr><tr><th scope=\"row\">JudgeBoi</th><td>4/25 11:59:59</td></tr><tr><th scope=\"row\">GitHub與report</th><td>4/26 23:59:59</td></tr></tbody></table></div><p>原規定截止時助教clone所有程式，之後不重抓；code與report一起繳交。Script無法執行時整份作業0分；助教公告的格式修正期間可修format問題，evaluation部分乘0.7，演算法內容維持原提交。</p><p>GitHub最多遲交一天，該日總分乘0.7；再晚原規定以0分計。遲交流程是先上傳完整作業，再填表，助教依表單時間clone。原課問題回報走FB社團討論或助教信箱。</p><p>保存的官方GitHub頁仍含部分舊作業文字；本節的HW5期限與計分沿29頁原投影片整理，並把每一條接到對應頁碼。</p><p class=\"source-note\">來源：原p20、p28–29；report檔名與題號規定亦見report template。</p>"
+    },
+    {
+      "id": "debug",
+      "title": "沿輸入、梯度、輸出三段找問題",
+      "html": "<div class=\"table-scroll\"><table><caption>直接從現象回到下一個可觀察量</caption><thead><tr><th scope=\"col\">現象</th><th scope=\"col\">先看哪裡</th><th scope=\"col\">可以直接印出的量</th></tr></thead><tbody><tr><th scope=\"row\">改了ε，PNG幾乎沒變</th><td>ε是否從原像素除以255、最後是否round而非截斷</td><td>原圖與輸出int16差值的min/max、逐張L∞</td></tr><tr><th scope=\"row\">錯誤方向讓正確類別更有把握</th><td>CE使用的label與更新正負號</td><td>原TrueLabel、更新前後該類機率與CE</td></tr><tr><th scope=\"row\">x沒有梯度</th><td>requires_grad、detach位置與no_grad範圍</td><td>x.requires_grad、gradient.shape、gradient.abs().mean()</td></tr><tr><th scope=\"row\">所有模型結果異常低</th><td>RGB、NCHW、0–1尺度與通道mean/std</td><td>shape、dtype、x.min()/max()、原圖top3</td></tr><tr><th scope=\"row\">迭代越多，擾動超過預算</th><td>每一步投影中心是否固定原x0</td><td>max(abs(x_t-x0))*255</td></tr><tr><th scope=\"row\">proxy成功、轉移結果較弱</th><td>同一批輸出拿其他模型推論</td><td>固定ε的跨模型矩陣</td></tr><tr><th scope=\"row\">CSV標籤與圖錯開</th><td>ImgId及三位數檔名</td><td>path.name與labels[int(path.stem)]</td></tr><tr><th scope=\"row\">伺服器解壓後多一層資料夾</th><td>tar的arcname</td><td>tar.getnames()前幾個檔名</td></tr></tbody></table></div><p>最短的重跑路徑是先選000.png：確認原圖top3，算一次FGSM，存PNG後再讀回並算L∞，最後才擴到200張。Notebook已沿這個順序保留實際輸出，能逐格換圖片與參數。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "id": "hw5-q1",
+      "question": "這份作業的 non-targeted attack 要把哪個量往上推？",
+      "options": [
+        "正確類別的交叉熵",
+        "指定錯誤類別的交叉熵",
+        "正確類別的機率",
+        "模型權重的大小"
+      ],
+      "answer": 0,
+      "explanation": "原題只要求離開正確類別。J=−log p_y，上升J會降低正確類別的機率。",
+      "option_explanations": [
+        "這就是本篇的攻擊目標；對輸入沿CE正梯度更新。",
+        "若要指定某個錯誤類別，通常會降低該類CE。",
+        "提高正確類別機率會使原答案更有優勢。",
+        "本題固定模型權重，更新輸入像素。"
+      ]
+    },
+    {
+      "id": "hw5-q2",
+      "question": "原像素預算 ε=8，程式裡 x 的範圍是0–1，更新幅度應填多少？",
+      "options": [
+        "8",
+        "8/255",
+        "255/8",
+        "8/224"
+      ],
+      "answer": 1,
+      "explanation": "影像由0–255除以255，擾動預算也除以相同尺度。",
+      "option_explanations": [
+        "在0–1座標加8會超過整個像素範圍。",
+        "8/255與原像素的8對應。",
+        "這是倒數，尺度方向相反。",
+        "224是影像長寬，與像素數值正規化無關。"
+      ]
+    },
+    {
+      "id": "hw5-q3",
+      "question": "為什麼本篇把mean/std正規化放在模型forward內？",
+      "options": [
+        "讓ε、clip與梯度都接回原像素x",
+        "讓三個通道共用同一個std",
+        "讓模型重新訓練mean/std",
+        "將所有圖片變成相同顏色"
+      ],
+      "answer": 0,
+      "explanation": "可更新變數保持為原像素，Autograd穿過normalization求梯度，預算也在原像素量。",
+      "option_explanations": [
+        "x的意義一致，ε/255與clamp可以直接套用。",
+        "三個std仍為0.229、0.224、0.225。",
+        "這些mean/std是固定前處理常數。",
+        "正規化調整尺度，各位置影像內容仍保留。"
+      ]
+    },
+    {
+      "id": "hw5-q4",
+      "question": "g=(2,−3,0.5)、ε=2時，FGSM的δ與一階損失增量是哪一組？",
+      "options": [
+        "δ=(2,−2,2)，增量11",
+        "δ=(4,−6,1)，增量26.5",
+        "δ=(2,2,2)，增量11",
+        "δ=(−2,2,−2)，增量11"
+      ],
+      "answer": 0,
+      "explanation": "sign(g)=(1,−1,1)，內積為4+6+1=11。",
+      "option_explanations": [
+        "每格都在±2內，方向逐格對齊梯度。",
+        "這把ε乘原梯度，第二格超過L∞預算2。",
+        "全部加2的內積是4−6+1=−1。",
+        "反方向的內積是−11。"
+      ]
+    },
+    {
+      "id": "hw5-q5",
+      "question": "把δ=(2,−2,2)加到原像素(254,1,128)，合法0–255輸出是多少？",
+      "options": [
+        "(256,−1,130)",
+        "(255,0,130)",
+        "(254,1,128)",
+        "(0,255,130)"
+      ],
+      "answer": 1,
+      "explanation": "更新後逐格截回0–255，前兩格受到邊界限制。",
+      "option_explanations": [
+        "前兩格超出合法像素值。",
+        "實際差值為(1,−1,2)，L∞是2。",
+        "這會完全取消原本可採取的更新。",
+        "這是把越界值繞回另一端，與clip不同。"
+      ]
+    },
+    {
+      "id": "hw5-q6",
+      "question": "兩張圖的差值為(1,−7,0)與(2,2,−1)，平均L∞是多少？",
+      "options": [
+        "7",
+        "13/6",
+        "4.5",
+        "9"
+      ],
+      "answer": 2,
+      "explanation": "每張先取最大絕對值7、2，再平均得到4.5。",
+      "option_explanations": [
+        "7是全資料最大的單張L∞。",
+        "這是所有座標的平均絕對差，計算順序不同。",
+        "(7+2)/2=4.5。",
+        "9是兩張L∞加總，還沒有除以圖片數。"
+      ]
+    },
+    {
+      "id": "hw5-q7",
+      "question": "計算PNG像素差之前，為什麼先把uint8轉成int16？",
+      "options": [
+        "保留負差值，避免無號整數繞回",
+        "讓圖片自動變清楚",
+        "降低RGB通道數",
+        "讓所有L∞都等於ε"
+      ],
+      "answer": 0,
+      "explanation": "像素差可能為負；int16足以保存−255到255。",
+      "option_explanations": [
+        "0−255會得到−255，後續abs才能反映實際改動。",
+        "型態轉換保留像素數值，沒有改善畫質。",
+        "陣列形狀與通道數保持不變。",
+        "實際L∞由輸入與輸出差值決定。"
+      ]
+    },
+    {
+      "id": "hw5-q8",
+      "question": "FGSM執行時，哪個設定能讓更新對象保持正確？",
+      "options": [
+        "模型參數固定，x開啟requires_grad",
+        "對模型權重執行optimizer.step",
+        "把整段攻擊放進torch.no_grad",
+        "每個步驟重新初始化分類器"
+      ],
+      "answer": 0,
+      "explanation": "攻擊使用既有模型，對輸入算梯度，再手動更新x。",
+      "option_explanations": [
+        "模型的微分路徑保留，參數不更新。",
+        "這會訓練分類器，而非產生指定模型的輸入擾動。",
+        "no_grad會關掉所需的輸入微分。",
+        "更換權重會讓每一步面對不同模型。"
+      ]
+    },
+    {
+      "id": "hw5-q9",
+      "question": "BIM每一步clip的中心應該是哪一張圖？",
+      "options": [
+        "最原始的x0",
+        "上一輪的x",
+        "當輪所有圖片的平均",
+        "validation資料平均"
+      ],
+      "answer": 0,
+      "explanation": "預算限制是總擾動相對原圖的距離，區間一直是x0±ε。",
+      "option_explanations": [
+        "每輪都留在同一個原圖預算內。",
+        "這會讓每輪可累積額外位移。",
+        "跨圖片平均會改變每張圖的參考位置。",
+        "資料平均與本題逐張擾動預算無關。"
+      ]
+    },
+    {
+      "id": "hw5-q10",
+      "question": "ε=8、T=10，沿本篇α=ε/T設定，每一步在原像素尺度走多少？",
+      "options": [
+        "80",
+        "8",
+        "0.8",
+        "0.08"
+      ],
+      "answer": 2,
+      "explanation": "8除以10為0.8；程式的0–1尺度再除以255。",
+      "option_explanations": [
+        "這把迭代數乘上預算。",
+        "每步走8與本篇十小步設定不同。",
+        "0.8/255是程式每步使用的大小。",
+        "這相當於把8除以100。"
+      ]
+    },
+    {
+      "id": "hw5-q11",
+      "question": "兩個正規化梯度依序為(4/3,−2/3)、(−2/3,−4/3)，μ=1時第二步累積方向的sign是多少？",
+      "options": [
+        "(+，−)",
+        "(−，−)",
+        "(+，+)",
+        "(−，+)"
+      ],
+      "answer": 0,
+      "explanation": "相加得到(2/3,−2)，正負號為(+，−)。",
+      "option_explanations": [
+        "第一格保留前一步較強的正方向，第二格持續負向。",
+        "這是只取當輪梯度的sign。",
+        "第二格兩步都是負值。",
+        "兩個座標的方向都與累積結果相反。"
+      ]
+    },
+    {
+      "id": "hw5-q12",
+      "question": "模型A的logits=(2,0)，B=(0,0)。平均logits後softmax，第一類機率約為多少？",
+      "options": [
+        "0.5",
+        "0.690",
+        "0.731",
+        "0.881"
+      ],
+      "answer": 2,
+      "explanation": "平均得到(1,0)，第一類機率為e/(e+1)≈0.731。",
+      "option_explanations": [
+        "這是模型B本身的機率。",
+        "這是先各自softmax再平均的結果。",
+        "符合本篇logit ensemble。",
+        "這是模型A本身的機率。"
+      ]
+    },
+    {
+      "id": "hw5-q13",
+      "question": "本篇雙proxy更新在哪些模型上算輸入梯度？",
+      "options": [
+        "DenseNet121與ResNet50",
+        "DenseNet169目標",
+        "所有候選六個架構",
+        "只在CSV標籤上"
+      ],
+      "answer": 0,
+      "explanation": "攻擊的logits來自兩個proxy；本地DenseNet169在改圖後才評估。",
+      "option_explanations": [
+        "兩條微分路徑合回同一個x。",
+        "目標提供本地評估數字，沒有進入攻擊梯度。",
+        "實驗只使用已列明的三個模型，其中兩個作proxy。",
+        "標籤用於選CE目標，梯度還是穿過分類器到像素。"
+      ]
+    },
+    {
+      "id": "hw5-q14",
+      "question": "比較一次proxy攻擊時，哪組數字能直接看出轉移效果？",
+      "options": [
+        "同一批改圖在proxy與目標上的結果",
+        "只看proxy的參數數量",
+        "只看存圖檔案大小",
+        "只看梯度陣列shape"
+      ],
+      "answer": 0,
+      "explanation": "相同圖片在兩個模型的結果，對應白箱效果與跨模型效果。",
+      "option_explanations": [
+        "固定輸入後，模型欄位的差異就是可比較的結果。",
+        "參數數量沒有給出這批改圖的分類結果。",
+        "PNG大小受壓縮影響。",
+        "shape說明維度，沒有說明是否判錯。"
+      ]
+    },
+    {
+      "id": "hw5-q15",
+      "question": "200張原圖中180張原本判對；攻擊讓其中70張變錯，另20張原本錯的仍錯。兩個分數是多少？",
+      "options": [
+        "總誤判45%；原本判對者ASR約38.89%",
+        "兩個分數都是45%",
+        "總誤判35%；ASR50%",
+        "總誤判90%；ASR70%"
+      ],
+      "answer": 0,
+      "explanation": "總誤判(70+20)/200=45%；條件ASR為70/180≈38.89%。",
+      "option_explanations": [
+        "兩個分母與計數事件都正確。",
+        "條件ASR只用180張原本正確圖片當分母。",
+        "總誤判漏了20張，ASR也沒有沿指定分母。",
+        "90和70在這裡是張數，不能直接加上百分號。"
+      ]
+    },
+    {
+      "id": "hw5-q16",
+      "question": "比較smoothing防禦時，應一起看哪些結果？",
+      "options": [
+        "原圖與攻擊圖經相同filter後的分類表現",
+        "只看攻擊圖變模糊的程度",
+        "只看filter名稱",
+        "只看一次最好看的圖片"
+      ],
+      "answer": 0,
+      "explanation": "Filter同時改變原圖和攻擊圖，兩組完整資料的結果能呈現恢復與影像細節損失。",
+      "option_explanations": [
+        "本篇對同一200張原圖與200張改圖各套filter，並保持ASR參考集合固定。",
+        "模糊外觀沒有給出分類正確張數。",
+        "同一filter的參數也會改變結果。",
+        "單張例圖用來理解畫面，整批數字回答此設定的效果。"
+      ]
+    },
+    {
+      "id": "hw5-q17",
+      "question": "JudgeBoi要求的.tgz解開後，檔案應放在哪裡？",
+      "options": [
+        "直接出現000.png到199.png",
+        "先有images資料夾再放200張圖",
+        "只有一張拼貼圖",
+        "只有CSV"
+      ],
+      "answer": 0,
+      "explanation": "原p13要求解壓後不包含資料夾；每張PNG直接在archive根目錄。",
+      "option_explanations": [
+        "檔名與原輸入一一對應。",
+        "這多出一層原規格禁止的資料夾。",
+        "原系統逐張圖片評分。",
+        "HW5提交的是對抗圖片。"
+      ]
+    },
+    {
+      "id": "hw5-q18",
+      "question": "依原baseline表，success rate=0.90、平均L∞=10，baseline部分得幾個百分點？",
+      "options": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ],
+      "answer": 2,
+      "explanation": "兩個指標分別跨過門檻；strong success與simple L∞對到2。",
+      "option_explanations": [
+        "兩個指標都已達simple，表格不是0。",
+        "1對應兩個指標都只達simple。",
+        "對應原表的strong／simple組合。",
+        "3需要兩個指標都達strong。"
+      ]
+    },
+    {
+      "id": "hw5-q19",
+      "question": "機率圖要畫雙proxy ensemble時，哪個計算和實際攻擊一致？",
+      "options": [
+        "先平均兩個logits，再softmax",
+        "先平均兩張圖片",
+        "任選其中一個proxy的機率",
+        "把兩個top1機率相加"
+      ],
+      "answer": 0,
+      "explanation": "實驗的CE以平均logits計算，機率圖也沿相同模型定義。",
+      "option_explanations": [
+        "這保留同一個ensemble在攻擊前後的可比性。",
+        "輸入圖片不是這個ensemble的平均對象。",
+        "單一proxy回答的是另一個模型的輸出。",
+        "兩個top1可能屬於不同類，直接相加也沒有形成完整機率分布。"
+      ]
+    },
+    {
+      "id": "hw5-q20",
+      "question": "labels.csv的ImgId=7，要讀取哪張原圖？",
+      "options": [
+        "007.png",
+        "006.png",
+        "7.jpg",
+        "第七張依作業系統列出的檔案"
+      ],
+      "answer": 0,
+      "explanation": "ImgId是0-based圖片編號，轉成原規格的三位數PNG檔名。",
+      "option_explanations": [
+        "對應原資料的檔名格式。",
+        "這額外減了1。",
+        "副檔名與補零方式不符原資料。",
+        "檔案列出順序不一定等於圖片編號。"
+      ]
+    }
+  ],
+  "related": [
+    "adversarial-attack-2019",
+    "ml2019-hw4-explainable-cnn",
+    "course-tools-workshop"
+  ],
+  "updated": "2026-11-24",
+  "keywords": [
+    "2019",
+    "HW5",
+    "adversarial attack",
+    "FGSM",
+    "BIM",
+    "MI-FGSM",
+    "transfer attack",
+    "smoothing",
+    "對抗攻擊"
+  ],
+  "subtitle": ""
+}

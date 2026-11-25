@@ -233,7 +233,7 @@ def plot_transfer(result, fig_dir=FIG):
     matrix += [[result["methods"][method]["png"][name]["accuracy"] for name in MODEL_NAMES] for method in METHODS]
     matrix = np.array(matrix)
     fig, ax = plt.subplots(figsize=(8.2, 4.5), layout="constrained")
-    ax.imshow(matrix, vmin=0, vmax=1, cmap="YlGnBu")
+    ax.imshow(matrix, vmin=0, vmax=1, cmap="YlGnBu", aspect="auto")
     ax.set_xticks(range(3), ["ResNet-110\nattack proxy", "ResNet-20\nheld-out model", "ResNet-56\nheld-out model"])
     ax.set_yticks(range(4), ["Original PNG"] + [METHOD_LABELS[m] + " PNG" for m in METHODS])
     n = result["parameters"]["count"]

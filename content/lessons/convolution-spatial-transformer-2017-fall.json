@@ -1,0 +1,781 @@
+{
+  "id": "convolution-spatial-transformer-2017-fall",
+  "title": "讓網路自己選視野：卷積、序列與 Spatial Transformer",
+  "topic": "深度學習",
+  "summary": "把兩堂完整錄影的卷積回顧、CLDNN、ConvS2S、WaveNet 與 Spatial Transformer 接起來；從小矩陣到四點取樣梯度，附原論文、關鍵幀與可跑實驗。",
+  "level": "進階",
+  "minutes": 190,
+  "prerequisites": [
+    "backpropagation-2017-fall"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "updated": "2026-11-21",
+  "order": 69,
+  "subtitle": "",
+  "keywords": [
+    "2017 Fall",
+    "Special Networks",
+    "CNN",
+    "CLDNN",
+    "ConvS2S",
+    "WaveNet",
+    "Spatial Transformer",
+    "bilinear sampling"
+  ],
+  "related": [
+    "highway-grid-lstm-2017-fall",
+    "pointer-memory-networks-2017-fall",
+    "backpropagation-2017-fall"
+  ],
+  "sections": [
+    {
+      "id": "networks-as-choices",
+      "title": "這堂課在問：哪些事情值得寫進網路結構？",
+      "html": "\n<p>一張圖片裡，同一隻鳥可能在左上角，也可能轉了方向。文字裡，同一個詞換了前後文，意思也可能改變。網路的工作不只是把輸入乘上很多矩陣；我們可以先安排它怎麼看局部、怎麼保留訊息，以及怎麼把注意力移到有用的位置。</p>\n<p>這是李宏毅主講的 2017 Fall Special Networks。兩支完整錄影分別長 140:16.676 與 149:34.327，講同一份 77 頁官稿，口述例子與問答互有補充。三篇講義沿課堂轉折接續：本篇走卷積與 Spatial Transformer，<a href=\"#/lesson/highway-grid-lstm-2017-fall\">第二篇走 Highway／Grid LSTM</a>，<a href=\"#/lesson/pointer-memory-networks-2017-fall\">第三篇走 Pointer／外部記憶</a>。</p>\n<p>先抓住一條主線：卷積先規定「怎麼重複看」，Spatial Transformer 再讓資料自己決定「要看哪裡、怎麼轉過來」。每一段都會把圖上的線換成能算的式子。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-003700.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-003700.webp\" width=\"960\" height=\"720\" loading=\"eager\" fetchpriority=\"high\" decoding=\"async\" alt=\"輸入影像先由小網路產生變換，再把變換後影像交給辨識網路\"></a><figcaption>辨識 loss 可以一路回到產生變換的網路，連「怎麼看」也一起學。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=3700s\">週四 61:40</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=1\">p1</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=3\">p3</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=24\">p24</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=25\">p25</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "course-announcement",
+      "title": "錄影開頭的課程安排",
+      "html": "\n<p>兩堂開頭保留了當時的台灣微軟參訪公告：2017 年 11 月 13 日週一 14:00–17:00，14:00 在捷運市政府站 3 號出口集合，地點為台北市信義區忠孝東路五段 68 號 19 樓。公告附有報名表單。</p>\n<p>這段是該學期的課務背景。接下來的內容從 CNN 回顧開始，依序接 Spatial Transformer、Highway／Grid LSTM、Pointer 與 External Memory；本次原課表列出的五篇推薦閱讀也各放到對應的推導旁。</p>\n<p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=2\">p2</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=3\">p3</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "restricted-network",
+      "title": "先把全連接網路的線剪掉",
+      "html": "\n<p>看五個輸入、四個神經元的例子。全連接會讓每個神經元看見全部五格；圖中改成神經元 1、2 只看輸入 1–3，神經元 3、4 只看輸入 3–5。每個神經元只管一個小區域，這就是局部連接。</p>\n<p>局部連接先決定「誰看得到誰」。另一個決定是：兩個不同位置，能否使用同一套辨識方式？把相應的權重綁在一起，就得到卷積的共享參數。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-000180.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-000180.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"五個輸入只有局部三格連到各神經元\"></a><figcaption>同一層有兩個視窗；每個視窗內又有兩種 feature detector。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=180s\">週一 03:00</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=4\">p4</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "shared-filters",
+      "title": "位置換了，filter 的問題保持相同",
+      "html": "\n<p>神經元 1 和 3 使用同一組三個權重，神經元 2 和 4 使用另一組。第一組可以問一種 pattern，第二組問另一種；同一組滑到下一個位置時，仍問原本那個問題。</p>\n<p>一個 filter 在各位置產生的輸出排起來，形成一條 feature map。Filter 多一個，代表多一種學得的判斷，不是替每個位置另聘一套參數。若每個位置還有 bias，同一個 filter 的 bias 也跨位置共享。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-000440.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-000440.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"兩組各含三個權重的filters在兩個視窗重複使用\"></a><figcaption>1／3 共用一組 filter，2／4 共用另一組。顏色標的是參數身分。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=440s\">週四 07:20</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=5\">p5</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=6\">p6</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "kernel-stride",
+      "title": "Kernel、stride 與感受野各管什麼",
+      "html": "\n<p>在這個例子裡，kernel 寬度是 3，stride 是 2。寬度決定一次看幾格；stride 決定下一個視窗移幾格。兩種 filter 決定同一個局部要抽幾種 feature。這些結構由設計者選，filter 裡的數值由訓練學。</p>\n<p>感受野是某個輸出能受哪些輸入影響。單層時容易直接從 kernel 看出來；多層後，要把下層每個輸出的依賴往回展開。稍後「機器學習」四個字的例子會把這個過程畫出來。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-000580.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-000580.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"寬度三的兩種 filter 以 stride 二沿五個輸入移動\"></a><figcaption>同一張圖同時看得出視窗寬度、移動間距與 feature map 數。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=580s\">週四 09:40</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=6\">p6</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "convolution-numbers",
+      "title": "兩個視窗，直接算出四個輸出",
+      "html": "\n<p>把五個輸入設成 (1,2,−1,3,0.5)。兩個 filter 是 (0.2,−0.3,0.4) 與 (−0.1,0.5,0.2)，bias 分別 0.1、−0.2。這組小數是本講義的固定練習，結構沿用課堂圖。</p>\n<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-labelledby=\"convolution-spatial-transformer-2017-fall-convolution-numbers-table-0-1\"><table><caption id=\"convolution-spatial-transformer-2017-fall-convolution-numbers-table-0-1\">每個視窗各算兩個 feature</caption><thead><tr><th scope=\"col\">視窗</th><th scope=\"col\">輸入三格</th><th scope=\"col\">filter 1</th><th scope=\"col\">filter 2</th></tr></thead><tbody><tr><th scope=\"row\">位置 1</th><td>(1, 2, −1)</td><td>−0.7</td><td>0.5</td></tr><tr><th scope=\"row\">位置 3</th><td>(−1, 3, 0.5)</td><td>−0.8</td><td>1.5</td></tr></tbody></table></div>\n<p>例如第一格：0.2×1−0.3×2+0.4×(−1)+0.1=−0.7。第二個視窗使用同一個 0.2、−0.3、0.4，沒有新長出另一套 filter。Notebook 先保留線性輸出，讓每個乘法都能對上；接上 activation 時，再逐格套用即可。</p>\n<p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=4\">p4</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=5\">p5</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=6\">p6</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "shared-gradient",
+      "title": "兩個位置用同一份權重，梯度怎麼回去",
+      "html": "\n<p>同一個 w 被用兩次，loss 對 w 的導數就收回兩條路的貢獻。以一維輸入從1起算，視窗起點p∈{1,3}、窗內offset j∈{0,1,2}。令輸出目標為第一視窗 (0.4,−0.3)、第二視窗 (0.2,0.7)，使用平方 loss 的一半：</p>\n<div class=\"math-display\">\\[\\begin{aligned}L&amp;=\\frac12\\sum_{p,f}(y_{p,f}-t_{p,f})^2,\\\\\\frac{\\partial L}{\\partial w_{f,j}}&amp;=\\sum_p(y_{p,f}-t_{p,f})x_{p+j}.\\end{aligned}\\]</div>\n<p>本例 L=1.745。Filter 1 從兩位置分別收到 (−1.1,−2.2,1.1) 與 (1,−3,−0.5)，相加為 (−0.1,−5.2,0.6)。中間的輸入 −1 也被兩個視窗用到，它的梯度同樣要加總。</p>\n<p>課堂以「先複製權重、再把副本梯度平均」來說明保持一致。對本例，可將兩個位置的 loss 取平均：L_mean=1.745／2=0.8725，dW、db、dx 全都除以 2。若使用純 SGD 並希望一步更新和 sum 版相同，就把 mean 版 learning rate 乘以 2。先固定 loss 是 sum 還是 mean，每一份梯度就都有一致的尺度。</p>\n<p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=5\">p5</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "one-dimensional",
+      "title": "一維輸入也能卷：聲音與股價",
+      "html": "\n<p>一段音訊可以視為沿時間排列的振幅，一段股價也沿時間排列。Kernel 在時間上滑動，就能尋找某段局部變化。這時「一維」說的是要滑動的座標只有時間，不是每個時間只能放一個數。</p>\n<p>單通道音訊在每個時間放一個值。若有多個通道，例如多支麥克風，filter 在同一小段時間會一起讀各通道；通道數增加的是每個位置的特徵，時間軸仍是一條。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-000520.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-000520.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"一維訊號上的局部視窗與多個 filter\"></a><figcaption>把影像的左右位置換成時間，同樣的局部連接與共享參數就能使用。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=520s\">週一 08:40</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=7\">p7</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "word-channels",
+      "title": "句子是一維序列，每個詞帶很多 channel",
+      "html": "\n<p>把每個詞換成 d 維詞向量，句子就成為「時間長度×d 個 channel」。寬度 k 的文字卷積一次看 k 個詞，並讀完各詞的全部 d 個座標。因此一個 filter 有 k×d 個權重，沿詞位置移動。</p>\n<p>圖可以畫成矩形，但兩條軸的意義不同：一條是先後順序，另一條是同一個詞的向量座標。真正要共享的是「這段詞序在哪裡出現都用同一種規則」。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-000600.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-000600.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Filter包含每個詞的全部embedding座標，沿詞序移動\"></a><figcaption>這個 receptive field 包含相鄰詞的所有 embedding channel。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=600s\">週一 10:00</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=8\">p8</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "embedding-axis",
+      "title": "為什麼別沿著詞向量的座標滑動",
+      "html": "\n<p>週一用 BA 與 DC，週四用 AA 與 CC 說明這件事。假設 A、B、C、D 是四維 one-hot；若把 embedding 軸也當成影像的上下方向，就可能把「出現在第 1、2 格的 pattern」和「出現在第 3、4 格的相同形狀」視為同一件事。詞的身分卻已經換了。</p>\n<p>Notebook 把 BA／DC 寫成兩個 4×2 矩陣。沿 embedding 軸滑動的 2×2 filter，再取最大值，兩句都得到 2；跨全部四個 channel 的時間 filter 則得到 BA=2、DC=0。AA／CC 也有相同的問題：沿座標找「同一列亮兩次」，會把不同詞混成相同 pattern。</p>\n<p>這是結構先帶入的假設。想保留詞向量每個座標的角色，就讓 filter 完整讀取 channel，將滑動與共享放在詞序軸上。</p>\n<p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=8\">p8</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "gray-image",
+      "title": "灰階圖片：兩個空間方向，一個 channel",
+      "html": "\n<p>灰階圖片有高、寬兩條空間軸。3×3 filter 一次看九個像素，沿左右、上下移動。圖中 6×6 圖片若不 padding、stride 1，會得到 4×4 的 feature map；每個輸出對應一個 3×3 區域。</p>\n<p>不同 filter 可以在同一位置各算一個輸出，於是下一層每個位置帶有多個 channel。下一層的 filter 再一起讀這些 channel。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-000820.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-000820.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"六乘六灰階圖上使用三乘三 filter\"></a><figcaption>Filter 跨空間滑動；同一組九個權重在各位置重複使用。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=820s\">週一 13:40</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=9\">p9</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "rgb-and-video",
+      "title": "RGB 的三個顏色，一次一起看",
+      "html": "\n<p>RGB 有三個 channel，所以空間 3×3 的一個 filter 實際是 3×3×3 個權重。它把三種顏色在局部的組合一起算成一個輸出，不是分別做完三張圖後就結束。若有 F 個 filter，輸出會有 F 個 channel。</p>\n<p>週四再把例子推到影片：影片多了時間軸，因此可以在時間、高、寬三個方向卷積；RGB 仍是每個時空位置的三個 channel。描述 kernel 時要說清楚，例如「3 個時間×3 高×3 寬×3 channel」，四個軸各有工作。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-000900.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-000900.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"RGB 三層像素組成三乘三乘三的 filter 區域\"></a><figcaption>空間範圍與 channel 數要一起數，才會得到正確的參數量。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=900s\">週一 15:00</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=10\">p10</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "padding",
+      "title": "不想讓尺寸一直縮小，就處理邊界",
+      "html": "\n<p>4×4 輸入用 3×3、stride 1 的 valid 卷積，只有 2×2 個位置放得下完整視窗。若一直堆這樣的層，空間很快縮掉。Padding 先在邊緣補資料，讓 filter 也能以靠近邊界的像素為中心。</p>\n<p>最常見是補 0；課堂也提到 reflection，將邊界附近的值反射過去。補什麼會影響邊緣的輸出，應依輸入的意義選擇。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-001020.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-001020.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"卷積前在影像外緣加上 padding\"></a><figcaption>邊界也要有明確規則，輸出大小才能算得準。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=1020s\">週一 17:00</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=11\">p11</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "padding-size",
+      "title": "把輸出尺寸先算出來",
+      "html": "\n<p>只看一條軸，輸入長 n、兩邊各補 p、kernel 寬 k、dilation d、stride s，輸出長度為：</p>\n<div class=\"math-display\">\\[\\begin{aligned}k_{\\rm eff}&amp;=d(k-1)+1,\\\\n_{\\rm out}&amp;=\\left\\lfloor\\frac{n+2p-k_{\\rm eff}}s\\right\\rfloor+1.\\end{aligned}\\]</div>\n<p>課堂的 5×5 圖片，兩邊各補 2，k=3、s=1、d=1，所以每條軸變成 7：5+4−3+1=7。Padding 可以保持大小，也可以刻意把輸出做大；「有 padding」本身沒有指定輸出一定等於輸入。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-001100.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-001100.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"五乘五輸入補上兩圈後，三乘三卷積得到七乘七輸出\"></a><figcaption>沿一條軸數合法的視窗起點，再把結果用到高與寬。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=1100s\">週一 18:20</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=11\">p11</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "pooling-values",
+      "title": "一小區要留下什麼代表值",
+      "html": "\n<p>Pooling 把幾個 activation 收成一個值。Max 留最強反應，average 留平均反應；課堂也介紹 L2，讓較大的數值對結果有較強影響。三者保留的摘要不同，可以依模型需求選擇；同一組也能同時保留max、average、L2三個摘要。空間pooling與跨filter的maxout也可在同一模型搭配使用。</p>\n<p>官稿 p12 的式子是平方和開根號後再除以 k。把它照式子算，與常見 RMS 並列，就能看見尺度差異：</p>\n<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-labelledby=\"convolution-spatial-transformer-2017-fall-pooling-values-table-0-2\"><table><caption id=\"convolution-spatial-transformer-2017-fall-pooling-values-table-0-2\">同一組 (1,2,3,4) 的摘要</caption><thead><tr><th scope=\"col\">運算</th><th scope=\"col\">定義</th><th scope=\"col\">結果</th></tr></thead><tbody><tr><th scope=\"row\">max</th><td>最大值</td><td>4</td></tr><tr><th scope=\"row\">average</th><td>Σa／4</td><td>2.5</td></tr><tr><th scope=\"row\">官稿 L2</th><td>√Σa²／4</td><td>1.369306</td></tr><tr><th scope=\"row\">RMS</th><td>√(Σa²／4)</td><td>2.738613</td></tr></tbody></table></div>\n<p>此例官稿 L2=1.369306，小於平均值 2.5；數值大小依公式比較。課堂所說對大反應較敏感，可以從平方項看出來。把除法放在根號內外，尺度會不同。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-001220.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-001220.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"投影片並列平均、最大與 L2 pooling 公式\"></a><figcaption>L2 的 1/k 印在根號外；練習依這個版本計算。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=1220s\">週一 20:20</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=12\">p12</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "spatial-pooling",
+      "title": "跨位置的 pooling，讓小位移更容易被容納",
+      "html": "\n<p>同一個 filter 在相鄰位置都可能對某個 pattern 有反應。將這些相鄰輸出放同一組做 max pooling，pattern 小幅移動時，只要最強反應仍落在同一組，留下來的值就可能保持相同。</p>\n<p>這也減少下一層要處理的位置數，所以常被稱為 subsampling。群組邊界仍然重要：同樣的小移動若跨到另一組，輸出位置就會改變。要分析一個具體模型，就沿視窗、stride 和 pooling 群組去看。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-001300.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-001300.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"同一 filter 的相鄰位置被分組後取最大值\"></a><figcaption>分組跨的是空間位置，feature 的身分保持相同。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=1300s\">週一 21:40</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=13\">p13</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "maxout",
+      "title": "Maxout：位置不動，讓不同 feature 競爭",
+      "html": "\n<p>另一種分組方式是：在同一個位置，將不同 filter 的輸出放在一起取最大值。這就是圖中的 maxout。它可以讓多種寫法共同支持同一個判斷，例如不同筆跡的 1，或不同筆跡的 7。</p>\n<p>群組是先選好的；訓練讓群組內的分支逐漸分工。週四用 Harry Potter 與 Neville 的預言故事打比方：安排本身會影響後來各自走向什麼角色。對網路來說，我們能安排競爭方式，實際學到的 feature 則要看資料與 loss。</p>\n<p>最小數值例：兩個分支分別算 x、−x，再取 max，得到 |x|。反傳時，當下勝出的分支收到梯度；相等處需要選定次梯度規則。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-001400.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-001400.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"同一位置由不同 filter 偵測數字一與七的多種寫法，再做 maxout\"></a><figcaption>空間 pooling 跨位置，maxout 跨同位置的 feature 分支。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=1400s\">週一 23:20</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=14\">p14</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "autoencoder",
+      "title": "Decoder 要把空間長回來",
+      "html": "\n<p>Autoencoder 先把輸入編成較小的表示，再由 decoder 重建輸入。Encoder 常用卷積與 pooling，decoder 因而需要把較小的 feature map 擴回較大的空間。</p>\n<p>這裡有兩件具體工作：unpooling 安排值要放回哪些位置；轉置卷積再用可學的權重，把鄰近 feature 組合成更細的輸出。重建 loss 會同時訓練 encoder 與 decoder。先把這兩個操作拆開，圖上的「放大」就有了明確算法。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-001600.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-001600.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"卷積autoencoder右側用卷積與pooling編碼，左側用unpooling與轉置卷積還原\"></a><figcaption>Decoder 要產生更多空間位置；接下來分別看 unpooling 與轉置卷積如何做。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=1600s\">週一 26:40</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=15\">p15</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "unpooling",
+      "title": "Unpooling：記得最大值曾經在哪裡",
+      "html": "\n<p>Max pooling 若另外記住 argmax，就能把最大值放回原本的位置，其餘格先填 0。輸入 (1,3,2,4) 分成兩組，pool 得 (3,4)，兩組最大值都在組內第二格；unpool 後就是 (0,3,0,4)。若改成直接複製，則是 (3,3,4,4)。</p>\n<p>前一種保留選中的位置，後一種把值鋪滿區域。兩者都先決定大圖的初始排列，再讓後面的卷積產生細節。原來被 max pooling 捨去的 1、2，沒有包含在 (3,4) 和 argmax 裡；重建這些細節要靠 decoder 學到的規律。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-001660.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-001660.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Max unpooling 將 pooled 值填回原先最大值所在的格子，其餘補零\"></a><figcaption>原先的 argmax 可當作放回位置的 switch。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=1660s\">週一 27:40</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=16\">p16</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "transpose-scatter",
+      "title": "轉置卷積：一個來源值，往幾個位置送",
+      "html": "\n<p>一般卷積讓多個輸入共同算一個輸出。把相同連線反向看，一個來源值就會沿著三個權重，對三個輸出位置各貢獻一份數字。下一個來源向右移一格，也送出三份；碰到同一輸出格時，把貢獻相加。</p>\n<p>課堂動畫先畫一個來源，再逐一加入其餘來源。週四的完整圖把中間來源的連線也展開，適合照著檢查每個重疊位置。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-001785.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-001785.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"轉置卷積第一個來源沿三條有權重的線送到三個輸出\"></a><figcaption>先看一個來源如何 scatter，再加入下一個來源。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=1785s\">週一 29:45</a></figcaption></figure><figure><a href=\"assets/frames/sorUORaJZOg/frame-002310.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-002310.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"三個來源展成五個輸出，中間位置接收多份貢獻\"></a><figcaption>每條線做一次乘法，同一格收到的乘積相加。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=2310s\">週四 38:30</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=17\">p17</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "transpose-matrix",
+      "title": "寫成 C 的轉置，重疊加總就很清楚",
+      "html": "\n<p>用 kernel (1,2,−1) 對五格做 valid cross-correlation，可寫成一個 3×5 矩陣 C。每一列把 kernel 放在不同位置。輸入 x=(2,−1,3,0,4) 時，Cx=(−3,5,−1)。</p>\n<div class=\"math-display\">\\[C=\\begin{bmatrix}1&amp;2&amp;-1&amp;0&amp;0\\\\0&amp;1&amp;2&amp;-1&amp;0\\\\0&amp;0&amp;1&amp;2&amp;-1\\end{bmatrix}.\\]</div>\n<p>轉置後對 z=(2,−1,3) 計算，得到 Cᵀz=(2,3,−1,7,−3)。第三格同時收到 −2、−2、3，總和 −1；第四格收到 1、6，總和 7。Notebook 保留每個來源的整排貢獻，可以逐格對照。</p>\n<figure><a href=\"assets/labs/special-networks-2017-fall/01-transpose-overlap.png\"><img src=\"assets/labs/special-networks-2017-fall/01-transpose-overlap.png\" width=\"1555\" height=\"370\" loading=\"lazy\" decoding=\"async\" alt=\"左為三乘五的卷積矩陣，中為三個來源的貢獻，右為相加後五格輸出\"></a><figcaption>固定練習：中間三排沿垂直方向相加，就是右側的轉置卷積輸出。</figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=17\">p17</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "transpose-padding",
+      "title": "另一種算法：補零、反轉 kernel，再滑動",
+      "html": "\n<p>採深度學習常用的 cross-correlation 慣例時，上例也能在 z 兩端各補兩個 0，再用反轉的 kernel (−1,2,1) 做滑動內積，得到相同五格。這是官稿把轉置卷積連到 padding 的理由。</p>\n<p>「轉置」的數學關係是 ⟨Cx,z⟩=⟨x,Cᵀz⟩。若先算 Cx 再算 CᵀCx，本例得到 (−3,−1,12,−7,1)，與原本 x=(2,−1,3,0,4) 不同。重建器會訓練適合重建的參數；矩陣轉置本身則由原連線決定。</p>\n<p>Stride 大於 1 時，相鄰來源的 scatter 起點也隔得更開；等價的補零算法會在來源之間插入 0。實際輸出形狀再由 kernel、stride、padding 與輸出邊界設定共同決定。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-002400.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-002400.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"轉置卷積右側改畫成補零後的一般滑動計算\"></a><figcaption>反向讀連線與補零滑動是同一運算的兩種畫法；程式採哪個 kernel 慣例，要一起固定。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=2400s\">週四 40:00</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=17\">p17</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "raw-waveform",
+      "title": "連聲音的前處理，也交給辨識 loss 學",
+      "html": "\n<p>傳統語音辨識常先把波形轉成頻譜或 filterbank，再送進網路。課堂引入 raw-waveform CLDNN：讓第一層直接接收波形，短時間的 filters 也參與訓練。後面依序接卷積、LSTM、DNN，最後預測語音辨識需要的狀態。</p>\n<p>這樣可以問一個有趣的問題：辨識任務自己學出的前端，會不會重新找到類似人類設計的頻帶？答案要從學到的 filter、初始化比較和辨識結果一起看。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-002060.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-002060.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Raw waveform 經時間卷積、pooling、頻率卷積、LSTM 與 DNN 做語音辨識\"></a><figcaption>最前面的波形 filter 和後面的辨識器一起由任務 loss 訓練。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=2060s\">週一 34:20</a></figcaption></figure><p class=\"source-note\">Learning the Speech Front-end With Raw Waveform CLDNNs：<a href=\"sources/papers/basicstructure2017-cldnn2015.pdf#page=1\">p1</a>、<a href=\"sources/papers/basicstructure2017-cldnn2015.pdf#page=2\">p2</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=18\">p18</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "cldnn-shapes",
+      "title": "從 560 個 sample，走到 40 個前端 feature",
+      "html": "\n<p>原論文的設定是 16 kHz：400 samples 對應 25 ms，560 samples 對應 35 ms。課堂口述另用 8 kHz 示範一秒音訊有多少個數；論文頻率響應圖的 8 kHz 則是 16 kHz 取樣的最高可表示頻率。</p>\n<p>每次拿 560 格波形，用 40 個寬度 400 的 filter、stride 1，先得到 161×40 個線性反應。沿 161 個時間位置做 max pooling，留下 40 個值，接 ReLU，再算 log(value+0.01)。視窗每 10 ms 往前移，於是得到一串 frame-level feature。</p>\n<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-labelledby=\"convolution-spatial-transformer-2017-fall-cldnn-shapes-table-0-3\"><table><caption id=\"convolution-spatial-transformer-2017-fall-cldnn-shapes-table-0-3\">原文前端到辨識輸出的主要形狀</caption><thead><tr><th scope=\"col\">位置</th><th scope=\"col\">處理</th><th scope=\"col\">設定</th></tr></thead><tbody><tr><th scope=\"row\">波形前端</th><td>40 個時間 filter</td><td>560→161×40→40</td></tr><tr><th scope=\"row\">頻率卷積</th><td>跨 8 個頻率位置</td><td>256 maps；頻率 pooling 3</td></tr><tr><th scope=\"row\">時序層</th><td>3 層 LSTM</td><td>每層 832 cells，projection 512</td></tr><tr><th scope=\"row\">後段</th><td>DNN 與輸出</td><td>1024 hidden；13,522 個 context-dependent states</td></tr></tbody></table></div><figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-002160.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-002160.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"原始波形先經 filter bank 與 pooling，再交給後段 CLDNN\"></a><figcaption>第一段把波形視窗變成較穩定的 frame feature，LSTM 再串起跨 frame 的資訊。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=2160s\">週一 36:00</a></figcaption></figure><p class=\"source-note\">Learning the Speech Front-end With Raw Waveform CLDNNs：<a href=\"sources/papers/basicstructure2017-cldnn2015.pdf#page=2\">p2</a>、<a href=\"sources/papers/basicstructure2017-cldnn2015.pdf#page=3\">p3</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=18\">p18</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "gammatone",
+      "title": "隨機 filter、gammatone 與頻帶排序",
+      "html": "\n<p>課堂把 gammatone 當作帶有聽覺啟發的起點：先給一組有頻帶結構的 filters，再讓訓練調整。也可以從隨機值開始。原文表 1 的 WER 是：無 pooling 19.9%，隨機初始化加 pooling 16.4%，gammatone 初始化加 pooling 16.2%；固定不更新的 gammatone 為 16.4%。</p>\n<p>這幾列讓我們看出兩個作用：時間 pooling 在這組實驗有明顯幫助；帶結構的初始化也提供了一個可調整的起點。若後面還要沿「頻率」卷積，前端 channel 的順序就要能對應頻率；任意排列的學習 channel 並沒有天然的相鄰頻帶關係。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-002300.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-002300.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"未訓練gammatone、gammatone初始化後以MTR及clean資料訓練的三組頻率響應\"></a><figcaption>先驗可放在初始化，後續仍由辨識 loss 調整參數。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=2300s\">週一 38:20</a></figcaption></figure><p class=\"source-note\">Learning the Speech Front-end With Raw Waveform CLDNNs：<a href=\"sources/papers/basicstructure2017-cldnn2015.pdf#page=3\">p3</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=19\">p19</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "learned-front-end",
+      "title": "把學到的 filter 打開來看",
+      "html": "\n<p>課堂接著看filter的頻率響應，以及後段如何沿時間處理這些前端feature。原文在 4 kHz 以下約放了 35 個學得的 filters，對照 mel 的約 30 個；不同頻帶分到多少解析度，是可以從圖上直接比較的。</p>\n<p>作者也比較 clean 與 multi-style training，討論 noise 可能如何影響頻帶配置。這部分是作者對學得形狀的解讀。辨識分數則另列：序列訓練後，clean raw waveform WER 12.7、log-mel 12.8；multi-style 兩者都是 14.2；將兩者特徵合用為 13.8，原文報約 3% 相對改善。</p>\n<p>看這一節時，可以沿兩個問題讀圖：filter 到底對哪些局部波形有反應？這些反應交給後段模型後，是否改善了同一評測條件下的辨識？</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-002380.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-002380.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"三組頻率響應依filter索引排列，上方接頻率卷積\"></a><figcaption>看每個filter在哪個頻帶有反應，再看訓練後低頻區分配到多少filter。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=2380s\">週一 39:40</a></figcaption></figure><p class=\"source-note\">Learning the Speech Front-end With Raw Waveform CLDNNs：<a href=\"sources/papers/basicstructure2017-cldnn2015.pdf#page=3\">p3</a>、<a href=\"sources/papers/basicstructure2017-cldnn2015.pdf#page=4\">p4</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=20\">p20</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "cldnn-temporal-flow",
+      "title": "短窗先抽feature，LSTM再沿時間接起來",
+      "html": "\n<p>同一段波形以重疊視窗往前走。每個視窗先經tConv、pooling與fConv得到一個表示，再交給三層LSTM；每層把自己的state傳給下一個時間，最上方DNN產生該時間的辨識輸出。</p>\n<p>圖中橫向重複的是同一套前端與各層的時間展開。時間卷積抽局部波形，頻率卷積看相鄰頻帶，LSTM接跨視窗的關係，三個方向的工作可沿連線逐一辨認。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-002460.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-002460.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Raw waveform切窗後經tConv、fConv、三層LSTM與DNN沿時間展開\"></a><figcaption>每個視窗先變成feature，LSTM的橫向state再把不同視窗接成序列。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=2460s\">週一 41:00</a></figcaption></figure><p class=\"source-note\">Learning the Speech Front-end With Raw Waveform CLDNNs：<a href=\"sources/papers/basicstructure2017-cldnn2015.pdf#page=2\">p2</a>、<a href=\"sources/papers/basicstructure2017-cldnn2015.pdf#page=3\">p3</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=18\">p18</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=20\">p20</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "conv-seq2seq",
+      "title": "翻譯句子，也能用卷積串起前後文",
+      "html": "\n<p>ConvS2S 把 encoder 和 decoder 都改成多層一維卷積。輸入仍有詞 embedding，並加上位置 embedding；每層把附近幾個詞的表示混合，層層擴大可見範圍。Decoder 另外透過 attention 讀來源句。</p>\n<p>2017 年課堂拿它來挑戰「序列一定要用 RNN」的習慣。真正的選擇是如何讓位置之間交換資訊：RNN 沿時間逐步傳遞，卷積讓同一層各位置一起讀取上一層的局部區域。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-002500.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-002500.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"ConvS2S 上方來源encoder與下方目標decoder透過attention相連\"></a><figcaption>來源編碼與目標解碼都可使用卷積，目標側保留因果方向。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=2500s\">週一 41:40</a></figcaption></figure><p class=\"source-note\">Convolutional Sequence to Sequence Learning：<a href=\"sources/papers/special2017-convolutional-seq2seq-v3.pdf#page=2\">p2</a>、<a href=\"sources/papers/special2017-convolutional-seq2seq-v3.pdf#page=3\">p3</a>、<a href=\"sources/papers/special2017-convolutional-seq2seq-v3.pdf#page=4\">p4</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=21\">p21</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "parallel-positions",
+      "title": "同一層各位置，可以一起計算",
+      "html": "\n<p>課堂用「機、器、學、習」四個位置比較 RNN 和 CNN。RNN 在同一層要先算前一個 hidden，才有下一個 hidden 的輸入；卷積第 1 層的每個位置，則都能直接讀已知的詞向量，因此可以並行。</p>\n<p>第 2 層要等第 1 層完成，但第 2 層內的各位置又能一起算。這是沿位置並行、沿深度逐層計算。生成目標句時，尚未生成的詞仍要等待前一步；訓練時已知整段目標，配合 causal mask／左側 padding，能同時計算多個位置的 loss。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-002760.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-002760.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"四個詞的第一層卷積表示已同時計算，每個只讀局部相鄰輸入\"></a><figcaption>並行發生在同一層的位置之間；下一層接著讀這一層。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=2760s\">週一 46:00</a></figcaption></figure><p class=\"source-note\">Convolutional Sequence to Sequence Learning：<a href=\"sources/papers/special2017-convolutional-seq2seq-v3.pdf#page=3\">p3</a>、<a href=\"sources/papers/special2017-convolutional-seq2seq-v3.pdf#page=4\">p4</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=22\">p22</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "receptive-field",
+      "title": "堆兩層，中央位置就能讀到整句四個字",
+      "html": "\n<p>第 1 層寬度 3 的卷積看相鄰三個位置。第 2 層又讀第 1 層相鄰三個位置，把它們的依賴展開，感受野就更大。圖中四詞句子的中央輸出，堆兩層後已能受四個輸入影響。</p>\n<p>在 stride 1、沒有 pooling 的一條路上，感受野長度可用下式計算；d 是 dilation，k 是各層 kernel 寬度。</p>\n<div class=\"math-display\">\\[R=1+\\sum_{\\ell=1}^{L}(k_\\ell-1)d_\\ell.\\]</div>\n<p>兩層 k=3、d=1，理論範圍長 5。實際句子只有四詞，邊緣用 padding 補足，中央位置因此能接到全部四詞。Notebook 直接列出每個輸出依賴的輸入 index，比只看一個 R 更容易檢查邊界。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-002860.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-002860.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"第二層中央表示的路徑回溯到機器學習四個詞\"></a><figcaption>沿每條連線向下展開，就能看到深度如何擴大上下文。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=2860s\">週一 47:40</a></figcaption></figure><p class=\"source-note\">Convolutional Sequence to Sequence Learning：<a href=\"sources/papers/special2017-convolutional-seq2seq-v3.pdf#page=3\">p3</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=22\">p22</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "glu",
+      "title": "GLU：一半產生內容，一半決定通過多少",
+      "html": "\n<p>ConvS2S 的一個卷積層先產生兩倍 channel，分成 A 與 B。A 保留線性內容，B 經 sigmoid 產生逐座標的 gate，兩者逐元素相乘：</p>\n<div class=\"math-display\">\\[\\operatorname{GLU}(A,B)=A\\odot\\sigma(B).\\]</div>\n<p>若 A=(2,−1,0.5)，B=(0,log 3,−log 3)，gate=(0.5,0.75,0.25)，輸出=(1,−0.75,0.125)。每個座標通過的比例可以不同，負值也可透過 A 保留。</p>\n<p>原文還使用 residual connection，讓層的輸出加回輸入；維度改變時先做線性投影，並對加總做尺度處理。GLU 管這一層的內容選擇，residual 路徑則提供跨層的直接通道。</p>\n<p class=\"source-note\">Convolutional Sequence to Sequence Learning：<a href=\"sources/papers/special2017-convolutional-seq2seq-v3.pdf#page=3\">p3</a>、<a href=\"sources/papers/special2017-convolutional-seq2seq-v3.pdf#page=4\">p4</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=21\">p21</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "conv-attention",
+      "title": "Decoder 每一層，都能重新看來源句",
+      "html": "\n<p>ConvS2S 的 attention 不只放在最上層。每個 decoder 層、每個目標位置，都可由當前 hidden h 與前一個目標詞 embedding g 形成 query，再對來源 encoder 的最終表示 z 打分。</p>\n<div class=\"math-display\">\\[\\begin{aligned}d_i^\\ell&amp;=W_d^\\ell h_i^\\ell+b_d^\\ell+g_i,\\\\a_{ij}^\\ell&amp;=\\operatorname{softmax}_j\\!\\left((d_i^\\ell)^\\top z_j^u\\right).\\end{aligned}\\]</div><div class=\"math-display\">\\[c_i^\\ell=\\sum_j a_{ij}^\\ell(z_j^u+e_j).\\]</div>\n<p>這裡 e 是來源詞的輸入表示，zᵘ 是來源最上層表示。讀出的 context 同時包含來源原始位置資訊與多層編碼後的上下文，再回到 decoder 該層。下一層已有更多 target-side 計算，也能換一組 attention。</p>\n<p>推論時可快取各層最近需要的狀態，減少重算。訓練的多位置並行、推論的逐詞生成、每層的來源 attention，三個操作沿著各自的依賴安排。</p>\n<p class=\"source-note\">Convolutional Sequence to Sequence Learning：<a href=\"sources/papers/special2017-convolutional-seq2seq-v3.pdf#page=3\">p3</a>、<a href=\"sources/papers/special2017-convolutional-seq2seq-v3.pdf#page=4\">p4</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=21\">p21</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "wavenet-causal",
+      "title": "WaveNet：只看已知波形，預測下一個 sample",
+      "html": "\n<p>WaveNet 把同一套序列卷積拿來產生聲音。每個輸出預測下一個音訊 sample，只能依賴此前已知的 samples。因果卷積把會看到未來的連線拿掉，讓訓練和生成時的資訊方向一致。</p>\n<p>為了涵蓋較長時間，dilation 逐層加大：kernel 仍很小，但取樣位置隔得更遠。寬度 2、dilation 依序 1、2、4、8，最後可見 16 個連續歷史位置；到 1、2、…、512 的一組堆疊，感受野是 1024。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-003080.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-003080.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"WaveNet 以因果、膨脹卷積逐層擴大歷史範圍\"></a><figcaption>每層保留時間位置；擴大的是 filter 讀取的間距。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=3080s\">週一 51:20</a></figcaption></figure><p class=\"source-note\">WaveNet: A Generative Model for Raw Audio：<a href=\"sources/papers/vocoder2020-wavenet.pdf#page=2\">p2</a>、<a href=\"sources/papers/vocoder2020-wavenet.pdf#page=3\">p3</a>、<a href=\"sources/papers/vocoder2020-wavenet.pdf#page=4\">p4</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=23\">p23</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "wavenet-output",
+      "title": "波形輸出、gated unit 與條件資訊",
+      "html": "\n<p>原始 WaveNet 用 μ-law（μ=255）將 16-bit 波形量化成 256 個類別，再用 softmax 預測下一個類別。其 gated unit 是 tanh(A)⊙sigmoid(B)，A 支路和前節 GLU 的線性 A 有一個 tanh 的差別；網路同時使用 residual 與 skip connections。</p>\n<p>想控制說話者，可以放入全域 speaker embedding；想照文字說話，可以加入隨時間對齊的語言特徵。較低時間解析度的條件特徵會先上採樣，再供每層使用。論文語音生成的主路徑保留逐 sample 的輸出，不用 pooling 壓掉時間格。</p>\n<p>訓練時已知整段錄音，可以同時計算多個下一點預測；實際逐點生成時，下一個 sample 要接收剛產生的值。這也說明感受野大小與生成速度是不同的設計量：前者管看多久，後者管計算如何重用。</p>\n<p class=\"source-note\">WaveNet: A Generative Model for Raw Audio：<a href=\"sources/papers/vocoder2020-wavenet.pdf#page=2\">p2</a>、<a href=\"sources/papers/vocoder2020-wavenet.pdf#page=3\">p3</a>、<a href=\"sources/papers/vocoder2020-wavenet.pdf#page=4\">p4</a>、<a href=\"sources/papers/vocoder2020-wavenet.pdf#page=5\">p5</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=23\">p23</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "stn-why",
+      "title": "先把物體轉到容易辨識的位置",
+      "html": "\n<p>卷積用同一個 filter 掃過各位置，pooling 再容納群組內的小位移。若數字縮得很小、整個轉了角度，局部 pattern 也會改變。Spatial Transformer（STN）讓網路依眼前輸入選擇變換，把較容易辨識的版本交給後面的分類器。</p>\n<p>訓練資料給影像和正確類別。哪裡要放大、轉幾度、移多少，由最終辨識 loss 回傳到控制變換的網路。它可以放在原始影像前，也可以放在 CNN 中途，直接變換 feature map。週四提到當時的後續使用情況，是講者在 2017 年的觀察；這一節要學的是怎麼把幾何操作接進可微分網路。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-003280.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-003280.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"大小與方向不同的數字先由 Spatial Transformer 調整，再交給 CNN\"></a><figcaption>把定位與辨識放在同一條訓練路徑上，分類誤差就能指引取樣位置。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=3280s\">週一 54:40</a></figcaption></figure><p class=\"source-note\">Spatial Transformer Networks：<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=3\">p3</a>、<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=4\">p4</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=25\">p25</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "stn-connections",
+      "title": "平移也可以寫成一層的連線",
+      "html": "\n<p>把輸入與輸出都排成矩陣。一般線性層讓每個輸出讀取全部輸入的 weighted sum；若某個輸出只複製上方一格，就把那條連線權重設 1，其餘設 0。對所有位置採同一規則，整張圖就移動了。</p>\n<p>例如 V[r,c]=U[r−1,c]，表示輸出第 r 列去拿輸入第 r−1 列，所以內容往下移一格。旋轉也能重新安排「哪個輸出從哪裡拿值」。這樣就能看出課堂的設計想法：用一個小網路控制另一層的連線方式。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-003420.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-003420.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"每個輸出只連到一個選中的輸入，形成整張矩陣的平移\"></a><figcaption>輸出位置固定，改變的是它要讀的來源位置；邊界另依 padding 規則處理。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=3420s\">週一 57:00</a></figcaption></figure><figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-003540.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-003540.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"左側以彩色格連線向下平移，右側重新連線形成旋轉\"></a><figcaption>每種幾何變化都能寫成來源格與輸出格的對應；控制網路要學的就是決定這組對應的參數。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=3540s\">週一 59:00</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=26\">p26</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=27\">p27</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "affine-geometry",
+      "title": "六個數字能描述哪些幾何變化",
+      "html": "\n<p>課堂先用熟悉的正向幾何建立直覺：一個點乘上 2I，離原點的距離變成兩倍；乘上 0.5I 再加 (0.5,0.5)，則縮小後平移。旋轉角 θ 時，使用下面的矩陣。</p>\n<div class=\"math-display\">\\[R_\\theta=\\begin{bmatrix}\\cos\\theta&amp;-\\sin\\theta\\\\\\sin\\theta&amp;\\cos\\theta\\end{bmatrix}.\\]</div>\n<p>一般 affine transform 用 2×2 矩陣 A 加上二維位移 b，共六個參數，也能表達剪切或反射。這些幾何圖是在描述點往哪裡移；實際 STN 程式則替每個輸出點尋找來源，下一節把方向固定下來。</p>\n<figure><a href=\"assets/slides/special2017/lecture/page-028.webp\"><img src=\"assets/slides/special2017/lecture/page-028.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"放大與縮小加平移的兩個affine例子\"></a><figcaption>倍率控制點相對原點的距離，位移向量再改變整體位置。 <a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=28\">官稿 p28</a></figcaption></figure><figure><a href=\"assets/slides/special2017/lecture/page-029.webp\"><img src=\"assets/slides/special2017/lecture/page-029.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"旋轉矩陣把原座標轉成新座標\"></a><figcaption>正負號決定旋轉方向；計算時也要固定影像列座標向下增加的約定。 <a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=29\">官稿 p29</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=28\">p28</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=29\">p29</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "pull-sampling",
+      "title": "輸出每一格，都問：我要去哪裡取值？",
+      "html": "\n<p>STN 使用「輸出座標 → 輸入取樣座標」的映射。本文沿官稿使用列、欄座標 (r,c)，第一個 index 是列，從 1 起算。Localisation network 接收 U，輸出六個數字 θ，接著把每個輸出位置送進下式：</p>\n<div class=\"math-display\">\\[\\begin{bmatrix}r_s\\\\c_s\\end{bmatrix}=\\begin{bmatrix}a&amp;b&amp;e\\\\c&amp;d&amp;f\\end{bmatrix}\\begin{bmatrix}r_t\\\\c_t\\\\1\\end{bmatrix}.\\]</div>\n<p>t 表示 target 輸出格，s 表示 source 輸入格。所有輸出格都能各自找到取樣點，接著把取出的值填回自己的位置。這樣做直接得到完整的輸出網格，也省去先把輸入點丟出去後再處理空洞或碰撞。</p>\n<p>週四口頭把 affine 轉換說成可逆；要反解幾何映射時，條件是 det(A)≠0。這裡的網路直接預測輸出到輸入的取樣映射，前向運算本身不必求 A 的 inverse。原論文用 x/y 和 [−1,1] 正規化座標；換成像素列、欄時，必須同步換座標尺度與矩陣。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-004200.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-004200.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Localisation network 輸出六個參數，輸出層座標映到前一層座標\"></a><figcaption>先固定每一個輸出格，再算它要到輸入的哪個座標讀資料。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=4200s\">週四 70:00</a></figcaption></figure><p class=\"source-note\">Spatial Transformer Networks：<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=3\">p3</a>、<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=4\">p4</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=30\">p30</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "integer-affine",
+      "title": "把 22、23、32、33 四個位置逐一代入",
+      "html": "\n<p>官稿先設 A=[[0,1],[1,0]]、b=(−1,−1)。所以來源列 r_s=c_t−1，來源欄 c_s=r_t−1。這會交換列欄，再各減 1。</p>\n<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-labelledby=\"convolution-spatial-transformer-2017-fall-integer-affine-table-0-4\"><table><caption id=\"convolution-spatial-transformer-2017-fall-integer-affine-table-0-4\">四個輸出位置從哪裡複製</caption><thead><tr><th scope=\"col\">輸出 (r_t,c_t)</th><th scope=\"col\">來源 (r_s,c_s)</th><th scope=\"col\">輸出值</th></tr></thead><tbody><tr><th scope=\"row\">(2,2)</th><td>(1,1)</td><td>V[2,2]=U[1,1]</td></tr><tr><th scope=\"row\">(2,3)</th><td>(2,1)</td><td>V[2,3]=U[2,1]</td></tr><tr><th scope=\"row\">(3,2)</th><td>(1,2)</td><td>V[3,2]=U[1,2]</td></tr><tr><th scope=\"row\">(3,3)</th><td>(2,2)</td><td>V[3,3]=U[2,2]</td></tr></tbody></table></div>\n<p>特別看 (2,3)：第一列的計算是 0×2+1×3−1=2；第二列是 1×2+0×3−1=1，所以來源是 (2,1)。圖上的箭頭由來源連往輸出，代入公式的方向則從輸出開始。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-003980.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-003980.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"輸出位置22先映到來源11，再複製該值\"></a><figcaption>第一個完整例子把六個參數變成具體連線。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=3980s\">週一 66:20</a></figcaption></figure><figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-004060.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-004060.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"前三個輸出格22、23、32依序接到來源11、21、12\"></a><figcaption>每一格重複相同座標公式，因此只需要六個控制參數。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=4060s\">週一 67:40</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=31\">p31</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "fractional-grid",
+      "title": "取樣點落在 1.6、2.4，怎麼取到像素？",
+      "html": "\n<p>把參數換成官稿下一組：A=[[0,0.5],[1,0]]、b=(0.6,0.4)。輸出 (2,2) 會去來源 (1.6,2.4)，剛好在第 1、2 列和第 2、3 欄之間。</p>\n<p>若直接四捨五入，會選到 U[2,2]。但控制參數微調時，只要取樣點還沒跨過四捨五入邊界，輸出就完全不變；對座標的導數幾乎處處為 0，跳躍處又不連續。用 gradient descent 訓練 localisation network 時，這條路便缺少位置微調的訊號。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-004140.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-004140.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"六個參數把輸出22映到非整數來源座標1.6、2.4\"></a><figcaption>小數座標是正常情況；取樣規則必須讓位置小幅變化能反映在輸出上。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=4140s\">週一 69:00</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=32\">p32</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "four-neighbors",
+      "title": "四個鄰居各出多少力",
+      "html": "\n<p>在 (1.6,2.4) 周圍，列方向介於 1 與 2，比例為 0.4、0.6；欄方向介於 2 與 3，比例為 0.6、0.4。把兩方向比例相乘，就得到雙線性內插的四個權重。</p>\n<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-labelledby=\"convolution-spatial-transformer-2017-fall-four-neighbors-table-0-5\"><table><caption id=\"convolution-spatial-transformer-2017-fall-four-neighbors-table-0-5\">官稿 p33 的四格內插</caption><thead><tr><th scope=\"col\">來源</th><th scope=\"col\">列權重×欄權重</th><th scope=\"col\">權重</th></tr></thead><tbody><tr><th scope=\"row\">U[1,2]</th><td>0.4×0.6</td><td>0.24</td></tr><tr><th scope=\"row\">U[1,3]</th><td>0.4×0.4</td><td>0.16</td></tr><tr><th scope=\"row\">U[2,2]</th><td>0.6×0.6</td><td>0.36</td></tr><tr><th scope=\"row\">U[2,3]</th><td>0.6×0.4</td><td>0.24</td></tr></tbody></table></div>\n<p>四個權重加起來是 1。最靠近的 U[2,2] 權重最大，最遠的 U[1,3] 最小。這裡使用的是兩條座標軸上線性權重的乘積，照表就能重算，不必猜「距離成反比」是哪一種公式。</p>\n<figure><a href=\"assets/slides/special2017/lecture/page-033.webp\"><img src=\"assets/slides/special2017/lecture/page-033.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"非整數取樣點由四個鄰近像素加權，官稿列出完整四項\"></a><figcaption>輸出值連續地隨四個權重改變，梯度就能回到取樣座標。 <a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=33\">官稿 p33</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=33\">p33</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "bilinear-formula",
+      "title": "把四格算法寫成可放進網路的式子",
+      "html": "\n<p>令 B(u)=max(0,1−|u|)。離取樣點超過一格的像素，權重就是 0；內部的非整數取樣點最多只用四格。每個 channel 都採用同一組座標與權重，保留它們的空間對齊。</p>\n<div class=\"math-display\">\\[\\begin{aligned}b_{r,c}&amp;=B(r_s-r)B(c_s-c),\\\\V_i^k&amp;=\\sum_{r,c}U^k_{r,c}\\,b_{r,c}.\\end{aligned}\\]</div>\n<p>k 是 channel，i 是某一個輸出位置。H′、W′ 可由你決定，與輸入 H、W 不一定相同。若座標跑到邊界外，也要選定填值方式；Notebook 使用範圍外補 0。用很小的取樣核大幅縮圖時，原論文提醒會出現 aliasing，縮小倍率與濾波要一起考慮。</p>\n<p>對某一個輸入像素 Uᵏ[r,c]，偏導就是它自己的內插權重 B(r_s−r)B(c_s−c)。原論文式 (6) 在這個逐像素偏導旁仍印了求和符號；實作時使用這個單一像素的係數，多個輸出使用同一輸入時再加總。</p>\n<p class=\"source-note\">Spatial Transformer Networks：<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=4\">p4</a>、<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=5\">p5</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=33\">p33</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "sampling-numbers",
+      "title": "沿課堂座標，算出 5.36",
+      "html": "\n<p>固定練習用 3×4 矩陣 U：第一列 (1,2,5,7)，第二列 (3,6,8,9)，第三列 (4,10,11,13)。仍在 (1.6,2.4) 取樣，四個來源值依序是 2、5、6、8。</p>\n<div class=\"math-display\">\\[\\begin{aligned}v&amp;=0.24(2)+0.16(5)\\\\&amp;\\quad+0.36(6)+0.24(8)\\\\&amp;=5.36.\\end{aligned}\\]</div>\n<p>最近鄰會得到 6。若把取樣點的列座標由 1.6 改成 1.7，欄仍是 2.4，內插結果變成 5.72。只移 0.1 格，輸出增加 0.36，正好讓我們看見往下移時的局部斜率 3.6。</p>\n<figure><a href=\"assets/labs/special-networks-2017-fall/02-bilinear-sampling.png\"><img src=\"assets/labs/special-networks-2017-fall/02-bilinear-sampling.png\" width=\"1583\" height=\"435\" loading=\"lazy\" decoding=\"async\" alt=\"固定輸入矩陣、四格內插權重及兩條路相加的輸入梯度\"></a><figcaption>練習使用從 1 起算的列欄：取樣點在第1、2列與第2、3欄之間，四格權重相加為1。</figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=31\">p31</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=32\">p32</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=33\">p33</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "sampling-coordinate-gradient",
+      "title": "梯度怎麼告訴它往哪裡移",
+      "html": "\n<p>固定在同一個四格區間內，對列座標求導，就是兩列內插值的差；對欄座標求導，就是兩欄內插值的差。本例可直接用相鄰數字算：</p>\n<div class=\"math-display\">\\[\\begin{aligned}\\frac{\\partial v}{\\partial r_s}&amp;=0.6(6-2)+0.4(8-5)\\\\&amp;=3.6.\\end{aligned}\\]</div><div class=\"math-display\">\\[\\begin{aligned}\\frac{\\partial v}{\\partial c_s}&amp;=0.4(5-2)+0.6(8-6)\\\\&amp;=2.4.\\end{aligned}\\]</div>\n<p>再沿 r_s=a r_t+b c_t+e、c_s=c r_t+d c_t+f 回傳。輸出位置是 (2,2)，因此 v 對六個參數的導數，按 [a,b,e] 與 [c,d,f] 排列為：</p>\n<div class=\"math-display\">\\[\\frac{\\partial v}{\\partial\\theta}=\\begin{bmatrix}7.2&amp;7.2&amp;3.6\\\\4.8&amp;4.8&amp;2.4\\end{bmatrix}.\\]</div>\n<p>若 L=½(v−4)²，上游導數 v−4=1.36，整個矩陣再乘 1.36，得到第一列 (9.792,9.792,4.896)、第二列 (6.528,6.528,3.264)。接著照一般反傳更新 localisation network。</p>\n<p class=\"source-note\">Spatial Transformer Networks：<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=5\">p5</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=33\">p33</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "sampling-two-routes",
+      "title": "輸入影像會收到兩條梯度",
+      "html": "\n<p>U 同時做兩件事：提供被取樣的像素，也提供 localisation network 的輸入。因此 L 對 U 的總導數要加上兩條路。直接取樣那條路，把上游 1.36 乘上四格權重；例如 U[1,2] 收到 1.36×0.24=0.3264。</p>\n<p>另一條路是 U 改變 θ，再改變取樣位置。Notebook 用一個明列 6×12 權重的線性 localizer，把這條路算完整。對 U[1,2]，間接貢獻是 −0.004896，總和 0.321504；即使某格當下沒被直接取樣，也可能透過 localizer 影響 θ，收到梯度。</p>\n<p>可微分讓這些路徑接得起來；實際的梯度大小還看取樣處的局部變化。若四格值全相同，移動座標也不改變 v，該處座標梯度便是 0。整數分界處則由實作選定次梯度規則。</p>\n<p class=\"source-note\">Spatial Transformer Networks：<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=3\">p3</a>、<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=5\">p5</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=33\">p33</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "stn-compose",
+      "title": "一個網路裡，可以連用、也可以並用 STN",
+      "html": "\n<p>將 localisation network、grid generator、sampler 合在一起，就得到一個完整 STN 模組。它能放在輸入前，也能插在兩層 CNN 之間：前面抽出 feature，STN 調整它的空間配置，後面再辨識。</p>\n<p>課堂也畫出兩個平行分支。它們讀同一份輸入，各產生自己的變換，取得兩個視野，再將結果 concatenate 給後段模型。連續使用時，後面的 STN 讀的是較深層 feature；平行使用時，則能同時關注不同部位。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-004340.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-004340.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"單一STN模組的localisation network、grid generator與sampler\"></a><figcaption>U同時供應被取樣的feature與定位網路的輸入，兩條路在sampler匯合。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=4340s\">週一 72:20</a></figcaption></figure><figure><a href=\"assets/slides/special2017/lecture/page-034.webp\"><img src=\"assets/slides/special2017/lecture/page-034.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"上方展開STN模組，下方將STN串接於不同深度並在中間分成兩個平行視野\"></a><figcaption>同一分類loss沿所有分支回傳，讓不同深度與不同視野的取樣方式一起學。 <a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=34\">官稿 p34</a></figcaption></figure><p class=\"source-note\">Spatial Transformer Networks：<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=3\">p3</a>、<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=5\">p5</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=34\">p34</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "moving-digits",
+      "title": "數字一直移動，後面的表示仍然穩定",
+      "html": "\n<p>錄影播放的 MNIST demo，把輸入持續平移、旋轉，甚至同時改變比例。每一欄依序顯示輸入、當下的取樣區域與 STN 輸出。讀這組連續畫面時，對照同一列的數字：左邊位置或角度改變，右邊仍大致維持置中與正向。</p>\n<p>Affine 能處理平移、縮放與線性形變；demo 還展示 projective 與 thin plate spline（TPS）。TPS 的網格能彎曲，適合更一般的非剛性變形。這些版本保留相同的「先預測參數，再可微分取樣」流程。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-004420.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-004420.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"平移且帶背景雜訊的 MNIST：輸入、取樣視野與對齊結果\"></a><figcaption>第一個時刻：取樣視野跟著數字，將後段辨識要看的內容留在固定大小輸出。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=4420s\">週一 73:40</a></figcaption></figure><figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-004425.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-004425.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"同一批數字移到不同位置後的 STN 輸出\"></a><figcaption>第二個時刻：與上圖逐列比較輸入位置，再看右側輸出是否仍保持相近排列。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=4425s\">週一 73:45</a></figcaption></figure><figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-004435.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-004435.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"旋轉數字由 affine 與 TPS 變換調整成較穩定的表示\"></a><figcaption>網格的方向或形狀跟著輸入改變，輸出端則朝訓練資料中容易分類的姿態靠近。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=4435s\">週一 73:55</a></figcaption></figure><figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-004450.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-004450.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"旋轉平移縮放同時出現時，projective 與 TPS 的取樣與輸出\"></a><figcaption>把幾何變換吸收到取樣網格後，後段模型看到的變化較小。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=4450s\">週一 74:10</a></figcaption></figure><p class=\"source-note\">Spatial Transformer Networks：<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=6\">p6</a>、<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=7\">p7</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=34\">p34</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=35\">p35</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "mnist-addition",
+      "title": "兩個數字各自亂動，只給相加答案也能學定位",
+      "html": "\n<p>週四 demo 還展示 MNIST addition。輸入是兩個 channel，各有一個獨立旋轉、縮放和平移的數字。兩個平行 STN 都讀取並變換兩個 channel，得到兩份雙通道輸出；串成四個 channel 後，由後面的全連接網路預測 0–18，共 19 類。</p>\n<p>訓練只給兩數相加的答案。原論文觀察到兩個 STN 自行分工，分別穩定其中一個 channel 的數字。這個設定的 CNN 錯誤率為 14.7%，兩個 TPS STN 加 FCN 為 5.8%；比較模型使用近似的參數量。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-004960.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-004960.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"兩通道數字同時送入兩個平行 STN，再串成四通道\"></a><figcaption>兩個 STN 都能看見兩個數字，輸出在後端合併後才預測總和。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=4960s\">週四 82:40</a></figcaption></figure><figure><a href=\"assets/frames/sorUORaJZOg/frame-004965.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-004965.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"訓練後兩個 STN 分別穩定不同 channel 的數字\"></a><figcaption>定位分工來自總和分類 loss；資料未提供數字位置標籤。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=4965s\">週四 82:45</a></figcaption></figure><p class=\"source-note\">Spatial Transformer Networks：<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=10\">p10</a>、<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=11\">p11</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=34\">p34</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=35\">p35</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "svhn-output",
+      "title": "門牌 260，為什麼要 55 個輸出？",
+      "html": "\n<p>SVHN 圖片可能有 1–5 個數字。這個模型把最多五個位置各做成一個 11 類分類器：0–9 加上一個 blank，合計 5×11=55 個 logits。每個位置各自 softmax。</p>\n<p>圖片答案是 260 時，五個位置的目標依序為 2、6、0、blank、blank。後面兩格明確學「沒有數字」，因此同一個固定輸出形狀能表達不同長度。這裡評量的是整串門牌的 sequence error。</p>\n<figure><a href=\"assets/slides/special2017/lecture/page-036.webp\"><img src=\"assets/slides/special2017/lecture/page-036.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"門牌影像經多個STN與卷積層後，輸出2、6、0等位置分類\"></a><figcaption>先把小門牌放大、轉正，再逐位置判斷；空白類別讓不足五位的答案也有目標。 <a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=36\">官稿 p36</a></figcaption></figure><p class=\"source-note\">Spatial Transformer Networks：<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=7\">p7</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=36\">p36</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "svhn-results",
+      "title": "背景變多時，取樣範圍能把解析度拉回數字",
+      "html": "\n<p>原論文比較 64×64 的門牌 crop 與較鬆、背景更多的 128×128 crop。Single 在輸入後放一個 STN；Multi 在前四個卷積層前各放一個，後面幾個直接根據 feature map 預測變換。</p>\n<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-labelledby=\"convolution-spatial-transformer-2017-fall-svhn-results-table-0-6\"><table><caption id=\"convolution-spatial-transformer-2017-fall-svhn-results-table-0-6\">SVHN 整串序列錯誤率（%）</caption><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">64×64</th><th scope=\"col\">128×128</th></tr></thead><tbody><tr><th scope=\"row\">Maxout CNN</th><td>4.0</td><td>—</td></tr><tr><th scope=\"row\">CNN（論文基準）</th><td>4.0</td><td>5.6</td></tr><tr><th scope=\"row\">DRAM</th><td>3.9</td><td>4.5</td></tr><tr><th scope=\"row\">ST-CNN Single</th><td>3.7</td><td>3.9</td></tr><tr><th scope=\"row\">ST-CNN Multi</th><td>3.6</td><td>3.9</td></tr></tbody></table></div>\n<p>同一欄數字越小越好。Multi 在 64×64 比 Single 少 0.1 個百分點，128×128 則同為 3.9。DRAM 該列使用模型與 Monte Carlo averaging，其他列是單模型單次前向。STN 的回歸輸出初始化成 identity，讓模型先從未變換的影像開始學。這組實驗的 Multi 前向加反向時間比 CNN 多約 6%。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-005080.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-005080.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"SVHN 結果表與多層變換疊合後的門牌取樣區域\"></a><figcaption>將分散在多層的 affine 變換合成後，可以看出模型最後集中在門牌的哪一塊。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=5080s\">週四 84:40</a></figcaption></figure><p class=\"source-note\">Spatial Transformer Networks：<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=7\">p7</a>、<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=8\">p8</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=36\">p36</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "bird-parts",
+      "title": "分辨鳥種，讓兩個視野分別看頭和身體",
+      "html": "\n<p>鳥類辨識要在 200 個類別中選一種。課堂圖用兩個平行視野：同一張圖各取一塊，分別交給 Inception，再合併 descriptor，做 200 類 softmax。圖中學得的區域常一個靠近頭，另一個靠近身體；這些部位能提供不同的紋理和形狀資訊。</p>\n<p>兩個 descriptor 各為 1024 維，串成 2048 維後才送進 200 類分類器。訓練只使用鳥種標籤，定位網路根據辨識誤差調整視野。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-005200.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-005200.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"鳥類辨識使用兩個平行取樣區域，各送入 Inception 後合併分類\"></a><figcaption>兩個視野提供互補的部位細節，head/body 的分工由分類訓練形成。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=5200s\">週四 86:40</a></figcaption></figure><p class=\"source-note\">Spatial Transformer Networks：<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=8\">p8</a>、<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=15\">p15</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=37\">p37</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "bird-parameterization",
+      "title": "課堂四參數示意，原實驗固定一半大小的 crop",
+      "html": "\n<p>官稿將 affine 的非對角項 b、c 固定為 0，保留兩個尺度 a、d 和兩個位移 e、f，形成四參數的對角 affine 示意。若 a、d 限為正值，就只做軸向縮放和平移；允許負值時也能翻轉座標軸。</p>\n<p>原論文附錄 A.6 的主要鳥類實驗更進一步固定 crop 為影像大小的 50%，每個視野只預測 x、y 位置。N 個視野共用一個 localisation network，最後輸出 2N 個數字：兩視野輸出 4 維，四視野輸出 8 維。</p>\n<p>448×448 輸入在取樣後仍產生 224×224 crop；localizer 自己的輸入則先縮到 224×224。提高原圖解析度，讓小部位能保留更多細節，後段 Inception 的輸入大小維持一致。原文也試過連尺度或完整 affine 一起學，結果相近。</p>\n<p class=\"source-note\">Spatial Transformer Networks：<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=15\">p15</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=37\">p37</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "bird-results",
+      "title": "鳥類實驗的四組結果",
+      "html": "\n<p>CUB-200-2011 的這組比較，使用 ImageNet 預訓練 Inception 再微調。表中數值是分類正確率，越大越好。</p>\n<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-labelledby=\"convolution-spatial-transformer-2017-fall-bird-results-table-0-7\"><table><caption id=\"convolution-spatial-transformer-2017-fall-bird-results-table-0-7\">CUB-200-2011 分類正確率（%）</caption><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">輸入尺寸</th><th scope=\"col\">正確率</th></tr></thead><tbody><tr><th scope=\"row\">CNN</th><td>224×224</td><td>82.3</td></tr><tr><th scope=\"row\">2×ST-CNN</th><td>224×224</td><td>83.1</td></tr><tr><th scope=\"row\">2×ST-CNN</th><td>448×448</td><td>83.9</td></tr><tr><th scope=\"row\">4×ST-CNN</th><td>448×448</td><td>84.1</td></tr></tbody></table></div>\n<p>84.1−82.3=1.8 個百分點。作者後來指出 ImageNet 訓練集與 CUB 測試集有 22／5794 張重疊；移除這些測試圖後，同一 STN 為 84.0%。讀結果時要把這個評測版本一起帶上。</p>\n<p>主要訓練設定為 30,000 次 SGD 更新、batch 256；localizer 的 learning rate 是主網路的 10⁻⁴ 倍，控制它每步調整視野的幅度。這個設計也回應課堂對訓練穩定度的關心。</p>\n<p class=\"source-note\">Spatial Transformer Networks：<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=8\">p8</a>、<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=15\">p15</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=37\">p37</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "stn-other-supervision",
+      "title": "同一種可微分取樣，也能接不同任務",
+      "html": "\n<p>原論文附錄的 co-localisation 用一組含有共同物體的圖片學定位：兩張圖取出的區域在 embedding 中應彼此接近，比隨機 crop 更接近，以 triplet loss 訓練。這時 loss 提供的是跨影像的相似性，沒有鳥種或數字位置標籤。</p>\n<p>若輸入是三維空間，座標改成三維，局部取樣改用八個鄰點的 trilinear interpolation。方法的延伸點很明確：選好要預測的幾何參數、座標映射與有梯度的取樣核，再把任務 loss 接回去。</p>\n<p>讀完這篇，可以用 Notebook 重算四格內插與兩條輸入梯度，再到<a href=\"#/lesson/highway-grid-lstm-2017-fall\">下一篇 Highway／Grid LSTM</a>，看「哪些訊息要直接保留」如何也變成可學的選擇。</p>\n<p class=\"source-note\">Spatial Transformer Networks：<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=11\">p11</a>、<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=12\">p12</a>、<a href=\"sources/papers/special2017-spatial-transformer-v3.pdf#page=13\">p13</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=37\">p37</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "conv-stn-lab",
+      "title": "把本篇算例跑一遍",
+      "html": "\n<p><a href=\"assets/labs/special-networks-2017-fall/special_networks_2017_fall.ipynb\">下載完整 Notebook</a>，從第 1 節跑到第 6 節：共享卷積梯度、embedding 軸、pooling／unpooling、轉置矩陣、感受野與 GLU、雙線性取樣。每個例子保留輸入、中間值、解析導數和差分結果。</p>\n<p><a href=\"assets/labs/special-networks-2017-fall.zip\">下載完整練習包</a>含 Notebook、Python、固定結果與七張圖。想直接看程式可開<a href=\"assets/labs/special-networks-2017-fall/special_networks_lab.py\">special_networks_lab.py</a>；矩陣與每條梯度則在<a href=\"assets/labs/special-networks-2017-fall/results.json\">results.json</a>。</p>\n<p>動手改兩個地方最有感：把 pooling 群組換掉，看相同輸入保留了什麼；把取樣點往下移 0.1 格，看權重、輸出與對座標的梯度如何一起變。</p>\n",
+      "kicker": ""
+    }
+  ],
+  "exercises": [
+    {
+      "section_id": "shared-filters",
+      "question": "同一個 filter 在兩個位置使用同一組參數。使用兩位置 loss 的總和時，該組參數的梯度如何合併？",
+      "options": [
+        "保留第一位置即可",
+        "兩位置貢獻相加",
+        "只取數值最大的那份"
+      ],
+      "answer": 1,
+      "explanation": "同一參數被多條路使用，總導數把所有路徑的貢獻相加。若 loss 改取位置平均，各組梯度才一併除以位置數。"
+    },
+    {
+      "section_id": "kernel-stride",
+      "question": "kernel 寬3、stride2主要分別決定什麼？",
+      "options": [
+        "每次看三格、下一個視窗移兩格",
+        "三個channel、兩個filter",
+        "三層網路、兩次訓練"
+      ],
+      "answer": 0,
+      "explanation": "kernel決定局部範圍；stride決定視窗移動的間隔。"
+    },
+    {
+      "section_id": "convolution-numbers",
+      "question": "固定例第一個filter在第一視窗(1,2,−1)的輸出是多少？",
+      "options": [
+        "−0.8",
+        "0.7",
+        "−0.7"
+      ],
+      "answer": 2,
+      "explanation": "0.2×1−0.3×2+0.4×(−1)+0.1=−0.7。"
+    },
+    {
+      "section_id": "word-channels",
+      "question": "d維詞向量、寬度k的文字卷積，一個filter應讀哪些值？",
+      "options": [
+        "k個詞的全部d個channel",
+        "把d座標視為可平移影像高度",
+        "每次只讀一個embedding座標"
+      ],
+      "answer": 0,
+      "explanation": "一個filter有k×d個權重；沿詞序滑動，完整讀每個詞的channel。"
+    },
+    {
+      "section_id": "embedding-axis",
+      "question": "BA與DC的one-hot例子，沿embedding座標滑動並取max會發生什麼？",
+      "options": [
+        "必然得到全零",
+        "一定學到詞義相反",
+        "兩者可能留下相同局部形狀，混掉詞身分"
+      ],
+      "answer": 2,
+      "explanation": "固定例的錯誤軸向設計兩者都得到2；完整channel的時間filter則把BA/DC算成2/0。"
+    },
+    {
+      "section_id": "rgb-and-video",
+      "question": "RGB影片的卷積kernel描述為3時間×3高×3寬×3channel，共多少權重？",
+      "options": [
+        "9",
+        "27",
+        "81"
+      ],
+      "answer": 2,
+      "explanation": "三條滑動軸和channel相乘，3×3×3×3=81，另有bias。"
+    },
+    {
+      "section_id": "padding-size",
+      "question": "n=5、兩側各padding2、k=3、stride1，輸出長多少？",
+      "options": [
+        "5",
+        "9",
+        "7"
+      ],
+      "answer": 2,
+      "explanation": "(5+4−3)/1+1=7。"
+    },
+    {
+      "section_id": "pooling-values",
+      "question": "官稿L2對(1,2,3,4)使用哪個公式？",
+      "options": [
+        "√30/4",
+        "√(30/4)",
+        "30/4"
+      ],
+      "answer": 0,
+      "explanation": "官稿1/k在根號外，結果約1.369306；RMS才是√(30/4)。"
+    },
+    {
+      "section_id": "maxout",
+      "question": "同一位置讓不同filter輸出競爭，圖中稱作什麼？",
+      "options": [
+        "maxout",
+        "時間卷積",
+        "跨位置subsampling"
+      ],
+      "answer": 0,
+      "explanation": "這裡分組跨feature；空間pooling則分組跨位置。"
+    },
+    {
+      "section_id": "unpooling",
+      "question": "(1,3,2,4)分兩組max pool並保留argmax，unpool填零的結果是？",
+      "options": [
+        "(3,3,4,4)",
+        "(0,3,0,4)",
+        "(1,3,2,4)"
+      ],
+      "answer": 1,
+      "explanation": "最大值放回各組第二格，其餘填0。被捨去的1、2未包含在pooled值與argmax中。"
+    },
+    {
+      "section_id": "transpose-matrix",
+      "question": "轉置卷積多個來源對同一輸出位置有貢獻時怎麼處理？",
+      "options": [
+        "取平均且忽略重疊數",
+        "只保留最後一個來源",
+        "依權重乘完後相加"
+      ],
+      "answer": 2,
+      "explanation": "Cᵀz的每一格就是對應矩陣欄與z的內積；固定例第三格−2−2+3=−1。"
+    },
+    {
+      "section_id": "transpose-padding",
+      "question": "對cross-correlation慣例，Cᵀz如何用full padding重算？",
+      "options": [
+        "不補0使用原kernel",
+        "兩側補0後使用反轉kernel",
+        "只將輸出順序倒過來"
+      ],
+      "answer": 1,
+      "explanation": "固定例原kernel(1,2,−1)反轉成(−1,2,1)，z兩側各補2個0後得到相同五格。"
+    },
+    {
+      "section_id": "cldnn-shapes",
+      "question": "原CLDNN中400 samples等於25ms，取樣率是多少？",
+      "options": [
+        "40kHz",
+        "8kHz",
+        "16kHz"
+      ],
+      "answer": 2,
+      "explanation": "400/0.025=16000。頻率響應圖的8kHz是Nyquist上限。"
+    },
+    {
+      "section_id": "cldnn-shapes",
+      "question": "560點視窗用寬400、stride1的40個filter，pool前形狀是？",
+      "options": [
+        "560×400",
+        "161×40",
+        "40×40"
+      ],
+      "answer": 1,
+      "explanation": "每個filter有560−400+1=161個合法位置，共40個filter。"
+    },
+    {
+      "section_id": "parallel-positions",
+      "question": "CNN序列模型哪部分能同時計算？",
+      "options": [
+        "同一層中、輸入已知的各位置",
+        "每一層完全不用等待前一層",
+        "尚未產生的所有目標詞一律同時生成"
+      ],
+      "answer": 0,
+      "explanation": "位置讀上一層，能並行；深度仍有依賴。自回歸生成還要等待先前輸出。"
+    },
+    {
+      "section_id": "receptive-field",
+      "question": "兩層k3、stride1、dilation1的理論感受野長度是？",
+      "options": [
+        "9",
+        "5",
+        "3"
+      ],
+      "answer": 1,
+      "explanation": "1+(3−1)+(3−1)=5；短句的實際有效輸入還受邊界影響。"
+    },
+    {
+      "section_id": "glu",
+      "question": "A=(2,−1,0.5)、B=(0,log3,−log3)，GLU輸出是？",
+      "options": [
+        "(1,−0.75,0.125)",
+        "(2,−1,0.5)",
+        "(0.5,0.75,0.25)"
+      ],
+      "answer": 0,
+      "explanation": "sigmoid(B)=(.5,.75,.25)，再逐座標乘A。"
+    },
+    {
+      "section_id": "wavenet-causal",
+      "question": "k2、dilation1,2,4,8，感受野長度是多少？",
+      "options": [
+        "16",
+        "32",
+        "8"
+      ],
+      "answer": 0,
+      "explanation": "1+1+2+4+8=16。"
+    },
+    {
+      "section_id": "pull-sampling",
+      "question": "STN用網路產生的affine矩陣直接映射哪個方向？",
+      "options": [
+        "所有輸入像素直接投到未知輸出格",
+        "分類label到像素值",
+        "輸出格座標到輸入取樣座標"
+      ],
+      "answer": 2,
+      "explanation": "固定輸出網格後，逐格找到來源並取樣。"
+    },
+    {
+      "section_id": "integer-affine",
+      "question": "A=[[0,1],[1,0]]、b=(−1,−1)，輸出(2,3)取哪裡？",
+      "options": [
+        "(1,2)",
+        "(2,1)",
+        "(3,2)"
+      ],
+      "answer": 1,
+      "explanation": "來源為(3−1,2−1)=(2,1)。"
+    },
+    {
+      "section_id": "fractional-grid",
+      "question": "最近鄰取樣為何不適合沿座標訓練localizer？",
+      "options": [
+        "所有pixel值必然變成0",
+        "每個座標都會造成巨大輸出",
+        "小幅移動常落在同一格，座標導數幾乎處處0"
+      ],
+      "answer": 2,
+      "explanation": "未跨rounding邊界時輸出固定；跳躍處不連續。"
+    },
+    {
+      "section_id": "four-neighbors",
+      "question": "(1.6,2.4)取樣時，U[2,2]的權重是多少？",
+      "options": [
+        "0.36",
+        "0.24",
+        "0.16"
+      ],
+      "answer": 0,
+      "explanation": "列權重.6、欄權重.6，相乘.36。"
+    },
+    {
+      "section_id": "sampling-numbers",
+      "question": "固定四個來源值2、5、6、8，雙線性內插結果為？",
+      "options": [
+        "4",
+        "5.36",
+        "6"
+      ],
+      "answer": 1,
+      "explanation": ".24×2+.16×5+.36×6+.24×8=5.36。"
+    },
+    {
+      "section_id": "sampling-coordinate-gradient",
+      "question": "本例v對來源列座標的導數為3.6，L=½(v−4)²且v=5.36，L對該座標導數為？",
+      "options": [
+        "1.36",
+        "3.6",
+        "4.896"
+      ],
+      "answer": 2,
+      "explanation": "鏈鎖律為(5.36−4)×3.6=4.896。"
+    },
+    {
+      "section_id": "sampling-two-routes",
+      "question": "U同時輸入sampler和localizer，總dL/dU怎麼算？",
+      "options": [
+        "只回傳localizer那條路",
+        "只看當下被採樣的四格",
+        "把直接取樣與經localizer的間接梯度相加"
+      ],
+      "answer": 2,
+      "explanation": "同一U被兩條計算路徑使用，總導數包含兩者。"
+    },
+    {
+      "section_id": "mnist-addition",
+      "question": "兩個STN各讀兩個channel，輸出串接後有幾個channel？",
+      "options": [
+        "4",
+        "19",
+        "2"
+      ],
+      "answer": 0,
+      "explanation": "每個STN輸出2個channel，兩份串成4；19是後段總和分類的類別數。"
+    },
+    {
+      "section_id": "svhn-output",
+      "question": "門牌260在五個11類分類器中的目標是？",
+      "options": [
+        "2、6、0、blank、blank",
+        "260、blank、blank、blank、blank",
+        "2、6、0、0、0"
+      ],
+      "answer": 0,
+      "explanation": "0是有效數字，blank才表示該位置沒有數字。"
+    },
+    {
+      "section_id": "svhn-results",
+      "question": "SVHN表中Single與Multi在128×128的sequence error為？",
+      "options": [
+        "3.7%與3.6%",
+        "都5.6%",
+        "都3.9%"
+      ],
+      "answer": 2,
+      "explanation": "3.7/3.6屬64×64那欄；128×128兩者均3.9。"
+    },
+    {
+      "section_id": "bird-parameterization",
+      "question": "原鳥類主要實驗用兩個固定50%大小的crop，localizer最後輸出幾個數？",
+      "options": [
+        "8",
+        "4",
+        "12"
+      ],
+      "answer": 1,
+      "explanation": "每個crop只學x/y位置，共2N=4；官稿四參數/transform是較一般的示意。"
+    },
+    {
+      "section_id": "bird-results",
+      "question": "CUB正確率從82.3%變成84.1%，差多少個百分點？",
+      "options": [
+        "1.8",
+        "84.1",
+        "約2.19"
+      ],
+      "answer": 0,
+      "explanation": "百分點直接相減為1.8。相對提升則用1.8/82.3，量的定義不同。"
+    }
+  ],
+  "sources": [
+    {
+      "id": "3TJ1uQvJwTo",
+      "title": "2017 Fall ADL × MLDS — Special Networks（17/11/06）",
+      "year": 2017,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=3TJ1uQvJwTo",
+      "label": "週一完整錄影",
+      "read": "兩堂完整錄影、49段OpenAI Audio API gpt-transcribe全文與原片候選幀；三篇講義依課堂主題接續。",
+      "transcript_manifest": "sources/notes/20261121-special2017-3TJ1uQvJwTo-stt.json"
+    },
+    {
+      "id": "sorUORaJZOg",
+      "title": "2017 Fall ADL × MLDS — Special Networks（17/11/09）",
+      "year": 2017,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=sorUORaJZOg",
+      "label": "週四完整錄影",
+      "read": "兩堂完整錄影、49段OpenAI Audio API gpt-transcribe全文與原片候選幀；三篇講義依課堂主題接續。",
+      "transcript_manifest": "sources/notes/20261121-special2017-sorUORaJZOg-stt.json"
+    },
+    {
+      "id": "mlds2017-fall-original-syllabus",
+      "title": "2017 Fall ADL × MLDS 原始課表：Lecture 6",
+      "year": 2017,
+      "kind": "course",
+      "url": "https://www.csie.ntu.edu.tw/~yvchen/f106-adl/syllabus.html",
+      "label": "原始課表",
+      "read": "11/06與11/09錄影、77頁官稿及五篇推薦閱讀。"
+    },
+    {
+      "id": "mlds2017-fall-171106-171109-special-pdf",
+      "title": "Special Networks — November 6 & 9, 2017",
+      "year": 2017,
+      "kind": "slides",
+      "url": "https://www.csie.ntu.edu.tw/~yvchen/f106-adl/doc/171106+171109_Special.pdf",
+      "pdf": "sources/pdf/mlds2017-fall-special-networks.pdf",
+      "label": "77頁官方投影片",
+      "read": "77頁全文與原尺寸圖；本篇使用頁碼見各節來源。"
+    },
+    {
+      "id": "special2017-raw-cldnn",
+      "title": "Learning the Speech Front-end With Raw Waveform CLDNNs",
+      "year": 2015,
+      "kind": "paper",
+      "url": "https://research.google.com/pubs/archive/43960.pdf",
+      "pdf": "sources/papers/basicstructure2017-cldnn2015.pdf",
+      "label": "補充論文",
+      "read": "Interspeech 2015；引用頁碼見正文。"
+    },
+    {
+      "id": "mlds2017-fall-1705-03122-pdf",
+      "title": "Convolutional Sequence to Sequence Learning",
+      "year": 2017,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/1705.03122.pdf",
+      "pdf": "sources/papers/special2017-convolutional-seq2seq-v3.pdf",
+      "label": "推薦閱讀",
+      "read": "arXiv:1705.03122v3, 2017-07-25；引用頁碼見正文。",
+      "resolved_url": "https://arxiv.org/pdf/1705.03122v3"
+    },
+    {
+      "id": "special2017-wavenet",
+      "title": "WaveNet: A Generative Model for Raw Audio",
+      "year": 2016,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/1609.03499",
+      "pdf": "sources/papers/vocoder2020-wavenet.pdf",
+      "label": "補充論文",
+      "read": "arXiv1609.03499; existing source；引用頁碼見正文。"
+    },
+    {
+      "id": "mlds2017-fall-1506-02025-pdf",
+      "title": "Spatial Transformer Networks",
+      "year": 2015,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/1506.02025.pdf",
+      "pdf": "sources/papers/special2017-spatial-transformer-v3.pdf",
+      "label": "推薦閱讀",
+      "read": "arXiv:1506.02025v3, 2016-02-04；引用頁碼見正文。",
+      "resolved_url": "https://arxiv.org/pdf/1506.02025v3"
+    }
+  ]
+}

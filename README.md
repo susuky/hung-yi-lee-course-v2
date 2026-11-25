@@ -1,111 +1,110 @@
-# 李宏毅教授課程自學講義與互動學習站
+# 李宏毅課程學習講義
 
-這是一個將臺灣大學電機工程學系李宏毅教授歷年《機器學習》、《線性代數》、《深度學習與人類語言處理（DLHLP）》及《生成式 AI》公開課程整理為結構化中文講義、視覺圖解、互動實驗與課後練習的自學專案。
+[開啟學習地圖](index.html#/map) · [歷年課程](index.html#/courses) · [全部講義](index.html#/topics)
 
-每篇講義盡可能將課程投影片的推導脈絡、關鍵算例的逐步運算、PyTorch 實作觀察與常見迷思完整展開，方便不用頻頻重開原片或反覆對照多份投影片，就能順暢掌握概念與數學細節。
+原課講解、關鍵幀、逐步算例與程式輸出放在同一篇。先沿學習地圖選方向；要跟某一年的課程走，就從歷年課程打開當年的講課、作業與助教補充。
 
----
+## 開始閱讀
 
-## 目前收錄規模
+在 Windows 雙擊 [開啟講義.cmd](開啟講義.cmd)，或直接開啟 [index.html](index.html)。站內搜尋可找課名、概念、年份與作業。
 
-依據 [`data/build-report.json`](data/build-report.json) 與 `content/lessons/` 統計：
+| 現在的目標 | 入口 |
+| --- | --- |
+| 第一次學機器學習，想要清楚的閱讀順序 | [2016 六條閱讀路線](index.html#/lesson/machine-learning-study-map-2016) |
+| 想先弄懂機器學習在做什麼 | [2016 第一堂](index.html#/lesson/machine-learning-course-guide-2016) |
+| 已經有方向，想串起跨年的核心課 | [九條學習路線](index.html#/map) |
+| 跟著某學期讀課、做功課 | [27 份歷年課表](index.html#/courses) |
+| 想找一個公式、模型或實作 | [全部講義](index.html#/topics) |
 
-- **講義總篇數**：`395` 篇（`394` 篇完稿，`1` 篇草稿 `continual-learning-evaluation-2019`）
-- **插圖與圖解**：`17,266` 張課程投影片關鍵畫面、手算對照圖與實驗圖表
-- **追蹤課程清單**：`24` 個學期／系列課表（涵蓋 2014–2026 年的課程、助教實作與補充錄影）
-- **互動實驗室**：`21` 種內嵌瀏覽器互動實驗面板（橫跨 `23` 篇講義）
-- **純文字練習集**：[`notes/`](notes/) 目錄下附 `4` 份長篇逐題練習與詳解
+## 九條學習路線
 
----
+每條路線先列核心課，再接延伸內容；講義內可沿相關段落繼續讀。
 
-## 離線閱讀與本地開啟方式
+| 路線 | 閱讀順序 |
+| --- | --- |
+| [機器學習基礎](index.html#/route/foundations) | 回歸與分類 → 參數更新 → 驗證與泛化 → CNN、Attention |
+| [線性代數](index.html#/route/linear-algebra) | 向量與空間 → 特徵值與座標 → 投影、PCA、SVD |
+| [語言模型與推論](index.html#/route/local-llm) | 預訓練與指令微調 → Transformer → 快取與推理成本 |
+| [模型訓練與微調](index.html#/route/train-small-model) | 訓練迴圈 → 資料與泛化 → 微調、壓縮與部署 |
+| [Agent、RAG 與評估](index.html#/route/coding-agent) | 工具 → 上下文與記憶 → 執行迴圈 → 驗證與修正 |
+| [影像生成](index.html#/route/generation) | CNN、AE、VAE → GAN與擴散 → 抽樣與控制 |
+| [語音與語言](index.html#/route/speech) | 聲音與序列 → HMM、CTC、Attention → 語音表示與生成 |
+| [強化學習](index.html#/route/reinforcement) | 回報與策略 → Q-learning、Actor–Critic → 模仿與稀疏獎勵 |
+| [電路學](index.html#/route/circuits) | 電流與電位 → 節點與網目 → 等效電路與受控源 |
 
-本學習網站為純靜態前端架構，所有講義與課表資料已編譯進 `data/lessons.js`、`data/catalog.js` 與 `data/production.js`，**不依賴後端伺服器**：
+## 按年度讀課與做作業
 
-1. **直接雙擊開啟**：直接用瀏覽器打開根目錄的 [`index.html`](index.html)，即可離線閱讀全部講義、搜尋關鍵字與操作互動面板。
-2. **使用本地靜態伺服器（建議，避免部分瀏覽器 `file://` 限制）**：
+| 課程系列 | 入口 |
+| --- | --- |
+| 機器學習與生成式 AI | [2026](index.html#/course/ml2026-spring) · [2025 生成式 AI 與機器學習](index.html#/course/genai-ml2025-fall) · [2025](index.html#/course/ml2025-spring) · [2024 生成式 AI](index.html#/course/genai2024-spring) |
+| 機器學習主課 | [2023](index.html#/course/ml2023-spring) · [2022](index.html#/course/ml2022-spring) · [2021](index.html#/course/ml2021-spring) · [2020](index.html#/course/ml2020-spring) · [2019](index.html#/course/ml2019-spring) |
+| 經典機器學習 | [2017 秋](index.html#/course/ml2017-fall) · [2017 春](index.html#/course/ml2017-spring) · [2016](index.html#/course/ml2016-fall) |
+| 深度與結構化學習 | [2018 春](index.html#/course/mlds2018-spring) · [2017 秋](index.html#/course/mlds2017-fall) · [2017 春](index.html#/course/mlds2017-spring) · [2015 秋](index.html#/course/mlds2015-fall) · [2015 春](index.html#/course/mlds2015-spring) |
+| 深度學習與人類語言處理 | [2020](index.html#/course/dlhlp2020-spring) · [2018](index.html#/course/dlhlp2018-fall) |
+| 線性代數 | [2023](index.html#/course/la2023-fall) · [2022](index.html#/course/la2022-fall) · [2021](index.html#/course/la2021-fall) · [2020](index.html#/course/la2020-fall) · [2019](index.html#/course/la2019-fall) · [2018](index.html#/course/la2018-fall) · [2016](index.html#/course/la2016-spring) |
+| 電路學 | [2014](index.html#/course/circuit2014-fall) |
+
+## 最近補充
+
+| 內容 | 從這裡讀 |
+| --- | --- |
+| 2017 張凱威 TAAI 公開講稿 | [47 節、28 題、69 張圖與兩份 Notebook](index.html#/lesson/structured-prediction-kaiwei-taai2017)；[完整閱讀版](assets/readers/structured-prediction-kaiwei-taai2017.html)；[離線整包](assets/downloads/structured-prediction-kaiwei-taai2017.zip) |
+| 2017 電視劇六選一對話作業 | [42 節、24 題，從詞向量到 LSTM](index.html#/lesson/ml2017-fall-final-tv-conversation)；[完整閱讀版](assets/readers/ml2017-fall-final-tv-conversation.html)；[離線整包](assets/downloads/ml2017-fall-final-tv-conversation.zip) |
+| 2023 大型語言模型客座課 | [94 節、63 題、116 張圖與三份 Notebook](index.html#/lesson/llm-applications-guest-2023)；[完整閱讀版](assets/readers/llm-applications-guest-2023.html) |
+| 2020 BERT 作業原錄影 | [結構探針、中文問答與繳交重現](index.html#/lesson/bert-workshop-2020?section=probe-original-report-plan) |
+| 2023 程式合成客座課 | [101 節完整講義、52 題與六支原示範](index.html#/lesson/neural-program-synthesis-induction-2023)；[離線整包](assets/downloads/neural-program-synthesis-induction-2023.zip) |
+| 2020 線代六份程式作業 | [依年度接回六份實作](index.html#/lesson/linear-algebra-course-guide-2020?section=six-assignments)；[原碼、Notebook 與完整圖文](assets/readers/la2020-public-programming.html) |
+| 2016 原教材與學習地圖 | [29份原稿、六條閱讀路線與五份作業](index.html#/lesson/machine-learning-study-map-2016)；[53張原尺寸關鍵頁](assets/readers/ml2016-archive-key-pages.html) |
+| 2015 秋原教材壓縮包 | [32份原稿索引](index.html#/lesson/mlds2015-fall-course-guide?section=archive-index)，接 Neural Turing Machine、序列比較、Viterbi、MLN、RBM 與期末專題 |
+| RNN 的共享權重與聽力原例 | [三步 BPTT](index.html#/lesson/rnn?section=bptt-three-step-archive2016)；[金星聽力題的完整論述](index.html#/lesson/rnn?section=toefl-audio-archive2016) |
+| 2019 對抗攻擊與非監督作業 | [HW5：200張圖的攻擊與防禦](index.html#/lesson/ml2019-hw5-adversarial)；[HW7：表示、分群與七個報告問題](index.html#/lesson/ml2019-hw7-unsupervised) |
+| 2023 線性回歸作業 | [原資料、時間視窗、選模型與測試](assets/readers/la2023-hw5.html)；[完整程式與資料](assets/downloads/la2023-hw5-complete.zip) |
+| 2022 餘弦轉換作業 | [三題逐步講義](assets/readers/la2022-dct.html)；[原碼、測資與已執行 Notebook](assets/labs/la2022-dct-complete.zip) |
+| 歷年線代作業與課程安排 | [2020](index.html#/lesson/linear-algebra-course-guide-2020) · [2021](index.html#/lesson/linear-algebra-course-guide-2021) · [2022](index.html#/lesson/linear-algebra-course-guide-2022) · [2023](index.html#/lesson/linear-algebra-course-guide-2023) |
+| 電路學後半學期 | [2014完整課表](index.html#/course/circuit2014-fall)，依原順序讀穩態、暫態、功率、頻率響應與雙埠網路 |
+
+[先前完整更新紀錄](docs/updates-through-20261123.md)
+
+## 收錄規模
+
+| 項目 | 數量 |
+| --- | ---: |
+| 可閱讀講義 | 686 篇 |
+| 講義中的原課畫面、圖解與實驗圖 | 28,686 張 |
+| 歷年課程／學期 | 27 |
+| 已索引教材 | 2,315 份 |
+| 完成來源閱讀的影片 | 915／923 |
+| 完成來源閱讀的課表項目 | 1,694／1,801 |
+
+完整數據與各項閱讀紀錄在 [製作進度](index.html#/progress)；統計取自 [build-report.json](data/build-report.json)。
+
+來源待補清單列出 8 支影片與 107 個課表項目。課表中 93 項已有可讀講義入口，14 項等待原始教材；各項附上失效連結、權限限制、原片無聲或缺件名稱。可用課名、講義標題與缺件內容搜尋。
+
+## 檔案位置
+
+| 要找什麼 | 位置 |
+| --- | --- |
+| 直接閱讀、搜尋與做題 | [index.html](index.html) |
+| 獨立離線讀本 | [assets/readers](assets/readers/) |
+| 隨講義附的資料包 | [assets/labs](assets/labs/) 與 [assets/downloads](assets/downloads/)；每篇正文連到自己的下載 |
+| 已執行 Notebook | [notebooks](notebooks/) 與各講義的實作資料夾 |
+| 原課 PDF、PowerPoint、字幕與錄影 | [sources](sources/)；每篇的來源與時間索引可直接開啟 |
+| 講義原稿 | [content/lessons](content/lessons/) |
+| 作業原資料與數值實驗 | [datasets](datasets/)、[assignments](assignments/)、[experiments](experiments/) |
+| 製作與執行紀錄 | [PROJECT_NOTES.md](PROJECT_NOTES.md)、[sources/notes](sources/notes/) |
+
+## 在本機繼續製作
+
+開啟本地伺服器：
 
 ```bash
-python -m http.server 8000
+python scripts/serve.py
 ```
 
-啟動後在瀏覽器開啟 `http://localhost:8000/` 即可。
-
----
-
-## 七條推薦學習路線
-
-網站首頁（定義於 [`app.js`](app.js)）將龐雜的跨年度講義整理為 **7 條主題式學習路線**，可依需求從任一條切入：
-
-| 路線 ID | 路線名稱 | 收錄篇數 | 適合學習目標 |
-| :--- | :--- | :---: | :--- |
-| `foundations` | **機器學習基礎** | 235 | 從監督式學習、梯度下降、CNN、RNN 到強化學習與經典機器學習核心觀念 |
-| `train-small-model` | **訓練與調整小模型** | 256 | 深入理解優化器、泛化與正則化、微調、模型剪枝／蒸餾／壓縮與實作除錯 |
-| `local-llm` | **看懂本機模型與推論** | 76 | 掌握 Transformer、KV Cache、FlashAttention、位置編碼、推測解碼與推理模型 |
-| `coding-agent` | **設計與改善 Coding Agent** | 45 | 探索工具呼叫迴圈、規劃與反思、多 Agent 協作、長程記憶與安全／真實性評估 |
-| `speech` | **語音與語言** | 71 | 涵蓋 HMM、CTC、RNN-T、LAS、ASR、語音合成（Tacotron / Vocoder）與語音轉換 |
-| `generation` | **影像生成** | 42 | 橫跨 GAN、Wasserstein GAN、VAE、Diffusion / Flow Matching 與個人化微調 |
-| `linear-algebra` | **線性代數與降維** | 67 | 從線性組合、空間基底、座標變換、特徵對角化、SVD 到 PCA 與 PageRank |
-
----
-
-## 八大主題分類與內容分佈
-
-全部 `395` 篇講義依教學定位分為以下八大主題（對應網站分類標籤）：
-
-| 主題分類 | 篇數 | 代表內容 |
-| :--- | :---: | :--- |
-| **基礎與訓練** | 174 | 監督學習概念、優化與正則化、RNN / CNN / Self-Attention、強化學習與經典實作作業 |
-| **語音與語言** | 72 | 語音辨識（HMM、CTC、Transducer）、語音轉換與合成、詞向量、預訓練語言模型與 NLP 任務 |
-| **模型訓練與調整** | 39 | 領域對齊、終身／持續學習、少樣本與元學習（MAML）、Parameter-Efficient Fine-Tuning、知識編輯 |
-| **Agent 與評估** | 35 | Tool Use 與執行迴圈、研究與規劃 Agent、LLM 安全／偏見／幻覺檢測與評估陷阱 |
-| **影像生成** | 34 | GAN 理論與變體（WGAN、CycleGAN）、VAE 重參數化與異常偵測、擴散模型（DDPM / DDIM）與控制生成 |
-| **推論與架構** | 19 | KV Cache、FlashAttention、RoPE 與長上下文、SSM / Mamba、Speculative Decoding 與 Test-Time Scaling |
-| **深入專題** | 13 | 深度線性損失地形、神經網膜神經科學類比、可解釋性、通用近似定理與學習理論 |
-| **數學** | 9 | 微積分與線性代數核心直覺（線性系統、矩陣運算與數值檢驗基礎） |
-
----
-
-## 歷年課程追蹤清單（2014–2026）
-
-網站進度與課表模組共追蹤 `24` 個官方課程／學期錄影清單（詳見 [`data/production.json`](data/production.json)）：
-
-| 年份區間 | 主要課程系列 |涵蓋課表 |
-| :--- | :--- | :--- |
-| **2024–2026** | **生成式 AI 與新一代 ML 主課** | `ml2026-spring`、`genai-ml2025-fall`、`ml2025-spring`、`genai2024-spring` |
-| **2021–2023** | **新版機器學習與作業精講** | `ml2023-spring`、`ml2022-spring`、`ml2021-spring` |
-| **2019–2020** | **ML、DLHLP 語音語言專題** | `dlhlp2020-spring`、`ml2020-spring`、`ml2019-spring` |
-| **2015–2018** | **MLDS 與經典 ML 基礎課程** | `mlds2018-spring`、`mlds2017-spring`、`ml2017-fall`、`ml2017-spring`、`ml2016-fall`、`mlds2015-fall` |
-| **2016–2023** | **線性代數歷年完整系列** | `la2023-fall`、`la2022-fall`、`la2021-fall`、`la2020-fall`、`la2019-fall`、`la2018-fall`、`la2016-spring` |
-| **2014** | **早期電路學預備清單** | `circuit2014-fall` |
-
----
-
-## 互動實驗室、純文字練習與實驗重現
-
-### 1. 瀏覽器內嵌互動實驗面板（`assets/ui/`）
-
-講義正文中嵌入了 `21` 種由純前端 JavaScript 驅動的互動實驗面板（程式位於 [`assets/ui/`](assets/ui/)）：
-
-- **數學與空間直覺**（`math-labs.js`）：`gradient`、`projection`、`svd-rank`、`pca-direction`
-- **模型機制與架構**（`model-labs.js`）：`attention`、`rope`、`kv-cache`、`streaming-softmax`、`tensor-shape`、`zero-memory`
-- **生成式模型**（`generative-labs.js`）：`diffusion-steps`、`flow-matching`、`conditional-fid`
-- **訓練動態與 Agent**（`extra-labs.js` / `meta-lab.js` / `practice-labs.js`）：`agent-loop`、`self-correction`、`forgetting`、`task-vector`、`meta-initialization`、`rank-one-edit`、`rrf`、`speech-token`
-
-### 2. 純文字練習彙編（`notes/`）
-
-除站內每篇講義末尾的互動測驗外，[`notes/`](notes/) 目錄下也整理了四份獨立的題庫與詳解檔案，方便離線複習或列印演練：
-
-- [`gated-rnn-sequence-generation-2017-exercises.md`](notes/gated-rnn-sequence-generation-2017-exercises.md)（66 題）
-- [`policy-gradient-supplement-2018-exercises.md`](notes/policy-gradient-supplement-2018-exercises.md)（36 題）
-- [`q-learning-2018-exercises.md`](notes/q-learning-2018-exercises.md)（68 題）
-- [`reinforcement-learning-2016-exercises.md`](notes/reinforcement-learning-2016-exercises.md)（63 題）
-
-### 3. 本地實驗腳本與重建網站資料
-
-- **重現數值算例與小實驗**：部分講義附有對應的 Python 範例或可執行 Notebook，放在 `experiments/` 與相關程式目錄中，使用標準 Python 與 PyTorch 環境即可執行。
-- **修改講義後重建靜態資料**：當更新 `content/lessons/*.json` 或課程進度設定後，執行以下指令即可同步檢查 Schema 並重新產生 `data/` 底下的打包檔案：
+更新講義與課表後，重建網站資料：
 
 ```bash
 python scripts/build_site.py --strict
 ```
+
+[講義欄位說明](CONTENT_SCHEMA.md) · [老師歷年課程網站](https://speech.ee.ntu.edu.tw/~hylee/index.php) · [官方 YouTube 頻道](https://www.youtube.com/@HungyiLeeNTU/videos)

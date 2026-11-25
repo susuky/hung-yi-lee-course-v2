@@ -1,0 +1,933 @@
+{
+  "id": "mlds2017-imitation-gail",
+  "title": "2017 模仿學習（二）：判別器怎麼教會 actor？",
+  "topic": "基礎與訓練",
+  "summary": "把GAIL的標籤、occupancy與policy gradient接起來，完整讀懂文字生成、倒杏仁、停車場和道路/樹林規劃；附三組可重跑數值實驗。",
+  "level": "進階",
+  "minutes": 170,
+  "prerequisites": [
+    "mlds2017-imitation-bc-irl",
+    "mlds2017-a3c"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model",
+    "coding-agent"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "imitation2017-video",
+      "title": "MLDS 2017：Imitation Learning",
+      "year": 2017,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=rOho-2oJFeA",
+      "read": "全片0–4925.514秒14段gpt-transcribe全文；本篇約2800–4408秒。原片及內嵌GCL比較幀全讀看。"
+    },
+    {
+      "id": "imitation2017-course",
+      "title": "MLDS 2017春季官方課表：6/9 Imitation Learning",
+      "year": 2017,
+      "kind": "website",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/mlds/2017-spring.php",
+      "read": "官方完整課表與該列PDF/PPTX對照"
+    },
+    {
+      "id": "imitation2017-slides",
+      "title": "IRL (v3)：官方投影片與講者備註",
+      "year": 2017,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2017/Lecture/IRL%20(v3).pdf",
+      "pdf": "sources/pdf/imitation2017-irl-v3.pdf",
+      "read": "39頁PDF、39張PPTX及10份notes全部閱讀；本篇重點18–29頁。"
+    },
+    {
+      "id": "gail2016",
+      "title": "Generative Adversarial Imitation Learning",
+      "year": 2016,
+      "kind": "paper",
+      "url": "https://proceedings.neurips.cc/paper/2016/hash/cc7e2b878868cbae992d1fb743995d8f-Abstract.html",
+      "pdf": "sources/papers/math-imitation-gail-ho2016.pdf",
+      "read": "全文9頁；第6–8頁minimax、標籤、Algorithm1及九任務比較逐式核對",
+      "document_url": "https://arxiv.org/pdf/1606.03476"
+    },
+    {
+      "id": "gcl2016",
+      "title": "Guided Cost Learning: Deep Inverse Optimal Control via Policy Optimization",
+      "year": 2016,
+      "kind": "paper",
+      "url": "https://proceedings.mlr.press/v48/finn16.html",
+      "pdf": "sources/papers/math-imitation-gcl-finn16.pdf",
+      "read": "全文10頁；模型、importance、兩算法、表示及Table1全部核對",
+      "document_url": "https://proceedings.mlr.press/v48/finn16.pdf"
+    },
+    {
+      "id": "mail2016",
+      "title": "Model-Based Adversarial Imitation Learning",
+      "year": 2016,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/1612.02179v1",
+      "pdf": "sources/papers/imitation2017-model-based-baram2016v1.pdf",
+      "read": "v1全文9頁；重參數化、動態unroll、D定義與原始D cost"
+    },
+    {
+      "id": "parking2008",
+      "title": "Apprenticeship Learning for Motion Planning with Application to Parking Lot Navigation",
+      "year": 2008,
+      "kind": "paper",
+      "url": "https://ai.stanford.edu/~ddolgov/papers/abbeel_invrl_iros08.pdf",
+      "pdf": "sources/papers/imitation2017-parking-abbeel2008.pdf",
+      "read": "全文8頁與官方project頁；原始資料收集、七特徵/八權重、15組leave-one-out"
+    },
+    {
+      "id": "mmp2006",
+      "title": "Maximum Margin Planning",
+      "year": 2006,
+      "kind": "paper",
+      "url": "https://publications.ri.cmu.edu/storage/publications/pub_files/pub4/ratliff_nathan_2006_1/ratliff_nathan_2006_1.pdf",
+      "pdf": "sources/papers/imitation2017-maximum-margin-ratliff2006.pdf",
+      "read": "全文8頁；loss-augmentation與第6頁道路/樹林圖"
+    },
+    {
+      "id": "gcl-embedded",
+      "title": "官方PPTX內嵌GCL完整實機比較影片",
+      "year": 2016,
+      "kind": "video",
+      "url": "http://rll.berkeley.edu/gcl/",
+      "read": "87.533333秒完整內嵌影片與原課播放全部對照，板上數字逐幀讀取"
+    },
+    {
+      "id": "imitation2017-companion",
+      "title": "九組實驗：GAIL、未來回報與importance sampling",
+      "year": 2026,
+      "kind": "code",
+      "url": "experiments/imitation-2017/mechanisms.py",
+      "read": "全部九組實跑；本篇三組精確有限例子，12格Notebook完整重跑"
+    }
+  ],
+  "related": [
+    "mlds2017-imitation-bc-irl",
+    "mlds2017-imitation-transfer-skills",
+    "mlds2017-a3c"
+  ],
+  "updated": "2026-11-20",
+  "sections": [
+    {
+      "id": "from-irl-to-game",
+      "title": "不用先把整個 reward 解完，兩邊輪流進步",
+      "html": "<p>上一講的 IRL 每改一次 reward，就要再找「這套 reward 下最好的行為」。這一講把兩邊放進同一個迴圈：判別器看專家與學生的行為，學出哪裡還不像；學生拿這個訊號改善自己的策略；下一輪再讓判別器挑出新的差異。</p><p>原片從約 46:40 開始轉入 GAN，接著走到文字生成、機械手臂、停車場與地圖規劃。這篇把每個例子中「誰提供資料、誰更新、真正拿什麼當 reward」連起來。跟做使用同一份 <a href=\"assets/downloads/imitation-learning-2017.zip\">完整實驗 ZIP</a> 與 <a href=\"experiments/imitation-2017/imitation-learning-follow-along.ipynb\">Notebook</a>，其中三個實驗直接對應未來回報、GAIL 與 importance sampling。</p><figure><a href=\"assets/frames/rOho-2oJFeA/frame-002920.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-002920.webp\" alt=\"一般GAN的生成器對照與環境互動的actor\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>一般 GAN 由生成器產生資料；這裡由 actor 與環境共同產生整條軌跡。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=2920s\">48:40</a>）</figcaption></figure>"
+    },
+    {
+      "id": "generator-is-a-rollout",
+      "title": "這裡的生成器，包含一次真正的互動",
+      "html": "<p>畫圖的 GAN 往往把亂數 \\(z\\) 送進 \\(G\\)，一次吐出影像。模仿學習的「樣本」是一段行為：看見 \\(s_0\\)、選 \\(a_0\\)、環境轉到 \\(s_1\\)，接著再選下一步。策略的隨機性、初始狀態和環境動態共同決定軌跡分布。</p>\\[\\begin{gathered}\\Pr_\\theta(\\tau)=p_0(s_0)\\\\{}\\times\\prod_{t=0}^{T-1}\\pi_\\theta(a_t\\mid s_t)P(s_{t+1}\\mid s_t,a_t).\\end{gathered}\\]<p>原 GAIL 每一輪都讓學生去環境收一批軌跡。示範中的狀態可以拿來訓練判別器；學生當前會走到哪裡，則由這輪 rollout 告訴我們。這也接上前一講 BC 的分布偏移問題。</p><a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2017/Lecture/IRL%20(v3).pdf#page=19\">官方第 19 頁</a>"
+    },
+    {
+      "id": "two-d-steps",
+      "title": "判別器找差異，actor 把差異縮小",
+      "html": "<p>原課採「越像專家，分數越高」的約定。先收一批專家軌跡 \\(\\hat\\tau\\) 和學生軌跡 \\(\\tau\\)。更新 \\(D\\) 時，把前者推高、後者壓低；固定 \\(D\\) 後，更新 actor，讓自己產生的軌跡也拿高分。</p><p>兩次更新的資料看起來相似，參數卻不同。判別器步驟把軌跡當固定訓練樣本；actor 步驟固定判別器，改變下一次軌跡的分布。學生進步後要重收資料，否則判別器只記得上一代學生的弱點。</p><figure><a href=\"assets/frames/rOho-2oJFeA/frame-003020.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-003020.webp\" alt=\"判別器將專家軌跡推高，學生軌跡壓低\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>判別器更新：比較兩批已經收好的軌跡。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=3020s\">50:20</a>）</figcaption></figure><figure><a href=\"assets/frames/rOho-2oJFeA/frame-003060.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-003060.webp\" alt=\"actor嘗試提高自身軌跡的判別器分數\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>策略更新：固定判別器，學會產生它願意給高分的行為。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=3060s\">51:00</a>）</figcaption></figure><p>講者也提到可以換用 WGAN：critic 給實數分數，並受 1-Lipschitz 條件約束；critic 拉高專家、壓低學生，actor 則提高自己的分數。接下來的公式沿 GAIL 原論文使用二元分類的 log loss；若要接回 Wasserstein 的推導，可看<a href=\"#lesson/improved-gan-2017\">改良 GAN 講義</a>。</p>"
+    },
+    {
+      "id": "local-discriminator",
+      "title": "整段行為怎麼評？先把每一步看清楚",
+      "html": "<p>整段軌跡也可以送進 RNN，再由它給一個分數。講者改用局部判別器的理由很實際：專家示範通常不多，把每條完整序列只算成一個訓練例，容易記住那幾條示範。於是原課把軌跡評分拆成局部判別器 \\(d(s,a)\\)，再平均：</p>\\[D(\\tau)=\\frac1T\\sum_{t=1}^{T}d(s_t,a_t).\\]<p>比較固定長度 \\(T\\) 的軌跡時，\\(1/T\\) 只改變分數尺度，可以把局部 \\(d\\) 接成逐步 reward。若回合長度會隨動作改變，平均分數裡的 \\(1/T\\) 也跟著變，計算時就把完整的 \\(D(\\tau)\\) 留在軌跡目標中。</p><p>這樣每一筆 \\((s,a)\\) 都能成為分類訓練資料。判別器要看「在什麼狀態做什麼動作」；只看動作次數，會把在紅燈前停下和在路中央亂停混在一起。只看狀態的 imitation 方法另有假設，本講的 GAIL 以 state–action pair 為單位。</p><p>平均局部分數同時省掉整段序列判別器的建模需求。若兩條軌跡只是把相同的 pair 換個順序，這個平均分數會一樣；時間順序的後果，仍會透過環境轉移、走到的狀態和後續回報進入策略更新。</p><figure><a href=\"assets/frames/rOho-2oJFeA/frame-003200.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-003200.webp\" alt=\"局部判別器d接收狀態和動作，軌跡分數為各步平均\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先學會區分局部行為，再把這個評分接成策略的回報。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=3200s\">53:20</a>）</figcaption></figure>"
+    },
+    {
+      "id": "label-conventions",
+      "title": "先寫下 D 的正類，後面的正負號才有方向",
+      "html": "<p>原課的 \\(D_E\\) 把專家當正類；Ho 與 Ermon 的 GAIL 論文把學生當正類，以下記為 \\(D_L\\)。把兩者設成互補 \\(D_E=1-D_L\\)，就能逐項對上。</p><table><thead><tr><th>定義</th><th>專家標籤</th><th>學生標籤</th><th>學生最大化的 minimax reward</th></tr></thead><tbody><tr><td>\\(D_L=P(\\text{learner}\\mid s,a)\\)</td><td>0</td><td>1</td><td>\\(-\\log D_L\\)</td></tr><tr><td>\\(D_E=P(\\text{expert}\\mid s,a)\\)</td><td>1</td><td>0</td><td>\\(-\\log(1-D_E)\\)</td></tr></tbody></table><p>原課先用 \\(d(s,a)\\) 的原始分數說明流程；原論文的 log loss 則給出具體的 minimax 目標。另外常見的 non-saturating 選擇是最大化 \\(\\log D_E\\)。它與 \\(-\\log(1-D_E)\\) 都偏好專家高分，梯度的大小不同；本次程式採論文的 learner-positive 約定與 \\(-\\log D_L\\)。</p><p>實作時先把這張表放在 loss 旁邊。若標籤換了，reward 卻照抄舊式，策略會朝錯誤方向學。</p><a href=\"https://arxiv.org/pdf/1606.03476#page=6\">GAIL 第 6–7 頁</a>"
+    },
+    {
+      "id": "gail-objective",
+      "title": "把輪流更新寫成同一個目標",
+      "html": "<p>採 \\(D_L\\) 約定，先將 occupancy 正規化成總和為 1 的分布，GAIL 的核心是：</p>\\[\\begin{gathered}\\min_\\pi\\max_{D_L}V(\\pi,D_L),\\\\V(\\pi,D_L)\\\\=\\mathbb E_{d_\\pi}[\\log D_L(s,a)]\\\\{}+\\mathbb E_{d_E}[\\log(1-D_L(s,a))]\\\\{}-\\lambda H(\\pi).\\end{gathered}\\]<p>判別器最大化前兩項，學生則最小化自己那一項。因此 actor 最小化的 cost 是 \\(\\log D_L\\)，換成 reward 就是 \\(-\\log D_L\\)。\\(H(\\pi)\\) 是策略的 causal entropy：沿策略會到的狀態，平均 \\(-\\log\\pi(a\\mid s)\\)；以 \\(-\\lambda H\\) 放進最小化目標會鼓勵保留隨機性。</p><p>原論文使用未正規化的折扣 occupancy，並在推導中省去共同尺度。這裡固定使用正規化版本，\\(\\lambda\\) 也依同一尺度解讀。本次有限環境實驗設 \\(\\lambda=0\\)，可以直接追到分類 loss 與 occupancy 的關係。</p><a href=\"https://arxiv.org/pdf/1606.03476#page=6\">GAIL 式 14–16</a>"
+    },
+    {
+      "id": "occupancy",
+      "title": "學的是「會在哪裡做什麼」的分布",
+      "html": "<p>BC 在專家資料給定的狀態上，配對正確動作；GAIL 則比較策略自己走出來的 state–action 分布。用折扣 \\(\\gamma\\) 表示：</p>\\[\\begin{gathered}\\rho_\\pi(s,a)\\\\=\\sum_{t=0}^{\\infty}\\gamma^t\\Pr_\\pi(s_t=s,a_t=a),\\\\d_\\pi(s,a)=(1-\\gamma)\\rho_\\pi(s,a).\\end{gathered}\\]<p>\\(\\rho_\\pi\\) 的總量是 \\(1/(1-\\gamma)\\)，而 \\(d_\\pi\\) 的總量是 1。後面計算 JS divergence 時使用 \\(d\\)，因此不會讓 \\(\\gamma\\) 改變就順便改掉所有數值的尺度。</p><p>狀態的 occupancy 由環境流量決定：新一輪初始機率進來，加上前一個狀態沿策略轉移過來的機率。</p>\\[\\begin{gathered}d_s=(1-\\gamma)p_0+\\gamma P_\\pi^\\top d_s,\\\\d_\\pi(s,a)=d_s(s)\\pi(a\\mid s).\\end{gathered}\\]<p>這個式子也說明為什麼只比較專家狀態上的動作機率不夠：策略改一個動作，後面到訪哪些狀態也會跟著改。</p><a href=\"https://arxiv.org/pdf/1606.03476#page=3\">GAIL occupancy 推導</a>"
+    },
+    {
+      "id": "optimal-discriminator",
+      "title": "最佳判別器其實在比較兩邊的到訪比例",
+      "html": "<p>固定一組 \\((s,a)\\)，把 \\(x=d_\\pi(s,a)\\)、\\(y=d_E(s,a)\\) 代入分類目標 \\(x\\log D+y\\log(1-D)\\)。微分設為零：</p>\\[\\begin{gathered}\\frac{x}{D}-\\frac{y}{1-D}=0,\\\\D_L^*(s,a)=\\frac{d_\\pi(s,a)}{d_\\pi(s,a)+d_E(s,a)}.\\end{gathered}\\]<p>某個 pair 學生常做、專家少做，\\(D_L^*\\) 就接近 1，學生的 reward \\(-\\log D_L^*\\) 很小。若兩邊到訪分布相同，判別器在有資料的地方只能給 \\(1/2\\)。</p><p>令 \\(m=(d_\\pi+d_E)/2\\)，用慣常的半權重定義 \\(\\mathrm{JS}(p,q)=\\tfrac12\\mathrm{KL}(p\\Vert m)+\\tfrac12\\mathrm{KL}(q\\Vert m)\\)，代回後的最佳分類值是 \\(-\\log4+2\\mathrm{JS}(d_\\pi,d_E)\\)。原論文寫的 \\(D_{\\mathrm{JS}}\\) 沒有前面的二分之一；閱讀兩套公式時，把這個常數一起換回來就對得上。</p><a href=\"https://arxiv.org/pdf/1606.03476#page=6\">GAIL 第 6 頁的 JS 定義</a>"
+    },
+    {
+      "id": "score-function",
+      "title": "環境不給梯度，仍能用軌跡機率更新",
+      "html": "<p>原課接著問：actor 怎麼把 \\(D(\\tau)\\) 變大？先固定 \\(D\\)，把軌跡機率的微分改寫成 log derivative：</p>\\[\\begin{gathered}\\nabla_\\theta\\mathbb E_{\\tau\\sim\\pi_\\theta}[D(\\tau)]\\\\=\\mathbb E_{\\tau\\sim\\pi_\\theta}\\!\\left[D(\\tau)\\nabla_\\theta\\log\\Pr_\\theta(\\tau)\\right].\\end{gathered}\\]<p>環境轉移 \\(P\\) 與初始分布不含策略參數 \\(\\theta\\)，所以</p>\\[\\begin{gathered}\\nabla_\\theta\\log\\Pr_\\theta(\\tau)\\\\=\\sum_t\\nabla_\\theta\\log\\pi_\\theta(a_t\\mid s_t).\\end{gathered}\\]<p>收 \\(N\\) 條軌跡時，以樣本平均近似期望；原投影片把 \\(1/N\\) 收進學習率 \\(\\eta\\)。這條路不需要對遊戲或機械手臂的環境方程反傳，也能知道哪些行為在這批回合裡帶來較高分。</p><figure><a href=\"assets/frames/rOho-2oJFeA/frame-003300.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-003300.webp\" alt=\"policy gradient以整條軌跡分數加權log機率梯度\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原課用軌跡分數導出 likelihood-ratio 更新；接著再把訊號細分到每一步。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=3300s\">55:00</a>）</figcaption></figure>"
+    },
+    {
+      "id": "relative-credit",
+      "title": "分數低的行為，機率怎麼下降？",
+      "html": "<p>投影片用「分數高就增加機率，分數低就減少」描述更新。若所有分數都是正數，實際的 log-policy 梯度仍會透過 softmax 的共同分母改變相對機率；若要把每一步的好壞直接寫在係數上，就減去 baseline：</p>\\[\\begin{gathered}g_t=\\nabla_\\theta\\log\\pi_\\theta(a_t\\mid s_t),\\\\\\nabla_\\theta J=\\mathbb E\\!\\left[\\sum_t g_t\\bigl(G_t-b(s_t)\\bigr)\\right].\\end{gathered}\\]<p>baseline 在固定狀態下不依賴當步採樣動作，所以它的期望梯度是零。\\(G_t-b(s_t)>0\\) 表示這次比預期好；小於零表示比預期差。程式常用 \\(A(s,a)=Q(s,a)-V(s)\\) 當作這個 advantage。</p><p>若 reward 採折扣回報，總目標 \\(J=\\mathbb E\\sum_t\\gamma^t r_t\\) 對應的逐步式要包含外層 \\(\\gamma^t\\)，而 \\(G_t=\\sum_{k\\ge t}\\gamma^{k-t}r_k\\)。以折扣 occupancy 寫期望時，這個時間權重已收在 occupancy 裡。</p><a href=\"https://arxiv.org/pdf/1606.03476#page=7\">GAIL Algorithm 1 的 Q 加權更新</a>"
+    },
+    {
+      "id": "future-credit",
+      "title": "現在像專家，還得看這一步把未來帶去哪裡",
+      "html": "<p>原課在 policy gradient 頁特別補一句：同一條軌跡中的每一步可以有不同 value。早一步的動作會改變後面遇到的狀態，因此第 \\(t\\) 步應該看從現在往後的回報 \\(G_t\\)，而不是只看當下 \\(d(s_t,a_t)\\)。過去的 reward 已經發生，乘上當前動作 score function 的項取期望後為零。</p><p>課後實驗故意安排兩條路。左路第一步分數 0.7，很漂亮，後四步卻各 0.1；右路第一步只有 0.3，之後四步各 0.9。一次選路決定後面整段，總分分別是 1.1 與 3.9。</p>\\[\\begin{gathered}p_R=\\sigma(z),\\\\J(z)=(1-p_R)\\,1.1+p_R\\,3.9.\\end{gathered}\\]<p>在 \\(p_R=0.5\\) 時，完整回報梯度是 \\(0.5(1-0.5)(3.9-1.1)=0.7\\)；只看當步的梯度卻是 \\(0.25(0.3-0.7)=-0.1\\)，兩者方向相反。</p><figure><a href=\"assets/frames/rOho-2oJFeA/frame-003480.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-003480.webp\" alt=\"policy gradient頁標示同一軌跡的步驟可以具有不同value\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每一步的信用分配，要追到那一步之後的結果。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=3480s\">58:00</a>）</figcaption></figure>"
+    },
+    {
+      "id": "future-credit-result",
+      "title": "同樣更新 40 次，短視的策略真的走向另一邊",
+      "html": "<p>兩種算法都從 \\(z=0\\) 起跑，學習率 0.5，使用精確期望梯度，更新 40 次。完整回報把選右路機率推到 0.980397，真實期望總分 3.845113；只看當步則把選右路機率壓到 0.165895，真實總分降到 1.564507。</p><p>看圖時把左邊的「選哪條路」與右邊的「整段結果」一起讀。短視策略照自己的當步目標前進，最後卻離我們要的完整軌跡更遠。你可以在 Notebook 改四個未來 reward，直接找出兩種梯度開始分歧的條件。</p><figure><a href=\"assets/experiments/imitation-2017/delayed-credit.png\"><img src=\"assets/experiments/imitation-2017/delayed-credit.png\" alt=\"完整回報與只看當步的選路機率、真實總分曲線\" width=\"1634\" height=\"584\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一個選路問題、同樣 40 次更新；右側都用完整五步回報評分。（<a href=\"experiments/imitation-2017/results/results.json\">本次實際執行數值</a>）</figcaption></figure>"
+    },
+    {
+      "id": "gail-algorithm",
+      "title": "照原論文跑一輪：收資料、訓練 D、更新策略",
+      "html": "<p>GAIL Algorithm 1 的次序很清楚：拿目前策略收 rollout；用新學生資料與專家資料更新判別器；固定新的判別器，把 \\(\\log D_L(s,a)\\) 當 cost，做一次 TRPO policy update；回到環境再收下一批。</p><p>原論文對 \\(D\\) 使用 Adam，對策略使用 TRPO 的 KL 約束 natural-gradient 步驟。約束控制新舊策略在這批到訪狀態上的距離，讓帶有採樣雜訊的更新不至於一下跳太遠。策略更新還可加 entropy 項，強度由 \\(\\lambda\\) 控制。</p><figure><a href=\"assets/figures/imitation-2017/gail-algorithm.webp\"><img src=\"assets/figures/imitation-2017/gail-algorithm.webp\" alt=\"GAIL Algorithm1逐列列出rollout、D更新和TRPO\" width=\"1215\" height=\"540\" loading=\"lazy\" decoding=\"async\"></a><figcaption>策略步驟使用 cost log D；若程式習慣最大化 reward，就改成負號。（<a href=\"https://arxiv.org/pdf/1606.03476#page=7\">原論文第 7 頁</a>）</figcaption></figure><figure><a href=\"assets/frames/rOho-2oJFeA/frame-003540.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-003540.webp\" alt=\"課堂GAIL演算法的輸入與三步迴圈\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原課以「專家高分」寫同一個交替過程；這張流程與原論文的標籤表一起讀。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=3540s\">59:00</a>）</figcaption></figure>"
+    },
+    {
+      "id": "finite-mdp",
+      "title": "把環境縮成三個狀態，整個 GAIL 就看得見",
+      "html": "<p>跟做實驗建立三個狀態、兩個動作的有限 MDP。初始狀態固定為 \\(s_0\\)，\\(\\gamma=0.95\\)。下表每列是選定 state–action 後，下一步到三個狀態的機率，列和都是 1。</p><table><thead><tr><th>當前狀態</th><th>動作</th><th>\\(P(s_0)\\)</th><th>\\(P(s_1)\\)</th><th>\\(P(s_2)\\)</th></tr></thead><tbody><tr><td>s0</td><td>a0</td><td>.15</td><td>.85</td><td>0</td></tr><tr><td>s0</td><td>a1</td><td>.20</td><td>0</td><td>.80</td></tr><tr><td>s1</td><td>a0</td><td>.20</td><td>.80</td><td>0</td></tr><tr><td>s1</td><td>a1</td><td>0</td><td>.15</td><td>.85</td></tr><tr><td>s2</td><td>a0</td><td>.70</td><td>0</td><td>.30</td></tr><tr><td>s2</td><td>a1</td><td>0</td><td>.10</td><td>.90</td></tr></tbody></table><p>專家在三個狀態選 \\(a_0\\) 的機率依序為 0.90、0.85、0.80；學生初始各為 0.5。這裡可直接解線性方程得到 occupancy 與 \\(Q,V\\)，因此整段沒有 rollout 採樣誤差。學生與判別器各是一個 \\(3\\times2\\) 參數表，這讓每個更新都能對照到一格數字。</p><a href=\"experiments/imitation-2017/mechanisms.py\">mdp_tensors、occupancy、exact_values</a>"
+    },
+    {
+      "id": "finite-update",
+      "title": "固定哪一個量？照這段程式看",
+      "html": "<p>每次 actor 更新前，判別器做 5 次 Adam，學習率 0.05；actor 使用 SGD 0.3，共 800 次，seed 2017、float64。判別器 loss 用兩邊的精確 occupancy 加權：</p><pre><code>loss_d = -(d * F.logsigmoid(d_logits)\n           + expert_d * F.logsigmoid(-d_logits)).sum()\n# learner positive; expert negative</code></pre><p>接著固定判別器，把 reward 解成 \\(V,Q\\)，並以 advantage 更新策略：</p><pre><code>with torch.no_grad():\n    reward = -F.logsigmoid(d_logits)\n    v, q = exact_values(pi, reward, transition, gamma)\n    advantage = q - v[:, None]\nopt_pi.zero_grad()\nactor_loss = -(d.detach() * logits.log_softmax(-1)\n               * advantage.detach()).sum()\nactor_loss.backward()\nopt_pi.step()</code></pre><p>這是 score-function surrogate：更新時把這輪到訪權重與 advantage 視為固定量，只對 log-policy 微分。另一條檢查路徑直接微分精確回報的線性方程，兩種梯度最大差 \\(6.52\\times10^{-16}\\)。本實驗以小型 SGD 讓更新可追蹤；原論文的 policy step 使用上節的 TRPO。</p>"
+    },
+    {
+      "id": "finite-result",
+      "title": "最後六個格子的到訪比例對齊了",
+      "html": "<p>800 次更新後，學生選 \\(a_0\\) 的機率為 0.899928、0.850027、0.799899。比較的是完整 state–action occupancy，結果如下：</p><table><thead><tr><th>pair</th><th>專家 occupancy</th><th>學生 occupancy</th></tr></thead><tbody><tr><td>s0,a0</td><td>0.237401590</td><td>0.237381825</td></tr><tr><td>s0,a1</td><td>0.026377954</td><td>0.026396838</td></tr><tr><td>s1,a0</td><td>0.497224249</td><td>0.497228532</td></tr><tr><td>s1,a1</td><td>0.087745456</td><td>0.087727651</td></tr><tr><td>s2,a0</td><td>0.121000600</td><td>0.120996892</td></tr><tr><td>s2,a1</td><td>0.030250150</td><td>0.030268261</td></tr></tbody></table><p>標準 JS 降到 \\(3.72046\\times10^{-9}\\)，total variation 為 \\(4.12775\\times10^{-5}\\)。六格 \\(D_L\\) 接近 0.5，因為兩邊在這個環境中的到訪頻率已接近。</p><p>圖左是 JS 曲線，中間比較三個狀態選 a0 的機率，右側熱圖列出學生六格 normalized occupancy。保存結果另外列出每格判別器分數，以及它和當下 \\(D_L^*=d_\\pi/(d_\\pi+d_E)\\) 的差距。完整參數保存在 ZIP 的 <code>results/gail-tables.pt</code>；Notebook 會重算 occupancy 質量與 flow equation，再重新畫圖。</p><figure><a href=\"assets/experiments/imitation-2017/gail-occupancy.png\"><img src=\"assets/experiments/imitation-2017/gail-occupancy.png\" alt=\"GAIL的JS曲線、策略機率比較與六格occupancy熱圖\" width=\"1919\" height=\"584\" loading=\"lazy\" decoding=\"async\"></a><figcaption>三狀態、兩動作，800 次 actor 更新，每次前置 5 次 D 更新；所有分布用精確方程計算。（<a href=\"experiments/imitation-2017/results/results.json\">本次實際執行數值</a>）</figcaption></figure>"
+    },
+    {
+      "id": "paper-benchmarks",
+      "title": "原論文的九個任務，縱軸要這樣讀",
+      "html": "<p>GAIL 的原實驗包含 Cartpole、Acrobot、Mountain Car、HalfCheetah、Hopper、Walker、Ant、Humanoid 與 Reacher。每種方法使用相同大小的策略網路：兩個 100-unit 隱藏層、tanh；判別器也用同樣架構。每條專家示範取約 50 個 state–action pair，橫軸是提供的示範軌跡數。</p><p>縱軸把真實環境的負 cost 重新縮放，使專家等於 1、隨機策略等於 0。因此 0.7 是這個標準化表現尺度上的位置。除 Humanoid 外，每組重跑 5–7 個 seed，陰影是標準差。BC 用 70%／30% 訓練驗證切分，Adam、batch 128，以驗證誤差停止下降選擇訓練長度。</p><figure><a href=\"assets/figures/imitation-2017/gail-benchmarks.webp\"><img src=\"assets/figures/imitation-2017/gail-benchmarks.webp\" alt=\"GAIL八個主圖與Reacher的entropy比較\" width=\"1212\" height=\"489\" loading=\"lazy\" decoding=\"async\"></a><figcaption>所有曲線先對齊 expert=1、random=0；Reacher 的獨立圖比較 entropy 係數。（<a href=\"https://arxiv.org/pdf/1606.03476#page=8\">原論文第 8 頁</a>）</figcaption></figure>"
+    },
+    {
+      "id": "data-and-interaction",
+      "title": "專家示範很省，環境互動卻還很多",
+      "html": "<p>原論文中，GAIL 在多個控制任務以少量示範接近專家；Reacher 上 BC 的示範效率更好。Reacher 加 \\(\\lambda=10^{-3}\\) 的 causal entropy 有改善，其餘任務的主結果使用 \\(\\lambda=0\\)。這些差異值得保留，因為任務本身會決定「直接學動作」已經能做到多少。</p><p>作者也分開統計兩種資料成本：GAIL 節省專家軌跡，但在訓練環境中仍需大量 rollout，其數量與 TRPO 從真實 reward 訓練專家相近。若有現成示範，先以 BC 初始化策略，可以從已有的合理行為起跑；這是論文提出的改善方向。</p><table><thead><tr><th>方法</th><th>訓練時向專家要什麼</th><th>學生如何取得後續學習訊號</th></tr></thead><tbody><tr><td>BC</td><td>既有 state–action 標籤</td><td>在資料上做 supervised learning</td></tr><tr><td>DAgger</td><td>學生新到狀態上的正確動作</td><td>累積新標籤後重新訓練</td></tr><tr><td>GAIL</td><td>既有專家軌跡</td><td>自己 rollout，由判別器給局部 cost/reward</td></tr></tbody></table><a href=\"https://arxiv.org/pdf/1606.03476#page=8\">GAIL Discussion</a>"
+    },
+    {
+      "id": "irl-and-adversary",
+      "title": "為什麼這個 GAN 迴圈也能看成 IRL？",
+      "html": "<p>固定策略時，判別器找出專家比學生更好的評分方向；固定判別器時，策略把這個評分當 reward 來學。這與 IRL「調 reward，再解 policy」的角色相同，只是以交替梯度步驟把兩件事接起來。</p><p>前一講的線性 IRL 先手工挑 \\(f(s,a)\\)，學 \\(w^\\top f(s,a)\\)。若選的特徵漏掉關鍵行為，再怎麼配權重都難以分清。GAIL 用神經網路判別器學這個比較函數，讓模型能隨資料建立較複雜的區分。</p><p>GAIL 論文進一步把 cost regularizer 的選擇，轉成 occupancy 差異的懲罰：線性 cost 集合會得到 feature matching；特定的 GAN regularizer 則得到前面推導的 JS 目標。讀到這裡，原課說「這其實就是 reward function」就有了精確位置：它是交替優化中提供策略學習訊號的函數。</p><figure><a href=\"assets/frames/rOho-2oJFeA/frame-003660.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-003660.webp\" alt=\"原課將判別器更新連到reward learning，actor連到RL\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>判別器與 reward learner 的角色對照。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=3660s\">61:00</a>）</figcaption></figure><a href=\"https://arxiv.org/pdf/1606.03476#page=4\">GAIL 第 4–6 頁</a>"
+    },
+    {
+      "id": "model-based-path",
+      "title": "如果學到環境模型，還有另一條梯度路",
+      "html": "<p>Model-based Adversarial Imitation Learning 把動態寫成可微分近似 \\(s_{t+1}=f(s_t,a_t)\\)，再把 Gaussian 動作寫成 \\(a_t=\\mu_\\theta(s_t)+\\sigma_\\theta(s_t)\\epsilon_t\\)。固定抽到的 \\(\\epsilon_t\\) 後，動作與下一狀態都接進同一張計算圖。</p>\\[\\begin{gathered}\\frac{dD(s_t,a_t)}{d\\theta}\\\\=\\frac{\\partial D}{\\partial a_t}\\frac{da_t}{d\\theta}+\\frac{\\partial D}{\\partial s_t}\\frac{ds_t}{d\\theta},\\\\\\frac{ds_{t+1}}{d\\theta}=f_s\\frac{ds_t}{d\\theta}+f_a\\frac{da_t}{d\\theta}.\\end{gathered}\\]<p>未來判別器分數因此能沿 \\(f\\) 反傳到較早的動作。前面的 model-free policy gradient 透過 \\(Q\\) 或 return-to-go 計入未來；這裡改走 pathwise derivative，效果取決於學到的動態模型及其梯度有多準確。</p><p>該論文的 \\(D\\) 也是「學生高分」，實際最小化折扣後的 \\(D(s,a)\\) 總和；它採原始機率當 cost，與前面 GAIL 的 \\(\\log D\\) 是不同的選擇。作者在 Hopper、Walker，以每組 4／11／18／25 條、每條 1,000 步的示範比較 BC、GAIL、MAIL。</p><figure><a href=\"assets/figures/imitation-2017/model-based-unroll.webp\"><img src=\"assets/figures/imitation-2017/model-based-unroll.webp\" alt=\"MAIL把策略、隨機重參數化、動態模型和判別器展開\" width=\"1212\" height=\"699\" loading=\"lazy\" decoding=\"async\"></a><figcaption>綠色路徑把動作梯度傳回策略；藍色路徑把未來狀態的梯度往前傳。（<a href=\"https://arxiv.org/pdf/1612.02179v1#page=6\">原論文第 6 頁</a>）</figcaption></figure>"
+    },
+    {
+      "id": "poem-prefix",
+      "title": "「床前明月光」就是一條專家軌跡",
+      "html": "<p>原課把詩句生成拉回來：observation 是目前前綴，action 是下一個字。專家示範「床前明月光」會變成 \\((\\text{BOS},\\text{床})\\)、\\((\\text{床},\\text{前})\\)、\\((\\text{床前},\\text{明})\\)，一路往後。</p><p>maximum likelihood／teacher forcing 就是在這些專家前綴上學正確下一字，也就是 BC。生成時若先寫錯一字，後面看到的前綴已經換成自己造出的狀態，分布偏移與自駕車偏離路中央的問題相通。</p><p>把完整句子交給判別器，就能用整句品質回饋生成策略。字詞採樣是離散動作，通常無法沿選中字詞的操作直接求導，於是使用 policy gradient；若目前只有半句，可以用後續 rollout 估計完成後的評分。原課在這裡點名 SeqGAN，說明從逐字模仿走向序列層級回饋的方向。</p><figure><a href=\"assets/frames/rOho-2oJFeA/frame-003780.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-003780.webp\" alt=\"原課將床前明月光拆成前綴與下一字的示範\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每個前綴是 observation，下一個字是 action；teacher forcing 使用專家前綴。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=3780s\">63:00</a>）</figcaption></figure>"
+    },
+    {
+      "id": "chat-prefix",
+      "title": "聊天機器人再多帶一個輸入條件",
+      "html": "<p>問句是「how are you」，示範回答是「I am fine」。每一步的 observation 都保留問句，再接上目前回答前綴：\\((input,\\text{BOS})\\to I\\)、\\((input,I)\\to am\\)、\\((input,I\\,am)\\to fine\\)。</p><p>因此判別器若要評估答得是否合宜，也需要看問句與答案的關係。只把答案拿去分真假，模型可能學出流暢卻答非所問的句子。把語言模型寫成策略後，學習訊號可以從逐字標籤延伸到整段對話條件下的回答品質。</p><p>原課用這個例子串回之前的生成模型內容。跟做時沿著「輸入條件、當前前綴、下一詞、完成後分數」四個位置檢查資料如何流動。</p><figure><a href=\"assets/frames/rOho-2oJFeA/frame-003900.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-003900.webp\" alt=\"how are you對應I、am、fine三次條件生成\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>問句一路留在 observation 裡，回答前綴則隨每次動作變長。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=3900s\">65:00</a>）</figcaption></figure>"
+    },
+    {
+      "id": "gcl-human-teaching",
+      "title": "手把手教機器人放盤子，為什麼值得學 cost？",
+      "html": "<p>原片接著播放 Guided Cost Learning。人在旁邊握住機械手臂，示範如何把盤子輕放進架子。這種 kinesthetic teaching 留下的是狀態與動作軌跡；設計 reward 的難處在於「到達位置」還包含輕放、避碰與接觸細節。</p><p>原論文記錄過一個很具體的失敗：手寫 cost 讓動作又快又猛，學習時弄裂了盤子。作者改用人類示範學 cost，再讓控制器依這套 cost 改善動作。課堂影片字幕寫 20 次示範；論文的實機設定記為每個任務 25–30 次 human demonstrations，兩份數字各自對應其展示與實驗敘述。</p><figure><a href=\"assets/frames/rOho-2oJFeA/frame-003960.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-003960.webp\" alt=\"人握住機械手臂示範把盤子放入架子\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>示範先提供怎麼接近、怎麼放的軌跡，模型再學出沿路的 cost。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=3960s\">66:00</a>）</figcaption></figure><p>放盤子短片依序比較手寫 cost、Relative Entropy IRL、GCL 共同學出的 controller，以及拿 GCL cost 重新最佳化的 controller。畫面標成 <em>RelEnt IRL</em> 的那段，是另一套由示範學 cost 的方法；它在這個任務的原論文表格為 0%。後面的 GCL controller 和重新最佳化兩種操作則都完成放盤子。</p><figure><a href=\"assets/frames/rOho-2oJFeA/frame-003969.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-003969.webp\" alt=\"手寫cost訓練出的機械手臂正將盤子移向盤架\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先看手寫 cost 學得的動作；論文另記錄它在訓練時動作過猛，曾弄裂盤子。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=3969s\">66:09</a>）</figcaption></figure><figure><a href=\"assets/frames/rOho-2oJFeA/frame-003975.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-003975.webp\" alt=\"Relative Entropy IRL以學得cost控制機械手臂放盤子\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這段比較方法標為 Relative Entropy IRL，以學得的 cost 求控制器。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=3975s\">66:15</a>）</figcaption></figure><figure><a href=\"assets/frames/rOho-2oJFeA/frame-003981.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-003981.webp\" alt=\"Guided Cost Learning學得的controller執行放盤子\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>保留下來的 controller 可以直接執行這個任務。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=3981s\">66:21</a>）</figcaption></figure><a href=\"https://proceedings.mlr.press/v48/finn16.pdf#page=7\">GCL 實機方法與盤子失敗例子</a><figure><a href=\"assets/frames/rOho-2oJFeA/frame-003987.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-003987.webp\" alt=\"以GCL學得cost重新最佳化的控制器完成放盤子\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一個放盤子任務，再看 minimizing learned cost 的操作；後文用 reopt. 稱呼這個版本。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=3987s\">66:27</a>）</figcaption></figure>"
+    },
+    {
+      "id": "gcl-likelihood",
+      "title": "讓好軌跡機率高：低 cost 進入指數",
+      "html": "<p>GCL 使用 maximum-entropy inverse optimal control 的軌跡模型：</p>\\[\\begin{gathered}p_\\theta(\\tau)=\\frac{\\exp[-c_\\theta(\\tau)]}{Z_\\theta},\\\\c_\\theta(\\tau)=\\sum_t c_\\theta(x_t,u_t).\\end{gathered}\\]<p>低 cost 的軌跡較常被選；\\(Z_\\theta\\) 把所有可行軌跡的權重加總，使機率正規化。對專家資料做 maximum likelihood，相當於最小化</p>\\[\\begin{gathered}\\mathcal L_{\\mathrm{IOC}}(\\theta)\\\\=\\frac1N\\sum_{\\tau_i\\in D_E}c_\\theta(\\tau_i)+\\log Z_\\theta.\\end{gathered}\\]<p>第一項把示範 cost 壓低；第二項把其他軌跡一併納入比較。若整個世界所有軌跡的 cost 都平移相同常數，正規化會抵消這個變動，所以真正學的是相對偏好。</p><a href=\"https://proceedings.mlr.press/v48/finn16.pdf#page=3\">GCL 第 3–4 頁</a>"
+    },
+    {
+      "id": "gcl-importance",
+      "title": "抽樣不均勻，就要除以抽到它的機率",
+      "html": "<p>軌跡太多，無法直接算 \\(Z_\\theta\\)。若以 proposal \\(q(\\tau)\\) 抽樣，可用 importance sampling：</p>\\[Z_\\theta\\approx\\frac1M\\sum_{j=1}^{M}\\frac{\\exp[-c_\\theta(\\tau_j)]}{q(\\tau_j)}.\\]<p>某條軌跡原本就很容易從 \\(q\\) 抽到，不能再因為它出現很多次而多算一份偏好。分母 \\(q(\\tau_j)\\) 正是這個修正。</p><p>將 \\(w_j=\\exp[-c_\\theta(\\tau_j)]/q(\\tau_j)\\) 正規化為 \\(\\tilde w_j=w_j/\\sum_k w_k\\)，固定這批抽樣分布時，cost gradient 為</p>\\[\\begin{aligned}\\nabla_\\theta\\mathcal L_{\\mathrm{IOC}}&=\\frac1N\\sum_{\\tau_i\\in D_E}\\nabla_\\theta c_\\theta(\\tau_i)\\\\&\\quad-\\sum_j\\tilde w_j\\nabla_\\theta c_\\theta(\\tau_j).\\end{aligned}\\]<p>它仍是「專家特徵減去目前模型所偏好特徵」的形狀，只是 cost 可以由神經網路表示，背景期望也用帶權樣本估計。</p><a href=\"https://proceedings.mlr.press/v48/finn16.pdf#page=4\">GCL importance-sampling 推導</a>"
+    },
+    {
+      "id": "importance-numbers",
+      "title": "三種軌跡，就足以看見漏掉分母的後果",
+      "html": "<p>跟做設三條軌跡 cost 為 0.2、1、2，proposal 分別為 0.1、0.3、0.6；1,000 個樣本的次數固定成 100、300、600，刻意消除抽樣波動。精確的 \\(\\exp(-c)/Z\\) 與有除 \\(q\\) 的估計一致：</p><table><thead><tr><th>軌跡</th><th>cost</th><th>proposal</th><th>精確／正確加權</th><th>漏除 q</th></tr></thead><tbody><tr><td>A</td><td>0.2</td><td>0.1</td><td>0.619338</td><td>0.299421</td></tr><tr><td>B</td><td>1.0</td><td>0.3</td><td>0.278286</td><td>0.403615</td></tr><tr><td>C</td><td>2.0</td><td>0.6</td><td>0.102376</td><td>0.296964</td></tr></tbody></table><p>最低 cost 的 A，本來應拿 61.93% 機率；漏掉 proposal correction 後反而變成 B 最大。錯誤來自把抽樣器的偏好混進了 cost model。</p><p>程式另用 \\(\\theta=(0.2,1)\\)、特徵 \\((1,0),(0,1),(0,2)\\) 與專家比例 \\((0.5,0.3,0.2)\\) 計算 gradient，得到 \\((-0.119337762,\\ 0.216961918)\\)。中央差分獨立核對的最大差為 \\(1.10\\times10^{-10}\\)。</p><figure><a href=\"assets/experiments/imitation-2017/importance-weights.png\"><img src=\"assets/experiments/imitation-2017/importance-weights.png\" alt=\"三種軌跡的精確分布、正確importance估計與漏除proposal結果\" width=\"1334\" height=\"584\" loading=\"lazy\" decoding=\"async\"></a><figcaption>固定 100／300／600 次抽樣後，差異完全來自加權公式。（<a href=\"experiments/imitation-2017/results/results.json\">本次實際執行數值</a>）</figcaption></figure>"
+    },
+    {
+      "id": "gcl-adaptive-loop",
+      "title": "cost 會改，取樣的控制器也跟著改",
+      "html": "<p>若一直從同一個差策略抽樣，資料可能長期落在遠離專家的區域。GCL 每輪用目前 controller 產生新樣本，把它們加入累積背景資料，更新 cost，再用新的 cost 改善 controller。</p><p>控制器是隨時間變化的 linear-Gaussian \\(q(u_t\\mid x_t)\\)。方法由樣本擬合局部線性動態，以修改過的 LQR backward pass 更新策略，並用 KL constraint 控制新舊軌跡分布的距離。採 maximum-entropy policy objective，讓取樣逐步靠近 \\(\\exp[-c_\\theta(\\tau)]\\) 所偏好的區域。</p><p>這個取樣策略就是名稱中 guided 的意思：學到的 cost 指引去哪裡收資料，新資料再改善 cost。它同時產出 cost 與可執行的 controller。</p><figure><a href=\"assets/figures/imitation-2017/gcl-loop.webp\"><img src=\"assets/figures/imitation-2017/gcl-loop.webp\" alt=\"Guided Cost Learning交替收樣本、更新cost與controller\" width=\"717\" height=\"375\" loading=\"lazy\" decoding=\"async\"></a><figcaption>背景樣本累積保留；下一輪由改善後的 controller 收集新軌跡。（<a href=\"https://proceedings.mlr.press/v48/finn16.pdf#page=1\">原論文第 1 頁</a>）</figcaption></figure>"
+    },
+    {
+      "id": "gcl-background",
+      "title": "舊資料與示範都放進背景比較",
+      "html": "<p>累積資料來自不同輪的 \\(q_1,q_2,\\ldots,q_K\\)。GCL 用 fusion distribution 估計樣本密度，例如等權混合 \\(q_{\\mathrm{mix}}(\\tau)=K^{-1}\\sum_k q_k(\\tau)\\)，再用 \\(1/q_{\\mathrm{mix}}(\\tau)\\) 做 importance correction。</p><p>Algorithm 2 每個 stochastic minibatch 還會把這批示範加入背景集合。論文指出，小 batch 若沒有包含示範，目標可能出現無界的方向。示範的真實生成分布未知，作者以單一 Gaussian trajectory distribution 的經驗平均與變異估計它，供 importance weight 使用。</p><p>因此完整實作要一起保留「軌跡、它來自哪個 controller、各 proposal 對它的密度」，才能在 cost 更新時正確重用舊樣本。前面的三軌跡實驗就是這個分母作用的最小可算版本。</p><a href=\"https://proceedings.mlr.press/v48/finn16.pdf#page=5\">GCL 第 5 頁、Algorithm 2</a>"
+    },
+    {
+      "id": "gcl-cost-network",
+      "title": "cost 網路還需要時間上的約束",
+      "html": "<p>GCL 的神經 cost 先從狀態產生特徵 \\(y_t\\)，再寫成 \\(\\|Ay_t+b\\|^2+w_u\\|u_t\\|^2\\)。扭矩懲罰 \\(w_u\\) 固定，其餘參數學習。模擬實驗使用兩層、每層 24–52 個 ReLU unit，讓 cost 能表現比手工線性特徵更複雜的形狀。</p><p>作者加了一項時間平滑懲罰：</p>\\[\\sum_t\\big[(c_{t+1}-c_t)-(c_t-c_{t-1})\\big]^2.\\]<p>它抑制 cost 斜率忽快忽慢，讓重新規劃時比較好用。針對接近單一目標的任務，原文另列 \\(\\sum_t[\\max(0,c_t-c_{t-1}-1)]^2\\)。依印出的式子，超過前一步 1 單位的上升會受罰；文中以鼓勵朝目標單調前進描述這個設計。</p><p>視覺倒料任務先從示範影像訓練 autoencoder，取出精簡的 feature points 與速度，和機械手臂狀態一起餵給 cost。原論文也報告直接用原始像素學 cost 的嘗試未成功，因此這個實驗的視覺輸入有明確的前處理。</p><a href=\"https://proceedings.mlr.press/v48/finn16.pdf#page=5\">GCL 第 5–8 頁的表示與正則化</a>"
+    },
+    {
+      "id": "gcl-pouring",
+      "title": "倒杏仁要學會先移動，再傾斜",
+      "html": "<p>倒料時，手上的杯子先保持直立，移到目標杯附近後才傾斜。目標杯的位置從影像特徵取得，因此模型要把「看到的杯子在哪裡」與自己的手臂姿態連起來。只學一條固定手臂曲線，換杯子位置就會出問題。</p><p>原片先顯示人類示範，再展示兩個新杯子位置的比較。Relative Entropy IRL 在這兩個位置標成 0% 與 20%；GCL 同時學 cost 與 controller 的結果為 73% 與 96%；把學到的 cost 拿去重新最佳化新 controller，則為 68% 與 0%。</p><figure><a href=\"assets/frames/rOho-2oJFeA/frame-003996.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-003996.webp\" alt=\"人帶著機械手臂示範倒杏仁\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先看示範如何把移動與傾斜分成前後兩段。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=3996s\">66:36</a>）</figcaption></figure><figure><a href=\"assets/frames/rOho-2oJFeA/frame-004008.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-004008.webp\" alt=\"Relative Entropy IRL第一個杯子位置成功率0%\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>第一個位置的比較從相同任務開始。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=4008s\">66:48</a>）</figcaption></figure><figure><a href=\"assets/frames/rOho-2oJFeA/frame-004014.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-004014.webp\" alt=\"Relative Entropy IRL第二個杯子位置成功率20%\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>換位置後仍需從視覺與動作的關係判斷何時倒料。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=4014s\">66:54</a>）</figcaption></figure>"
+    },
+    {
+      "id": "gcl-controllers-and-cost",
+      "title": "同一組結果裡，q 與 reopt. 回答不同操作",
+      "html": "<p><strong>GCL \\(q(u_t\\mid x_t)\\)</strong> 保留在該任務實例上與 cost 一起學出的 controller；<strong>GCL reopt.</strong> 則拿已學好的 cost，在新條件下重新求一個 controller。課堂影片把這兩種操作放在一起，正好看出 learned cost 對新位置的泛化程度。</p><figure><a href=\"assets/frames/rOho-2oJFeA/frame-004020.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-004020.webp\" alt=\"GCL學得controller在第一個杯子位置成功率73%\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這段使用共同學得的 q，原片標示 73%。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=4020s\">67:00</a>）</figcaption></figure><figure><a href=\"assets/frames/rOho-2oJFeA/frame-004026.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-004026.webp\" alt=\"GCL學得controller在第二個杯子位置成功率96%\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>第二個位置使用共同學得的 q，原片標示 96%。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=4026s\">67:06</a>）</figcaption></figure><figure><a href=\"assets/frames/rOho-2oJFeA/frame-004032.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-004032.webp\" alt=\"以學得cost重新最佳化的第一個位置成功率68%\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>reopt. 在第一個新位置標示 68%。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=4032s\">67:12</a>）</figcaption></figure><figure><a href=\"assets/frames/rOho-2oJFeA/frame-004038.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-004038.webp\" alt=\"以學得cost重新最佳化的第二個位置成功率0%\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同樣的 cost 在第二個位置重新最佳化，原片標示 0%。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=4038s\">67:18</a>）</figcaption></figure><p>這組對照說明 controller 已經學會完成當前任務，而 cost 可能主要在訓練取樣覆蓋的區域有用。讓新的任務實例也參與 IOC 迴圈，會提供更多成功與失敗的對比訊號。</p><a href=\"https://proceedings.mlr.press/v48/finn16.pdf#page=8\">GCL 第 8 頁對 local cost 與 learned policy 的討論</a>"
+    },
+    {
+      "id": "gcl-table",
+      "title": "把影片分鏡與論文表格放在一起",
+      "html": "<p>GCL 原論文 Table 1 的平均結果如下。倒料的 neural cost 評估兩個目標杯位置；表中的 sample count 計 IOC 所用樣本，沒有把重新最佳化 learned cost 的額外樣本算進去。</p><table><thead><tr><th>任務／方法</th><th>成功率</th><th>IOC 樣本數</th></tr></thead><tbody><tr><td>放盤子／RelEnt IRL</td><td>0%</td><td>100</td></tr><tr><td>放盤子／GCL q</td><td>100%</td><td>90</td></tr><tr><td>放盤子／GCL reopt.</td><td>100%</td><td>90</td></tr><tr><td>倒料 NN／RelEnt IRL</td><td>10%</td><td>150, 150</td></tr><tr><td>倒料 NN／GCL q</td><td>84.7%</td><td>75, 130</td></tr><tr><td>倒料 NN／GCL reopt.</td><td>34%</td><td>75, 130</td></tr><tr><td>倒料 affine／RelEnt IRL</td><td>0%</td><td>150</td></tr><tr><td>倒料 affine／GCL q</td><td>0%</td><td>120</td></tr><tr><td>倒料 affine／GCL reopt.</td><td>—</td><td>—</td></tr></tbody></table><p>影片以整數顯示兩個位置的 73% 與 96%；表格直接保留原論文報告的平均 84.7%。放盤子時 reopt. 同樣成功；較難的倒料任務，重用 learned cost 的結果明顯受到新位置影響。把 neural cost 換成 affine 表示，這份倒料實驗的兩種方法都落到 0%。</p><figure><a href=\"assets/figures/imitation-2017/gcl-results.webp\"><img src=\"assets/figures/imitation-2017/gcl-results.webp\" alt=\"GCL Table1列出放盤子與倒料成功率、樣本數\" width=\"711\" height=\"318\" loading=\"lazy\" decoding=\"async\"></a><figcaption>樣本數欄的兩個數字對應兩個杯子位置；破折號是原表沒有報告的項目。（<a href=\"https://proceedings.mlr.press/v48/finn16.pdf#page=8\">原論文第 8 頁</a>）</figcaption></figure><p>這張表的 affine baseline 把 cost 網路的中間表示直接換成原始狀態 \\(y_t=x_t\\)，保留 \\(\\|Ax_t+b\\|^2+w_u\\|u_t\\|^2\\)。所以它對狀態仍可呈現二次函數；原文稱線性參數化，是指展開後對各單項式係數為線性。neural cost 的差別，在於 \\(y_t\\) 本身也由網路學出。</p>"
+    },
+    {
+      "id": "gcl-simulation",
+      "title": "機械手臂前，還先在模擬環境比較取樣策略",
+      "html": "<p>GCL 論文先做三種 MuJoCo 任務：二維避障、三連桿手臂到達目標、七自由度手臂把 peg 插入孔洞。比較兩種起始抽樣分布：在初始狀態附近隨機探索，或先把 linear-Gaussian controller 擬合到示範附近。</p><p>結果對四個 test 初始條件與四次 IOC 執行取平均；peg insertion 的孔深是 0.1 m，距離超過這條線表示尚未成功插入。GCL 每輪 policy optimization 使用五個新樣本，持續把取樣帶向目前 cost 看起來值得探索的位置。</p><p>這一組對照補上原課機器人短片背後的原因：多收固定分布的背景樣本，與每輪改變 controller 再收資料，會把學習帶到不同區域。數學上的 importance correction 管「怎麼算」；adaptive sampling 管「去哪裡看」。</p><a href=\"https://proceedings.mlr.press/v48/finn16.pdf#page=6\">GCL Figure 2 與模擬設定</a>"
+    },
+    {
+      "id": "parking-human",
+      "title": "停車場示範先由人開，模型學駕駛偏好",
+      "html": "<p>下一個例子是 Abbeel、Dolgov、Ng 與 Thrun 的停車場導航。研究使用 Stanford 的 Junior 車輛收資料：人類駕駛實際開車，記錄 GPS＋IMU 的精確軌跡以及 3D LIDAR，以重建當時的障礙物地圖。</p><p>學習的輸入除了人走過的軌跡，還有停車場車道圖、起點、終點與車身朝向。模型學到一組 cost 權重，規劃器就能在另一組起終點重新找路。從影片中的地圖線條往回想，每條路都是「特定環境與條件下的一次選擇」。</p><figure><a href=\"assets/frames/rOho-2oJFeA/frame-004060.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-004060.webp\" alt=\"停車場導航例子的車輛與地圖情境\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>Junior 的資料收集以人類駕駛示範為主，感測器記錄位置與環境。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=4060s\">67:40</a>）</figcaption></figure><a href=\"https://ai.stanford.edu/~ddolgov/papers/abbeel_invrl_iros08.pdf#page=5\">停車場論文第 5 頁資料收集</a>"
+    },
+    {
+      "id": "parking-features",
+      "title": "同樣到終點，哪條路比較像這位駕駛？",
+      "html": "<p>課堂列出前進與倒車、換檔次數、守車道、道路內外與彎曲程度。原論文把它寫成七類路徑特徵的加權 cost：</p><table><thead><tr><th>特徵</th><th>沿路累積什麼</th><th>權重變大後偏好的行為</th></tr></thead><tbody><tr><td>forward length</td><td>前進距離</td><td>少繞遠路</td></tr><tr><td>reverse length</td><td>倒車距離</td><td>減少倒車</td></tr><tr><td>switching</td><td>前進／倒車切換次數</td><td>少換方向</td></tr><tr><td>off-road length</td><td>離開道路的距離</td><td>留在道路內</td></tr><tr><td>lane distance</td><td>與方向相符車道的距離</td><td>靠近正確車道</td></tr><tr><td>direction alignment</td><td>車身方向與停車場主方向的偏差</td><td>轉完後對齊主要方向</td></tr><tr><td>curvature / smoothness</td><td>相鄰位移變化</td><td>減少鋸齒與急彎</td></tr></tbody></table><p>給定路徑 \\(\\tau\\)，將這些量收成 \\(\\phi(\\tau)\\)，cost 就是 \\(w^\\top\\phi(\\tau)\\)。IRL 的工作是調 \\(w\\)，讓人類的路徑在這套偏好下合情合理，再讓 planner 用同一組偏好規劃新路。</p><figure><a href=\"assets/frames/rOho-2oJFeA/frame-004120.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-004120.webp\" alt=\"停車場導航的reward特徵清單\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這些特徵描述行為風格，權重決定各項之間的取捨。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=4120s\">68:40</a>）</figcaption></figure><a href=\"https://ai.stanford.edu/~ddolgov/papers/abbeel_invrl_iros08.pdf#page=3\">停車場論文式 3</a>"
+    },
+    {
+      "id": "parking-two-stages",
+      "title": "先找大方向，再把路修順",
+      "html": "<p>完整規劃分兩階段。第一階段用離散控制的 A* 搜尋，決定前進或倒車、從哪一側繞過障礙物。它使用前進長度、倒車長度、換方向、離開道路與離開車道這五種 cost。</p><p>第二階段固定大致路線，以 conjugate-gradient 在連續座標上修順，使用主方向對齊、曲率與車道距離三種 cost。車道偏差在兩階段有不同的離散／連續表示與各自權重，因此實作共有八個待學權重，對應前節七個概念。</p><p>碰撞與最小轉彎半徑等硬條件使用很大的固定 cost。研究另限制倒車每單位長度 cost 至少等於前進：\\(w_{\\mathrm{rev}}\\ge w_{\\mathrm{fwd}}\\)。這讓倒車可以用來抄短路，通常前進仍是合理選擇。</p><a href=\"https://ai.stanford.edu/~ddolgov/papers/abbeel_invrl_iros08.pdf#page=3\">停車場論文第 3–6 頁</a>"
+    },
+    {
+      "id": "parking-styles",
+      "title": "三種示範風格，學出三種規劃習慣",
+      "html": "<p>研究請同一位駕駛依三種指示開車：<strong>Nice</strong> 在安全可行時留在右側車道；<strong>Sloppy</strong> 可以偏離標準車道，但只往前開；<strong>Backward</strong> 允許在能縮短路徑時倒車。</p><p>每種風格收五次示範。每次拿四條訓練，留一條測試，五折輪流做；三種風格一共 15 組學習／測試。先學全域規劃權重，再學局部修順權重，通常 5–10 次迭代就找到相近的行為。</p><p>學到 Nice 時，離車道、離道路和倒車的代價比較高；Backward 的倒車代價可低到與前進相當。Sloppy 可以從不同地理位置穿越停車區，只要它遵循的是同一套特徵偏好。這是從示範歸納規則後，再規劃新路的效果。</p><a href=\"https://ai.stanford.edu/~ddolgov/papers/abbeel_invrl_iros08.pdf#page=5\">停車場論文三種風格與 leave-one-out 設定</a>"
+    },
+    {
+      "id": "parking-map-reading",
+      "title": "十五張地圖，要從顏色與方向讀出比較",
+      "html": "<p>原課把三種風格的比較排成三列、每列五張。每個例子都有灰色障礙物、綠色車道圖，以及起終點和路徑；藍線代表專家示範，紅線代表學得規劃器的路徑。講者選出四張藍線作為訓練示範，再以紅線展示留出的情境。</p><p>路徑上的三角形顯示車身朝向，因此能分清「車朝哪裡」與「往哪裡移動」；黑點表示離開正確車道，較大的黑圈表示離開道路。先看是否守右側、是否切過空地、是否用倒車縮短路，再看線條細節，就能看見三組權重各自在學什麼。</p><figure><a href=\"assets/frames/rOho-2oJFeA/frame-004280.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-004280.webp\" alt=\"三種駕駛風格各五張地圖的示範與留出測試\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>上中下列對應不同駕駛偏好；藍線示範與紅線規劃路徑依同一個圖例閱讀。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=4280s\">71:20</a>）</figcaption></figure><a href=\"https://ai.stanford.edu/~ddolgov/papers/abbeel_invrl_iros08.pdf#page=4\">原論文圖例與第 5–7 頁比較</a>"
+    },
+    {
+      "id": "roads-and-trees",
+      "title": "同一張地圖，有人走道路，有人想躲在樹裡",
+      "html": "<p>最後的地圖例子來自 Maximum Margin Planning。第一組示範沿道路行走；第二組示範偏好躲在樹木附近。環境特徵相同，示範的目的不同，因此學出的 cost map 也不同。</p><p>原圖每列由左至右是訓練區域的一條示範、另一個留出區域的 learned cost map、在留出區域重新規劃的路徑。cost 隨亮度增加：深色低、白色高。沿路走的模型會把道路變成便宜的通道；喜歡遮蔽的模型則給樹林附近較低 cost。</p><figure><a href=\"assets/frames/rOho-2oJFeA/frame-004340.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-004340.webp\" alt=\"沿道路的示範、learnedcostmap與新區域路徑\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先從左側示範讀偏好，再看中間 cost 如何把這個偏好傳到新地圖。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=4340s\">72:20</a>）</figcaption></figure><figure><a href=\"assets/frames/rOho-2oJFeA/frame-004380.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-004380.webp\" alt=\"偏好躲在樹林中的示範與另一套costmap\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一類環境特徵，示範換了，cost 的高低關係也跟著換。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=4380s\">73:00</a>）</figcaption></figure><figure><a href=\"assets/figures/imitation-2017/mmp-road-forest.webp\"><img src=\"assets/figures/imitation-2017/mmp-road-forest.webp\" alt=\"MaximumMarginPlanning原圖兩列六格道路與樹林比較\" width=\"717\" height=\"489\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每列第三格是在留出區域由 A* 規劃的新路徑。（<a href=\"https://publications.ri.cmu.edu/storage/publications/pub_files/pub4/ratliff_nathan_2006_1/ratliff_nathan_2006_1.pdf#page=6\">原論文第 6 頁</a>）</figcaption></figure>"
+    },
+    {
+      "id": "mmp-planner",
+      "title": "margin 逼規劃器學會避開錯路",
+      "html": "<p>MMP 先將影像分成五種顏色類別，再加入平滑特徵，讓鄰近區域的資訊也能影響 cost。地圖離散成格子，動作可往八個鄰格，使用 A* 找路。</p><p>用 reward 的符號來寫，對一個示範 \\(\\tau_E\\)，loss-augmented planner 找</p>\\[\\begin{gathered}\\tau^*=\\arg\\max_\\tau\\\\\\{w^\\top\\phi(\\tau)+\\ell(\\tau,\\tau_E)\\}.\\end{gathered}\\]<p>偏離示範較多的候選被加上較大 \\(\\ell\\)，故意讓它成為更難打敗的競爭者。接著更新權重，拉開示範與這條競爭路徑的分數。前一講實驗使用的目標為</p>\\[\\begin{gathered}\\frac{\\lambda}{2}\\|w\\|^2-w^\\top\\phi(\\tau_E)\\\\{}+\\max_\\tau[w^\\top\\phi(\\tau)+\\ell(\\tau,\\tau_E)].\\end{gathered}\\]<p>如果改用「cost 越低越好」的 planner，搜尋時相應地減去 loss。保留這個符號轉換，才不會把 loss augmentation 寫成鼓勵容易的路徑。</p><a href=\"https://publications.ri.cmu.edu/storage/publications/pub_files/pub4/ratliff_nathan_2006_1/ratliff_nathan_2006_1.pdf#page=3\">MMP 第 3–6 頁</a><p>本地三候選實驗以 \\(\\lambda=0.1\\)、400 步遞減學習率實跑，得到示範領先其他候選的最小 margin 約 1.00998；數值與更新過程在前一篇的 feature-IRL 段落與共用 Notebook。</p>"
+    },
+    {
+      "id": "run-and-transfer",
+      "title": "跟做時，沿著三個可改的位置往下走",
+      "html": "<p>先執行 <a href=\"experiments/imitation-2017/imitation-learning-follow-along.ipynb\">Notebook</a>：未來回報實驗改 reward 序列，觀察梯度何時反向；GAIL 改 transition 或專家策略，重新算 occupancy 與 \\(D^*\\)；importance sampling 改 proposal，觀察除以 \\(q\\) 前後的分布。</p><p>完整九組實驗、原始結果、兩份模型參數與圖都包在 <a href=\"assets/downloads/imitation-learning-2017.zip\">實驗 ZIP</a>。這篇的三個對照分別回答：一個動作的後果追多遠、判別器究竟在比較什麼、背景樣本如何改變 cost gradient。</p><p>原片接下來換一個更難的條件：專家與學生連畫面都不一樣。下一篇從 Third-Person Imitation 開始，接到官方投影片中的 One-Shot 與多技能模仿，看看怎麼把示範的任務線索留住、把背景外觀拿掉。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "模仿學習中，產生一條學生軌跡需要哪些部分共同作用？",
+      "options": [
+        "初始狀態、策略與環境轉移",
+        "只有策略與初始狀態，略去環境轉移",
+        "只有各時刻獨立抽出的專家動作，略去學生到訪狀態"
+      ],
+      "answer": 0,
+      "explanation": "策略選動作，環境決定下一狀態；這些機率一起決定軌跡分布。"
+    },
+    {
+      "question": "原課更新判別器時，採用哪個方向？",
+      "options": [
+        "提高學生軌跡分數、降低專家軌跡分數",
+        "提高專家軌跡分數、降低學生軌跡分數",
+        "同時提高兩種軌跡分數"
+      ],
+      "answer": 1,
+      "explanation": "原課使用 expert-positive 的分數約定；actor 更新才是固定判別器來改策略。"
+    },
+    {
+      "question": "原課的局部判別器 d(s,a) 看哪些資訊？",
+      "options": [
+        "整回合的總分與長度",
+        "只看各種動作出現次數",
+        "狀態與該狀態下的動作"
+      ],
+      "answer": 2,
+      "explanation": "同一動作在不同狀態可能有完全不同的意義。"
+    },
+    {
+      "question": "若把完全相同的 state–action pairs 改成另一種順序，平均局部分數如何改變？",
+      "options": [
+        "保持相同",
+        "必然下降",
+        "必然隨第一個pair改變"
+      ],
+      "answer": 0,
+      "explanation": "平均只加總pair分數；環境轉移與到訪分布會在真實rollout和policy value裡影響後果。"
+    },
+    {
+      "question": "原論文的 D_L 把哪一類當成 1？",
+      "options": [
+        "成功到達終點的行為",
+        "學生行為",
+        "專家行為"
+      ],
+      "answer": 1,
+      "explanation": "GAIL原論文採learner-positive；原課以expert-positive講解。"
+    },
+    {
+      "question": "使用 learner-positive \\(D_L\\) 時，原 GAIL actor 最大化的 reward 是？",
+      "options": [
+        "\\(\\log D_L\\)",
+        "\\(-\\log(1-D_L)\\)",
+        "\\(-\\log D_L\\)"
+      ],
+      "answer": 2,
+      "explanation": "actor最小化cost log D_L，換成reward就是負號。"
+    },
+    {
+      "question": "若 \\(D_E=1-D_L\\)，與原 minimax 目標對應的 expert-positive reward 是？",
+      "options": [
+        "\\(-\\log(1-D_E)\\)",
+        "\\(-\\log D_E\\)",
+        "\\(\\log(1-D_E)\\)"
+      ],
+      "answer": 0,
+      "explanation": "把D_L換成1-D_E即可；log D_E則是常見non-saturating替代目標。"
+    },
+    {
+      "question": "把專家標籤由 0 換成 1 後，最先要一起核對什麼？",
+      "options": [
+        "交換專家與學生標籤，保留原actor reward",
+        "判別器loss與actor reward的正負號和補數",
+        "只把分類loss乘負號，保留原標籤與actor reward"
+      ],
+      "answer": 1,
+      "explanation": "標籤定義決定哪個輸出代表像專家，reward必須沿同一方向解讀。"
+    },
+    {
+      "question": "當 \\(0<\\gamma<1\\) 時，未正規化 occupancy \\(\\rho_\\pi\\) 的總量是多少？",
+      "options": [
+        "\\(1-\\gamma\\)",
+        "\\(1\\)",
+        "\\(1/(1-\\gamma)\\)"
+      ],
+      "answer": 2,
+      "explanation": "每個時間點的機率總量是1，折扣加總為幾何級數。"
+    },
+    {
+      "question": "為什麼策略的 occupancy 會隨動作改變？",
+      "options": [
+        "動作會改變之後到達各狀態的機率",
+        "occupancy只記錄各狀態下的動作機率，不計狀態到訪頻率",
+        "occupancy僅由初始分布決定，與之後轉移無關"
+      ],
+      "answer": 0,
+      "explanation": "occupancy同時含狀態到訪與狀態內動作選擇。"
+    },
+    {
+      "question": "本講的狀態流量方程是哪一個？",
+      "options": [
+        "\\(d_s=(1-\\gamma)p_0+\\gamma P_\\pi d_s\\)",
+        "\\(d_s=(1-\\gamma)p_0+\\gamma P_\\pi^\\top d_s\\)",
+        "\\(d_s=p_0+\\gamma P_\\pi^\\top d_s\\)"
+      ],
+      "answer": 1,
+      "explanation": "每列Pπ記錄從該狀態出發的轉移機率；把d_s堆成直向向量時，以Pπ的轉置匯總前一步流入，並加上(1−γ)p0。"
+    },
+    {
+      "question": "固定兩邊 occupancy 後，最佳 learner-positive 判別器是？",
+      "options": [
+        "\\(d_E/(d_\\pi+d_E)\\)",
+        "\\(d_\\pi/d_E\\)",
+        "\\(d_\\pi/(d_\\pi+d_E)\\)"
+      ],
+      "answer": 2,
+      "explanation": "對x log D+y log(1-D)微分即可得到x/(x+y)。"
+    },
+    {
+      "question": "專家與學生 occupancy 相同時，等類別權重的最佳 D_L 在有資料處是多少？",
+      "options": [
+        "0.5",
+        "1",
+        "0"
+      ],
+      "answer": 0,
+      "explanation": "兩邊到訪比例相同，分類器無法偏向其中一類。"
+    },
+    {
+      "question": "以半權重標準 JS 定義計算，最佳分類目標是多少？",
+      "options": [
+        "\\(-\\log2+\\mathrm{KL}(d_\\pi\\Vert d_E)\\)",
+        "\\(-\\log4+2\\mathrm{JS}\\)",
+        "\\(\\log4-\\mathrm{JS}\\)"
+      ],
+      "answer": 1,
+      "explanation": "將D*代回得到兩項KL及共同常數；原論文的D_JS定義少了二分之一。"
+    },
+    {
+      "question": "trajectory likelihood 的 log gradient 為何可只留下 policy 項？",
+      "options": [
+        "環境轉移機率全部等於1",
+        "判別器先把轉移項消掉了",
+        "初始分布與環境轉移不含策略參數"
+      ],
+      "answer": 2,
+      "explanation": "對固定環境的策略參數微分時，只有各步log policy有直接參數依賴。"
+    },
+    {
+      "question": "baseline b(s) 不改變 policy-gradient 期望的條件是？",
+      "options": [
+        "固定狀態下不依賴當步採樣動作",
+        "必須與Q(s,a)完全相等",
+        "只能使用常數0"
+      ],
+      "answer": 0,
+      "explanation": "對動作取期望時，b(s)乘上score function的期望為零。"
+    },
+    {
+      "question": "一個早期動作改變後續路線，更新時應使用哪種訊號？",
+      "options": [
+        "只用這步之前的累積分數",
+        "從該步往後的return-to-go或Q",
+        "只用當步判別器分數"
+      ],
+      "answer": 1,
+      "explanation": "當前動作能影響的是後續路線。已發生的 reward 乘上當前動作 score function，其期望為零；改用 return-to-go 保持期望梯度。"
+    },
+    {
+      "question": "選路實驗左路 reward 為0.7,0.1,0.1,0.1,0.1，右路為0.3,0.9,0.9,0.9,0.9，總分是哪組？",
+      "options": [
+        "左0.7、右0.3",
+        "左1.4、右3.6",
+        "左1.1、右3.9"
+      ],
+      "answer": 2,
+      "explanation": "將每條路五步相加，右路雖然第一步較低，完整結果較高。"
+    },
+    {
+      "question": "選路初始 p_R=0.5 時，完整回報與只看當步的logit梯度是哪組？",
+      "options": [
+        "+0.7與−0.1",
+        "+2.8與−0.4",
+        "−0.7與+0.1"
+      ],
+      "answer": 0,
+      "explanation": "sigmoid導數是0.25，再乘兩條路回報差。"
+    },
+    {
+      "question": "選路更新40次後，只看當步的策略為什麼真實總分較低？",
+      "options": [
+        "它把baseline設成了專家回報",
+        "它增加了第一步高分、後續低分那條路的機率",
+        "它使用了不同的測試reward"
+      ],
+      "answer": 1,
+      "explanation": "兩種策略的評估都用相同五步總分；差異來自更新目標。"
+    },
+    {
+      "question": "原 GAIL Algorithm 1 的順序是？",
+      "options": [
+        "收學生rollout，接著一直更新policy而不再更新D",
+        "先以舊D更新policy，之後只重用最初學生資料來更新D",
+        "收學生rollout、更新D、以新D更新policy"
+      ],
+      "answer": 2,
+      "explanation": "每輪由目前策略產生資料，交替更新才會追上學生的新分布。"
+    },
+    {
+      "question": "原 GAIL 對 policy 使用 TRPO，主要控制什麼？",
+      "options": [
+        "新舊策略的KL距離",
+        "專家與學生軌跡的長度差",
+        "判別器每層參數的L1範數"
+      ],
+      "answer": 0,
+      "explanation": "KL-constrained step控制帶雜訊的policy update幅度。"
+    },
+    {
+      "question": "本地三狀態 GAIL 實驗的 occupancy 如何取得？",
+      "options": [
+        "直接把策略矩陣除以6",
+        "精確解有限MDP的線性方程",
+        "每輪抽10條軌跡後估平均"
+      ],
+      "answer": 1,
+      "explanation": "狀態分布還受transition影響；這個小環境可精確解flow equation。"
+    },
+    {
+      "question": "本地 GAIL actor surrogate 中，d 與 advantage 為何 detach？",
+      "options": [
+        "讓surrogate同時對occupancy與log policy各微分一次",
+        "把advantage轉成固定正值，讓所有動作都提高機率",
+        "它們是這輪score-function加權係數，梯度由log policy進入"
+      ],
+      "answer": 2,
+      "explanation": "這個surrogate與固定reward下直接微分精確期望回報的梯度相符。"
+    },
+    {
+      "question": "本地 GAIL 實驗與原論文的 policy optimizer 如何對應？",
+      "options": [
+        "本地以SGD追蹤800次更新，原論文用TRPO",
+        "兩者都使用Adam更新policy",
+        "兩者都直接把policy設成專家機率"
+      ],
+      "answer": 0,
+      "explanation": "本地保持小型可追蹤實驗，原論文使用KL-constrained natural-gradient step。"
+    },
+    {
+      "question": "800次更新後，學生在三個狀態選a0的機率接近哪一組？",
+      "options": [
+        "0.10、0.15、0.20",
+        "0.90、0.85、0.80",
+        "0.50、0.50、0.50"
+      ],
+      "answer": 1,
+      "explanation": "結果接近設定的專家策略，六格occupancy也逐格接近。"
+    },
+    {
+      "question": "GAIL benchmark圖中的1與0如何定義？",
+      "options": [
+        "成功率100%與0%",
+        "最高reward為1，最低訓練loss為0",
+        "專家表現為1，隨機策略為0"
+      ],
+      "answer": 2,
+      "explanation": "原圖是scaled negative cost，不同任務先以expert/random做尺度對齊。"
+    },
+    {
+      "question": "原論文哪個任務顯示 BC 的示範效率較 GAIL 好？",
+      "options": [
+        "Reacher",
+        "Humanoid",
+        "Ant"
+      ],
+      "answer": 0,
+      "explanation": "原文特別分出Reacher圖，並比較GAIL的entropy係數。"
+    },
+    {
+      "question": "比較 GAIL 與 DAgger 的訓練需求，哪個敘述正確？",
+      "options": [
+        "GAIL完全不用與環境互動",
+        "DAgger詢問學生新到狀態的專家動作，GAIL用既有示範加自行互動",
+        "兩者都必須每步詢問專家"
+      ],
+      "answer": 1,
+      "explanation": "GAIL沒有訓練中query expert的步驟，但需要rollouts。"
+    },
+    {
+      "question": "GAIL的資料效率應分開看哪兩項？",
+      "options": [
+        "每回合長度與單步action entropy",
+        "判別器分類accuracy與policy參數量",
+        "專家示範數與環境互動數"
+      ],
+      "answer": 2,
+      "explanation": "少量專家示範可搭配大量環境互動，兩者成本各自決定實用性。"
+    },
+    {
+      "question": "線性 feature matching 若漏掉重要行為特徵，會發生什麼？",
+      "options": [
+        "不同重要行為可能得到相同特徵期望",
+        "即使特徵期望相同，增加權重更新次數仍一定能區分",
+        "把margin設大，就會自動恢復被省略的行為資訊"
+      ],
+      "answer": 0,
+      "explanation": "可表示的cost類別限制可區分的行為；神經判別器擴充了比較函數。"
+    },
+    {
+      "question": "model-based adversarial imitation 的新增梯度路徑是？",
+      "options": [
+        "每一步以專家動作取代學生動作，再只微分當步分類loss",
+        "經可微分動態模型把未來狀態分數傳回早期動作",
+        "固定未來狀態，只把當步判別器對動作的梯度送回"
+      ],
+      "answer": 1,
+      "explanation": "模型f(s,a)把不同時間的狀態接進計算圖。"
+    },
+    {
+      "question": "model-free GAIL 如何計入動作的未來後果？",
+      "options": [
+        "只能使用當步D，所以完全不含未來",
+        "把所有未來狀態固定成專家狀態",
+        "用Q或return-to-go加權policy gradient"
+      ],
+      "answer": 2,
+      "explanation": "model-based方法改變的是梯度估計路徑，model-free的Q仍含未來。"
+    },
+    {
+      "question": "「床前明月光」在teacher forcing中的一筆訓練樣本是哪個？",
+      "options": [
+        "前綴「床前」→下一字「明」",
+        "前綴「床前明」→下一字「明」",
+        "前綴「床前」→下一字「月」"
+      ],
+      "answer": 0,
+      "explanation": "前綴是狀態，下一字是動作，示範提供專家前綴。"
+    },
+    {
+      "question": "聊天回答的observation通常保留哪些資訊？",
+      "options": [
+        "只有上一輪判別器分數",
+        "原問句與目前回答前綴",
+        "只有目前回答的最後一字"
+      ],
+      "answer": 1,
+      "explanation": "原問句決定回答是否切題，前綴決定生成到哪一步。"
+    },
+    {
+      "question": "GCL的軌跡機率如何與cost相連？",
+      "options": [
+        "\\(p_\\theta(\\tau)\\propto e^{c_\\theta(\\tau)}\\)",
+        "\\(p_\\theta(\\tau)=c_\\theta(\\tau)/Z\\)",
+        "\\(p_\\theta(\\tau)\\propto e^{-c_\\theta(\\tau)}\\)"
+      ],
+      "answer": 2,
+      "explanation": "低cost軌跡有較大機率，Z使所有可行軌跡權重正規化。"
+    },
+    {
+      "question": "GCL negative log-likelihood 包含哪兩項？",
+      "options": [
+        "專家平均cost加log partition function",
+        "專家平均reward減policy entropy",
+        "專家與學生cost之比"
+      ],
+      "answer": 0,
+      "explanation": "E_E c+log Z同時處理示範與所有背景軌跡的相對偏好。"
+    },
+    {
+      "question": "importance sampling估Z時，每個樣本的權重為何？",
+      "options": [
+        "\\(c(\\tau)/\\sum_j c(\\tau_j)\\)",
+        "\\(e^{-c(\\tau)}/q(\\tau)\\)",
+        "\\(e^{-c(\\tau)}q(\\tau)\\)"
+      ],
+      "answer": 1,
+      "explanation": "除以proposal密度，修正某些軌跡本來就較容易被抽到。"
+    },
+    {
+      "question": "三軌跡實驗漏除proposal q後，哪條軌跡的估計機率最高？",
+      "options": [
+        "A",
+        "C",
+        "B"
+      ],
+      "answer": 2,
+      "explanation": "錯誤分布約0.2994、0.4036、0.2970；正確分布則由最低cost的A最大。"
+    },
+    {
+      "question": "三軌跡實驗刻意固定100/300/600次樣本的目的？",
+      "options": [
+        "把觀察差異集中在加權公式",
+        "讓漏除proposal的權重也能回到相同分布",
+        "將三條軌跡的原始抽樣機率改成各三分之一"
+      ],
+      "answer": 0,
+      "explanation": "固定次數等於proposal比例，正確importance估計剛好回到精確分布。"
+    },
+    {
+      "question": "GCL的cost gradient是什麼形狀？",
+      "options": [
+        "只對proposal密度微分",
+        "專家平均cost gradient減背景加權cost gradient",
+        "把專家與背景梯度全部相加"
+      ],
+      "answer": 1,
+      "explanation": "固定這批proposal時，logZ的梯度是負的模型加權cost gradient。"
+    },
+    {
+      "question": "GCL為什麼每輪也更新controller？",
+      "options": [
+        "讓controller每輪恢復成專家逐步動作標籤",
+        "只在已收過的示範狀態中重新排列背景資料",
+        "讓新取樣逐步進入目前cost偏好的區域"
+      ],
+      "answer": 2,
+      "explanation": "adaptive sampling改變去哪裡收資料，累積背景資料仍會重用。"
+    },
+    {
+      "question": "多輪proposal的資料重用時，GCL如何算importance密度？",
+      "options": [
+        "用多個proposal的fusion distribution",
+        "對所有舊資料都套用最新一個proposal密度",
+        "對不同輪資料只平均樣本cost，略去來源密度"
+      ],
+      "answer": 0,
+      "explanation": "不同來源分布必須在importance correction中反映。"
+    },
+    {
+      "question": "GCL stochastic cost更新為何把demo batch加入background？",
+      "options": [
+        "讓partition function變成恆等於1",
+        "小batch中補上示範的比較支撐，原文指出否則目標可能無界",
+        "以demo batch完全取代所有controller樣本"
+      ],
+      "answer": 1,
+      "explanation": "Algorithm2明確把demo batch合併進background batch。"
+    },
+    {
+      "question": "GCL倒料實驗如何取得目標杯位置線索？",
+      "options": [
+        "直接把人工標好的杯子座標輸入cost",
+        "只讀取機械手臂第一個關節角度",
+        "示範影像訓練的autoencoder特徵點及其速度"
+      ],
+      "answer": 2,
+      "explanation": "原實驗將視覺feature points加入state，cost必須用這些線索定位目標。"
+    },
+    {
+      "question": "GCL q與GCL reopt.的操作差異是？",
+      "options": [
+        "q保留共同學得controller；reopt.拿learned cost在新條件重求controller",
+        "q先固定cost重新找controller，reopt.保留原本共同學得的controller",
+        "q與reopt.都固定controller，差別只有是否重新學cost"
+      ],
+      "answer": 0,
+      "explanation": "同一張表比較的是policy直接使用與cost重用兩種操作。"
+    },
+    {
+      "question": "倒料NN實驗，論文表格的GCL q與reopt.平均成功率是哪組？",
+      "options": [
+        "73%與96%",
+        "84.7%與34%",
+        "100%與100%"
+      ],
+      "answer": 1,
+      "explanation": "73/96是影片的兩個q位置結果；論文表格直接報84.7及34平均。"
+    },
+    {
+      "question": "GCL Table1中樣本數欄計入什麼？",
+      "options": [
+        "所有示範、訓練與評估樣本總和",
+        "只有成功完成任務的樣本",
+        "IOC樣本，另行最佳化learned cost的額外樣本未列入"
+      ],
+      "answer": 2,
+      "explanation": "讀樣本效率時需沿原表定義；兩個數字對應兩個杯子位置。"
+    },
+    {
+      "question": "停車場資料的示範是怎麼收集的？",
+      "options": [
+        "人類駕駛Junior，同步記錄GPS/IMU與LIDAR",
+        "以planner自己產生的最短路徑當作人類風格標籤",
+        "只用LIDAR點雲推定車輛路線，沒有記錄人類實際操控"
+      ],
+      "answer": 0,
+      "explanation": "研究以人類實際駕駛路線與當時環境作為示範。"
+    },
+    {
+      "question": "停車場的Nice／Sloppy／Backward分別強調什麼？",
+      "options": [
+        "依序是只倒車、只停車、只轉彎",
+        "守右側車道／可偏離車道但只前進／可用倒車縮短路線",
+        "依序是偏離車道、嚴守車道、禁止倒車"
+      ],
+      "answer": 1,
+      "explanation": "三種指示改變相同規劃特徵的權重偏好。"
+    },
+    {
+      "question": "停車場每種風格有5條示範，實驗如何切分？",
+      "options": [
+        "5條全用來訓練，再以同5條重播分數選最好權重",
+        "固定前4條訓練、第5條測試，只做一次切分",
+        "每折4條訓練、1條測試，輪流5折"
+      ],
+      "answer": 2,
+      "explanation": "三風格各五折，一共15組學習與測試。"
+    },
+    {
+      "question": "停車場兩階段規劃的分工是？",
+      "options": [
+        "A*找全域路線，conjugate-gradient做局部修順",
+        "A*只處理局部曲率，conjugate-gradient從零搜尋全域拓撲",
+        "兩階段都只在離散格點選邊，不調整連續座標"
+      ],
+      "answer": 0,
+      "explanation": "大方向先確定，再以連續座標調整方向、曲率及車道距離。"
+    },
+    {
+      "question": "七種概念特徵為何在停車場實作有八個待學權重？",
+      "options": [
+        "前進與倒車共享同一權重，其餘特徵各拆兩份",
+        "車道偏差在全域與局部階段使用不同表示及權重",
+        "全域和局部規劃各有四項，而且車道偏差共用權重"
+      ],
+      "answer": 1,
+      "explanation": "全域五項、局部三項；lane概念在兩階段分開實作。"
+    },
+    {
+      "question": "限制w_rev≥w_fwd的用意是？",
+      "options": [
+        "強迫車每次都倒車",
+        "禁止任何倒車動作",
+        "倒車可用來縮短路徑，但每單位距離不比前進便宜"
+      ],
+      "answer": 2,
+      "explanation": "這保留有利的倒車捷徑，同時不讓倒車成為無條件的預設。"
+    },
+    {
+      "question": "停車場圖上車身朝向用什麼資訊判斷？",
+      "options": [
+        "沿路三角形",
+        "只看路徑線條顏色",
+        "只看終點與起點距離"
+      ],
+      "answer": 0,
+      "explanation": "三角形顯示heading，配合路徑可辨認倒車。"
+    },
+    {
+      "question": "MMP道路／樹林圖的中間欄亮度代表什麼？",
+      "options": [
+        "越亮表示示範次數越多",
+        "越亮cost越高",
+        "越亮reward越高且cost越低"
+      ],
+      "answer": 1,
+      "explanation": "原論文cost scales with intensity；深色區域較便宜。"
+    },
+    {
+      "question": "用reward寫loss-augmented planner時，哪個搜尋式正確？",
+      "options": [
+        "\\(\\arg\\max_\\tau[w^\\top\\phi(\\tau)-\\ell(\\tau,\\tau_E)]\\)",
+        "\\(\\arg\\min_\\tau[w^\\top\\phi(\\tau)+\\ell(\\tau,\\tau_E)]\\)",
+        "\\(\\arg\\max_\\tau[w^\\top\\phi(\\tau)+\\ell(\\tau,\\tau_E)]\\)"
+      ],
+      "answer": 2,
+      "explanation": "把高loss候選加分，找出最難打敗的競爭者，再學出足夠margin。"
+    },
+    {
+      "question": "從沿路示範換成躲樹林示範，MMP如何把偏好移到新地圖？",
+      "options": [
+        "用相同環境特徵與學得權重產生新cost map，再重新規劃",
+        "把訓練地圖上的示範座標直接平移到新地圖",
+        "重用舊地圖的cost像素，略去新地圖的環境特徵"
+      ],
+      "answer": 0,
+      "explanation": "示範學的是特徵取捨，新路由planner在留出區域計算。"
+    },
+    {
+      "question": "原課提到改用 WGAN 做模仿學習時，critic 應如何設定？",
+      "options": [
+        "輸出專家機率，使用 sigmoid 並直接套入二元 log loss",
+        "輸出實數分數，加入 1-Lipschitz 約束來比較兩邊分布",
+        "輸出不受限制的實數，任意放大分數差即可得到 Wasserstein 距離"
+      ],
+      "answer": 1,
+      "explanation": "原課把 WGAN 當作可替換的對抗目標；critic 的 1-Lipschitz 條件連到 Wasserstein 對偶。"
+    },
+    {
+      "question": "講者為什麼把整條 trajectory 的 RNN 判別器改成局部 d(s,a)？",
+      "options": [
+        "RNN 無法接受長度不同的序列",
+        "局部分數會自動保留任意兩步之間的時間順序",
+        "專家軌跡通常很少，局部 pair 能提供較多分類訓練例"
+      ],
+      "answer": 2,
+      "explanation": "課堂先說 RNN 可以讀完整軌跡，再指出少量完整序列容易 overfit，因而改以 state–action pair 訓練。"
+    },
+    {
+      "question": "GCL Table 1 的 affine baseline 如何從 neural cost 改出來？",
+      "options": [
+        "把 \\(y_t\\) 設成 \\(x_t\\)，仍保留 \\(\\|Ax_t+b\\|^2+w_u\\|u_t\\|^2\\)",
+        "刪掉平方範數，只允許 \\(w^\\top x_t+b\\)",
+        "保留兩層 ReLU 特徵網路，僅把動作懲罰改為零"
+      ],
+      "answer": 0,
+      "explanation": "原文保留平方型式；它對狀態是二次函數，對展開的單項式係數是線性參數化。"
+    }
+  ]
+}

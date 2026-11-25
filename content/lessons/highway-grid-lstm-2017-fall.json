@@ -1,0 +1,585 @@
+{
+  "id": "highway-grid-lstm-2017-fall",
+  "title": "把記憶沿深度傳下去：Highway、Residual 與 Grid LSTM",
+  "topic": "深度學習",
+  "summary": "從 GRU 改造 Highway，算清 copy、transform 與 gate 三條梯度；接著把時間與深度兩份記憶拆開，逐格走完 Grid LSTM 和三維影像例子。",
+  "level": "進階",
+  "minutes": 135,
+  "prerequisites": [
+    "backpropagation-2017-fall"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "updated": "2026-11-21",
+  "order": 70,
+  "subtitle": "",
+  "keywords": [
+    "2017 Fall",
+    "Special Networks",
+    "Highway",
+    "Residual",
+    "Grid LSTM"
+  ],
+  "related": [
+    "convolution-spatial-transformer-2017-fall",
+    "pointer-memory-networks-2017-fall",
+    "fall2017-rnn-language-modeling"
+  ],
+  "sections": [
+    {
+      "id": "time-and-depth",
+      "title": "同樣一路算下去，橫軸可以是時間，也可以是深度",
+      "html": "\n<p>RNN 把前一步的表示帶到下一個時間；深層 feedforward network 把前一層的表示帶到下一層。課堂沿這個相似處發問：既然 gate 能控制跨時間保留多少資訊，能否也用來控制跨深度保留多少資訊？Highway Network 就從這裡切入。</p>\n<p>本篇接續<a href=\"#/lesson/convolution-spatial-transformer-2017-fall\">卷積與 Spatial Transformer</a>。前半把 GRU 的選擇機制移到深度軸；後半的 Grid LSTM 同時保留時間和深度兩條記憶，將圖上的四組向量逐一對回計算。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-005400.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-005400.webp\" width=\"960\" height=\"720\" loading=\"eager\" fetchpriority=\"high\" decoding=\"async\" alt=\"Feedforward逐層使用不同函數，RNN逐時間重複同一函數\"></a><figcaption>先看橫軸的意義，再判斷哪些參數共享、哪些位置有新的輸入。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=5400s\">週四 90:00</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=38\">p38</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=39\">p39</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "ffn-versus-rnn",
+      "title": "先看兩個具體差別",
+      "html": "\n<p>課堂比較的普通 feedforward network 只在最底層收到 x，之後各層讀上一層；第 ℓ 層有自己的 Wℓ、bℓ。普通 RNN 在每個時間 t 都收到 x_t，而且同一層沿時間重複使用相同參數。</p>\n<div class=\"math-display\">\\[a_\\ell=\\phi(W_\\ell a_{\\ell-1}+b_\\ell).\\]</div><div class=\"math-display\">\\[h_t=\\phi(W_hh_{t-1}+W_xx_t+b).\\]</div>\n<p>所以把 RNN 圖轉個方向還不夠：要同時改掉「每步都有新 x」和「沿這個方向共享權重」的安排。作業一逐 frame 預測的例子，則保留每個時間點的輸出；若任務只讀整段結果，也可只取最後輸出。</p>\n<p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=39\">p39</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "gru-to-highway",
+      "title": "從 GRU 拿掉每層新輸入與 reset gate",
+      "html": "\n<p>把時間 state h 改記為層的 activation a；每層不再另外放 x_t，也不必每層輸出 y_t。候選分支由 a_{ℓ−1} 經一個 transform 產生 H，再保留一個 gate，在 H 和原輸入之間分配比例。</p>\n<p>課堂移除 reset gate 的直覺是：在深度方向，後面沒有新的外部 x 可以補進來。若候選分支先把舊表示清掉、carry 分支又關閉，該層就丟失了前面帶來的資料。因此 Highway 直接把輸入交給 H，讓 carry／transform gate 管兩路如何混合。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-005540.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-005540.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"GRU先移除每步x與y，再把hidden改寫為層activation\"></a><figcaption>把時間上的更新圖改造成一個可堆疊的feedforward層。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=5540s\">週四 92:20</a></figcaption></figure><figure><a href=\"assets/slides/special2017/lecture/page-040.webp\"><img src=\"assets/slides/special2017/lecture/page-040.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"黃色旁路直接將前層activation送往h′，示意省去reset乘法\"></a><figcaption>先沿黃色箭頭看候選分支如何讀輸入；下一節的Highway圖再把保留與轉換兩條路完整畫出。 <a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=40\">官稿 p40</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=40\">p40</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "highway-equation",
+      "title": "一條直接保留，一條產生新表示",
+      "html": "\n<p>沿官稿的符號，z 是 carry gate。H 是變換後的新表示，z 越接近 1，輸出越靠近原輸入；z 越接近 0，輸出越靠近 H。</p>\n<div class=\"math-display\">\\[H=\\phi(W_Ha_{\\ell-1}+b_H).\\]</div><div class=\"math-display\">\\[z=\\sigma(W_za_{\\ell-1}+b_z).\\]</div><div class=\"math-display\">\\[a_\\ell=z\\odot a_{\\ell-1}+(1-z)\\odot H.\\]</div>\n<p>這裡每個座標各有一個 gate 值，所以同一層可以保留某些 feature、改寫另一些。官稿 p41 最後一項印成 h；週四口頭把它修正為 h′，也就是此處的 H。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-005800.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-005800.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Highway的copy與transform兩條分支由gate逐元素混合\"></a><figcaption>把每個座標拆開看，就是兩個候選值按z與1−z相加。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=5800s\">週四 96:40</a></figcaption></figure><p class=\"source-note\">Highway Networks：<a href=\"sources/papers/special2017-highway-v2.pdf#page=2\">p2</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=41\">p41</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "gate-notation",
+      "title": "原論文的 T，對應課堂的 1−z",
+      "html": "\n<p>Highway 原論文把 transform gate 叫 T，寫成 y=T⊙H(x)+(1−T)⊙x。因此 T=1−z；T 越大越偏向新表示，課堂 z 越大越偏向保留。</p>\n<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-labelledby=\"highway-grid-lstm-2017-fall-gate-notation-table-0-8\"><table><caption id=\"highway-grid-lstm-2017-fall-gate-notation-table-0-8\">同一運算的兩種gate記法</caption><thead><tr><th scope=\"col\">工作</th><th scope=\"col\">課堂</th><th scope=\"col\">Highway論文</th></tr></thead><tbody><tr><th scope=\"row\">保留原輸入</th><td>z</td><td>C=1−T</td></tr><tr><th scope=\"row\">採用transform</th><td>1−z</td><td>T</td></tr></tbody></table></div>\n<p>原文先容許獨立的 T 與 C，實驗主要設定 C=1−T。讀其他實作時，從 gate 究竟乘在哪一條分支確認記號，接下來所有前傳與梯度都用同一約定。Notebook 採原文 T，並同時列出 z=1−T。</p>\n<p class=\"source-note\">Highway Networks：<a href=\"sources/papers/special2017-highway-v2.pdf#page=2\">p2</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=41\">p41</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "copy-through-depth",
+      "title": "三層裡，哪些變換真的參與了這個輸入？",
+      "html": "\n<p>課堂用三層圖說明：若第一層偏向 copy、第二層偏向 transform、第三層又偏向 copy，這個輸入主要經過中間那次變換。換另一個輸入，第一和第三層也可能變得活躍。</p>\n<p>這張開關圖把 gate 畫成二選一，方便追路徑。實際 sigmoid 給出 0 到 1 之間的連續比例，而且不同座標可不同。程式通常仍計算 H 和 T，再做加權相加；有效變換程度由資料決定，實際要節省運算則需另有條件執行設計。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-005900.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-005900.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"三層Highway可形成以copy或transform為主的不同路徑\"></a><figcaption>同一模型面對不同輸入，可讓不同深度與不同feature參與較多。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=5900s\">週四 98:20</a></figcaption></figure><p class=\"source-note\">Highway Networks：<a href=\"sources/papers/special2017-highway-v2.pdf#page=2\">p2</a>、<a href=\"sources/papers/special2017-highway-v2.pdf#page=3\">p3</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=42\">p42</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "gate-initialization",
+      "title": "先偏向保留，讓深層網路從接近identity開始",
+      "html": "\n<p>原論文把 transform gate 的 bias 初始化成負值，例如 −1 或 −3，讓 T 初始較小、carry 較大。這時網路先把前面的訊息傳過去，再逐步學哪些變換有用。負bias會與W_Tx一起決定gate；它只是起點。</p>\n<p>訓練後，作者觀察到許多 bias 更負，但單筆資料的 gate 活動仍有選擇性。要判斷 gate 在做什麼，要看不同輸入下的 T(x)，不能只盯一個 bias。輸入、H、T、輸出需有相同維度；要改通道數或尺寸，可先用普通投影層。H 與 T 也都能由卷積實作。</p>\n<p class=\"source-note\">Highway Networks：<a href=\"sources/papers/special2017-highway-v2.pdf#page=2\">p2</a>、<a href=\"sources/papers/special2017-highway-v2.pdf#page=3\">p3</a>、<a href=\"sources/papers/special2017-highway-v2.pdf#page=4\">p4</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=41\">p41</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "highway-numeric-forward",
+      "title": "三個feature，算一次Highway輸出",
+      "html": "\n<p>固定練習的 x=(0.4,−0.6,1.2)，H=tanh(Ax+b_H)，T=sigmoid(Bx+b_T)。完整權重在 Notebook；先追第一個座標：候選的 preactivation 為 0.46，gate 的 preactivation 為 −1.34。</p>\n<div class=\"math-display\">\\[\\begin{aligned}H_1&amp;=\\tanh(0.46)=0.430084,\\\\T_1&amp;=\\sigma(-1.34)=0.207510.\\end{aligned}\\]</div><div class=\"math-display\">\\[\\begin{aligned}y_1&amp;=T_1H_1+(1-T_1)(0.4)\\\\&amp;=0.406243.\\end{aligned}\\]</div><div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-labelledby=\"highway-grid-lstm-2017-fall-highway-numeric-forward-table-0-9\"><table><caption id=\"highway-grid-lstm-2017-fall-highway-numeric-forward-table-0-9\">三個座標的前傳</caption><thead><tr><th scope=\"col\">座標</th><th scope=\"col\">H</th><th scope=\"col\">T</th><th scope=\"col\">y</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>0.430084</td><td>0.207510</td><td>0.406243</td></tr><tr><th scope=\"row\">2</th><td>0.119427</td><td>0.301535</td><td>−0.383068</td></tr><tr><th scope=\"row\">3</th><td>−0.318521</td><td>0.301535</td><td>0.742113</td></tr></tbody></table></div>\n<p>目標為 (0.1,−0.2,0.8)，L=½Σ(y−target)²=0.065324643。第三個候選雖是負值，但 carry 保留了較多的 1.2，混合輸出仍為正的 0.742113。</p>\n<figure><a href=\"assets/labs/special-networks-2017-fall/03-highway-gradients.png\"><img src=\"assets/labs/special-networks-2017-fall/03-highway-gradients.png\" width=\"1360\" height=\"600\" loading=\"lazy\" decoding=\"async\" alt=\"Highway三個座標的輸出與直接、H、T三條輸入梯度\"></a><figcaption>固定數值例把輸出混合與反向路徑並列：gate本身也依賴輸入，會帶來第三條梯度。</figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=41\">p41</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "highway-local-backward",
+      "title": "先對三個局部輸入求導",
+      "html": "\n<p>令上游導數 δ=∂L/∂y。把 Highway 混合操作暫時看成三個獨立輸入 x、H、T，鏈鎖律直接得到：</p>\n<div class=\"math-display\">\\[\\delta_H=T\\odot\\delta.\\]</div><div class=\"math-display\">\\[\\delta_T=(H-x)\\odot\\delta.\\]</div><div class=\"math-display\">\\[g_{\\mathrm{carry}}=(1-T)\\odot\\delta.\\]</div>\n<p>δ_T 裡的 H−x 很有意思：改 gate 是把比例從舊表示挪到新表示，所以兩個候選差多少，決定 gate 能改動輸出多少。若某座標 H=x，該座標當下改 T 不會改變 y。</p>\n<p class=\"source-note\">Training Very Deep Networks：<a href=\"sources/papers/fordeep2018-highway2015.pdf#page=10\">p10</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=41\">p41</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "highway-full-backward",
+      "title": "總輸入梯度要收回三條路",
+      "html": "\n<p>真正的 H(x) 和 T(x) 都讀取 x，剛才的 carry 梯度還要加回它們的間接貢獻。用兩個分支的Jacobian寫：</p>\n<div class=\"math-display\">\\[g_H=J_H^\\top\\delta_H,\\qquad g_T=J_T^\\top\\delta_T.\\]</div><div class=\"math-display\">\\[\\frac{\\partial L}{\\partial x}=g_{\\mathrm{carry}}+g_H+g_T.\\]</div><div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-labelledby=\"highway-grid-lstm-2017-fall-highway-full-backward-table-0-10\"><table><caption id=\"highway-grid-lstm-2017-fall-highway-full-backward-table-0-10\">固定例第一座標的梯度</caption><thead><tr><th scope=\"col\">路徑</th><th scope=\"col\">數值</th></tr></thead><tbody><tr><th scope=\"row\">直接carry</th><td>0.242694320</td></tr><tr><th scope=\"row\">經H</th><td>0.035735297</td></tr><tr><th scope=\"row\">經T</th><td>0.008630829</td></tr><tr><th scope=\"row\">總和</th><td>0.287060446</td></tr></tbody></table></div>\n<p>對 tanh 候選，反傳先乘 1−H²；對 sigmoid gate，先乘 T(1−T)，再乘對應矩陣的轉置。整個 x 的梯度為 (0.287060446,−0.168459602,−0.063473605)。Notebook 也保留 A、B、兩個 bias 的完整梯度，能逐參數做差分。</p>\n<p class=\"source-note\">Training Very Deep Networks：<a href=\"sources/papers/fordeep2018-highway2015.pdf#page=10\">p10</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=41\">p41</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "residual-versus-average",
+      "title": "課堂的平均示意，和原始ResNet相加",
+      "html": "\n<p>老師把 gate 固定為 0.5，得到 0.5H(x)+0.5x，藉此說明取消可學gate後的直接路徑。原始 ResNet 則寫成 y=x+F(x)，兩支直接相加，原始block接著再套ReLU。</p>\n<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-labelledby=\"highway-grid-lstm-2017-fall-residual-versus-average-table-0-11\"><table><caption id=\"highway-grid-lstm-2017-fall-residual-versus-average-table-0-11\">固定同一個x與候選H來比較</caption><thead><tr><th scope=\"col\">操作</th><th scope=\"col\">第一座標</th><th scope=\"col\">第二座標</th><th scope=\"col\">第三座標</th></tr></thead><tbody><tr><th scope=\"row\">半對半平均</th><td>0.415042</td><td>−0.240286</td><td>0.440740</td></tr><tr><th scope=\"row\">直接相加</th><td>0.830084</td><td>−0.480573</td><td>0.881479</td></tr><tr><th scope=\"row\">相加後ReLU</th><td>0.830084</td><td>0</td><td>0.881479</td></tr></tbody></table></div>\n<p>原論文把要學的映射寫成 x+F(x)，讓 F 學「相對輸入還要補多少」。若目前適合直接保留，F 接近0就能接近identity。需要改維度時，shortcut可用投影W_sx，使兩支形狀吻合。</p>\n<p class=\"source-note\">Deep Residual Learning for Image Recognition：<a href=\"sources/papers/fordeep2018-resnet2015.pdf#page=3\">p3</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=41\">p41</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "resnet-depth-results",
+      "title": "152層與1202層，分別是哪個實驗？",
+      "html": "\n<p>課堂提到 ResNet 能堆到152層，也試過上千層。原論文的152層是ImageNet設定；1202層則是CIFAR-10。CIFAR-10的1202層訓練錯誤低於0.1%，測試錯誤7.93%；110層的最佳測試錯誤6.43%，平均6.61%。</p>\n<p>這組結果很適合練習讀「深」到底帶來什麼：先看訓練是否能把目標擬合好，再看同一資料集的測試曲線。原文將1202層較差的測試表現解讀為overfitting。兩個資料集的層數要各放回自己的比較表。</p>\n<p class=\"source-note\">Deep Residual Learning for Image Recognition：<a href=\"sources/papers/fordeep2018-resnet2015.pdf#page=6\">p6</a>、<a href=\"sources/papers/fordeep2018-resnet2015.pdf#page=7\">p7</a>、<a href=\"sources/papers/fordeep2018-resnet2015.pdf#page=8\">p8</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=41\">p41</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "highway-lesion-procedure",
+      "title": "拿掉一層，看看整體多依賴它",
+      "html": "\n<p>原研究先訓練50層Highway Network。檢查第ℓ層時，把該層所有transform gate T強制設成0，讓它只複製輸入；其他層維持原模型。接著在完整訓練集上重新計算平均cross entropy。</p>\n<p>橫軸是「這一次被關閉的是哪一層」，每個點各對應一次獨立實驗。虛線是完整模型的原本表現；點越高，表示這一層被關閉後loss增加越多。官稿縱軸清楚標Mean Cross Entropy Error，資料集為MNIST與CIFAR-100；週四口述的MSE與CIFAR-10依原圖修正。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-006080.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-006080.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"50層Highway在MNIST與CIFAR-100逐層關閉transform的結果\"></a><figcaption>每個點只關閉一層；點與虛線的距離反映該層在原模型中的作用。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=6080s\">週四 101:20</a></figcaption></figure><p class=\"source-note\">Training Very Deep Networks：<a href=\"sources/papers/fordeep2018-highway2015.pdf#page=7\">p7</a>、<a href=\"sources/papers/fordeep2018-highway2015.pdf#page=8\">p8</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=43\">p43</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "highway-lesion-reading",
+      "title": "MNIST中間許多層接近copy，CIFAR-100用到更長的變換路徑",
+      "html": "\n<p>MNIST的第15–45層各自被關閉時，平均cross entropy仍接近原模型。原作者推測這個較簡單的任務只用到較少的有效深度。CIFAR-100則在前約40層的單層關閉實驗都出現較明顯損失，顯示模型更依賴這些層。</p>\n<p>要讀這張圖，就選定一層、看它被改成identity後整體loss如何變。若想評估同時關閉多層，需在該組合下重新跑前傳；多個層之間的互相補償，會改變結果。</p>\n<p class=\"source-note\">Training Very Deep Networks：<a href=\"sources/papers/fordeep2018-highway2015.pdf#page=7\">p7</a>、<a href=\"sources/papers/fordeep2018-highway2015.pdf#page=8\">p8</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=43\">p43</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-two-memories",
+      "title": "時間之外，再替深度留一條memory",
+      "html": "\n<p>普通stacked LSTM在同一層沿時間傳h、c；往上層通常送hidden。Grid LSTM則讓每個方向都帶hidden與memory：時間方向是(h,c)，深度方向是(b,a)。這個block收四個向量，輸出(h′,c′,b′,a′)。</p>\n<p>c與a都使用可保留舊值、可加入新值的加法更新；h與b是讓gate和後續block讀取的表示。課堂稱cell「變化較慢」、hidden「變化較快」，是記憶路徑的直覺：實際保留多少，仍由各步forget/input gate決定。</p>\n<figure><a href=\"assets/slides/special2017/lecture/page-044.webp\"><img src=\"assets/slides/special2017/lecture/page-044.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"左側普通LSTM沿時間傳狀態，右側Grid LSTM在時間與深度各有一對hidden和memory\"></a><figcaption>時間的c向右傳，深度的a向上傳；兩條memory各自更新。 <a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=44\">官稿 p44</a></figcaption></figure><p class=\"source-note\">Grid Long Short-Term Memory：<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=3\">p3</a>、<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=4\">p4</a>、<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=5\">p5</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=44\">p44</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-wiring",
+      "title": "先把四個block接起來",
+      "html": "\n<p>把時間排橫向、深度排縱向。位於(t,ℓ)的block，從左邊(t−1,ℓ)收到時間state，從下面(t,ℓ−1)收到深度state。更新後，一份送到右邊，一份送到上面。</p>\n<p>同一層沿不同時間重複同一組參數；課堂圖把下一層寫成Grid LSTM′，表示層間可以用不同參數。這個撇號是block參數版本；向量上的撇號則表示更新後的值，讀圖時各看它修飾的對象。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-006280.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-006280.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"四個Grid LSTM block沿時間與深度接成二乘二網格\"></a><figcaption>先有左方與下方的state，才計算當前block；兩個方向的輸出各送往自己的鄰居。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=6280s\">週四 104:40</a></figcaption></figure><p class=\"source-note\">Grid Long Short-Term Memory：<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=5\">p5</a>、<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=6\">p6</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=45\">p45</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-concatenate",
+      "title": "Gate一起看，memory分方向保留",
+      "html": "\n<p>先把兩份hidden串起來：q=[h;b]。時間與深度的gates都可以讀這份q，所以兩方向能交換資訊；但時間更新使用自己的c，深度更新使用自己的a。</p>\n<div class=\"math-display\">\\[\\begin{aligned}&amp;(i_t,f_t,o_t)\\\\&amp;=\\sigma(W_{t,\\mathrm{gates}}q+b_{t,\\mathrm{gates}}).\\end{aligned}\\]</div><div class=\"math-display\">\\[g_t=\\tanh(W_{t,g}q+b_{t,g}).\\]</div><div class=\"math-display\">\\[c&#x27;=f_t\\odot c+i_t\\odot g_t.\\]</div><div class=\"math-display\">\\[h&#x27;=o_t\\odot\\tanh(c&#x27;).\\]</div><div class=\"math-display\">\\[a&#x27;=f_d\\odot a+i_d\\odot g_d.\\]</div><div class=\"math-display\">\\[b&#x27;=o_d\\odot\\tanh(a&#x27;).\\]</div>\n<p>深度gates與候選g_d使用另一組參數。式中t、d是方向標記，並非現在的時間index。兩份memory沒有直接加成同一份；互相影響主要經由共同可見的hidden與gate計算。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-006400.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-006400.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"兩份hidden串接產生gates，兩份memory各更新後再拆回兩方向\"></a><figcaption>把向量畫長是方便一起計算；輸出後仍保留每個方向自己的memory。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=6400s\">週四 106:40</a></figcaption></figure><p class=\"source-note\">Grid Long Short-Term Memory：<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=5\">p5</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=46\">p46</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-split-question",
+      "title": "學生問：200維到底怎麼拆？",
+      "html": "\n<p>假設時間與深度的memory各100維，串起來就是200維；hidden同樣串成200維。一次算出長度200的input gate、forget gate、output gate與candidate，逐元素更新後，再拆成前100維與後100維。</p>\n<p>前100維對應時間：c′和h′送右邊。後100維對應深度：a′和b′送上面。將參數矩陣按輸出列拆開，就得到前節兩個方向各自的LSTM公式。串接讓gate能讀全部hidden，拆分則決定這一段state要往哪裡傳。</p>\n<p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=46\">p46</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-where-x",
+      "title": "學生再問：原始資料x放在哪裡？",
+      "html": "\n<p>課堂示意在最底層把當前x_t接進gate讀取的hidden向量，所以第一層有外部資料。到了中間層，新的資訊從下層a、b送上來，圖中就不再另外畫一個x。</p>\n<p>原Grid論文的寫法把資料投影成邊界hidden與memory，然後從網格某一側輸入；內部block只收各方向state。Notebook採這種邊界投影：b_0(t)=P_hx_t，a_0(t)=P_mx_t。兩種畫法都要明確指出資料在哪個邊界進入，後面的block才能照連線追來源。</p>\n<p class=\"source-note\">Grid Long Short-Term Memory：<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=5\">p5</a>、<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=6\">p6</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=45\">p45</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=46\">p46</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-initial-state",
+      "title": "初始a、b相同，為什麼上層在不同時間仍有不同輸入？",
+      "html": "\n<p>週四另一段追問把圖補成整個sequence。底層的a_0、b_0可使用相同初值，但x_1、x_2不同，底層算出的a_1(t)、b_1(t)便會不同；這些值再各自送到同一時間的上層。</p>\n<p>時間方向也保留自己的歷史state。於是(t=2,ℓ=2)既讀到前一時間上層的狀態，也讀到目前時間下層剛算出的狀態。這就是「橫向一條RNN、縱向也一條RNN」的具體連接方式。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-006640.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-006640.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"兩個時間各自向上傳a、b，並沿時間傳c、h\"></a><figcaption>不同時間的外部輸入，經底層轉換後形成不同的深度state。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=6640s\">週四 110:40</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=45\">p45</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=46\">p46</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-output-convention",
+      "title": "把output gate的位置固定下來",
+      "html": "\n<p>官稿p46與本篇算例使用h′=o⊙tanh(c′)。Grid原論文PDF p3式(1)印的是h′=tanh(o⊙c′)。兩種寫法使用同一個memory更新，output非線性的位置卻不同。</p>\n<p>Notebook將兩個版本都算出來，並以官稿版本走後續2×2網格。本例時間方向第一座標的c′=0.288944132、o=0.526755794，官稿版本h′=0.148104083，原文印式版本為0.151038486。看到程式裡的乘法與tanh位置，就能判斷它實作哪一個版本。</p>\n<p class=\"source-note\">Grid Long Short-Term Memory：<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=3\">p3</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=46\">p46</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-one-block",
+      "title": "小到能逐格核對的一個Grid block",
+      "html": "\n<p>固定輸入為時間hidden h=(0.1,−0.2)、深度hidden b=(0.3,0.4)，時間memory c=(0.5,−0.1)、深度memory a=(−0.2,0.6)。兩方向都讀q=(0.1,−0.2,0.3,0.4)，但各自使用不同矩陣。</p>\n<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-labelledby=\"highway-grid-lstm-2017-fall-grid-one-block-table-0-12\"><table><caption id=\"highway-grid-lstm-2017-fall-grid-one-block-table-0-12\">時間方向的兩個座標</caption><thead><tr><th scope=\"col\">量</th><th scope=\"col\">座標1</th><th scope=\"col\">座標2</th></tr></thead><tbody><tr><th scope=\"row\">input gate</th><td>0.457200</td><td>0.509783</td></tr><tr><th scope=\"row\">forget gate</th><td>0.471087</td><td>0.492620</td></tr><tr><th scope=\"row\">output gate</th><td>0.526756</td><td>0.484186</td></tr><tr><th scope=\"row\">candidate</th><td>0.116799</td><td>0.145089</td></tr><tr><th scope=\"row\">c′</th><td>0.288944</td><td>0.024702</td></tr><tr><th scope=\"row\">h′</th><td>0.148104</td><td>0.011958</td></tr></tbody></table></div>\n<p>第一個memory可直接重算：0.471087×0.5+0.457200×0.116799≈0.288944。深度方向得到a′=(−0.192132,0.285981)、b′=(−0.097072,0.138391)。每個gate及完整權重都保存在Notebook；時間c與深度a各自接上自己的更新式。</p>\n<p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=46\">p46</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-two-by-two",
+      "title": "兩個時間、兩層，走完整個依賴",
+      "html": "\n<p>Notebook用x_1=(0.4,−0.2)、x_2=(0.1,0.7)，時間state初始為0。邊界投影讓x_1得到b_0=(0.28,−0.04)、a_0=(0.02,−0.26)。先算(t1,ℓ1)，它向上提供(t1,ℓ2)的深度state；再走到t2。</p>\n<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-labelledby=\"highway-grid-lstm-2017-fall-grid-two-by-two-table-0-13\"><table><caption id=\"highway-grid-lstm-2017-fall-grid-two-by-two-table-0-13\">四個block更新後的memory</caption><thead><tr><th scope=\"col\">block</th><th scope=\"col\">時間c′</th><th scope=\"col\">深度a′</th></tr></thead><tbody><tr><th scope=\"row\">t1／ℓ1</th><td>(0.058475,0.035642)</td><td>(−0.030771,−0.157945)</td></tr><tr><th scope=\"row\">t1／ℓ2</th><td>(0.030381,0.043925)</td><td>(−0.045973,−0.138856)</td></tr><tr><th scope=\"row\">t2／ℓ1</th><td>(0.062685,0.081626)</td><td>(0.060551,0.117222)</td></tr><tr><th scope=\"row\">t2／ℓ2</th><td>(0.054803,0.068903)</td><td>(−0.009500,0.013215)</td></tr></tbody></table></div>\n<p>注意t2／ℓ2的兩個來源：時間memory來自t1／ℓ2，深度memory來自t2／ℓ1。表格的列順序是一種合法計算順序；只要左邊和下面已完成，就能算該block。</p>\n<figure><a href=\"assets/labs/special-networks-2017-fall/04-grid-memories.png\"><img src=\"assets/labs/special-networks-2017-fall/04-grid-memories.png\" width=\"1120\" height=\"600\" loading=\"lazy\" decoding=\"async\" alt=\"二乘二展開中每個block的時間與深度memory、hidden\"></a><figcaption>同一個block輸出兩條state，顏色顯示它們在四個位置如何變化。</figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=45\">p45</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=46\">p46</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-change-input",
+      "title": "只改x2，哪幾格應該跟著變？",
+      "html": "\n<p>把x_2改成(0.9,−0.4)，x_1維持不變。由於網格沿時間單向前進，t1兩個block的數值保持原樣。t2／ℓ1先改變，新的深度state再傳到t2／ℓ2。</p>\n<p>改動後，t2／ℓ2的時間memory成為(0.046730,0.058982)，深度memory成為(−0.029515,−0.201728)。這個小實驗可以檢查你的連線是否符合圖：若改後面的x竟然改到前面的state，就該回頭看時間索引或原地更新順序。</p>\n<p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=45\">p45</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=46\">p46</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-versus-mdlstm",
+      "title": "為什麼要保留不同方向的memory？",
+      "html": "\n<p>原論文拿Grid與較早的Multidimensional LSTM比較。後者把不同方向的memory經各自forget gate後相加，形成一份共同memory；網格方向與路徑越多，加法路徑也可能大量增加。</p>\n<p>Grid的做法是每個方向各跑一次LSTM更新，保留不同的m′_d。Gate仍能藉共同hidden看見其他方向，但memory不直接匯成一個總和。這讓「資訊交互作用」與「記憶沿哪個方向延續」有清楚分工。</p>\n<p class=\"source-note\">Grid Long Short-Term Memory：<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=4\">p4</a>、<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=5\">p5</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=46\">p46</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-priority-and-tying",
+      "title": "同一套block，還有哪些可選的連接方式",
+      "html": "\n<p>基本版本的各方向用舊hidden共同計算，可以並行。若想讓某一個輸出方向讀到其他方向剛更新的結果，原文提出priority dimension：先更新其他方向，再把它們的新hidden與優先方向的舊hidden串接，計算最後一個方向。</p>\n<p>參數也可沿指定方向共享。一般時序模型沿時間共享；原文的tied N-LSTM連深度也共享，像在不同深度反覆執行同一種運算。某方向很短時，還可改成普通非線性連接而不設cell。這些選擇要和任務的重複結構、資料入口與輸出端一起決定。</p>\n<p class=\"source-note\">Grid Long Short-Term Memory：<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=5\">p5</a>、<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=6\">p6</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=45\">p45</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=46\">p46</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-third-direction",
+      "title": "第三個方向，可以是另一條空間軸",
+      "html": "\n<p>三維Grid block再加一對hidden與memory，總共有三組輸入與三組輸出。對影像，可以把兩個方向分給列與欄，第三個方向分給網路深度。</p>\n<p>各方向的hidden串接後都能影響gate，三份memory則各沿自己的方向送。圖中的立方體不是一個pixel；它是某個空間位置、某個深度的一次更新。把這些更新排成三維網格，才形成整個網路。</p>\n<figure><a href=\"assets/slides/special2017/lecture/page-047.webp\"><img src=\"assets/slides/special2017/lecture/page-047.webp\" width=\"1280\" height=\"960\" loading=\"lazy\" decoding=\"async\" alt=\"三維Grid block沿三個方向各收送一對hidden與memory\"></a><figcaption>空間兩軸加深度一軸，每條軸都有自己的記憶路徑。 <a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=47\">官稿 p47</a></figcaption></figure><p class=\"source-note\">Grid Long Short-Term Memory：<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=5\">p5</a>、<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=14\">p14</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=47\">p47</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-image-order",
+      "title": "產生黑色pixel時，讓紅色與灰色都能傳來資訊",
+      "html": "\n<p>課堂右邊先畫普通一維掃描：把圖片排成一長串，黃色之後才走到灰色。下面改畫二維依賴：黑色pixel直接接收同一欄先前的紅色資訊，也接收同一列先前的灰色資訊。</p>\n<p>深度方向則在每個空間位置內繼續計算。產生黑色pixel的block因此有三個來源：下層feature、列方向state、欄方向state。生成順序與局部CNN讀取範圍要只使用已經生成的內容，才能保持自回歸的因果方向。</p>\n<figure><a href=\"assets/frames/3TJ1uQvJwTo/frame-005775.webp\"><img src=\"assets/frames/3TJ1uQvJwTo/frame-005775.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"圖片的一維掃描順序與列欄雙方向依賴並列\"></a><figcaption>紅色和灰色各帶一條空間state到黑色位置；深度再提供當前位置的處理路徑。 <a href=\"https://www.youtube.com/watch?v=3TJ1uQvJwTo&amp;t=5775s\">週一 96:15</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=48\">p48</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-image-steps",
+      "title": "沿動畫走過藍、紅、黃、灰、黑五個位置",
+      "html": "\n<p>從第一個藍色位置開始，局部CNN將當下可見的內容轉成feature，沿該位置的深度往上算，產生pixel。移到紅色位置時，除了自己的下層feature，也收到前一空間位置的state；黃色照相同方式繼續。</p>\n<p>換到下一列的灰色位置時，另一條空間方向的state開始派上用場。走到黑色位置，就同時收齊灰色方向、紅色方向與下層三路資訊。立體圖難讀時，將「同列先前位置、同欄先前位置、同位置下層」這三個來源寫在每個block旁，就能逐格追下去。</p>\n<figure><a href=\"assets/frames/sorUORaJZOg/frame-006950.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-006950.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"第一個藍色位置的feature沿深度走到輸出\"></a><figcaption>藍色位置先形成自己的深度表示，再把空間state留給後續位置。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=6950s\">週四 115:50</a></figcaption></figure><figure><a href=\"assets/frames/sorUORaJZOg/frame-006990.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-006990.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"紅色與黃色依序接收前一位置的state並產生輸出\"></a><figcaption>沿同一列移動時，各位置結合自己的feature和橫向傳來的記憶。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=6990s\">週四 116:30</a></figcaption></figure><figure><a href=\"assets/frames/sorUORaJZOg/frame-007030.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-007030.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"下一列灰色位置開始讀另一空間方向的state\"></a><figcaption>換列後仍有跨列的路徑，先前列的資訊可直接到達這個位置。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=7030s\">週四 117:10</a></figcaption></figure><figure><a href=\"assets/frames/sorUORaJZOg/frame-007060.webp\"><img src=\"assets/frames/sorUORaJZOg/frame-007060.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"黑色位置在立方網格中結合紅色、灰色與深度方向的資訊\"></a><figcaption>追黑色位置的三個入邊：列、欄、深度各提供一份state。 <a href=\"https://www.youtube.com/watch?v=sorUORaJZOg&amp;t=7060s\">週四 117:40</a></figcaption></figure><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=48\">p48</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-paper-applications",
+      "title": "原論文怎麼用這個網格",
+      "html": "\n<p>課堂的像素生成是幫助理解依賴的例子。Grid原論文的影像實驗做MNIST分類：將影像切成不重疊的小patch，各自投影為深度方向的hidden與memory；每一層從影像某個角落掃到對角，改變角落即可讀不同方向的上下文。</p>\n<p>這個模型沒有在層間pooling，最上層把各位置的hidden與memory都串接，經ReLU層與softmax分類。四層3-LSTM、2×2 patch的版本測試錯誤0.32%；把深度cell改成ReLU的比較版本使用不同patch與後段寬度，錯誤0.36%。讀表時連同各版結構一起看。</p>\n<p class=\"source-note\">Grid Long Short-Term Memory：<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=14\">p14</a>、<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=15\">p15</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=47\">p47</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=48\">p48</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "grid-algorithmic-experiments",
+      "title": "加法、記憶與語言模型，分別測哪一種能力",
+      "html": "\n<p>15位數加法實驗逐字讀兩個整數，再逐字輸出答案，沒有把已預測的答案字回餵。原表的18層tied 2-LSTM在約0.55M個樣本達到超過99%的逐位正確率；5層untied版本在5M樣本為67%，1層stacked LSTM為51%。訓練的停止檢查是隨機100道未見題全對，或達到5M樣本。</p>\n<p>記憶實驗則讀20個、來自64類的隨機符號，再原樣輸出；評量以每個符號計算。原文的43層tied版本少於150K樣本學到該測試解法。這兩種任務都讓深度共享的重複運算有用武之地。</p>\n<p>字元語言模型使用Wikipedia語料、205個字元與最後5MB測試集，tied 2-LSTM報1.47 bits per character。原表其他模型的字母表與測試切分不全相同；若要逐行比較，先對齊這兩欄。翻譯模型則讓來源與目標由網格不同側進入，利用多方向state交換資訊。</p>\n<p class=\"source-note\">Grid Long Short-Term Memory：<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=6\">p6</a>、<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=7\">p7</a>、<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=8\">p8</a>、<a href=\"sources/papers/autoregressive2017-grid2015.pdf#page=9\">p9</a></p><p class=\"source-note\">官稿：<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=45\">p45</a>、<a href=\"sources/pdf/mlds2017-fall-special-networks.pdf#page=46\">p46</a></p>",
+      "kicker": ""
+    },
+    {
+      "id": "highway-grid-lab",
+      "title": "用兩個小改動看清gate與方向",
+      "html": "\n<p><a href=\"assets/labs/special-networks-2017-fall/special_networks_2017_fall.ipynb\">Notebook</a>第7、8節對應本篇。Highway先把gate bias調更負，看輸出如何靠近x，再比較carry、H、T三條梯度；Grid只改x2，看t1維持不變、t2兩層依序改變。</p>\n<p><a href=\"assets/labs/special-networks-2017-fall.zip\">完整練習包</a>保留所有矩陣與逐格結果。接著到<a href=\"#/lesson/pointer-memory-networks-2017-fall\">Pointer與外部記憶</a>，看輸出如何直接選一個輸入位置，以及讀寫記憶如何也用連續權重訓練。</p>\n",
+      "kicker": ""
+    }
+  ],
+  "exercises": [
+    {
+      "section_id": "ffn-versus-rnn",
+      "question": "本課比較的普通RNN與feedforward network，哪項正確？",
+      "options": [
+        "兩者每一步都必須接新的外部x",
+        "RNN同層沿時間共享參數，feedforward各層可有不同參數",
+        "feedforward的t一律是時間"
+      ],
+      "answer": 1,
+      "explanation": "先判斷橫軸；RNN按時間重複同一函數，feedforward按深度串不同層。"
+    },
+    {
+      "section_id": "gru-to-highway",
+      "question": "課堂從GRU改成Highway時，候選分支如何處理reset？",
+      "options": [
+        "移除reset，直接把前層表示交給transform",
+        "每層把全部輸入清零",
+        "用額外外部x取代前層表示"
+      ],
+      "answer": 0,
+      "explanation": "在課堂的深度結構裡沒有每層新x，候選分支直接讀前層表示，由carry/transform gate選混合。"
+    },
+    {
+      "section_id": "highway-equation",
+      "question": "課堂carry gate z接近1時，輸出接近什麼？",
+      "options": [
+        "0",
+        "原輸入",
+        "H"
+      ],
+      "answer": 1,
+      "explanation": "課堂式子是z⊙x+(1−z)⊙H。"
+    },
+    {
+      "section_id": "gate-notation",
+      "question": "原Highway論文transform gate T與課堂z的關係是？",
+      "options": [
+        "T=1−z",
+        "T=−z",
+        "T=z"
+      ],
+      "answer": 0,
+      "explanation": "兩個符號乘在相反分支，T控制transform，z控制carry。"
+    },
+    {
+      "section_id": "copy-through-depth",
+      "question": "實際sigmoid gate通常如何控制一層？",
+      "options": [
+        "每個座標各有連續混合比例",
+        "只依層數不依輸入",
+        "整層只能硬選完全開或完全關"
+      ],
+      "answer": 0,
+      "explanation": "圖上的開關幫助追路；實際T(x)逐座標且依輸入而變。"
+    },
+    {
+      "section_id": "gate-initialization",
+      "question": "transform gate的bias初始設負值，主要讓網路偏向哪邊？",
+      "options": [
+        "較小的T與更多carry",
+        "必定全部gate精確等於0",
+        "較大的T與更多transform"
+      ],
+      "answer": 0,
+      "explanation": "sigmoid負數小於.5，初始較偏向保留；有限值不會精確到0。"
+    },
+    {
+      "section_id": "highway-numeric-forward",
+      "question": "本例第一座標H=.430084、T=.207510、x=.4，y約為？",
+      "options": [
+        ".207510",
+        ".406243",
+        ".830084"
+      ],
+      "answer": 1,
+      "explanation": "y=T×H+(1−T)×x≈.406243。"
+    },
+    {
+      "section_id": "highway-local-backward",
+      "question": "y=T⊙H+(1−T)⊙x對T的局部導數乘上上游δ後是？",
+      "options": [
+        "(H−x)⊙δ",
+        "H⊙δ",
+        "x⊙δ"
+      ],
+      "answer": 0,
+      "explanation": "T增加時transform比例增加、carry比例減少，兩者相減。"
+    },
+    {
+      "section_id": "highway-full-backward",
+      "question": "總dL/dx包含哪幾條路？",
+      "options": [
+        "只有H與T",
+        "carry、經H、經T三條",
+        "只有carry"
+      ],
+      "answer": 1,
+      "explanation": "H與T都是x的函數，兩條間接梯度加回直接carry。"
+    },
+    {
+      "section_id": "highway-local-backward",
+      "question": "若某座標H=x，該座標的局部δT是多少？",
+      "options": [
+        "等於δ",
+        "等於1",
+        "0"
+      ],
+      "answer": 2,
+      "explanation": "混合的兩個值相同，改比例不改該座標輸出，(H−x)δ=0。"
+    },
+    {
+      "section_id": "residual-versus-average",
+      "question": "原始ResNet的shortcut主式是？",
+      "options": [
+        "x×F(x)",
+        "0.5x+0.5F(x)",
+        "x+F(x)"
+      ],
+      "answer": 2,
+      "explanation": "原文為相加，原始block再接ReLU；課堂.5是平均示意。"
+    },
+    {
+      "section_id": "resnet-depth-results",
+      "question": "原論文152層與1202層各是哪個資料集？",
+      "options": [
+        "都ImageNet",
+        "都CIFAR-100",
+        "152層ImageNet；1202層CIFAR-10"
+      ],
+      "answer": 2,
+      "explanation": "上千層探索在CIFAR-10，與152層ImageNet分屬不同實驗。"
+    },
+    {
+      "section_id": "highway-lesion-procedure",
+      "question": "Highway lesion圖的每個點怎麼產生？",
+      "options": [
+        "重新從頭訓練一個較淺模型",
+        "只將該一層的T設0，再評量完整訓練集平均CE",
+        "累計移除從第一層到該層的所有層"
+      ],
+      "answer": 1,
+      "explanation": "原模型每次只關閉一層transform，其他層維持原參數。"
+    },
+    {
+      "section_id": "highway-lesion-reading",
+      "question": "該圖右側資料集與縱軸是？",
+      "options": [
+        "CIFAR-100／平均cross entropy",
+        "MNIST／分類正確率",
+        "CIFAR-10／MSE"
+      ],
+      "answer": 0,
+      "explanation": "以原圖與Training Very Deep Networks原文為準，課堂口述有更正與口誤。"
+    },
+    {
+      "section_id": "grid-two-memories",
+      "question": "本篇Grid記號中，哪個memory沿深度傳？",
+      "options": [
+        "c",
+        "兩者先加成同一個",
+        "a"
+      ],
+      "answer": 2,
+      "explanation": "c沿時間，a沿深度；hidden分別為h與b。"
+    },
+    {
+      "section_id": "grid-concatenate",
+      "question": "兩方向的gates讀什麼？",
+      "options": [
+        "共同讀串接hidden[h;b]，各自更新自己的memory",
+        "只讀自己的memory，完全看不到另一方向",
+        "將c+a當成同一份memory"
+      ],
+      "answer": 0,
+      "explanation": "hidden交互作用，memory更新分方向保留。"
+    },
+    {
+      "section_id": "grid-split-question",
+      "question": "兩方向各100維memory，更新200維串接後如何送出？",
+      "options": [
+        "前100時間、後100深度，各自送鄰居",
+        "200維全送同一方向",
+        "先全部平均成100維"
+      ],
+      "answer": 0,
+      "explanation": "hidden也以相同分段拆回兩方向。"
+    },
+    {
+      "section_id": "grid-where-x",
+      "question": "Notebook中原始資料從哪裡進入Grid？",
+      "options": [
+        "只有最上層最後一步讀x",
+        "每個內部block都額外讀完整資料集",
+        "投影成邊界hidden與memory"
+      ],
+      "answer": 2,
+      "explanation": "b0=Phx、a0=Pmx，內部block接收各方向傳來的state。"
+    },
+    {
+      "section_id": "grid-initial-state",
+      "question": "底層初值相同，為何不同時間向上送的state仍可不同？",
+      "options": [
+        "因輸出state由時間index直接指定",
+        "因參數每次隨機重設",
+        "因各時間x不同，時間歷史也可能不同"
+      ],
+      "answer": 2,
+      "explanation": "相同函數接不同輸入與歷史，就能產生不同state。"
+    },
+    {
+      "section_id": "grid-output-convention",
+      "question": "本篇與Notebook後續展開採哪種output gate位置？",
+      "options": [
+        "tanh(o⊙c′)",
+        "o⊙tanh(c′)",
+        "tanh(o)+c′"
+      ],
+      "answer": 1,
+      "explanation": "採官稿版本；原Grid PDF p3印式另算一組供比較。"
+    },
+    {
+      "section_id": "grid-two-by-two",
+      "question": "t2／ℓ2的時間與深度memory分別來自哪裡？",
+      "options": [
+        "都來自x2的原值",
+        "都來自t1／ℓ1",
+        "t1／ℓ2與t2／ℓ1"
+      ],
+      "answer": 2,
+      "explanation": "左邊提供時間state，下方提供深度state。"
+    },
+    {
+      "section_id": "grid-change-input",
+      "question": "只改x2，單向2×2展開中哪裡先改？",
+      "options": [
+        "t1全部先改",
+        "所有block立即同時變",
+        "t2／ℓ1先改，再影響t2／ℓ2"
+      ],
+      "answer": 2,
+      "explanation": "t1沒有來自未來x2的路徑。"
+    },
+    {
+      "section_id": "grid-priority-and-tying",
+      "question": "priority dimension讓優先方向額外讀到什麼？",
+      "options": [
+        "其他方向剛更新的hidden",
+        "只有一個固定常數",
+        "未來尚未輸入的標籤"
+      ],
+      "answer": 0,
+      "explanation": "先算其他方向，再用其新hidden計算優先方向。"
+    },
+    {
+      "section_id": "grid-image-order",
+      "question": "生成黑色pixel的三條state來源是？",
+      "options": [
+        "左中右三個未來pixel",
+        "同列先前位置、同欄先前位置、同位置下層",
+        "三個RGB channel各一條"
+      ],
+      "answer": 1,
+      "explanation": "三維Grid的方向在此分配給兩空間軸與深度。"
+    },
+    {
+      "section_id": "grid-paper-applications",
+      "question": "原Grid論文MNIST影像實驗的主要輸出任務是？",
+      "options": [
+        "生成逐pixel影片",
+        "辨識數字類別",
+        "預測取樣affine參數"
+      ],
+      "answer": 1,
+      "explanation": "非重疊patch進Grid，頂層各位置hidden與memory串接後分類；課堂另用生成例說明依賴。"
+    }
+  ],
+  "sources": [
+    {
+      "id": "3TJ1uQvJwTo",
+      "title": "2017 Fall ADL × MLDS — Special Networks（17/11/06）",
+      "year": 2017,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=3TJ1uQvJwTo",
+      "label": "週一完整錄影",
+      "read": "兩堂完整錄影、49段OpenAI Audio API gpt-transcribe全文與原片候選幀；三篇講義依課堂主題接續。",
+      "transcript_manifest": "sources/notes/20261121-special2017-3TJ1uQvJwTo-stt.json"
+    },
+    {
+      "id": "sorUORaJZOg",
+      "title": "2017 Fall ADL × MLDS — Special Networks（17/11/09）",
+      "year": 2017,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=sorUORaJZOg",
+      "label": "週四完整錄影",
+      "read": "兩堂完整錄影、49段OpenAI Audio API gpt-transcribe全文與原片候選幀；三篇講義依課堂主題接續。",
+      "transcript_manifest": "sources/notes/20261121-special2017-sorUORaJZOg-stt.json"
+    },
+    {
+      "id": "mlds2017-fall-original-syllabus",
+      "title": "2017 Fall ADL × MLDS 原始課表：Lecture 6",
+      "year": 2017,
+      "kind": "course",
+      "url": "https://www.csie.ntu.edu.tw/~yvchen/f106-adl/syllabus.html",
+      "label": "原始課表",
+      "read": "11/06與11/09錄影、77頁官稿及五篇推薦閱讀。"
+    },
+    {
+      "id": "mlds2017-fall-171106-171109-special-pdf",
+      "title": "Special Networks — November 6 & 9, 2017",
+      "year": 2017,
+      "kind": "slides",
+      "url": "https://www.csie.ntu.edu.tw/~yvchen/f106-adl/doc/171106+171109_Special.pdf",
+      "pdf": "sources/pdf/mlds2017-fall-special-networks.pdf",
+      "label": "77頁官方投影片",
+      "read": "77頁全文與原尺寸圖；本篇使用頁碼見各節來源。"
+    },
+    {
+      "id": "mlds2017-fall-1505-00387-pdf",
+      "title": "Highway Networks",
+      "year": 2015,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/1505.00387.pdf",
+      "pdf": "sources/papers/special2017-highway-v2.pdf",
+      "label": "推薦閱讀",
+      "read": "arXiv:1505.00387v2, 2015-11-03；引用頁碼見正文。",
+      "resolved_url": "https://arxiv.org/pdf/1505.00387v2"
+    },
+    {
+      "id": "special2017-highway-full",
+      "title": "Training Very Deep Networks",
+      "year": 2015,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/1507.06228v2",
+      "pdf": "sources/papers/fordeep2018-highway2015.pdf",
+      "label": "補充論文",
+      "read": "arXiv1507.06228v2；引用頁碼見正文。"
+    },
+    {
+      "id": "special2017-resnet",
+      "title": "Deep Residual Learning for Image Recognition",
+      "year": 2015,
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/1512.03385",
+      "pdf": "sources/papers/fordeep2018-resnet2015.pdf",
+      "label": "補充論文",
+      "read": "arXiv1512.03385; existing source；引用頁碼見正文。",
+      "resolved_url": "https://arxiv.org/pdf/1512.03385"
+    },
+    {
+      "id": "special2017-grid-lstm",
+      "title": "Grid Long Short-Term Memory",
+      "year": 2015,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/1507.01526v3",
+      "pdf": "sources/papers/autoregressive2017-grid2015.pdf",
+      "label": "補充論文",
+      "read": "arXiv1507.01526; existing source；引用頁碼見正文。"
+    }
+  ]
+}

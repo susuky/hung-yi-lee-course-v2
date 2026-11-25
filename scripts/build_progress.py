@@ -151,7 +151,9 @@ def build_progress(root, catalog, lessons):
     material_map = {material['id']: material for material in catalog.get('materials', [])}
 
     def evaluate(identifier, record, linked, video=True):
-        linked = ordered(linked + record.get('lesson_ids', []))
+        explicit_ids = record.get('lesson_ids', [])
+        # A completed author record gives the lesson scope; shared archive URLs cover many classes.
+        linked = ordered(explicit_ids if record.get('status') == 'complete' and explicit_ids else linked + explicit_ids)
         ready_linked = [item for item in linked if item in ready_ids]
         read = record.get('source_read', {})
         source_complete = read.get('complete') is True and local_file(root, read.get('path'))
@@ -253,6 +255,8 @@ def build_progress(root, catalog, lessons):
         if identifier in item_ids:
             raise ValueError(f'Duplicate course outline item: {identifier}')
         item_ids.add(identifier)
+        if source.get('production_required') is False:
+            continue
         video_ids = ordered(source.get('video_ids', []))
         related = [video_map[item] for item in video_ids if item in video_map]
         linked = []
