@@ -1,0 +1,217 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Caffe | Solver / Model Optimization</title><link rel="stylesheet" href="../../../../assets/vendor/katex/katex.min.css"><style>body{max-width:900px;margin:0 auto;padding:24px;font:17px/1.7 system-ui,sans-serif;color:#1d2633;overflow-wrap:anywhere}h1,h2,h3{line-height:1.3}a{color:#225caa}nav{margin-bottom:2em}img{max-width:100%;height:auto}pre{overflow:auto;background:#f3f5f8;padding:14px}code{font-size:.9em}a,code{overflow-wrap:anywhere}pre,pre code{overflow-wrap:normal;word-break:normal;white-space:pre}table{display:block;overflow:auto;border-collapse:collapse}th,td{padding:6px 10px;border:1px solid #ddd}.katex-display{overflow-x:auto;overflow-y:hidden}.source{font-size:.88em;color:#5b6573}</style></head><body><nav><a href="caffe2015-tutorial-index.html">index</a> · <a href="caffe2015-tutorial-blob.html">blob</a> · <a href="caffe2015-tutorial-forward.html">forward</a> · <a href="caffe2015-tutorial-solver.html">solver</a> · <a href="caffe2015-tutorial-layers.html">layers</a> · <a href="caffe2015-tutorial-interfaces.html">interfaces</a></nav><p class="source"><a href="https://tutorial.caffe.berkeleyvision.org/tutorial/solver.html">Original Caffe tutorial page</a></p><section>
+<h1 id="solver">Solver</h1>
+<p>The solver orchestrates model optimization by coordinating the network’s forward inference and backward gradients to form parameter updates that attempt to improve the loss.
+The responsibilities of learning are divided between the Solver for overseeing the optimization and generating parameter updates and the Net for yielding loss and gradients.</p>
+<p>The Caffe solvers are Stochastic Gradient Descent (SGD), Adaptive Gradient (ADAGRAD), and Nesterov’s Accelerated Gradient (NAG).</p>
+<p>The solver</p>
+<ol>
+<li>scaffolds the optimization bookkeeping and creates the training network for learning and test network(s) for evaluation.</li>
+<li>iteratively optimizes by calling forward / backward and updating parameters</li>
+<li>(periodically) evaluates the test networks</li>
+<li>snapshots the model and solver state throughout the optimization</li>
+</ol>
+<p>where each iteration</p>
+<ol>
+<li>calls network forward to compute the output and loss</li>
+<li>calls network backward to compute the gradients</li>
+<li>incorporates the gradients into parameter updates according to the solver method</li>
+<li>updates the solver state according to learning rate, history, and method</li>
+</ol>
+<p>to take the weights all the way from initialization to learned model.</p>
+<p>Like Caffe models, Caffe solvers run in CPU / GPU modes.</p>
+<h2 id="methods">Methods</h2>
+<p>The solver methods address the general optimization problem of loss minimization.
+For dataset <span>\(D\)</span>, the optimization objective is the average loss over all <span>\(|D|\)</span> data instances throughout the dataset</p>
+<div>\[L(W) = \frac{1}{|D|} \sum_i^{|D|} f_W\left(X^{(i)}\right) + \lambda r(W)\]</div>
+<p>where <span>\(f_W\left(X^{(i)}\right)\)</span> is the loss on data instance <span>\(X^{(i)}\)</span> and <span>\(r(W)\)</span> is a regularization term with weight <span>\(\lambda\)</span>.
+<span>\(|D|\)</span> can be very large, so in practice, in each solver iteration we use a stochastic approximation of this objective, drawing a mini-batch of <span>\(N &lt;&lt; |D|\)</span> instances:</p>
+<div>\[L(W) \approx \frac{1}{N} \sum_i^N f_W\left(X^{(i)}\right) + \lambda r(W)\]</div>
+<p>The model computes <span>\(f_W\)</span> in the forward pass and the gradient <span>\(\nabla f_W\)</span> in the backward pass.</p>
+<p>The parameter update <span>\(\Delta W\)</span> is formed by the solver from the error gradient <span>\(\nabla f_W\)</span>, the regularization gradient <span>\(\nabla r(W)\)</span>, and other particulars to each method.</p>
+<h3 id="sgd">SGD</h3>
+<p><strong>Stochastic gradient descent</strong> (<code>solver_type: SGD</code>) updates the weights <span>\( W \)</span> by a linear combination of the negative gradient <span>\( \nabla L(W) \)</span> and the previous weight update <span>\( V_t \)</span>.
+The <strong>learning rate</strong> <span>\( \alpha \)</span> is the weight of the negative gradient.
+The <strong>momentum</strong> <span>\( \mu \)</span> is the weight of the previous update.</p>
+<p>Formally, we have the following formulas to compute the update value <span>\( V_{t+1} \)</span> and the updated weights <span>\( W_{t+1} \)</span> at iteration <span>\( t+1 \)</span>, given the previous weight update <span>\( V_t \)</span> and current weights <span>\( W_t \)</span>:</p>
+<div>\[
+V_{t+1} = \mu V_t - \alpha \nabla L(W_t)
+\]</div>
+<div>\[
+W_{t+1} = W_t + V_{t+1}
+\]</div>
+<p>The learning “hyperparameters” (<span>\(\alpha\)</span> and <span>\(\mu\)</span>) might require a bit of tuning for best results.
+If you’re not sure where to start, take a look at the “Rules of thumb” below, and for further information you might refer to Leon Bottou’s <a href="http://research.microsoft.com/pubs/192769/tricks-2012.pdf">Stochastic Gradient Descent Tricks</a> [1].</p>
+<p>[1] L. Bottou.
+    <a href="http://research.microsoft.com/pubs/192769/tricks-2012.pdf">Stochastic Gradient Descent Tricks</a>.
+    <em>Neural Networks: Tricks of the Trade</em>: Springer, 2012.</p>
+<h4 id="rules-of-thumb-for-setting-the-learning-rate--alpha--and-momentum--mu-">Rules of thumb for setting the learning rate <span>\( \alpha \)</span> and momentum <span>\( \mu \)</span></h4>
+<p>A good strategy for deep learning with SGD is to initialize the learning rate <span>\( \alpha \)</span> to a value around <span>\( \alpha \approx 0.01 = 10^{-2} \)</span>, and dropping it by a constant factor (e.g., 10) throughout training when the loss begins to reach an apparent “plateau”, repeating this several times.
+Generally, you probably want to use a momentum <span>\( \mu = 0.9 \)</span> or similar value.
+By smoothing the weight updates across iterations, momentum tends to make deep learning with SGD both stabler and faster.</p>
+<p>This was the strategy used by Krizhevsky et al. [1] in their famously winning CNN entry to the ILSVRC-2012 competition, and Caffe makes this strategy easy to implement in a <code>SolverParameter</code>, as in our reproduction of [1] at <code>./examples/imagenet/alexnet_solver.prototxt</code>.</p>
+<p>To use a learning rate policy like this, you can put the following lines somewhere in your solver prototxt file:</p>
+<pre><code>base_lr: 0.01     # begin training at a learning rate of 0.01 = 1e-2
+
+lr_policy: "step" # learning rate policy: drop the learning rate in "steps"
+                  # by a factor of gamma every stepsize iterations
+
+gamma: 0.1        # drop the learning rate by a factor of 10
+                  # (i.e., multiply it by a factor of gamma = 0.1)
+
+stepsize: 100000  # drop the learning rate every 100K iterations
+
+max_iter: 350000  # train for 350K iterations total
+
+momentum: 0.9
+</code></pre>
+<p>Under the above settings, we’ll always use <code>momentum</code> <span>\( \mu = 0.9 \)</span>.
+We’ll begin training at a <code>base_lr</code> of <span>\( \alpha = 0.01 = 10^{-2} \)</span> for the first 100,000 iterations, then multiply the learning rate by <code>gamma</code> (<span>\( \gamma \)</span>) and train at <span>\( \alpha' = \alpha \gamma = (0.01) (0.1) = 0.001 = 10^{-3} \)</span> for iterations 100K-200K, then at <span>\( \alpha'' = 10^{-4} \)</span> for iterations 200K-300K, and finally train until iteration 350K (since we have <code>max_iter: 350000</code>) at <span>\( \alpha''' = 10^{-5} \)</span>.</p>
+<p>Note that the momentum setting <span>\( \mu \)</span> effectively multiplies the size of your updates by a factor of <span>\( \frac{1}{1 - \mu} \)</span> after many iterations of training, so if you increase <span>\( \mu \)</span>, it may be a good idea to <strong>decrease</strong> <span>\( \alpha \)</span> accordingly (and vice versa).</p>
+<p>For example, with <span>\( \mu = 0.9 \)</span>, we have an effective update size multiplier of <span>\( \frac{1}{1 - 0.9} = 10 \)</span>.
+If we increased the momentum to <span>\( \mu = 0.99 \)</span>, we’ve increased our update size multiplier to 100, so we should drop <span>\( \alpha \)</span> (<code>base_lr</code>) by a factor of 10.</p>
+<p>Note also that the above settings are merely guidelines, and they’re definitely not guaranteed to be optimal (or even work at all!) in every situation.
+If learning diverges (e.g., you start to see very large or <code>NaN</code> or <code>inf</code> loss values or outputs), try dropping the <code>base_lr</code> (e.g., <code>base_lr: 0.001</code>) and re-training, repeating this until you find a <code>base_lr</code> value that works.</p>
+<p>[1] A. Krizhevsky, I. Sutskever, and G. Hinton.
+    <a href="http://papers.nips.cc/paper/4824-imagenet-classification-with-deep-convolutional-neural-networks.pdf">ImageNet Classification with Deep Convolutional Neural Networks</a>.
+    <em>Advances in Neural Information Processing Systems</em>, 2012.</p>
+<h3 id="adagrad">AdaGrad</h3>
+<p>The <strong>adaptive gradient</strong> (<code>solver_type: ADAGRAD</code>) method (Duchi et al. [1]) is a gradient-based optimization method (like SGD) that attempts to “find needles in haystacks in the form of very predictive but rarely seen features,” in Duchi et al.’s words.
+Given the update information from all previous iterations <span>\( \left( \nabla L(W) \right)_{t'} \)</span> for <span>\( t' \in \{1, 2, ..., t\} \)</span>,
+the update formulas proposed by [1] are as follows, specified for each component <span>\(i\)</span> of the weights <span>\(W\)</span>:</p>
+<div>\[
+(W_{t+1})_i =
+(W_t)_i - \alpha
+\frac{\left( \nabla L(W_t) \right)_{i}}{
+    \sqrt{\sum_{t'=1}^{t} \left( \nabla L(W_{t'}) \right)_i^2}
+}
+\]</div>
+<p>Note that in practice, for weights <span>\( W \in \mathcal{R}^d \)</span>, AdaGrad implementations (including the one in Caffe) use only <span>\( \mathcal{O}(d) \)</span> extra storage for the historical gradient information (rather than the <span>\( \mathcal{O}(dt) \)</span> storage that would be necessary to store each historical gradient individually).</p>
+<p>[1] J. Duchi, E. Hazan, and Y. Singer.
+    <a href="http://www.magicbroom.info/Papers/DuchiHaSi10.pdf">Adaptive Subgradient Methods for Online Learning and Stochastic Optimization</a>.
+    <em>The Journal of Machine Learning Research</em>, 2011.</p>
+<h3 id="nag">NAG</h3>
+<p><strong>Nesterov’s accelerated gradient</strong> (<code>solver_type: NAG</code>) was proposed by Nesterov [1] as an “optimal” method of convex optimization, achieving a convergence rate of <span>\( \mathcal{O}(1/t^2) \)</span> rather than the <span>\( \mathcal{O}(1/t) \)</span>.
+Though the required assumptions to achieve the <span>\( \mathcal{O}(1/t^2) \)</span> convergence typically will not hold for deep networks trained with Caffe (e.g., due to non-smoothness and non-convexity), in practice NAG can be a very effective method for optimizing certain types of deep learning architectures, as demonstrated for deep MNIST autoencoders by Sutskever et al. [2].</p>
+<p>The weight update formulas look very similar to the SGD updates given above:</p>
+<div>\[
+V_{t+1} = \mu V_t - \alpha \nabla L(W_t + \mu V_t)
+\]</div>
+<div>\[
+W_{t+1} = W_t + V_{t+1}
+\]</div>
+<p>What distinguishes the method from SGD is the weight setting <span>\( W \)</span> on which we compute the error gradient <span>\( \nabla L(W) \)</span> – in NAG we take the gradient on weights with added momentum <span>\( \nabla L(W_t + \mu V_t) \)</span>; in SGD we simply take the gradient <span>\( \nabla L(W_t) \)</span> on the current weights themselves.</p>
+<p>[1] Y. Nesterov.
+    A Method of Solving a Convex Programming Problem with Convergence Rate <span>\(\mathcal{O}(1/\sqrt{k})\)</span>.
+    <em>Soviet Mathematics Doklady</em>, 1983.</p>
+<p>[2] I. Sutskever, J. Martens, G. Dahl, and G. Hinton.
+    <a href="http://www.cs.toronto.edu/~fritz/absps/momentum.pdf">On the Importance of Initialization and Momentum in Deep Learning</a>.
+    <em>Proceedings of the 30th International Conference on Machine Learning</em>, 2013.</p>
+<h2 id="scaffolding">Scaffolding</h2>
+<p>The solver scaffolding prepares the optimization method and initializes the model to be learned in <code>Solver::Presolve()</code>.</p>
+<pre><code>&gt; caffe train -solver examples/mnist/lenet_solver.prototxt
+I0902 13:35:56.474978 16020 caffe.cpp:90] Starting Optimization
+I0902 13:35:56.475190 16020 solver.cpp:32] Initializing solver from parameters:
+test_iter: 100
+test_interval: 500
+base_lr: 0.01
+display: 100
+max_iter: 10000
+lr_policy: "inv"
+gamma: 0.0001
+power: 0.75
+momentum: 0.9
+weight_decay: 0.0005
+snapshot: 5000
+snapshot_prefix: "examples/mnist/lenet"
+solver_mode: GPU
+net: "examples/mnist/lenet_train_test.prototxt"
+</code></pre>
+<p>Net initialization</p>
+<pre><code>I0902 13:35:56.655681 16020 solver.cpp:72] Creating training net from net file: examples/mnist/lenet_train_test.prototxt
+[...]
+I0902 13:35:56.656740 16020 net.cpp:56] Memory required for data: 0
+I0902 13:35:56.656791 16020 net.cpp:67] Creating Layer mnist
+I0902 13:35:56.656811 16020 net.cpp:356] mnist -&gt; data
+I0902 13:35:56.656846 16020 net.cpp:356] mnist -&gt; label
+I0902 13:35:56.656874 16020 net.cpp:96] Setting up mnist
+I0902 13:35:56.694052 16020 data_layer.cpp:135] Opening lmdb examples/mnist/mnist_train_lmdb
+I0902 13:35:56.701062 16020 data_layer.cpp:195] output data size: 64,1,28,28
+I0902 13:35:56.701146 16020 data_layer.cpp:236] Initializing prefetch
+I0902 13:35:56.701196 16020 data_layer.cpp:238] Prefetch initialized.
+I0902 13:35:56.701212 16020 net.cpp:103] Top shape: 64 1 28 28 (50176)
+I0902 13:35:56.701230 16020 net.cpp:103] Top shape: 64 1 1 1 (64)
+[...]
+I0902 13:35:56.703737 16020 net.cpp:67] Creating Layer ip1
+I0902 13:35:56.703753 16020 net.cpp:394] ip1 &lt;- pool2
+I0902 13:35:56.703778 16020 net.cpp:356] ip1 -&gt; ip1
+I0902 13:35:56.703797 16020 net.cpp:96] Setting up ip1
+I0902 13:35:56.728127 16020 net.cpp:103] Top shape: 64 500 1 1 (32000)
+I0902 13:35:56.728142 16020 net.cpp:113] Memory required for data: 5039360
+I0902 13:35:56.728175 16020 net.cpp:67] Creating Layer relu1
+I0902 13:35:56.728194 16020 net.cpp:394] relu1 &lt;- ip1
+I0902 13:35:56.728219 16020 net.cpp:345] relu1 -&gt; ip1 (in-place)
+I0902 13:35:56.728240 16020 net.cpp:96] Setting up relu1
+I0902 13:35:56.728256 16020 net.cpp:103] Top shape: 64 500 1 1 (32000)
+I0902 13:35:56.728270 16020 net.cpp:113] Memory required for data: 5167360
+I0902 13:35:56.728287 16020 net.cpp:67] Creating Layer ip2
+I0902 13:35:56.728304 16020 net.cpp:394] ip2 &lt;- ip1
+I0902 13:35:56.728333 16020 net.cpp:356] ip2 -&gt; ip2
+I0902 13:35:56.728356 16020 net.cpp:96] Setting up ip2
+I0902 13:35:56.728690 16020 net.cpp:103] Top shape: 64 10 1 1 (640)
+I0902 13:35:56.728705 16020 net.cpp:113] Memory required for data: 5169920
+I0902 13:35:56.728734 16020 net.cpp:67] Creating Layer loss
+I0902 13:35:56.728747 16020 net.cpp:394] loss &lt;- ip2
+I0902 13:35:56.728767 16020 net.cpp:394] loss &lt;- label
+I0902 13:35:56.728786 16020 net.cpp:356] loss -&gt; loss
+I0902 13:35:56.728811 16020 net.cpp:96] Setting up loss
+I0902 13:35:56.728837 16020 net.cpp:103] Top shape: 1 1 1 1 (1)
+I0902 13:35:56.728849 16020 net.cpp:109]     with loss weight 1
+I0902 13:35:56.728878 16020 net.cpp:113] Memory required for data: 5169924
+</code></pre>
+<p>Loss</p>
+<pre><code>I0902 13:35:56.728893 16020 net.cpp:170] loss needs backward computation.
+I0902 13:35:56.728909 16020 net.cpp:170] ip2 needs backward computation.
+I0902 13:35:56.728924 16020 net.cpp:170] relu1 needs backward computation.
+I0902 13:35:56.728938 16020 net.cpp:170] ip1 needs backward computation.
+I0902 13:35:56.728953 16020 net.cpp:170] pool2 needs backward computation.
+I0902 13:35:56.728970 16020 net.cpp:170] conv2 needs backward computation.
+I0902 13:35:56.728984 16020 net.cpp:170] pool1 needs backward computation.
+I0902 13:35:56.728998 16020 net.cpp:170] conv1 needs backward computation.
+I0902 13:35:56.729014 16020 net.cpp:172] mnist does not need backward computation.
+I0902 13:35:56.729027 16020 net.cpp:208] This network produces output loss
+I0902 13:35:56.729053 16020 net.cpp:467] Collecting Learning Rate and Weight Decay.
+I0902 13:35:56.729071 16020 net.cpp:219] Network initialization done.
+I0902 13:35:56.729085 16020 net.cpp:220] Memory required for data: 5169924
+I0902 13:35:56.729277 16020 solver.cpp:156] Creating test net (#0) specified by net file: examples/mnist/lenet_train_test.prototxt
+</code></pre>
+<p>Completion</p>
+<pre><code>I0902 13:35:56.806970 16020 solver.cpp:46] Solver scaffolding done.
+I0902 13:35:56.806984 16020 solver.cpp:165] Solving LeNet
+</code></pre>
+<h2 id="updating-parameters">Updating Parameters</h2>
+<p>The actual weight update is made by the solver then applied to the net parameters in <code>Solver::ComputeUpdateValue()</code>.
+The <code>ComputeUpdateValue</code> method incorporates any weight decay <span>\( r(W) \)</span> into the weight gradients (which currently just contain the error gradients) to get the final gradient with respect to each network weight.
+Then these gradients are scaled by the learning rate <span>\( \alpha \)</span> and the update to subtract is stored in each parameter Blob’s <code>diff</code> field.
+Finally, the <code>Blob::Update</code> method is called on each parameter blob, which performs the final update (subtracting the Blob’s <code>diff</code> from its <code>data</code>).</p>
+<h2 id="snapshotting-and-resuming">Snapshotting and Resuming</h2>
+<p>The solver snapshots the weights and its own state during training in <code>Solver::Snapshot()</code> and <code>Solver::SnapshotSolverState()</code>.
+The weight snapshots export the learned model while the solver snapshots allow training to be resumed from a given point.
+Training is resumed by <code>Solver::Restore()</code> and <code>Solver::RestoreSolverState()</code>.</p>
+<p>Weights are saved without extension while solver states are saved with <code>.solverstate</code> extension.
+Both files will have an <code>_iter_N</code> suffix for the snapshot iteration number.</p>
+<p>Snapshotting is configured by:</p>
+<pre><code># The snapshot interval in iterations.
+snapshot: 5000
+# File path prefix for snapshotting model weights and solver state.
+# Note: this is relative to the invocation of the `caffe` utility, not the
+# solver definition file.
+snapshot_prefix: "/path/to/model"
+# Snapshot the diff along with the weights. This can help debugging training
+# but takes more storage.
+snapshot_diff: false
+# A final snapshot is saved at the end of training unless
+# this flag is set to false. The default is true.
+snapshot_after_train: true
+</code></pre>
+<p>in the solver definition prototxt.</p>
+</section><script src="../../../../assets/vendor/katex/katex.min.js"></script><script src="../../../../assets/vendor/katex/auto-render.min.js"></script><script>document.addEventListener("DOMContentLoaded",function(){renderMathInElement(document.body,{delimiters:[{left:"$$",right:"$$",display:true},{left:"\\[",right:"\\]",display:true},{left:"\\(",right:"\\)",display:false},{left:"$",right:"$",display:false}],throwOnError:false});});</script></body></html>

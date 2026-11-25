@@ -1,0 +1,793 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Multilayer Perceptron — Deep Learning Tutorials</title><link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css"><style>*{box-sizing:border-box}html{background:#f7f8fa;color:#152332}body{margin:0 auto;padding:24px 20px;max-width:980px;font:17px/1.75 system-ui,-apple-system,Segoe UI,sans-serif;overflow-wrap:anywhere}main{background:white;padding:28px;border:1px solid #dce3e9;border-radius:12px}h1,h2,h3{line-height:1.3}h1{font-size:2rem}a{color:#075eb5}img{max-width:100%;height:auto;display:block;margin:20px auto}pre{max-width:100%;overflow:auto;padding:14px;background:#f0f3f6;white-space:pre;overflow-wrap:normal;word-break:normal;line-height:1.5}pre code{white-space:pre;overflow-wrap:normal;word-break:normal}code{font-size:.9em}table{border-collapse:collapse;display:block;max-width:100%;overflow:auto}td,th{padding:7px 10px;border:1px solid #cbd3dd}blockquote,.note{border-left:4px solid #a3bad0;margin:20px 0;padding:8px 18px}.katex-display,.math-display{max-width:100%;overflow-x:auto;overflow-y:hidden;padding:4px 0}header p{margin:7px 0;color:#4c5c6d}.source-links{font-size:.92em}.system-message{border:2px solid #b13;padding:12px}@media(max-width:600px){body{padding:14px 12px;font-size:16px}main{padding:16px 12px}h1{font-size:1.6rem}}</style><style id="source-inline-math-layout">span.math{display:inline-block;max-width:100%;overflow-x:auto;vertical-align:middle}</style></head><body><header><h1>Multilayer Perceptron — Deep Learning Tutorials</h1><p>2015-09-12 原始教材與程式版本</p><p class="source-links"><a href="http://deeplearning.net/tutorial/mlp.html">原始來源</a> · <a href="theano-mlp-2015.rst">原始 RST</a> · <a href="theano-mlp-2015.py">完整 mlp.py</a> · <a href="theano-mlp-2015-logistic_sgd.py">相依 logistic_sgd.py</a></p></header><main><aside class="admonition note">
+<p class="admonition-title">Note</p>
+<p>This section assumes the reader has already read through <a class="reference external" href="http://deeplearning.net/tutorial/logreg.html">logreg</a>.
+Additionally, it uses the following new Theano functions and concepts:
+<a class="reference external" href="http://deeplearning.net/software/theano/tutorial/examples.html?highlight=tanh">T.tanh</a>, <a class="reference external" href="http://deeplearning.net/software/theano/tutorial/examples.html#using-shared-variables">shared variables</a>, <a class="reference external" href="http://deeplearning.net/software/theano/tutorial/adding.html#adding-two-scalars">basic arithmetic ops</a>, <a class="reference external" href="http://deeplearning.net/software/theano/tutorial/examples.html#computing-gradients">T.grad</a>,
+<span class="docutils literal">L1_L2_regularization</span>, <a class="reference external" href="http://deeplearning.net/software/theano/library/config.html#config.floatX">floatX</a>. If you intend to run the
+code on GPU also read <a class="reference external" href="http://deeplearning.net/software/theano/tutorial/using_gpu.html">GPU</a>.</p>
+</aside>
+<aside class="admonition note">
+<p class="admonition-title">Note</p>
+<p>The code for this section is available for download <a class="reference external" href="theano-mlp-2015.py">here</a>.</p>
+</aside>
+<p>The next architecture we are going to present using Theano is the
+single-hidden-layer Multi-Layer Perceptron (MLP). An MLP can be viewed as a
+logistic regression classifier where the input is first transformed using a
+learnt non-linear transformation <span class="math">\(\Phi\)</span>. This transformation projects the
+input data into a space where it becomes linearly separable. This intermediate
+layer is referred to as a <strong>hidden layer</strong>. A single hidden layer is sufficient
+to make MLPs a <strong>universal approximator</strong>. However we will see later on that
+there are substantial benefits to using many such hidden layers, i.e. the very
+premise of <strong>deep learning</strong>. See these course notes for an <a class="reference external" href="http://www.iro.umontreal.ca/~pift6266/H10/notes/mlp.html">introduction to
+MLPs, the back-propagation algorithm, and how to train MLPs</a>.</p>
+<p>This tutorial will again tackle the problem of MNIST digit classification.</p>
+<section id="the-model">
+<h2>The Model</h2>
+<p>An MLP (or Artificial Neural Network - ANN) with a single hidden layer
+can be represented graphically as
+follows:</p>
+<figure class="align-center">
+<img alt="../../../assets/primary/dnntips-fall2015-web/theano-mlp-2015.png" src="../../../assets/primary/dnntips-fall2015-web/theano-mlp-2015.png"/>
+</figure>
+<p>Formally, a one-hidden-layer MLP is a function <span class="math">\(f: R^D \rightarrow
+R^L\)</span>, where <span class="math">\(D\)</span> is the size of input vector <span class="math">\(x\)</span> and <span class="math">\(L\)</span> is
+the size of the output vector <span class="math">\(f(x)\)</span>, such that, in matrix notation:</p>
+<div class="math math-display">
+\begin{equation*}
+f(x) = G( b^{(2)} + W^{(2)}( s( b^{(1)} + W^{(1)} x))),
+\end{equation*}
+</div>
+<p>with bias vectors <span class="math">\(b^{(1)}\)</span>, <span class="math">\(b^{(2)}\)</span>; weight matrices
+<span class="math">\(W^{(1)}\)</span>, <span class="math">\(W^{(2)}\)</span> and activation functions <span class="math">\(G\)</span> and <span class="math">\(s\)</span>.</p>
+<p>The vector <span class="math">\(h(x) = \Phi(x) = s(b^{(1)} + W^{(1)} x)\)</span> constitutes the hidden layer.
+<span class="math">\(W^{(1)} \in R^{D \times D_h}\)</span> is the weight matrix connecting the input vector
+to the hidden layer.  Each column <span class="math">\(W^{(1)}_{\cdot i}\)</span> represents the weights
+from the input units to the i-th hidden unit. Typical choices for <span class="math">\(s\)</span>
+include <span class="math">\(tanh\)</span>, with <span class="math">\(tanh(a)=(e^a-e^{-a})/(e^a+e^{-a})\)</span>,
+or the logistic <span class="math">\(sigmoid\)</span> function, with <span class="math">\(sigmoid(a)=1/(1+e^{-a})\)</span>. We will be using
+<span class="math">\(tanh\)</span> in this tutorial because it typically yields to faster training
+(and sometimes also to better local minima). Both the <span class="math">\(tanh\)</span>
+and <span class="math">\(sigmoid\)</span> are scalar-to-scalar functions but their natural
+extension to vectors and tensors consists in applying them element-wise
+(e.g. separately on each element of the vector, yielding a same-size vector).</p>
+<p>The output vector is then obtained as: <span class="math">\(o(x) = G(b^{(2)} + W^{(2)} h(x))\)</span>.
+The reader should recognize the form we already used for
+<a class="reference external" href="http://deeplearning.net/tutorial/logreg.html">logreg</a>. As before,
+class-membership probabilities can be obtained by choosing <span class="math">\(G\)</span> as the
+<span class="math">\(softmax\)</span> function (in the case of multi-class classification).</p>
+<p>To train an MLP, we learn <strong>all</strong> parameters of the model, and here we use
+<span class="docutils literal">opt_SGD</span> with minibatches.
+The set of parameters to learn is the set <span class="math">\(\theta =
+\{W^{(2)},b^{(2)},W^{(1)},b^{(1)}\}\)</span>.  Obtaining the gradients
+<span class="math">\(\partial{\ell}/\partial{\theta}\)</span> can be achieved through the
+<strong>backpropagation algorithm</strong> (a special case of the chain-rule of derivation).
+Thankfully, since Theano performs automatic differentation, we will not need to
+cover this in the tutorial !</p>
+</section>
+<section id="going-from-logistic-regression-to-mlp">
+<h2>Going from logistic regression to MLP</h2>
+<p>This tutorial will focus on a single-hidden-layer MLP. We start off by
+implementing a class that will represent a hidden layer. To
+construct the MLP we will then only need to throw a logistic regression
+layer on top.</p>
+<pre class="code python literal-block"><code>class HiddenLayer(object):
+    def __init__(self, rng, input, n_in, n_out, W=None, b=None,
+                 activation=T.tanh):
+        """
+        Typical hidden layer of a MLP: units are fully-connected and have
+        sigmoidal activation function. Weight matrix W is of shape (n_in,n_out)
+        and the bias vector b is of shape (n_out,).
+
+        NOTE : The nonlinearity used here is tanh
+
+        Hidden unit activation is given by: tanh(dot(input,W) + b)
+
+        :type rng: numpy.random.RandomState
+        :param rng: a random number generator used to initialize weights
+
+        :type input: theano.tensor.dmatrix
+        :param input: a symbolic tensor of shape (n_examples, n_in)
+
+        :type n_in: int
+        :param n_in: dimensionality of input
+
+        :type n_out: int
+        :param n_out: number of hidden units
+
+        :type activation: theano.Op or function
+        :param activation: Non linearity to be applied in the hidden
+                           layer
+        """
+        self.input = input</code></pre>
+<p>The initial values for the weights of a hidden layer <span class="math">\(i\)</span> should be uniformly
+sampled from a symmetric interval that depends on the activation function. For
+<span class="math">\(tanh\)</span> activation function results obtained in <a class="citation-reference" href="#xavier10" id="citation-reference-1" role="doc-biblioref">[Xavier10]</a> show that the
+interval should be
+<span class="math">\([-\sqrt{\frac{6}{fan_{in}+fan_{out}}},\sqrt{\frac{6}{fan_{in}+fan_{out}}}]\)</span>, where
+<span class="math">\(fan_{in}\)</span> is the number of units in the <span class="math">\((i-1)\)</span>-th layer,
+and <span class="math">\(fan_{out}\)</span> is the number of units in the <span class="math">\(i\)</span>-th layer. For
+the sigmoid function the interval is <span class="math">\([-4\sqrt{\frac{6}{fan_{in}+fan_{out}}},4\sqrt{\frac{6}{fan_{in}+fan_{out}}}]\)</span>.
+This initialization ensures that, early in training, each neuron operates in a
+regime of its activation function where information can easily be propagated
+both upward (activations flowing from inputs to outputs) and backward
+(gradients flowing from outputs to inputs).</p>
+<pre class="code python literal-block"><code># `W` is initialized with `W_values` which is uniformely sampled
+# from sqrt(-6./(n_in+n_hidden)) and sqrt(6./(n_in+n_hidden))
+# for tanh activation function
+# the output of uniform if converted using asarray to dtype
+# theano.config.floatX so that the code is runable on GPU
+# Note : optimal initialization of weights is dependent on the
+#        activation function used (among other things).
+#        For example, results presented in [Xavier10] suggest that you
+#        should use 4 times larger initial weights for sigmoid
+#        compared to tanh
+#        We have no info for other function, so we use the same as
+#        tanh.
+if W is None:
+    W_values = numpy.asarray(
+        rng.uniform(
+            low=-numpy.sqrt(6. / (n_in + n_out)),
+            high=numpy.sqrt(6. / (n_in + n_out)),
+            size=(n_in, n_out)
+        ),
+        dtype=theano.config.floatX
+    )
+    if activation == theano.tensor.nnet.sigmoid:
+        W_values *= 4
+
+    W = theano.shared(value=W_values, name='W', borrow=True)
+
+if b is None:
+    b_values = numpy.zeros((n_out,), dtype=theano.config.floatX)
+    b = theano.shared(value=b_values, name='b', borrow=True)
+
+self.W = W
+self.b = b</code></pre>
+<p>Note that we used a given non-linear function as the activation function of the hidden layer. By default this is <span class="docutils literal">tanh</span>, but in many cases we might want
+to use something else.</p>
+<pre class="code python literal-block"><code>lin_output = T.dot(input, self.W) + self.b
+self.output = (
+    lin_output if activation is None
+    else activation(lin_output)
+)</code></pre>
+<p>If you look into theory this class implements the graph that computes
+the hidden layer value <span class="math">\(h(x) = \Phi(x) = s(b^{(1)} + W^{(1)} x)\)</span>.
+If you give this graph as input to the <span class="docutils literal">LogisticRegression</span> class,
+implemented in the previous tutorial <a class="reference external" href="http://deeplearning.net/tutorial/logreg.html">logreg</a>, you get the output
+of the MLP. You can see this in the following short implementation of
+the <span class="docutils literal">MLP</span> class.</p>
+<pre class="code python literal-block"><code>class MLP(object):
+    """Multi-Layer Perceptron Class
+
+    A multilayer perceptron is a feedforward artificial neural network model
+    that has one layer or more of hidden units and nonlinear activations.
+    Intermediate layers usually have as activation function tanh or the
+    sigmoid function (defined here by a ``HiddenLayer`` class)  while the
+    top layer is a softmax layer (defined here by a ``LogisticRegression``
+    class).
+    """
+
+    def __init__(self, rng, input, n_in, n_hidden, n_out):
+        """Initialize the parameters for the multilayer perceptron
+
+        :type rng: numpy.random.RandomState
+        :param rng: a random number generator used to initialize weights
+
+        :type input: theano.tensor.TensorType
+        :param input: symbolic variable that describes the input of the
+        architecture (one minibatch)
+
+        :type n_in: int
+        :param n_in: number of input units, the dimension of the space in
+        which the datapoints lie
+
+        :type n_hidden: int
+        :param n_hidden: number of hidden units
+
+        :type n_out: int
+        :param n_out: number of output units, the dimension of the space in
+        which the labels lie
+
+        """
+
+        # Since we are dealing with a one hidden layer MLP, this will translate
+        # into a HiddenLayer with a tanh activation function connected to the
+        # LogisticRegression layer; the activation function can be replaced by
+        # sigmoid or any other nonlinear function
+        self.hiddenLayer = HiddenLayer(
+            rng=rng,
+            input=input,
+            n_in=n_in,
+            n_out=n_hidden,
+            activation=T.tanh
+        )
+
+        # The logistic regression layer gets as input the hidden units
+        # of the hidden layer
+        self.logRegressionLayer = LogisticRegression(
+            input=self.hiddenLayer.output,
+            n_in=n_hidden,
+            n_out=n_out
+        )</code></pre>
+<p>In this tutorial we will also use L1 and L2 regularization (see
+<span class="docutils literal">L1_L2_regularization</span>). For this, we need to compute the L1 norm and the squared L2
+norm of the weights <span class="math">\(W^{(1)}, W^{(2)}\)</span>.</p>
+<pre class="code python literal-block"><code># L1 norm ; one regularization option is to enforce L1 norm to
+# be small
+self.L1 = (
+    abs(self.hiddenLayer.W).sum()
+    + abs(self.logRegressionLayer.W).sum()
+)
+
+# square of L2 norm ; one regularization option is to enforce
+# square of L2 norm to be small
+self.L2_sqr = (
+    (self.hiddenLayer.W ** 2).sum()
+    + (self.logRegressionLayer.W ** 2).sum()
+)
+
+# negative log likelihood of the MLP is given by the negative
+# log likelihood of the output of the model, computed in the
+# logistic regression layer
+self.negative_log_likelihood = (
+    self.logRegressionLayer.negative_log_likelihood
+)
+# same holds for the function computing the number of errors
+self.errors = self.logRegressionLayer.errors
+
+# the parameters of the model are the parameters of the two layer it is
+# made out of
+self.params = self.hiddenLayer.params + self.logRegressionLayer.params</code></pre>
+<p>As before, we train this model using stochastic gradient descent with
+mini-batches. The difference is that we modify the cost function to include the
+regularization term. <span class="docutils literal">L1_reg</span> and <span class="docutils literal">L2_reg</span> are the hyperparameters
+controlling the weight of these regularization terms in the total cost function.
+The code that computes the new cost is:</p>
+<pre class="code python literal-block"><code># the cost we minimize during training is the negative log likelihood of
+# the model plus the regularization terms (L1 and L2); cost is expressed
+# here symbolically
+cost = (
+    classifier.negative_log_likelihood(y)
+    + L1_reg * classifier.L1
+    + L2_reg * classifier.L2_sqr
+)</code></pre>
+<p>We then update the parameters of the model using the gradient. This code is
+almost identical to the one for logistic regression. Only the number of
+parameters differ. To get around this ( and write code that could work
+for any number of parameters) we will use the list of parameters that
+we created with the model <span class="docutils literal">params</span> and parse it, computing a gradient
+at each step.</p>
+<pre class="code python literal-block"><code># compute the gradient of cost with respect to theta (sotred in params)
+# the resulting gradients will be stored in a list gparams
+gparams = [T.grad(cost, param) for param in classifier.params]
+
+# specify how to update the parameters of the model as a list of
+# (variable, update expression) pairs
+
+# given two list the zip A = [a1, a2, a3, a4] and B = [b1, b2, b3, b4] of
+# same length, zip generates a list C of same size, where each element
+# is a pair formed from the two lists :
+#    C = [(a1, b1), (a2, b2), (a3, b3), (a4, b4)]
+updates = [
+    (param, param - learning_rate * gparam)
+    for param, gparam in zip(classifier.params, gparams)
+]
+
+# compiling a Theano function `train_model` that returns the cost, but
+# in the same time updates the parameter of the model based on the rules
+# defined in `updates`
+train_model = theano.function(
+    inputs=[index],
+    outputs=cost,
+    updates=updates,
+    givens={
+        x: train_set_x[index * batch_size: (index + 1) * batch_size],
+        y: train_set_y[index * batch_size: (index + 1) * batch_size]
+    }
+)</code></pre>
+</section>
+<section id="putting-it-all-together">
+<h2>Putting it All Together</h2>
+<p>Having covered the basic concepts, writing an MLP class becomes quite easy.
+The code below shows how this can be done, in a way which is analogous to our previous logistic regression implementation.</p>
+<pre class="code python literal-block"><code>"""
+This tutorial introduces the multilayer perceptron using Theano.
+
+ A multilayer perceptron is a logistic regressor where
+instead of feeding the input to the logistic regression you insert a
+intermediate layer, called the hidden layer, that has a nonlinear
+activation function (usually tanh or sigmoid) . One can use many such
+hidden layers making the architecture deep. The tutorial will also tackle
+the problem of MNIST digit classification.
+
+.. math::
+
+    f(x) = G( b^{(2)} + W^{(2)}( s( b^{(1)} + W^{(1)} x))),
+
+References:
+
+    - textbooks: "Pattern Recognition and Machine Learning" -
+                 Christopher M. Bishop, section 5
+
+"""
+__docformat__ = 'restructedtext en'
+
+
+import os
+import sys
+import time
+
+import numpy
+
+import theano
+import theano.tensor as T
+
+
+from logistic_sgd import LogisticRegression, load_data
+
+
+# start-snippet-1
+class HiddenLayer(object):
+    def __init__(self, rng, input, n_in, n_out, W=None, b=None,
+                 activation=T.tanh):
+        """
+        Typical hidden layer of a MLP: units are fully-connected and have
+        sigmoidal activation function. Weight matrix W is of shape (n_in,n_out)
+        and the bias vector b is of shape (n_out,).
+
+        NOTE : The nonlinearity used here is tanh
+
+        Hidden unit activation is given by: tanh(dot(input,W) + b)
+
+        :type rng: numpy.random.RandomState
+        :param rng: a random number generator used to initialize weights
+
+        :type input: theano.tensor.dmatrix
+        :param input: a symbolic tensor of shape (n_examples, n_in)
+
+        :type n_in: int
+        :param n_in: dimensionality of input
+
+        :type n_out: int
+        :param n_out: number of hidden units
+
+        :type activation: theano.Op or function
+        :param activation: Non linearity to be applied in the hidden
+                           layer
+        """
+        self.input = input
+        # end-snippet-1
+
+        # `W` is initialized with `W_values` which is uniformely sampled
+        # from sqrt(-6./(n_in+n_hidden)) and sqrt(6./(n_in+n_hidden))
+        # for tanh activation function
+        # the output of uniform if converted using asarray to dtype
+        # theano.config.floatX so that the code is runable on GPU
+        # Note : optimal initialization of weights is dependent on the
+        #        activation function used (among other things).
+        #        For example, results presented in [Xavier10] suggest that you
+        #        should use 4 times larger initial weights for sigmoid
+        #        compared to tanh
+        #        We have no info for other function, so we use the same as
+        #        tanh.
+        if W is None:
+            W_values = numpy.asarray(
+                rng.uniform(
+                    low=-numpy.sqrt(6. / (n_in + n_out)),
+                    high=numpy.sqrt(6. / (n_in + n_out)),
+                    size=(n_in, n_out)
+                ),
+                dtype=theano.config.floatX
+            )
+            if activation == theano.tensor.nnet.sigmoid:
+                W_values *= 4
+
+            W = theano.shared(value=W_values, name='W', borrow=True)
+
+        if b is None:
+            b_values = numpy.zeros((n_out,), dtype=theano.config.floatX)
+            b = theano.shared(value=b_values, name='b', borrow=True)
+
+        self.W = W
+        self.b = b
+
+        lin_output = T.dot(input, self.W) + self.b
+        self.output = (
+            lin_output if activation is None
+            else activation(lin_output)
+        )
+        # parameters of the model
+        self.params = [self.W, self.b]
+
+
+# start-snippet-2
+class MLP(object):
+    """Multi-Layer Perceptron Class
+
+    A multilayer perceptron is a feedforward artificial neural network model
+    that has one layer or more of hidden units and nonlinear activations.
+    Intermediate layers usually have as activation function tanh or the
+    sigmoid function (defined here by a ``HiddenLayer`` class)  while the
+    top layer is a softmax layer (defined here by a ``LogisticRegression``
+    class).
+    """
+
+    def __init__(self, rng, input, n_in, n_hidden, n_out):
+        """Initialize the parameters for the multilayer perceptron
+
+        :type rng: numpy.random.RandomState
+        :param rng: a random number generator used to initialize weights
+
+        :type input: theano.tensor.TensorType
+        :param input: symbolic variable that describes the input of the
+        architecture (one minibatch)
+
+        :type n_in: int
+        :param n_in: number of input units, the dimension of the space in
+        which the datapoints lie
+
+        :type n_hidden: int
+        :param n_hidden: number of hidden units
+
+        :type n_out: int
+        :param n_out: number of output units, the dimension of the space in
+        which the labels lie
+
+        """
+
+        # Since we are dealing with a one hidden layer MLP, this will translate
+        # into a HiddenLayer with a tanh activation function connected to the
+        # LogisticRegression layer; the activation function can be replaced by
+        # sigmoid or any other nonlinear function
+        self.hiddenLayer = HiddenLayer(
+            rng=rng,
+            input=input,
+            n_in=n_in,
+            n_out=n_hidden,
+            activation=T.tanh
+        )
+
+        # The logistic regression layer gets as input the hidden units
+        # of the hidden layer
+        self.logRegressionLayer = LogisticRegression(
+            input=self.hiddenLayer.output,
+            n_in=n_hidden,
+            n_out=n_out
+        )
+        # end-snippet-2 start-snippet-3
+        # L1 norm ; one regularization option is to enforce L1 norm to
+        # be small
+        self.L1 = (
+            abs(self.hiddenLayer.W).sum()
+            + abs(self.logRegressionLayer.W).sum()
+        )
+
+        # square of L2 norm ; one regularization option is to enforce
+        # square of L2 norm to be small
+        self.L2_sqr = (
+            (self.hiddenLayer.W ** 2).sum()
+            + (self.logRegressionLayer.W ** 2).sum()
+        )
+
+        # negative log likelihood of the MLP is given by the negative
+        # log likelihood of the output of the model, computed in the
+        # logistic regression layer
+        self.negative_log_likelihood = (
+            self.logRegressionLayer.negative_log_likelihood
+        )
+        # same holds for the function computing the number of errors
+        self.errors = self.logRegressionLayer.errors
+
+        # the parameters of the model are the parameters of the two layer it is
+        # made out of
+        self.params = self.hiddenLayer.params + self.logRegressionLayer.params
+        # end-snippet-3
+
+
+def test_mlp(learning_rate=0.01, L1_reg=0.00, L2_reg=0.0001, n_epochs=1000,
+             dataset='mnist.pkl.gz', batch_size=20, n_hidden=500):
+    """
+    Demonstrate stochastic gradient descent optimization for a multilayer
+    perceptron
+
+    This is demonstrated on MNIST.
+
+    :type learning_rate: float
+    :param learning_rate: learning rate used (factor for the stochastic
+    gradient
+
+    :type L1_reg: float
+    :param L1_reg: L1-norm's weight when added to the cost (see
+    regularization)
+
+    :type L2_reg: float
+    :param L2_reg: L2-norm's weight when added to the cost (see
+    regularization)
+
+    :type n_epochs: int
+    :param n_epochs: maximal number of epochs to run the optimizer
+
+    :type dataset: string
+    :param dataset: the path of the MNIST dataset file from
+                 http://www.iro.umontreal.ca/~lisa/deep/data/mnist/mnist.pkl.gz
+
+
+   """
+    datasets = load_data(dataset)
+
+    train_set_x, train_set_y = datasets[0]
+    valid_set_x, valid_set_y = datasets[1]
+    test_set_x, test_set_y = datasets[2]
+
+    # compute number of minibatches for training, validation and testing
+    n_train_batches = train_set_x.get_value(borrow=True).shape[0] / batch_size
+    n_valid_batches = valid_set_x.get_value(borrow=True).shape[0] / batch_size
+    n_test_batches = test_set_x.get_value(borrow=True).shape[0] / batch_size
+
+    ######################
+    # BUILD ACTUAL MODEL #
+    ######################
+    print '... building the model'
+
+    # allocate symbolic variables for the data
+    index = T.lscalar()  # index to a [mini]batch
+    x = T.matrix('x')  # the data is presented as rasterized images
+    y = T.ivector('y')  # the labels are presented as 1D vector of
+                        # [int] labels
+
+    rng = numpy.random.RandomState(1234)
+
+    # construct the MLP class
+    classifier = MLP(
+        rng=rng,
+        input=x,
+        n_in=28 * 28,
+        n_hidden=n_hidden,
+        n_out=10
+    )
+
+    # start-snippet-4
+    # the cost we minimize during training is the negative log likelihood of
+    # the model plus the regularization terms (L1 and L2); cost is expressed
+    # here symbolically
+    cost = (
+        classifier.negative_log_likelihood(y)
+        + L1_reg * classifier.L1
+        + L2_reg * classifier.L2_sqr
+    )
+    # end-snippet-4
+
+    # compiling a Theano function that computes the mistakes that are made
+    # by the model on a minibatch
+    test_model = theano.function(
+        inputs=[index],
+        outputs=classifier.errors(y),
+        givens={
+            x: test_set_x[index * batch_size:(index + 1) * batch_size],
+            y: test_set_y[index * batch_size:(index + 1) * batch_size]
+        }
+    )
+
+    validate_model = theano.function(
+        inputs=[index],
+        outputs=classifier.errors(y),
+        givens={
+            x: valid_set_x[index * batch_size:(index + 1) * batch_size],
+            y: valid_set_y[index * batch_size:(index + 1) * batch_size]
+        }
+    )
+
+    # start-snippet-5
+    # compute the gradient of cost with respect to theta (sotred in params)
+    # the resulting gradients will be stored in a list gparams
+    gparams = [T.grad(cost, param) for param in classifier.params]
+
+    # specify how to update the parameters of the model as a list of
+    # (variable, update expression) pairs
+
+    # given two list the zip A = [a1, a2, a3, a4] and B = [b1, b2, b3, b4] of
+    # same length, zip generates a list C of same size, where each element
+    # is a pair formed from the two lists :
+    #    C = [(a1, b1), (a2, b2), (a3, b3), (a4, b4)]
+    updates = [
+        (param, param - learning_rate * gparam)
+        for param, gparam in zip(classifier.params, gparams)
+    ]
+
+    # compiling a Theano function `train_model` that returns the cost, but
+    # in the same time updates the parameter of the model based on the rules
+    # defined in `updates`
+    train_model = theano.function(
+        inputs=[index],
+        outputs=cost,
+        updates=updates,
+        givens={
+            x: train_set_x[index * batch_size: (index + 1) * batch_size],
+            y: train_set_y[index * batch_size: (index + 1) * batch_size]
+        }
+    )
+    # end-snippet-5
+
+    ###############
+    # TRAIN MODEL #
+    ###############
+    print '... training'
+
+    # early-stopping parameters
+    patience = 10000  # look as this many examples regardless
+    patience_increase = 2  # wait this much longer when a new best is
+                           # found
+    improvement_threshold = 0.995  # a relative improvement of this much is
+                                   # considered significant
+    validation_frequency = min(n_train_batches, patience / 2)
+                                  # go through this many
+                                  # minibatche before checking the network
+                                  # on the validation set; in this case we
+                                  # check every epoch
+
+    best_validation_loss = numpy.inf
+    best_iter = 0
+    test_score = 0.
+    start_time = time.clock()
+
+    epoch = 0
+    done_looping = False
+
+    while (epoch &lt; n_epochs) and (not done_looping):
+        epoch = epoch + 1
+        for minibatch_index in xrange(n_train_batches):
+
+            minibatch_avg_cost = train_model(minibatch_index)
+            # iteration number
+            iter = (epoch - 1) * n_train_batches + minibatch_index
+
+            if (iter + 1) % validation_frequency == 0:
+                # compute zero-one loss on validation set
+                validation_losses = [validate_model(i) for i
+                                     in xrange(n_valid_batches)]
+                this_validation_loss = numpy.mean(validation_losses)
+
+                print(
+                    'epoch %i, minibatch %i/%i, validation error %f %%' %
+                    (
+                        epoch,
+                        minibatch_index + 1,
+                        n_train_batches,
+                        this_validation_loss * 100.
+                    )
+                )
+
+                # if we got the best validation score until now
+                if this_validation_loss &lt; best_validation_loss:
+                    #improve patience if loss improvement is good enough
+                    if (
+                        this_validation_loss &lt; best_validation_loss *
+                        improvement_threshold
+                    ):
+                        patience = max(patience, iter * patience_increase)
+
+                    best_validation_loss = this_validation_loss
+                    best_iter = iter
+
+                    # test it on the test set
+                    test_losses = [test_model(i) for i
+                                   in xrange(n_test_batches)]
+                    test_score = numpy.mean(test_losses)
+
+                    print(('     epoch %i, minibatch %i/%i, test error of '
+                           'best model %f %%') %
+                          (epoch, minibatch_index + 1, n_train_batches,
+                           test_score * 100.))
+
+            if patience &lt;= iter:
+                done_looping = True
+                break
+
+    end_time = time.clock()
+    print(('Optimization complete. Best validation score of %f %% '
+           'obtained at iteration %i, with test performance %f %%') %
+          (best_validation_loss * 100., best_iter + 1, test_score * 100.))
+    print &gt;&gt; sys.stderr, ('The code for file ' +
+                          os.path.split(__file__)[1] +
+                          ' ran for %.2fm' % ((end_time - start_time) / 60.))
+
+
+if __name__ == '__main__':
+    test_mlp()</code></pre>
+<p>The user can then run the code by calling :</p>
+<pre class="code bash literal-block"><code>python code/mlp.py</code></pre>
+<p>The output one should expect is of the form :</p>
+<pre class="code bash literal-block"><code>Optimization complete. Best validation score of 1.690000 % obtained at iteration 2070000, with test performance 1.650000 %
+The code for file mlp.py ran for 97.34m</code></pre>
+<p>On an Intel(R) Core(TM) i7-2600K CPU @ 3.40GHz the code runs with
+approximately 10.3 epoch/minute and it took 828 epochs to reach a test
+error of 1.65%.</p>
+<p>To put this into perspective, we refer the reader to the results section of <a class="reference external" href="http://yann.lecun.com/exdb/mnist">this</a>  page.</p>
+</section>
+<section id="tips-and-tricks-for-training-mlps">
+<h2>Tips and Tricks for training MLPs</h2>
+<p>There are several hyper-parameters in the above code, which are not (and,
+generally speaking, cannot be) optimized by gradient descent. Strictly speaking,
+finding an optimal set of values for these
+hyper-parameters is not a feasible problem. First, we can't simply optimize
+each of them independently. Second, we cannot readily apply gradient
+techniques that we described previously (partly because some parameters are
+discrete values and others are real-valued). Third, the optimization problem
+is not convex and finding a (local) minimum would involve a non-trivial
+amount of work.</p>
+<p>The good news is that over the last 25 years, researchers have devised various
+rules of thumb for choosing hyper-parameters in a neural network. A very
+good overview of these tricks can be found in <a class="reference external" href="http://yann.lecun.com/exdb/publis/pdf/lecun-98b.pdf">Efficient
+BackProp</a> by Yann LeCun,
+Leon Bottou, Genevieve Orr, and Klaus-Robert Mueller. In here, we summarize
+the same issues, with an emphasis on the parameters and techniques that we
+actually used in our code.</p>
+<section id="nonlinearity">
+<h3>Nonlinearity</h3>
+<p>Two of the most common ones are the <span class="math">\(sigmoid\)</span> and the <span class="math">\(tanh\)</span> function. For
+reasons explained in <a class="reference external" href="http://yann.lecun.com/exdb/publis/pdf/lecun-98b.pdf">Section 4.4</a>, nonlinearities that
+are symmetric around the origin are preferred because they tend to produce
+zero-mean inputs to the next layer (which is a desirable property).
+Empirically, we have observed that the <span class="math">\(tanh\)</span> has better convergence
+properties.</p>
+</section>
+<section id="weight-initialization">
+<h3>Weight initialization</h3>
+<p>At initialization we want the weights to be small enough around the origin
+so that the activation function operates in its linear regime, where gradients are
+the largest. Other desirable properties, especially for deep networks,
+are to conserve variance of the activation as well as variance of back-propagated gradients from layer to layer.
+This allows information to flow well upward and downward in the network and
+reduces discrepancies between layers.
+Under some assumptions, a compromise between these two constraints leads to the following
+initialization: <span aria-label="Scrollable initialization formula" class="math" role="region" tabindex="0">\(uniform[-\frac{\sqrt{6}}{\sqrt{fan_{in}+fan_{out}}},\frac{\sqrt{6}}{\sqrt{fan_{in}+fan_{out}}}]\)</span>
+for tanh and <span aria-label="Scrollable initialization formula" class="math" role="region" tabindex="0">\(uniform[-4*\frac{\sqrt{6}}{\sqrt{fan_{in}+fan_{out}}},4*\frac{\sqrt{6}}{\sqrt{fan_{in}+fan_{out}}}]\)</span>
+for sigmoid. Where <span class="math">\(fan_{in}\)</span> is the number of inputs and <span class="math">\(fan_{out}\)</span> the number of hidden units.
+For mathematical considerations please refer to <a class="citation-reference" href="#xavier10" id="citation-reference-2" role="doc-biblioref">[Xavier10]</a>.</p>
+</section>
+<section id="learning-rate">
+<h3>Learning rate</h3>
+<p>There is a great deal of literature on choosing a good learning rate. The
+simplest solution is to simply have a constant rate. Rule of thumb: try
+several log-spaced values (<span class="math">\(10^{-1},10^{-2},\ldots\)</span>) and narrow the
+(logarithmic) grid search to the region where you obtain the lowest
+validation error.</p>
+<p>Decreasing the learning rate over time is sometimes a good idea. One simple
+rule for doing that is <span class="math">\(\frac{\mu_0}{1 + d\times t}\)</span> where
+<span class="math">\(\mu_0\)</span> is the initial rate (chosen, perhaps, using the grid search
+technique explained above), <span class="math">\(d\)</span> is a so-called "decrease constant"
+which controls the rate at which the learning rate decreases (typically, a
+smaller positive number, <span class="math">\(10^{-3}\)</span> and smaller) and <span class="math">\(t\)</span> is the
+epoch/stage.</p>
+<p><a class="reference external" href="http://yann.lecun.com/exdb/publis/pdf/lecun-98b.pdf">Section 4.7</a> details
+procedures for choosing a learning rate for each parameter (weight) in our
+network and for choosing them adaptively based on the error of the
+classifier.</p>
+</section>
+<section id="number-of-hidden-units">
+<h3>Number of hidden units</h3>
+<p>This hyper-parameter is very much dataset-dependent. Vaguely speaking, the
+more complicated the input distribution is, the more capacity the network
+will require to model it, and so the larger the number of hidden units that
+will be needed (note that the number of weights in a layer, perhaps a more direct
+measure of capacity, is <span class="math">\(D\times D_h\)</span> (recall <span class="math">\(D\)</span> is the number of
+inputs and <span class="math">\(D_h\)</span> is the number of hidden units).</p>
+<p>Unless we employ some regularization scheme (early stopping or L1/L2
+penalties), a typical number of hidden  units vs. generalization performance graph will be U-shaped.</p>
+</section>
+<section id="regularization-parameter">
+<h3>Regularization parameter</h3>
+<p>Typical values to try for the L1/L2 regularization parameter <span class="math">\(\lambda\)</span>
+are <span class="math">\(10^{-2},10^{-3},\ldots\)</span>. In the framework that we described so
+far, optimizing this parameter will not lead to significantly better
+solutions, but is worth exploring nonetheless.</p>
+<div class="citation-list" role="list">
+<div class="citation" id="xavier10" role="doc-biblioentry">
+<span class="label"><span class="fn-bracket">[</span>Xavier10<span class="fn-bracket">]</span></span>
+<span class="backrefs">(<a href="#citation-reference-1" role="doc-backlink">1</a>,<a href="#citation-reference-2" role="doc-backlink">2</a>)</span>
+<p>Xavier Glorot and Yoshua Bengio (2010), Understanding the difficulty of training deep feedforward neural networks. <a class="reference external" href="https://proceedings.mlr.press/v9/glorot10a.html">https://proceedings.mlr.press/v9/glorot10a.html</a></p>
+</div>
+</div>
+</section>
+</section>
+</main><script src="../../../assets/vendor/katex/katex.min.js"></script><script src="../../../assets/vendor/katex/auto-render.min.js"></script><script>document.addEventListener('DOMContentLoaded',function(){renderMathInElement(document.querySelector('main'),{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},{left:'\\(',right:'\\)',display:false}],throwOnError:false});});</script></body></html>
