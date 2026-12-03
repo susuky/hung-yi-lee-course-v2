@@ -1,0 +1,138 @@
+{
+  "id": "research-split-stress-tests",
+  "title": "資料切分與壓力測試：在真實時間線上評估",
+  "topic": "模型訓練與調整",
+  "summary": "把既有驗證理論延伸到重疊標籤窗口、group/time 雙約束及捷徑學習。",
+  "subtitle": "原創延伸講義・研究工程實戰",
+  "level": "進階",
+  "minutes": 30,
+  "order": 9000,
+  "keywords": [
+    "研究工程",
+    "工程實戰"
+  ],
+  "prerequisites": [
+    "generalization-validation",
+    "research-problem-contract"
+  ],
+  "related": [
+    "domain-adaptation",
+    "research-uncertainty-and-selection"
+  ],
+  "routes": [
+    "research-engineering"
+  ],
+  "status": "ready",
+  "updated": "2026-12-04",
+  "sources": [
+    {
+      "id": "research-reference-scikit-learn-timeseriessplit",
+      "title": "scikit-learn — TimeSeriesSplit",
+      "url": "https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html",
+      "year": null,
+      "kind": "documentation",
+      "read": "官方文件的時間序列切分定義、gap 參數與 gap=2 範例；gap 以樣本數計。"
+    },
+    {
+      "id": "research-reference-geirhos-et-al-shortcut-learning-in-deep-neural-net",
+      "title": "Geirhos et al. — Shortcut Learning in Deep Neural Networks",
+      "url": "https://arxiv.org/abs/2004.07780",
+      "year": 2020,
+      "kind": "paper",
+      "read": "arXiv 摘要：捷徑學習的定義，以及標準測試和更具挑戰性條件之間的落差。"
+    },
+    {
+      "id": "research-reference-d-amour-et-al-underspecification",
+      "title": "D'Amour et al. — Underspecification",
+      "url": "https://www.jmlr.org/papers/v23/20-1335.html",
+      "year": 2022,
+      "kind": "paper",
+      "read": "JMLR 23(226), 2022：摘要中的欠指定定義、同分模型在部署環境的行為差異。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "as-of",
+      "title": "資料可用時間比事件時間重要",
+      "html": "<p>每筆資料至少有事件時間 t、寫入時間 a、標籤成熟時間 e。特徵在預測時刻 t₀ 可用的條件為 a ≤ t₀。09:58 訂單到 10:05 才寫入，10:00 的預測無法看到。回測須重建當時資訊，包括公告延遲、後補欄位與重算版本；as-of join 應以可用時間約束。</p>"
+    },
+    {
+      "id": "purge",
+      "title": "訓練與驗證之間為什麼需要 purge",
+      "html": "<p>目標 yₜ 是 t+1 到 t+7 的事件總和，驗證從第 100 日開始。第 95 日標籤含第 101、102 日，部署當時未知。保留 label_end ≤ 99 的訓練列，即 t ≤ 92（整數日，無發布延遲）。不規則事件依實際標籤起迄時間判斷。</p><div data-lab=\"research-split\"></div><p>移動預測 horizon，觀察最後可用訓練日以及被排除的重疊列。</p>"
+    },
+    {
+      "id": "groups",
+      "title": "同時要求未來與新群組時怎麼切",
+      "html": "<p>病人、設備、客戶與影片的相關樣本可能共享訊號。部署對既有設備的未來，按時間切；面對新設備，整組留出；面對未來的新設備，兩種約束都要滿足。</p><pre><code>train = rows[(rows.available_at &lt; valid_start)\n             &amp; (rows.label_end &lt; valid_start)\n             &amp; ~rows.group.isin(held_out_groups)]\nvalid = rows[(rows.event_at >= valid_start)\n             &amp; rows.group.isin(held_out_groups)]</code></pre><p>正式測試保留另一批未用來選模的群組和時間。三種切分估計三種部署問題。</p>"
+    },
+    {
+      "id": "stress",
+      "title": "刻意破壞可疑捷徑",
+      "html": "<p>模型可能利用背景、錄音設備、檔名、資料來源或特定格式。固定物體、換背景（維持語意與標籤）；固定任務、改字串表達；固定樣本、遮住可疑欄位。記錄變換後正解是否不變，再做配對比較。</p><p>原始驗證同分的兩個模型，在壓力集可能呈現不同表現：相同訓練目標可以有多個不同解，這是欠指定（underspecification）的問題。</p>"
+    },
+    {
+      "id": "shift",
+      "title": "分解漂移後才選方法",
+      "html": "<p>Covariate shift 改變 P(x)、P(y|x) 近似不變；label shift 改變 P(y)，常假設 P(x|y) 近似穩定；concept drift 改變 P(y|x)。先觀察各時間窗、群組與難度的樣本數和殘差；純 covariate shift 且有共同支撐時可估計密度比重加權，標籤關係改變則需新標籤或重訓。</p><p>A 在老設備 95%、新設備 70%；B 為 92%、85%。老設備占 90% 時 A 92.5%、B 91.3%；新設備占 50% 時 A 82.5%、B 88.5%。總分排序隨部署混合比例翻轉。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "section_id": "as-of",
+      "question": "09:58 訂單 10:05 才入系統，10:00 預測可用？",
+      "options": [
+        "可用",
+        "不可用",
+        "取決於模型大小"
+      ],
+      "answer": 1,
+      "explanation": "以資訊實際可用時間為準。"
+    },
+    {
+      "section_id": "purge",
+      "question": "驗證第 100 日開始、標籤含 t+1…t+7，最後合法訓練日？",
+      "options": [
+        "99",
+        "93",
+        "92"
+      ],
+      "answer": 2,
+      "explanation": "t+7≤99。"
+    },
+    {
+      "section_id": "groups",
+      "question": "部署對新設備未來泛化，應切？",
+      "options": [
+        "隨機列",
+        "群組與時間雙約束",
+        "僅群組內隨機"
+      ],
+      "answer": 1,
+      "explanation": "對應兩種泛化條件。"
+    },
+    {
+      "section_id": "stress",
+      "question": "懷疑模型看背景，最直接的測試？",
+      "options": [
+        "增加相似圖片",
+        "固定物體、換背景且標籤不變",
+        "改 optimizer"
+      ],
+      "answer": 1,
+      "explanation": "保持語意的干預可辨識捷徑。"
+    },
+    {
+      "section_id": "shift",
+      "question": "新舊設備各半，哪個模型較好？",
+      "options": [
+        "A",
+        "B",
+        "同分"
+      ],
+      "answer": 1,
+      "explanation": "A 82.5%，B 88.5%。"
+    }
+  ],
+  "origin": "original-extension"
+}

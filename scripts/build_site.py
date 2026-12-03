@@ -76,7 +76,9 @@ def build(strict=False):
     warnings = []
     seen = set()
     image_sizes = {}
-    for path in sorted((ROOT / 'content' / 'lessons').glob('*.json')):
+    lesson_paths = sorted((ROOT / 'content' / 'lessons').glob('*.json'))
+    print(f'Validating {len(lesson_paths)} lessons and their image files...', flush=True)
+    for number, path in enumerate(lesson_paths, 1):
         lesson = json.loads(path.read_text(encoding='utf-8-sig'))
         identifier = lesson.get('id', '')
         if not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', identifier):
@@ -115,6 +117,8 @@ def build(strict=False):
         ]))
         lesson['imageCount'] = len(image_paths)
         lessons.append(lesson)
+        if number % 25 == 0 or number == len(lesson_paths):
+            print(f'Validated {number}/{len(lesson_paths)}: {identifier}', flush=True)
     topic_order = {topic: index for index, topic in enumerate(TOPICS)}
     lessons.sort(key=lambda item: (item.get('order', 10000), topic_order.get(item.get('topic'), 99), item['id']))
     by_id = {lesson['id']: lesson for lesson in lessons}
@@ -150,6 +154,7 @@ def build(strict=False):
         material['lesson_ids'] = list(dict.fromkeys(
             lesson_by_material_id.get(material['id'], []) +
             lesson_by_url.get(material.get('url', ''), [])))
+    print('Building course progress and output files...', flush=True)
     production = build_progress(ROOT, catalog, lessons)
     warnings.extend(production['warnings'])
     now = datetime.now(timezone.utc).isoformat(timespec='seconds')
@@ -167,7 +172,23 @@ def build(strict=False):
         'course_outline': production['item_summary'],
         'warnings': warnings,
     }
-    write_js(data_dir / 'lessons.js', 'LESSONS', lessons)
+    # Keep navigation lightweight; classic scripts also work when index.html is opened with file://.
+    pages_dir = data_dir / 'lesson-pages'
+    pages_dir.mkdir(exist_ok=True)
+    metadata = []
+    search_index = {}
+    for lesson in lessons:
+        identifier = lesson['id']
+        metadata.append({key: value for key, value in lesson.items()
+                         if key not in {'sections', 'exercises', 'sources', 'searchText'}})
+        search_index[identifier] = lesson['searchText']
+        page = {key: lesson.get(key, []) for key in ('sections', 'exercises', 'sources')}
+        write_js(pages_dir / f'{identifier}.js',
+                 f'LESSON_PAGES[{json.dumps(identifier)}]', page)
+    write_js(data_dir / 'lessons.js', 'LESSONS', metadata)
+    write_js(data_dir / 'lesson-search.js', 'LESSON_SEARCH', search_index)
+    report['lesson_index_bytes'] = (data_dir / 'lessons.js').stat().st_size
+    report['lesson_search_bytes'] = (data_dir / 'lesson-search.js').stat().st_size
     write_js(data_dir / 'catalog.js', 'CATALOG', catalog)
     write_js(data_dir / 'production.js', 'PRODUCTION', production)
     (data_dir / 'production.json').write_text(json.dumps(production, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')

@@ -12,11 +12,11 @@
 | --- | --- |
 | 第一次學機器學習，想要清楚的閱讀順序 | [2016 六條閱讀路線](index.html#/lesson/machine-learning-study-map-2016) |
 | 想先弄懂機器學習在做什麼 | [2016 第一堂](index.html#/lesson/machine-learning-course-guide-2016) |
-| 已經有方向，想串起跨年的核心課 | [九條學習路線](index.html#/map) |
+| 已經有方向，想串起跨年的核心課 | [十條學習路線](index.html#/map) |
 | 跟著某學期讀課、做功課 | [27 份歷年課表](index.html#/courses) |
 | 想找一個公式、模型或實作 | [全部講義](index.html#/topics) |
 
-## 九條學習路線
+## 十條學習路線
 
 每條路線先列核心課，再接延伸內容；講義內可沿相關段落繼續讀。
 
@@ -30,6 +30,7 @@
 | [影像生成](index.html#/route/generation) | CNN、AE、VAE → GAN與擴散 → 抽樣與控制 |
 | [語音與語言](index.html#/route/speech) | 聲音與序列 → HMM、CTC、Attention → 語音表示與生成 |
 | [強化學習](index.html#/route/reinforcement) | 回報與策略 → Q-learning、Actor–Critic → 模仿與稀疏獎勵 |
+| [研究與工程實戰](index.html#/route/research-engineering) | 研究契約與資料 → 配對實驗與假設探索 → 數值、推論、校準 → 總實作 |
 | [電路學](index.html#/route/circuits) | 電流與電位 → 節點與網目 → 等效電路與受控源 |
 
 ## 按年度讀課與做作業
@@ -48,6 +49,7 @@
 
 | 內容 | 從這裡讀 |
 | --- | --- |
+| 研究與工程實戰 | [8 篇延伸講義、40 題與 5 個互動](index.html#/route/research-engineering)，從問題定義、實驗判讀走到訓練、推論與決策 |
 | 2017 張凱威 TAAI 公開講稿 | [47 節、28 題、69 張圖與兩份 Notebook](index.html#/lesson/structured-prediction-kaiwei-taai2017)；[完整閱讀版](assets/readers/structured-prediction-kaiwei-taai2017.html)；[離線整包](assets/downloads/structured-prediction-kaiwei-taai2017.zip) |
 | 2017 電視劇六選一對話作業 | [42 節、24 題，從詞向量到 LSTM](index.html#/lesson/ml2017-fall-final-tv-conversation)；[完整閱讀版](assets/readers/ml2017-fall-final-tv-conversation.html)；[離線整包](assets/downloads/ml2017-fall-final-tv-conversation.zip) |
 | 2023 大型語言模型客座課 | [94 節、63 題、116 張圖與三份 Notebook](index.html#/lesson/llm-applications-guest-2023)；[完整閱讀版](assets/readers/llm-applications-guest-2023.html) |
@@ -69,7 +71,7 @@
 
 | 項目 | 數量 |
 | --- | ---: |
-| 可閱讀講義 | 686 篇 |
+| 可閱讀講義 | 694 篇 |
 | 講義中的原課畫面、圖解與實驗圖 | 28,686 張 |
 | 歷年課程／學期 | 27 |
 | 已索引教材 | 2,315 份 |
@@ -100,6 +102,8 @@
 ```bash
 python scripts/serve.py
 ```
+
+講義正文按篇載入，全文索引在第一次搜尋時載入；直接開啟 `index.html` 也能使用。
 
 更新講義與課表後，重建網站資料：
 

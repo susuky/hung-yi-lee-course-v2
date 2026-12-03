@@ -5,6 +5,39 @@
   const production = window.PRODUCTION || {videos: [], items: [], courses: [], summary: {total: 0, complete: 0, started: 0, unstarted: 0, remaining: 0}};
   const byId = new Map(lessons.map(lesson => [lesson.id, lesson]));
   const ready = lessons.filter(lesson => lesson.status === 'ready');
+  window.LESSON_PAGES = Object.create(null);
+  const pageLoads = new Map();
+  let searchLoad;
+  function loadDataScript(path) {
+    return new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = path;
+      script.onload = () => { script.remove(); resolve(); };
+      script.onerror = () => { script.remove(); reject(new Error(path)); };
+      document.head.appendChild(script);
+    });
+  }
+  async function ensureLesson(id) {
+    const lesson = byId.get(id);
+    if (!lesson || Array.isArray(lesson.sections)) return;
+    if (!pageLoads.has(id)) {
+      const loading = loadDataScript('data/lesson-pages/' + encodeURIComponent(id) + '.js').then(() => {
+        const page = window.LESSON_PAGES[id];
+        if (!page || !Array.isArray(page.sections)) throw new Error(id);
+        Object.assign(lesson, page);
+        delete window.LESSON_PAGES[id];
+      }).finally(() => pageLoads.delete(id));
+      pageLoads.set(id, loading);
+    }
+    await pageLoads.get(id);
+  }
+  function ensureSearch() {
+    if (window.LESSON_SEARCH) return Promise.resolve();
+    if (!searchLoad) searchLoad = loadDataScript('data/lesson-search.js').then(() => {
+      if (!window.LESSON_SEARCH) throw new Error('search index');
+    }).catch(error => { searchLoad = null; throw error; });
+    return searchLoad;
+  }
   const topics = ['基礎與訓練', '推論與架構', '模型訓練與調整', 'Agent與強化學習', '影像生成', '語音與語言', '進階專題', '線性代數', '電路學', '作業與實作'];
   const routeDefs = [
   {
@@ -1164,6 +1197,12 @@
 ];
 
   const routeGuides = {
+    'research-engineering': {title: '研究與工程實戰', prerequisite: 'foundations', steps: [
+      ['定義問題與資料', ['research-problem-contract', 'research-split-stress-tests']],
+      ['比較與探索', ['research-uncertainty-and-selection', 'agent-research', 'research-path-dependence']],
+      ['訓練與部署', ['research-numerical-stability', 'research-roofline-and-serving']],
+      ['決策與驗收', ['research-calibration-and-routing', 'research-capstone']]
+    ]},
     foundations: {title: '機器學習基礎', prerequisite: '', steps: [
       ['把問題交給模型', ['ml-problem', 'neural-network-modeling']],
       ['看懂參數更新', ['backpropagation', 'gradient-optimization', 'adaptive-optimizers']],
@@ -1217,6 +1256,11 @@
     const candidates = id === 'circuits' ? ready.filter(lesson => lesson.topic === '電路學') : ready.filter(lesson => /reinforcement|policy-gradient|q-learning|actor-critic|imitation|sparse-reward|deeprl/.test(lesson.id));
     routeDefs.push({id, title: routeGuides[id].title, lessonIds: candidates.map(lesson => lesson.id)});
   }
+  routeDefs.push({id: 'research-engineering', title: routeGuides['research-engineering'].title, lessonIds: [
+    'generalization-validation', 'training-diagnosis', 'pytorch-training-loop', 'adaptive-optimizers',
+    'normalization', 'domain-adaptation', 'multi-gpu-training', 'kv-cache', 'flash-attention',
+    'compression', 'evaluation-agent', 'llm-evaluation-pitfalls-2025', 'harness-feedback', 'rag-workshop'
+  ]});
   for (const definition of routeDefs) {
     const guide = routeGuides[definition.id];
     if (!guide) continue;
@@ -1379,7 +1423,7 @@
   function renderMap() {
     renderNavigation('map'); setBreadcrumbs([{title: '學習地圖'}]);
     document.title = '學習地圖｜李宏毅・學習講義';
-    main.innerHTML = `<div class="page discovery-page"><header class="discovery-header"><h1>學習地圖</h1><p>每條路線先列核心課，延伸內容收在路線下方。</p></header><section class="map-stage"><div class="map-stage-heading"><span>01</span><h2>打好基礎</h2></div><ul class="map-cards" role="list">${['foundations', 'linear-algebra'].map(routeCard).join('')}</ul></section><section class="map-stage"><div class="map-stage-heading"><span>02</span><h2>選擇模型方向</h2></div><ul class="map-cards" role="list">${['local-llm', 'train-small-model', 'generation', 'speech'].map(routeCard).join('')}</ul></section><section class="map-stage"><div class="map-stage-heading"><span>03</span><h2>把模型接到任務</h2></div><ul class="map-cards" role="list">${['coding-agent', 'reinforcement'].map(routeCard).join('')}</ul></section><section class="map-stage"><div class="map-stage-heading"><h2>獨立課程</h2></div><ul class="map-cards" role="list">${routeCard('circuits')}</ul></section></div>`;
+    main.innerHTML = `<div class="page discovery-page"><header class="discovery-header"><h1>學習地圖</h1><p>每條路線先列核心課，延伸內容收在路線下方。</p></header><section class="map-stage"><div class="map-stage-heading"><span>01</span><h2>打好基礎</h2></div><ul class="map-cards" role="list">${['foundations', 'linear-algebra'].map(routeCard).join('')}</ul></section><section class="map-stage"><div class="map-stage-heading"><span>02</span><h2>選擇模型方向</h2></div><ul class="map-cards" role="list">${['local-llm', 'train-small-model', 'generation', 'speech'].map(routeCard).join('')}</ul></section><section class="map-stage"><div class="map-stage-heading"><span>03</span><h2>把模型接到任務</h2></div><ul class="map-cards" role="list">${['coding-agent', 'reinforcement', 'research-engineering'].map(routeCard).join('')}</ul></section><section class="map-stage"><div class="map-stage-heading"><h2>獨立課程</h2></div><ul class="map-cards" role="list">${routeCard('circuits')}</ul></section></div>`;
   }
   function renderTopics(topic = '', parameters = new URLSearchParams()) {
     renderNavigation('topics');
@@ -1438,7 +1482,7 @@
       else if (source.url && source.kind === 'slides') links.push({url: source.url, label: source.label || (source.year ? `${source.year} 投影片` : '投影片'), kind: 'slides'});
       if (source.pdf && source.kind !== 'paper' && source.kind !== 'assignment' && !(lesson.sources || []).some(item => item.kind === 'slides' && item.url)) links.push({url: source.pdf, label: '投影片', kind: 'pdf'});
     }
-    if (!links.length && lesson.sources?.length) links.push({url: lesson.sources[0].url, label: '原始來源', kind: 'source'});
+    if (!links.length && lesson.sources?.length) links.push({url: lesson.sources[0].url, label: lesson.origin === 'original-extension' ? '延伸參考' : '原始來源', kind: 'source'});
     const result = [];
     const seen = new Set();
     for (const link of links) {
@@ -1463,13 +1507,17 @@
     document.title = `${lesson.title}｜李宏毅・學習講義`;
     const prerequisites = (lesson.prerequisites || []).map(item => byId.get(item)).filter(Boolean);
     const related = (lesson.related || []).map(item => byId.get(item)).filter(Boolean);
-    const readingList = readingRoute ? routeLessons(readingRoute.id) : subjectLessons(subjectOf(lesson));
+    const routeCore = readingRoute ? coreLessons(readingRoute.id) : [];
+    const coreIds = new Set(routeCore.map(item => item.id));
+    const readingList = readingRoute
+      ? (coreIds.has(id) ? routeCore : routeLessons(readingRoute.id).filter(item => !coreIds.has(item.id)))
+      : subjectLessons(subjectOf(lesson));
     const index = readingList.findIndex(item => item.id === id);
     const previous = readingList[index - 1];
     const next = readingList[index + 1];
     const sections = lesson.sections || [];
     const completeButton = () => `<button data-complete="${esc(id)}" aria-pressed="${Boolean(state.completed[id])}" class="${state.completed[id] ? '' : 'button-primary'}">${state.completed[id] ? '已讀完' : '標記讀完'}</button>`;
-    main.innerHTML = `<div class="reader-layout"><article class="reader"><header class="reader-header"><h1>${esc(lesson.title)}</h1><div class="source-links">${sourceLinks(lesson)}</div><div class="reading-meta">${lesson.minutes ? `約 ${esc(lesson.minutes)} 分鐘` : ''}${lesson.status === 'draft' ? '<span class="status-draft">待補</span>' : ''}</div></header>${prerequisites.length ? `<div class="lesson-prereqs"><span>先備知識</span>${prerequisites.map(item => `<a href="${lessonHref(item.id, currentRouteId)}">${esc(item.title)}</a>`).join('')}</div>` : ''}${sections.map(section => `<section id="section-${esc(section.id)}" data-section="${esc(section.id)}"><h2>${esc(section.title)}</h2>${section.html || ''}</section>`).join('')}${lesson.exercises?.length ? `<section id="section-exercises" data-section="exercises"><h2>練習</h2>${lesson.exercises.map((exercise, index) => `<div class="quiz" data-quiz="${index}"><h3>${index + 1}. ${esc(exercise.question)}</h3><div class="quiz-options">${exercise.options.map((option, optionIndex) => `<label><input type="radio" name="quiz-${index}" value="${optionIndex}"><span>${esc(option)}</span></label>`).join('')}</div><button data-check-quiz="${index}">查看解析</button><div class="quiz-answer" aria-live="polite"></div></div>`).join('')}</section>` : ''}${related.length ? `<section id="section-related"><h2>接著讀</h2><ul>${related.map(item => `<li><a href="${lessonHref(item.id, currentRouteId)}">${esc(item.title)}</a></li>`).join('')}</ul></section>` : ''}<details class="source-notes" id="lesson-sources"><summary>來源與閱讀範圍</summary><ol>${(lesson.sources || []).map(source => `<li>${external(source.retrieved_url || source.resolved_url || source.url || source.pdf || '#', source.title || source.url)}${source.year ? `（${esc(source.year)}）` : ''}${source.read ? `<span class="source-read">${esc(source.read)}</span>` : ''}${source.pdf ? `<div><a href="${esc(source.pdf)}" target="_blank" rel="noopener">${source.kind === 'paper' ? '論文 PDF' : source.kind === 'assignment' ? '作業 PDF' : '投影片'}</a></div>` : ''}</li>`).join('')}</ol></details><div class="lesson-notes"><label for="lesson-note">我的筆記</label><textarea id="lesson-note" placeholder="寫下自己的理解、問題或實驗結果…" aria-describedby="note-status">${esc(state.notes[id] || '')}</textarea><span class="note-status" id="note-status" role="status"></span></div><div class="reader-end">${completeButton()}<a href="${href(readingRoute ? 'route' : 'topic', readingRoute?.id || lesson.topic || '')}">${readingRoute ? '回到路線' : '回到主題'}</a></div><nav class="lesson-pager" aria-label="上一篇與下一篇">${previous ? `<a href="${lessonHref(previous.id, currentRouteId)}"><small>上一篇</small>${esc(previous.title)}</a>` : '<span></span>'}${next ? `<a class="next" href="${lessonHref(next.id, currentRouteId)}"><small>下一篇</small>${esc(next.title)}</a>` : '<span></span>'}</nav></article><aside class="toc" aria-label="本文內容"><p>本文內容</p><ol>${sections.map(section => `<li><a href="${lessonHref(id, currentRouteId, section.id)}" data-scroll="${esc(section.id)}">${esc(section.title)}</a></li>`).join('')}${lesson.exercises?.length ? `<li><a href="${lessonHref(id, currentRouteId, 'exercises')}" data-scroll="exercises">練習</a></li>` : ''}</ol><div class="toc-progress"><span id="reading-bar"></span></div><small id="reading-progress"></small><div class="toc-actions">${completeButton()}<button data-scroll-notes>寫筆記</button></div></aside></div>`;
+    main.innerHTML = `<div class="reader-layout"><article class="reader"><header class="reader-header"><h1>${esc(lesson.title)}</h1><div class="source-links">${sourceLinks(lesson)}</div><div class="reading-meta">${lesson.origin === 'original-extension' ? '<span>原創延伸講義</span> ' : ''}${lesson.minutes ? `約 ${esc(lesson.minutes)} 分鐘` : ''}${lesson.status === 'draft' ? '<span class="status-draft">待補</span>' : ''}</div></header>${prerequisites.length ? `<div class="lesson-prereqs"><span>先備知識</span>${prerequisites.map(item => `<a href="${lessonHref(item.id, currentRouteId)}">${esc(item.title)}</a>`).join('')}</div>` : ''}${sections.map(section => `<section id="section-${esc(section.id)}" data-section="${esc(section.id)}"><h2>${esc(section.title)}</h2>${section.html || ''}</section>`).join('')}${lesson.exercises?.length ? `<section id="section-exercises" data-section="exercises"><h2>練習</h2>${lesson.exercises.map((exercise, index) => `<div class="quiz" data-quiz="${index}"><h3>${index + 1}. ${esc(exercise.question)}</h3><div class="quiz-options">${exercise.options.map((option, optionIndex) => `<label><input type="radio" name="quiz-${index}" value="${optionIndex}"><span>${esc(option)}</span></label>`).join('')}</div><button data-check-quiz="${index}">查看解析</button><div class="quiz-answer" aria-live="polite"></div></div>`).join('')}</section>` : ''}${related.length ? `<section id="section-related"><h2>接著讀</h2><ul>${related.map(item => `<li><a href="${lessonHref(item.id, currentRouteId)}">${esc(item.title)}</a></li>`).join('')}</ul></section>` : ''}<details class="source-notes" id="lesson-sources"><summary>來源與閱讀範圍</summary><ol>${(lesson.sources || []).map(source => `<li>${external(source.retrieved_url || source.resolved_url || source.url || source.pdf || '#', source.title || source.url)}${source.year ? `（${esc(source.year)}）` : ''}${source.read ? `<span class="source-read">${esc(source.read)}</span>` : ''}${source.pdf ? `<div><a href="${esc(source.pdf)}" target="_blank" rel="noopener">${source.kind === 'paper' ? '論文 PDF' : source.kind === 'assignment' ? '作業 PDF' : '投影片'}</a></div>` : ''}</li>`).join('')}</ol></details><div class="lesson-notes"><label for="lesson-note">我的筆記</label><textarea id="lesson-note" placeholder="寫下自己的理解、問題或實驗結果…" aria-describedby="note-status">${esc(state.notes[id] || '')}</textarea><span class="note-status" id="note-status" role="status"></span></div><div class="reader-end">${completeButton()}<a href="${href(readingRoute ? 'route' : 'topic', readingRoute?.id || subjectOf(lesson))}">${readingRoute ? '回到路線' : '回到主題'}</a></div><nav class="lesson-pager" aria-label="上一篇與下一篇">${previous ? `<a href="${lessonHref(previous.id, currentRouteId)}"><small>上一篇</small>${esc(previous.title)}</a>` : '<span></span>'}${next ? `<a class="next" href="${lessonHref(next.id, currentRouteId)}"><small>下一篇</small>${esc(next.title)}</a>` : '<span></span>'}</nav></article><aside class="toc" aria-label="本文內容"><p>本文內容</p><ol>${sections.map(section => `<li><a href="${lessonHref(id, currentRouteId, section.id)}" data-scroll="${esc(section.id)}">${esc(section.title)}</a></li>`).join('')}${lesson.exercises?.length ? `<li><a href="${lessonHref(id, currentRouteId, 'exercises')}" data-scroll="exercises">練習</a></li>` : ''}</ol><div class="toc-progress"><span id="reading-bar"></span></div><small id="reading-progress"></small><div class="toc-actions">${completeButton()}<button data-scroll-notes>寫筆記</button></div></aside></div>`;
     const tocList = main.querySelector('.toc ol');
     if (tocList && sections.length) {
       const mobileToc = document.createElement('details');
@@ -1563,12 +1611,22 @@
     });
     renderNavigation('topics');
   }
-  function renderSearch(query = '') {
+  async function renderSearch(query = '') {
     renderNavigation('topics'); setBreadcrumbs([{title: '搜尋'}]);
     if (document.activeElement !== searchInput) searchInput.value = query;
     const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-    const scored = lessons.map(lesson => {
-      const text = (lesson.searchText || [lesson.title, lesson.summary, ...(lesson.sections || []).map(section => stripHtml(section.html))].join(' ')).toLocaleLowerCase();
+    const expected = location.hash;
+    if (terms.length && !window.LESSON_SEARCH) {
+      main.innerHTML = '<div class="page"><p role="status">載入全文索引…</p></div>';
+      try { await ensureSearch(); }
+      catch {
+        if (location.hash === expected) main.innerHTML = '<div class="page"><h1>全文索引載入失敗</h1><p>請重新整理，或從全部講義選擇主題。</p><a href="#/topics">全部講義</a></div>';
+        return;
+      }
+      if (location.hash !== expected) return;
+    }
+    const scored = (terms.length ? lessons : []).map(lesson => {
+      const text = (window.LESSON_SEARCH?.[lesson.id] || lesson.searchText || [lesson.title, lesson.summary, ...(lesson.sections || []).map(section => stripHtml(section.html))].join(' ')).toLocaleLowerCase();
       const title = lesson.title.toLocaleLowerCase();
       return {lesson, match: terms.every(term => text.includes(term)), score: terms.reduce((score, term) => score + (title.includes(term) ? 4 : text.includes(term) ? 1 : 0), 0)};
     }).filter(result => result.match).sort((a, b) => b.score - a.score);
@@ -1864,7 +1922,8 @@
       } catch (error) { toast(error.message || '無法讀取筆記檔案。'); }
     });
   }
-  function route() {
+  async function route() {
+    clearTimeout(searchTimer);
     flushReading();
     currentLesson = null;
     currentRouteId = '';
@@ -1878,7 +1937,21 @@
     document.title = '李宏毅・學習講義';
     document.body.classList.remove('sidebar-open');
     syncSidebar();
-    if (kind === 'lesson') renderLesson(id, parameters.get('section') || '', parameters.get('route') || '');
+    if (kind === 'lesson') {
+      const expected = location.hash;
+      if (byId.has(id) && !Array.isArray(byId.get(id).sections)) {
+        renderNavigation('topics');
+        setBreadcrumbs([{title: '全部講義', url: '#/topics'}, {title: byId.get(id).title}]);
+        main.innerHTML = '<div class="page"><p role="status">載入講義…</p></div>';
+        try { await ensureLesson(id); }
+        catch {
+          if (location.hash === expected) main.innerHTML = '<div class="page"><h1>講義載入失敗</h1><p>請重新整理此頁。</p><a href="#/topics">全部講義</a></div>';
+          return;
+        }
+        if (location.hash !== expected) return;
+      }
+      renderLesson(id, parameters.get('section') || '', parameters.get('route') || '');
+    }
     else {
       if (kind === 'topics') renderTopics();
       else if (kind === 'topic') renderTopics(id, parameters);

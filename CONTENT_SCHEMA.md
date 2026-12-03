@@ -4,7 +4,7 @@
 
 ## 檔案
 
-每篇一個 UTF-8 JSON：content/lessons/<id>.json。檔名和id相同、ASCII kebab-case。建置讀取所有JSON生成 data/lessons.js。圖檔使用專案相對路徑 assets/slides/... 或 assets/frames/...；不要放本機絕對路徑或外部熱連結作主圖。
+每篇一個 UTF-8 JSON：content/lessons/<id>.json。檔名和id相同、ASCII kebab-case。建置讀取所有 JSON，生成 data/lessons.js（輕量導航索引）、data/lesson-pages/<id>.js（按篇載入的正文）與 data/lesson-search.js（首次全文搜尋載入）。三者皆支援直接開啟 file://。圖檔使用專案相對路徑 assets/slides/... 或 assets/frames/...；不要放本機絕對路徑或外部熱連結作主圖。
 
 ## Schema
 
@@ -59,10 +59,10 @@
 
 - status: ready=圖文完成可閱讀；draft=待補。介面不可把draft計入完成講義。
 - topic先採「基礎與訓練」「推論與架構」「模型訓練與調整」「Agent與評估」「影像生成」「語音與語言」「深入專題」「數學」。
-- routes使用 local-llm / coding-agent / train-small-model / foundations / linear-algebra / generation / speech，保存內容適用的學習目的。首頁核心跟讀路線的成員與順序集中於 app.js 的 routeDefs.lessonIds；納入核心路線時要檢查前後章節的知識銜接。
+- routes使用 local-llm / coding-agent / train-small-model / foundations / linear-algebra / generation / speech / reinforcement / circuits / research-engineering，保存內容適用的學習目的。首頁核心跟讀路線的成員與順序集中於 app.js 的 routeGuides.steps；routeDefs.lessonIds 保存路線的完整教材清單，扣除核心後成為延伸內容。核心與延伸各自翻頁；納入核心路線時要檢查前後章節的知識銜接。
 - prerequisites/related未存在id建置可略過連結，驗收需列缺漏；不要讓閱讀被未完成先備頁阻擋。
 - minutes為閱讀估計，非原影片時長。
-- sources須提供原始來源URL；kind區分video/slides/paper/code。sources.read只放來源資訊抽屜，不插入正文每段。
+- sources須提供原始來源URL；kind區分 video/slides/paper/code/documentation。原創延伸篇使用 origin: original-extension，獨立標示來源與閱讀範圍，不假充原課講解。sources.read只放來源資訊抽屜，不插入正文每段。
 - 正文用h3以下小標、p、ul/ol、table、pre/code、details/summary、figure；不要用h1，避免內嵌script/style。
 - 公式可先用HTML code與Unicode；有LaTeX時使用 \\( ... \\) 及 \\[ ... \\]，UI作者負責本機渲染支援。
 - 正文 HTML 中，公式的 `<`、`>` 寫成 `&lt;`、`&gt;`，例如 `\\(k&lt;r\\)` 與 `\\sum_{i&lt;j}`；HTML 解析後再交給 KaTeX。JSON 文字中的反斜線要跳脫。
@@ -76,6 +76,8 @@
 ## 共用互動
 
 現有 data-lab：attention / kv-cache / gradient / forgetting / agent-loop / self-correction / rope / streaming-softmax / rank-one-edit / task-vector / diffusion-steps / flow-matching / speech-token / zero-memory / rrf / tensor-shape / projection / pca-direction / svd-rank / meta-initialization。
+研究工程互動：research-decision / research-split / research-paired / research-calibration / research-roofline，實作位於 assets/ui/research-labs.js。
+
 插入互動前先提出具體的預測問題，操作後說明應觀察的變化。沒有對應元件時，可用數字練習、可展開的推導或可執行範例。實驗數據需有實際執行來源；固定數學例子則保留公式與可重算的輸入。
 
 ## 逐片製作進度
@@ -130,4 +132,4 @@ sources/catalog.json保存課程、影片及教材網址；sources/course-outlin
 
 ## 製作與校閱
 
-內容作者負責全文閱讀、原幀與正文；另一位校閱者核對推導、程式、前後知識與讀感。整合時更新routeDefs，再執行strict build，檢查新篇的原圖、公式、互動、手機寬度與題目解析。修改紀錄與實際測試結果寫入sources/notes及.qa；後續工作由製作進度頁的remaining接續。
+內容作者負責全文閱讀、原幀與正文；另一位校閱者核對推導、程式、前後知識與讀感。整合時更新 routeGuides 與 routeDefs，再執行 strict build，檢查新篇的原圖、公式、互動、手機寬度與題目解析。修改紀錄與實際測試結果寫入sources/notes及.qa；後續工作由製作進度頁的remaining接續。
