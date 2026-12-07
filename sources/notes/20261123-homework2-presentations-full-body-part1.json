@@ -1,0 +1,178 @@
+[
+  {
+    "id": "hw2-three-reports",
+    "title": "三組報告，接回同一份 2018 年作業",
+    "html": "<p>這三場報告都在處理同一個實作關卡：模型已經會算 loss，接著要讓它真的說出一句話。有人從 S2VT 和資料整理下手，有人改注意力的 query、讓它多看幾次輸入，另一組則把 EOS 後面的輸出印出來，追查句子為什麼提早結束。</p><p>課程是<strong>2018 春季 Machine Learning and having it deep and structured</strong>。官方 HW2 分成影片描述與中文聊天兩部分，截止日同為 2018 年 5 月 4 日。影片於同年 8 月上傳；講義依報告內容與官方作業版本銜接。</p><div class=\"table-wrap\"><table><thead><tr><th>報告組別</th><th>本篇入口</th><th>主要內容</th></tr></thead><tbody><tr><td>卓伯鴻、陳景由</td><td>S2VT 與聊天資料整理</td><td>HW2-1 的兩層時序；HW2-2 的字典、篩選與 scheduled sampling</td></tr><tr><td>張家銘、張承洋、張景程</td><td>改 query、多跳注意力與對話視窗</td><td>影片生成例；聊天 window/stride 與 filter 的完整原表</td></tr><tr><td>毛弘仁、王克安、林哲賢</td><td>沿著 EOS 找生成問題</td><td>攤平 loss、逐字 loss、EOS 加權、特徵雜訊，以及現場提出的其他解釋</td></tr></tbody></table></div><p>想先補基本架構，可以從 <a href=\"#/lesson/seq2seq-2018\">Sequence-to-sequence</a>、<a href=\"#/lesson/attention-based-model-2018\">Attention-based Model</a> 讀起；本篇接著看它們落到實作後，哪些設定會改變結果。</p><p class=\"source-note\"><a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=7\">HW2-1 原稿 p.7</a>；<a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=8\">HW2-1 原稿 p.8</a>；<a href=\"sources/pdf/mlds2018-hw2-2-chatbot.pdf#page=5\">HW2-2 原稿 p.5</a>；<a href=\"sources/pdf/mlds2018-hw2-2-chatbot.pdf#page=6\">HW2-2 原稿 p.6</a>；<a href=\"https://www.youtube.com/watch?v=n6rcXu9R23s&amp;t=0s\">卓伯鴻、陳景由，0:00起</a>；<a href=\"https://www.youtube.com/watch?v=oITx1yP2hxE&amp;t=0s\">張家銘、張承洋、張景程，0:00起</a>；<a href=\"https://www.youtube.com/watch?v=It7qtXah9YU&amp;t=0s\">毛弘仁、王克安、林哲賢，0:00起</a></p>",
+    "source_refs": [
+      {
+        "source": "hw2-1",
+        "page": 7
+      },
+      {
+        "source": "hw2-1",
+        "page": 8
+      },
+      {
+        "source": "hw2-2",
+        "page": 5
+      },
+      {
+        "source": "hw2-2",
+        "page": 6
+      },
+      {
+        "source": "hw2-report-a",
+        "video_id": "n6rcXu9R23s",
+        "start": 0,
+        "end": 42
+      },
+      {
+        "source": "hw2-report-b",
+        "video_id": "oITx1yP2hxE",
+        "start": 0,
+        "end": 90
+      },
+      {
+        "source": "hw2-report-c",
+        "video_id": "It7qtXah9YU",
+        "start": 0,
+        "end": 54
+      }
+    ]
+  },
+  {
+    "id": "hw2-task-data",
+    "title": "先對好輸入、標籤與資料單位",
+    "html": "<p><strong>HW2-1：一支短片，產生一句英文描述。</strong>官方提供 MSVD 的 1,450 支訓練影片與 100 支測試影片。影像特徵已用預訓練 VGG19 抽好：每支影片是 80 個影格，每個影格 4,096 維。學生報告中「直接讀助教的 feature」，指的就是把這個序列交給後面的模型。</p><p><strong>HW2-2：一段中文輸入，產生下一句回覆。</strong>官方原稿列出約 500 萬句電影對話，每行是一句，對話之間以 <code>+++$+++</code> 分隔。要先由句子組成訓練配對，再決定長度、字典與篩選方式。因此，資料的「句數」「配對數」「篩完剩下幾筆」要跟著各組原表讀。</p><p>這也解釋了第一組的感受：影片描述資料量較小，聊天資料光是整理、補長度與訓練時間，就會明顯影響能試多少個版本。原報告用訓練 36 小時的圖開場，後面改短句長度與刪除資料，就是在處理這個實際成本。</p><figure><a href=\"assets/slides/mlds2018-hw2-1-seq2seq/page-034.webp\"><img src=\"assets/slides/mlds2018-hw2-1-seq2seq/page-034.webp\" alt=\"官方提供的影片特徵：每支短片 80 個影格，每格 4096 維。\" loading=\"lazy\" width=\"1440\" height=\"1080\"></a><figcaption>官方提供的影片特徵：每支短片 80 個影格，每格 4096 維。 <a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=34\">原稿 p.34</a></figcaption></figure><p class=\"source-note\"><a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=23\">HW2-1 原稿 p.23</a>；<a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=34\">HW2-1 原稿 p.34</a>；<a href=\"sources/pdf/mlds2018-hw2-2-chatbot.pdf#page=19\">HW2-2 原稿 p.19</a>；<a href=\"https://www.youtube.com/watch?v=n6rcXu9R23s&amp;t=250s\">卓伯鴻、陳景由，4:10起</a></p>",
+    "source_refs": [
+      {
+        "source": "hw2-1",
+        "page": 23
+      },
+      {
+        "source": "hw2-1",
+        "page": 34
+      },
+      {
+        "source": "hw2-2",
+        "page": 19
+      },
+      {
+        "source": "hw2-report-a",
+        "video_id": "n6rcXu9R23s",
+        "start": 250,
+        "end": 327
+      }
+    ]
+  },
+  {
+    "id": "hw2-metrics-meaning",
+    "title": "三個分數各自在看什麼",
+    "html": "<p>三組報告同時出現 BLEU、perplexity 和 correlation score。先把評分對象放回來，才看得懂後面的數字。</p><div class=\"table-wrap\"><table><thead><tr><th>指標</th><th>這次作業的用途</th><th>讀結果時一起看</th></tr></thead><tbody><tr><td>BLEU@1</td><td>HW2-1：生成詞與參考描述的 unigram 重合，帶短句懲罰</td><td>參考描述、截句規則、實際生成句子</td></tr><tr><td>Perplexity</td><td>HW2-2：以助教提供的語言模型評估回覆</td><td>使用哪個評分模型、斷詞與有效長度</td></tr><tr><td>Correlation score</td><td>HW2-2：學到的輸入／回覆配對評分器，sigmoid 輸出</td><td>輸入和回覆是否真的接得上</td></tr></tbody></table></div><p>官方聊天原稿把 correlation 的學習目標畫成「正確配對為 1、錯誤配對為 0」。這裡讀的是配對模型的分數；一般統計課的 Pearson 相關係數有另一個定義。譬如模型回一句很流暢、卻和問題無關的話，語言模型與配對評分器就可能給出不同方向的評價。</p><p>對同一個評分模型、同一組有效 token，若平均負對數機率為 <span class=\"math-inline\">\\(L\\)</span>，便有 <span class=\"math-inline\">\\(\\mathrm{PPL}=e^L\\)</span>。學生自己模型的 validation loss，與助教另一個語言模型算出的 PPL，各自有對應的條件；後面會照原圖保留兩個欄位。</p><figure><a href=\"assets/slides/recursive-network-2018/hw2-2-page-17.webp\"><img src=\"assets/slides/recursive-network-2018/hw2-2-page-17.webp\" alt=\"官方 perplexity 評分：以指定語言模型評估生成回覆。\" loading=\"lazy\" width=\"1440\" height=\"1080\"></a><figcaption>官方 perplexity 評分：以指定語言模型評估生成回覆。 <a href=\"sources/pdf/mlds2018-hw2-2-chatbot.pdf#page=17\">原稿 p.17</a></figcaption></figure><figure><a href=\"assets/slides/recursive-network-2018/hw2-2-page-18.webp\"><img src=\"assets/slides/recursive-network-2018/hw2-2-page-18.webp\" alt=\"官方 correlation score：學習區分正確與錯誤的對話配對。\" loading=\"lazy\" width=\"1440\" height=\"1080\"></a><figcaption>官方 correlation score：學習區分正確與錯誤的對話配對。 <a href=\"sources/pdf/mlds2018-hw2-2-chatbot.pdf#page=18\">原稿 p.18</a></figcaption></figure><p class=\"source-note\"><a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=21\">HW2-1 原稿 p.21</a>；<a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=35\">HW2-1 原稿 p.35</a>；<a href=\"sources/pdf/mlds2018-hw2-2-chatbot.pdf#page=16\">HW2-2 原稿 p.16</a>；<a href=\"sources/pdf/mlds2018-hw2-2-chatbot.pdf#page=17\">HW2-2 原稿 p.17</a>；<a href=\"sources/pdf/mlds2018-hw2-2-chatbot.pdf#page=18\">HW2-2 原稿 p.18</a></p>",
+    "source_refs": [
+      {
+        "source": "hw2-1",
+        "page": 21
+      },
+      {
+        "source": "hw2-1",
+        "page": 35
+      },
+      {
+        "source": "hw2-2",
+        "page": 16
+      },
+      {
+        "source": "hw2-2",
+        "page": 17
+      },
+      {
+        "source": "hw2-2",
+        "page": 18
+      }
+    ]
+  },
+  {
+    "id": "hw2-bleu-original-example",
+    "title": "把原稿的 4／13 算出來",
+    "html": "<p>官方原稿用一個刻意重複的句子說明 BLEU@1。參考描述是 <code>a man is mowing a lawn</code>；模型輸出是 <code>a man is riding a man on a woman is riding a motorcycle</code>，共 13 個詞。</p><div class=\"table-wrap\"><table><thead><tr><th>詞</th><th>生成次數</th><th>參考次數</th><th>計入的相符次數</th></tr></thead><tbody><tr><td>a</td><td>4</td><td>2</td><td>2</td></tr><tr><td>man</td><td>2</td><td>1</td><td>1</td></tr><tr><td>is</td><td>2</td><td>1</td><td>1</td></tr><tr><td>其餘詞</td><td>5</td><td>0</td><td>0</td></tr></tbody></table></div><p>同一個詞最多只計到參考中的出現次數，因此相符量是 2+1+1=4。這一句比六詞參考長，短句懲罰 BP=1，得到 <span class=\"math-inline\">\\(\\mathrm{BLEU}_1=1\\times4/13\\approx0.307692\\)</span>，和原稿顯示的 0.308 一致。</p><p>第二組稍後用 <code>A man is a a a.</code> 的原頁提醒大家把分數和句子一起看。這裡另拿四詞短句 <code>a man is a</code>，對眼前這個單一參考計算：四個詞都能對上，precision=1；但長度只有 4，所以 BP=<span class=\"math-inline\">\\(e^{1-6/4}=e^{-1/2}\\)</span>，分數約 0.606531。這個小例子很直接：unigram 的命中率與句子是否說完整，需要各自看清楚。</p><p>官方最後更新將作業門檻調成 BLEU@1=0.6（Captions Avg.）。原稿第 22 頁保留了較早的 0.65，版本更新則在第 2 頁。實際作業採多個參考描述的評分程式；上面的 4／13 與短句計算，明確使用這裡列出的單一參考。</p><figure><a href=\"assets/slides/mlds2018-hw2-1-seq2seq/page-021.webp\"><img src=\"assets/slides/mlds2018-hw2-1-seq2seq/page-021.webp\" alt=\"官方 BLEU@1 例：重複詞依參考次數截斷計數，得到 4／13。\" loading=\"lazy\" width=\"1440\" height=\"1080\"></a><figcaption>官方 BLEU@1 例：重複詞依參考次數截斷計數，得到 4／13。 <a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=21\">原稿 p.21</a></figcaption></figure><p class=\"source-note\"><a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=2\">HW2-1 原稿 p.2</a>；<a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=21\">HW2-1 原稿 p.21</a>；<a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=22\">HW2-1 原稿 p.22</a>；<a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=27\">HW2-1 原稿 p.27</a>；<a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=35\">HW2-1 原稿 p.35</a>；<a href=\"https://www.youtube.com/watch?v=oITx1yP2hxE&amp;t=22s\">張家銘、張承洋、張景程，0:22起</a></p>",
+    "source_refs": [
+      {
+        "source": "hw2-1",
+        "page": 2
+      },
+      {
+        "source": "hw2-1",
+        "page": 21
+      },
+      {
+        "source": "hw2-1",
+        "page": 22
+      },
+      {
+        "source": "hw2-1",
+        "page": 27
+      },
+      {
+        "source": "hw2-1",
+        "page": 35
+      },
+      {
+        "source": "hw2-report-b",
+        "video_id": "oITx1yP2hxE",
+        "start": 22,
+        "end": 90
+      }
+    ]
+  },
+  {
+    "id": "hw2-bos-eos-pad",
+    "title": "BOS 開始寫，EOS 決定何時交出句子",
+    "html": "<p>編碼完成後，decoder 先收到 BOS，開始預測第一個詞；下一步再讀前一個詞，依序往下寫。EOS 是可預測的結束符號，PAD 則是把不同長度排成一批時補上的位置。有效標籤通常包含真正的 EOS；EOS 後用來湊形狀的 PAD，則用標籤長度的 mask 排除。</p><p>訓練採 teacher forcing 時，下一步讀入的是正確前詞；實際生成時，下一步讀入模型自己選出的前詞。第三組印出的「每個位置最可能是哪個詞」，因此要連同當時餵了哪種前詞一起讀。講義後面的範例會把餵入方式、raw argmax、第一個 EOS 的位置和截句結果全部列出。</p><p>讀一個新模型時，先寫出一個最小例子就能檢查接線：正解 <code>a man is slicing a potato EOS</code> 對應的 teacher-forcing 輸入是 <code>BOS a man is slicing a potato</code>。這兩排相差一步，loss 要把每個輸出對到同位置的正解。</p><figure><a href=\"assets/slides/mlds2018-hw2-1-seq2seq/page-014.webp\"><img src=\"assets/slides/mlds2018-hw2-1-seq2seq/page-014.webp\" alt=\"官方 BOS／EOS／PAD／UNK 說明，以及開始生成後逐步讀入前詞的時序。\" loading=\"lazy\" width=\"1440\" height=\"1080\"></a><figcaption>官方 BOS／EOS／PAD／UNK 說明，以及開始生成後逐步讀入前詞的時序。 <a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=14\">原稿 p.14</a></figcaption></figure><p class=\"source-note\"><a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=13\">HW2-1 原稿 p.13</a>；<a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=14\">HW2-1 原稿 p.14</a>；<a href=\"sources/pdf/mlds2018-hw2-1-seq2seq.pdf#page=19\">HW2-1 原稿 p.19</a>；<a href=\"https://www.youtube.com/watch?v=It7qtXah9YU&amp;t=48s\">毛弘仁、王克安、林哲賢，0:48起</a></p>",
+    "source_refs": [
+      {
+        "source": "hw2-1",
+        "page": 13
+      },
+      {
+        "source": "hw2-1",
+        "page": 14
+      },
+      {
+        "source": "hw2-1",
+        "page": 19
+      },
+      {
+        "source": "hw2-report-c",
+        "video_id": "It7qtXah9YU",
+        "start": 48,
+        "end": 225
+      }
+    ]
+  },
+  {
+    "id": "hw2-comparison-map",
+    "title": "先在每一組自己的表內比較",
+    "html": "<p>接下來保留三條各自完整的實驗線。卓／陳組的結果頁比較加入 scheduled sampling 的前後；張組的兩張表分別改 window/stride 與長度篩選；毛／王／林組沿著 EOS 做了一連串診斷與修改。每張圖旁邊都標出組別與原片位置。</p><p>不同組用了自己的字典、篩選、模型、訓練過程與輸出樣本。閱讀順序是：<strong>這次改了哪一項 → 原表的哪個欄位改變 → 生成句子發生了什麼 → 現場還提出哪個解釋</strong>。這樣做，才容易把你下一個實驗接到已經觀察到的問題上。</p><p class=\"source-note\"><a href=\"https://www.youtube.com/watch?v=n6rcXu9R23s&amp;t=585s\">卓伯鴻、陳景由，9:45起</a>；<a href=\"https://www.youtube.com/watch?v=oITx1yP2hxE&amp;t=347s\">張家銘、張承洋、張景程，5:47起</a>；<a href=\"https://www.youtube.com/watch?v=It7qtXah9YU&amp;t=88s\">毛弘仁、王克安、林哲賢，1:28起</a></p>",
+    "source_refs": [
+      {
+        "source": "hw2-report-a",
+        "video_id": "n6rcXu9R23s",
+        "start": 585,
+        "end": 629.86449
+      },
+      {
+        "source": "hw2-report-b",
+        "video_id": "oITx1yP2hxE",
+        "start": 347,
+        "end": 598.81941
+      },
+      {
+        "source": "hw2-report-c",
+        "video_id": "It7qtXah9YU",
+        "start": 88,
+        "end": 454.135873
+      }
+    ]
+  }
+]

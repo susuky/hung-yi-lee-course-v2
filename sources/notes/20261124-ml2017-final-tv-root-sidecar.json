@@ -1,0 +1,521 @@
+{
+  "created_at": "2026-11-24T19:52:18.450893+00:00",
+  "lesson_id": "ml2017-fall-final-tv-conversation",
+  "sections": [
+    {
+      "id": "tv-task",
+      "title": "讀到這一句，你會接哪一句？",
+      "html": "<p>前文是「很感謝你送我爸爸去醫院，還開車到車站接我」，六個候選裡有「你不用客氣」、上課、爸爸、狗屎和感情等不同話題。這份作業要模型替六句話評分，選出最接得下去的一句。</p><p>2017 秋季原課把這題列為 <em>Conversations in TV Shows</em>。本篇沿兩組同學公開保存的程式與報告走：先把姚嘉昇、潘仁傑團隊的詞向量基準完整跑起來，再讀同一團隊的 Deep FC 與 seq2seq 嘗試，最後接到 Kevin Chang 保存的 LSTM 配對與投票流程。每條路都回到同一個輸出：<code>id,ans</code>，答案編號 0 到 5。</p><p><a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses_ML17_2.html\">2017 秋季原課表</a> · <a href=\"https://github.com/yao-jason/ML2017FALL/tree/master/final\">Yao 團隊完整公開檔</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL\">Kevin 團隊完整公開檔</a>。下面會區分原報告數字、原程式行為與這次新增的實驗。</p>",
+      "source_refs": []
+    },
+    {
+      "id": "tv-data-files",
+      "title": "先摸清資料：75.7 萬行台詞，5,060 道六選一",
+      "html": "<p>保存的五份訓練檔都是一行一段文字，共 757,000 個非空行。它們提供電視劇常出現的詞與上下文；測試檔則把前文和六個候選答案放在同一列。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"訓練檔、非空行數\"><table style=\"min-width:360px\"><thead><tr><th scope=\"col\">訓練檔</th><th scope=\"col\">非空行數</th></tr></thead><tbody><tr><td>1_train.txt</td><td>17,000</td></tr><tr><td>2_train.txt</td><td>24,000</td></tr><tr><td>3_train.txt</td><td>36,000</td></tr><tr><td>4_train.txt</td><td>600,000</td></tr><tr><td>5_train.txt</td><td>80,000</td></tr><tr><td>合計</td><td>757,000</td></tr></tbody></table></div><p><code>testing_data.csv</code> 有 5,060 列題目，欄位依序是 <code>id</code>、<code>dialogue</code>、<code>options</code>。每列 options 都以 tab 分成六個選項。dialogue 欄以 tab 分段後，2,530 題一段、2,530 題兩段；這是檔案中的分段數，讀實際文字時仍要看 A、B 等說話者標記。</p><p>原檔都放在 <a href=\"sources/code/ml2017-fall-final-tv/kevin/data/testing_data.csv\">testing_data.csv</a> 與同目錄的五份訓練檔；<a href=\"sources/notes/20261124-ml2017-final-tv-data-shape.json\">資料形狀紀錄</a>保留本次逐行統計。</p>",
+      "source_refs": []
+    },
+    {
+      "id": "tv-parse-six",
+      "title": "一個 CSV 欄位裡，藏著六個回答",
+      "html": "<p>CSV 的逗號在分欄，options 欄內的 tab 才在分選項。讀進來後先保留 id，再拆六句：</p><pre><code>row = next(csv.DictReader(open(\"testing_data.csv\", encoding=\"utf-8\")))\ndialogue = row[\"dialogue\"]\noptions = row[\"options\"].split(\"\\t\")\n# options[0] 到 options[5] 是這題六個候選</code></pre><p>最後選到 <code>options[1]</code>，輸出的是數字 1，也就是畫面上第二個選項。把這個索引對好，後面的 cosine、LSTM 與投票才能共用一份輸出格式。</p><p class=\"source-note\">原碼：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/test.py\">test.py</a></p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-code",
+          "files": [
+            "test.py"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-clean-tokenize",
+      "title": "「還不可以按 要等我說」是在哪一步黏起來的？",
+      "html": "<p>Yao 的推論程式先刪 tab、換行、空白，再移除 <code>Ａ:</code>、<code>A:</code> 到 <code>E:</code>。第 1 題因此變成「你才剛生完小孩體力都還沒復原」。接著 jieba 的實際斷詞是：</p><pre><code>你 / 才剛 / 生完 / 小孩 / 體力 / 都還沒 / 復原</code></pre><p>同題選項 4 原本是「還不可以按 要等我說才可以」；移除空白後，這次切出「還／不可以／按要／等／我／說／才／可以」。當你看見奇怪 token，先回到這一步：原文字怎麼清理，直接改變斷詞器看到的字串。</p><p>要重現原結果，就照原順序處理。要比較保留空白的版本，則另存一組結果，逐題比較哪些分數改變。</p><p class=\"source-note\">來源：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=3\">當屆團隊原報告，第 3、4 頁</a>。</p><p class=\"source-note\">原碼：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/test.py\">test.py</a> · <a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/splitWordTrain.py\">splitWordTrain.py</a></p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-report",
+          "pages": [
+            3,
+            4
+          ]
+        },
+        {
+          "id": "ml2017-tv-yao-code",
+          "files": [
+            "test.py",
+            "splitWordTrain.py"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-dictionary-vocabulary",
+      "title": "字典認得的詞，模型可能還沒學過",
+      "html": "<p>原團隊把台灣繁體 jieba 詞典和較大的簡體詞典合併，先把後者轉成繁體，得到 <code>dict.txt+dict.txt.big.TW</code>。斷詞器靠它判斷哪些字適合連成一個詞。</p><p>Word2Vec 另有自己的詞表。保存模型的形狀是 <strong>22,620 × 64</strong>：22,620 個詞，每詞 64 個數字。訓練時 <code>min_count=3</code> 會排除出現次數少於三次的詞；測試時也會遇到訓練語料沒有的寫法。第 1 題的「復原」能被斷成一個詞，但在這份訓練詞表中沒有向量，所以要走未知詞分支。</p><figure><a href=\"assets/slides/ml2017-final-tv-yao/page-003.webp\"><img src=\"assets/slides/ml2017-final-tv-yao/page-003.webp\" loading=\"lazy\" alt=\"原團隊的詞典合併、五份語料與逐行斷詞。 &lt;a href=&quot;sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=3&quot;&gt;原報告第 3 頁&lt;/a&gt;。\"></a><figcaption>原團隊的詞典合併、五份語料與逐行斷詞。 <a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=3\">原報告第 3 頁</a>。</figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=3\">當屆團隊原報告，第 3 頁</a>。</p><p class=\"source-note\">原碼：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/splitWordTrain.py\">splitWordTrain.py</a> · <a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/test.py\">test.py</a></p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-report",
+          "pages": [
+            3
+          ]
+        },
+        {
+          "id": "ml2017-tv-yao-code",
+          "files": [
+            "splitWordTrain.py",
+            "test.py"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-cbow-parameters",
+      "title": "64 維與 window 24，各自在改什麼？",
+      "html": "<p>原最佳單模型的訓練程式設定如下。先看 <code>sg=0</code>：這是 CBOW，拿附近的詞來預測中間詞。模型要讓出現在相近語境的詞，逐漸形成有用的向量關係。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"設定、原值、在這次訓練中的作用\"><table style=\"min-width:640px\"><thead><tr><th scope=\"col\">設定</th><th scope=\"col\">原值</th><th scope=\"col\">在這次訓練中的作用</th></tr></thead><tbody><tr><td>size</td><td>64</td><td>每個詞向量有 64 維</td></tr><tr><td>window</td><td>24</td><td>上下文 token 距離的上限</td></tr><tr><td>min_count</td><td>3</td><td>保留至少出現三次的詞</td></tr><tr><td>iter</td><td>300</td><td>訓練迭代次數</td></tr><tr><td>sample</td><td>1e-4</td><td>對高頻詞做下採樣</td></tr><tr><td>negative</td><td>10</td><td>每個正例搭配的負例數設定</td></tr><tr><td>hs</td><td>0</td><td>使用 negative sampling 這一路</td></tr><tr><td>sg</td><td>0</td><td>CBOW</td></tr><tr><td>workers</td><td>8</td><td>八個訓練 worker</td></tr></tbody></table></div><p>window 的單位是 token 距離。後面 Deep FC 方法用「三句前文、一句答案」建立資料，那裡的四句視窗是在切訓練樣本。把兩種切法各自寫出來，就容易看懂模型到底讀到了哪些資訊。</p><figure><a href=\"assets/slides/ml2017-final-tv-yao/page-004.webp\"><img src=\"assets/slides/ml2017-final-tv-yao/page-004.webp\" loading=\"lazy\" alt=\"原報告把 jieba、Word2Vec 的九個設定與 cosine 推論放在同一頁。 &lt;a href=&quot;sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=4&quot;&gt;原報告第 4 頁&lt;/a&gt;。\"></a><figcaption>原報告把 jieba、Word2Vec 的九個設定與 cosine 推論放在同一頁。 <a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=4\">原報告第 4 頁</a>。</figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=4\">當屆團隊原報告，第 4 頁</a>。</p><p class=\"source-note\">原碼：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/train_w2v.py\">train_w2v.py</a></p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-report",
+          "pages": [
+            4
+          ]
+        },
+        {
+          "id": "ml2017-tv-yao-code",
+          "files": [
+            "train_w2v.py"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-text8-boundaries",
+      "title": "文字檔一行一句，Word2Vec 實際怎麼讀？",
+      "html": "<p><code>splitWordTrain.py</code> 把每個非空原行切詞，詞間加空白，再把一行寫到 <code>trainSeg.txt</code>。但訓練端用的是 <code>Text8Corpus</code>：它把空白和換行都當成分詞分隔，累積成長的 token 串，再按最大長度切批。</p><p>因此一行的最後一詞，可能和下一行的第一詞落在同一段訓練上下文。若你改成逐行產生 token list，便改變了模型所見的句界。原基準的重現沿用 Text8Corpus；想研究「保留台詞邊界是否有幫助」，就固定其他設定後比較這個切法。</p><p class=\"source-note\">對照 <a href=\"sources/code/ml2017-fall-final-tv/reference/gensim-3.2.0-word2vec.py\">Gensim 3.2.0 原始實作的 Text8Corpus 與 LineSentence</a>。這裡使用程式的實際 split／yield 行為解讀句界。</p><p class=\"source-note\">原碼：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/train_w2v.py\">train_w2v.py</a> · <a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/splitWordTrain.py\">splitWordTrain.py</a></p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-code",
+          "files": [
+            "train_w2v.py",
+            "splitWordTrain.py"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-negative-sampling",
+      "title": "模型看到一個正確詞時，loss 怎麼算？",
+      "html": "<p>用一個教學算例展開 negative sampling。令上下文的向量為 \\(h\\)，正確中心詞的輸出向量為 \\(u_+\\)，抽到的負例為 \\(u^-_j\\)。目標是提高正例內積，降低負例內積：</p><div class=\"math-block\">\\[\\mathcal L=-\\log\\sigma(u_+^\\top h)-\\sum_j\\log\\sigma(-{u^-_j}^\\top h).\\]</div><p>假設正例內積 1.2、兩個負例內積 −0.4 和 0.3，各項 loss 是 0.263282、0.513015、0.854355，合計 <strong>1.630653</strong>。負例 0.3 仍被打得偏高，所以它的懲罰比 −0.4 大。這是用兩個負例看公式的新增算例；原程式的 negative 設定是 10。</p><p>向量就是在這樣的預測任務中學出來。後面的六選一，把這份已學好的詞向量拿來組句向量。</p><p class=\"source-note\">原碼：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/train_w2v.py\">train_w2v.py</a></p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-code",
+          "files": [
+            "train_w2v.py"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-training-commands",
+      "title": "原程式的三步：斷詞、訓練、預測",
+      "html": "<p>在原團隊的 src 工作目錄，五份訓練檔與 jieba_dict 準備好後，命令依序是：</p><pre><code>python splitWordTrain.py\npython train_w2v.py trainSeg.txt w2vModel_64_w24_mc3_iter300.bin\npython test.py testing_data.csv prediction.csv w2vModel_64_w24_mc3_iter300.bin</code></pre><p>第一步把文字變成以空白分隔的詞；第二步學詞向量；第三步讀取已訓練模型，將每題六個分數變成答案。保存的原模型已隨本篇收錄；要直接看推論，往後用 <code>baseline.py</code> 與 Notebook 即可。</p><p class=\"source-note\">原碼：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/splitWordTrain.py\">splitWordTrain.py</a> · <a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/train_w2v.py\">train_w2v.py</a> · <a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/test.py\">test.py</a></p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-code",
+          "files": [
+            "splitWordTrain.py",
+            "train_w2v.py",
+            "test.py"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-sentence-mean",
+      "title": "一句話先變成 64 個數字",
+      "html": "<p>有了每個詞的向量，原基準把同一句的向量相加再除以詞數：</p><div class=\"math-block\">\\[s=\\frac1m\\sum_{i=1}^{m}v(w_i),\\qquad s\\in\\mathbb R^{64}.\\]</div><p>第 1 題斷成七個詞。按原未知詞規則算完後，前八維是 −2.887328、−0.594102、−3.572182、−0.077716、1.010170、1.363591、−3.228864、1.732516；整個 64 維向量的長度約 15.295863。</p><p>六個候選也各自取平均。至此，長短不一的前文與候選，都成了同樣長度的向量，接下來就能逐對比較方向。</p><p class=\"source-note\">來源：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=4\">當屆團隊原報告，第 4 頁</a>。</p><p class=\"source-note\">原碼：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/test.py\">test.py</a></p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-report",
+          "pages": [
+            4
+          ]
+        },
+        {
+          "id": "ml2017-tv-yao-code",
+          "files": [
+            "test.py"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-cosine-by-hand",
+      "title": "cosine 在比方向，先用二維算給你看",
+      "html": "<p>對話向量 \\(q\\) 與候選向量 \\(a_j\\) 的分數是：</p><div class=\"math-block\">\\[\\operatorname{cos}(q,a_j)=\\frac{q^\\top a_j}{\\|q\\|_2\\|a_j\\|_2},\\qquad \\hat j=\\arg\\max_{j=0,\\ldots,5}\\operatorname{cos}(q,a_j).\\]</div><p>拿自訂的 \\(q=(1,1)\\) 與 \\(a=(2,0)\\)：點積為 2，兩個長度分別是 \\(\\sqrt2\\) 與 2，所以 cosine 為 \\(1/\\sqrt2\\approx0.707107\\)。若候選是 \\((1,1)\\)，分數就是 1；換成 \\((-1,-1)\\)，則是 −1。</p><p>將 q 放大十倍，分子與分母一起放大，分數維持相同。原程式逐項比較六個 cosine，只在新分數更大時更新答案；平手會留下較早的選項。</p><p class=\"source-note\">原碼：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/test.py\">test.py</a></p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-code",
+          "files": [
+            "test.py"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-real-item-one",
+      "title": "原模型在第 1 題，為什麼選了「出去玩」？",
+      "html": "<p>前文是「你才剛生完小孩，體力都還沒復原」。下面六列是保存模型這次實際算出的值，順序和原 CSV 一樣。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"編號、候選、cosine\"><table style=\"min-width:650px\"><thead><tr><th scope=\"col\">編號</th><th scope=\"col\">候選</th><th scope=\"col\">cosine</th></tr></thead><tbody><tr><td>0</td><td>還不可以起來亂走</td><td>0.064360684</td></tr><tr><td>1</td><td>要不要一起出去玩</td><td>0.337919747</td></tr><tr><td>2</td><td>蜘蛛人跟鋼鐵人的關係</td><td>-0.021749557</td></tr><tr><td>3</td><td>要不要一起去吃火鍋</td><td>0.050690338</td></tr><tr><td>4</td><td>還不可以按要等我說才可以</td><td>0.092313239</td></tr><tr><td>5</td><td>一往無前虎山行</td><td>0.115101736</td></tr></tbody></table></div><figure><a href=\"assets/labs/ml2017-final-tv/figure-01-item1.png\"><img src=\"assets/labs/ml2017-final-tv/figure-01-item1.png\" loading=\"lazy\" alt=\"第 1 題的六個實際分數。原模型選編號 1。\"></a><figcaption>第 1 題的六個實際分數。原模型選編號 1。</figcaption></figure><p>原模型挑「要不要一起出去玩」，因為 0.337920 是六個向量分數中的最大值。讀者可以從情境看出「還不可以起來亂走」更貼近前文的勸告；這個例子把任務的難處攤開：平均向量需要把「還沒復原」帶來的語意，轉成足以改變候選排序的訊號。</p><p>下一步先看斷詞與未知詞，再看固定 token 下平均向量丟掉的詞序。這兩處都能直接用程式重算。</p><p class=\"source-note\">原碼：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/test.py\">test.py</a></p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-code",
+          "files": [
+            "test.py"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-real-item-eleven",
+      "title": "換一題看：模型也能接住「感謝」與「客氣」",
+      "html": "<p>第 11 題談送爸爸去醫院、開車接人。原模型給「你不用客氣」0.373732，排在「他爸爸很恐怖」0.246956 和「等待上課時間過去」0.195108 前面。</p><p>這裡詞向量把感謝與回應的用語接得相當自然。保留這題與前一題一起看，會更容易設計後續實驗：哪些題只要語境相近就能解，哪些題還要追人物、否定、時間或因果？</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"編號、候選、cosine\"><table style=\"min-width:650px\"><thead><tr><th scope=\"col\">編號</th><th scope=\"col\">候選</th><th scope=\"col\">cosine</th></tr></thead><tbody><tr><td>0</td><td>你的印象很差</td><td>0.077317</td></tr><tr><td>1</td><td>你不用客氣</td><td>0.373732</td></tr><tr><td>2</td><td>等待上課時間過去</td><td>0.195108</td></tr><tr><td>3</td><td>他爸爸很恐怖</td><td>0.246956</td></tr><tr><td>4</td><td>故意踩到狗屎</td><td>-0.133645</td></tr><tr><td>5</td><td>感情就會散了</td><td>-0.088104</td></tr></tbody></table></div><p class=\"source-note\">原碼：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/test.py\">test.py</a></p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-code",
+          "files": [
+            "test.py"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-order-information",
+      "title": "「我打你」和「你打我」，平均後會發生什麼？",
+      "html": "<p>固定已切好的三個 token，向量相加的順序可以交換：</p><div class=\"math-block\">\\[\\frac{v(\\text{我})+v(\\text{打})+v(\\text{你})}{3}=\\frac{v(\\text{你})+v(\\text{打})+v(\\text{我})}{3}.\\]</div><p>兩句的施事與受事對調了，平均向量仍相同。這正好指出下一種模型要增加什麼：讓表示隨 token 順序而改變。後面的 LSTM 將逐詞更新狀態，便是沿這個方向走。</p><p>檢查這件事時先固定 token 清單；若直接換原字串，斷詞器也可能切出另一組詞，實驗便同時改到兩個地方。</p><p class=\"source-note\">原碼：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/test.py\">test.py</a></p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-code",
+          "files": [
+            "test.py"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-oov-cache",
+      "title": "未知詞第一次出現時，程式真的做了什麼？",
+      "html": "<p>原程式使用 seed 777。每遇到一個沒見過的 OOV token，就從 −9 到 9 均勻抽出 64 個數字；把這個 token 和向量記下來，後面所有題目再遇到它，都用同一份向量。</p><p>這讓同一未知詞在不同句子裡仍有一致的表示。向量抽樣的次序則跟「第一次遇見哪些詞」相連：重播時沿原題目與選項順序，才會把同一批亂數分配給同一批詞。</p><p>本次 5,060 題、每題一個前文與六個候選，共切出 259,580 個 token 出現次數；其中 19,472 次走 OOV 分支，約 7.501%。不同 OOV token 有 12,202 種。原程式會把它們保留在平均裡。</p><p class=\"source-note\">來源：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=4\">當屆團隊原報告，第 4 頁</a>。</p><p class=\"source-note\">原碼：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/src/test.py\">test.py</a></p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-report",
+          "pages": [
+            4
+          ]
+        },
+        {
+          "id": "ml2017-tv-yao-code",
+          "files": [
+            "test.py"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-replay-5060",
+      "title": "把全部 5,060 題重播，得到同一份預測",
+      "html": "<p>原保存檔用舊版 Gensim 儲存。本篇取出它的原詞向量與原詞序，存成 <code>vectors.npy</code>、<code>vocabulary.json</code>，推論沿用原清理、字典、seed、OOV 快取、平均與 cosine 規則。</p><p>完整重播後，5,060 題的答案都與 repository 的 <code>EN48.csv</code> 相同。各編號的出現次數依序是 1,112、833、826、772、773、744。這個逐列比對說明保存模型的推論已重現；當屆競賽評分則在後面的原報告表格讀。</p><p><a href=\"assets/labs/ml2017-final-tv/original-model-predictions.csv\">這次的全部預測</a> · <a href=\"assets/labs/ml2017-final-tv/replay-results.json\">六題的詞、向量與分數</a> · <a href=\"sources/notes/20261124-ml2017-final-tv-model-replay.json\">模型載入與重播紀錄</a>。</p>",
+      "source_refs": []
+    },
+    {
+      "id": "tv-oov-counterfactual",
+      "title": "只改未知詞處理，第 2 題就換了答案",
+      "html": "<p>新增實驗保持字典和所有已訓練向量不動，只在算句平均時略過 OOV。第 2 題前文是「你躺在床上好好休息，晚點護士會抱小孩過來」。原設定選「陪你過假日」；略過 OOV 後改選「給你餵奶」。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"候選、原隨機 OOV、只留已知詞\"><table style=\"min-width:600px\"><thead><tr><th scope=\"col\">候選</th><th scope=\"col\">原隨機 OOV</th><th scope=\"col\">只留已知詞</th></tr></thead><tbody><tr><td>給你餵奶</td><td>0.272644</td><td>0.283185</td></tr><tr><td>做晚餐給你吃</td><td>0.260346</td><td>0.275169</td></tr><tr><td>帶你出去玩</td><td>0.204102</td><td>0.205732</td></tr><tr><td>陪你過假日</td><td>0.312965</td><td>0.282466</td></tr><tr><td>上網打遊戲</td><td>0.041062</td><td>0.143630</td></tr><tr><td>出國去旅行</td><td>0.136992</td><td>0.140056</td></tr></tbody></table></div><figure><a href=\"assets/labs/ml2017-final-tv/figure-02-oov.png\"><img src=\"assets/labs/ml2017-final-tv/figure-02-oov.png\" loading=\"lazy\" alt=\"第 2 題只改 OOV 規則的前後分數。最高兩列已非常接近。\"></a><figcaption>第 2 題只改 OOV 規則的前後分數。最高兩列已非常接近。</figcaption></figure><p>全測試集有 4,874 題的六個新分數都能計算，其中 644 題改變答案，約 13.213%。另外 186 題至少有一個句子略過 OOV 後沒有任何詞向量；完整紀錄保留這些未定義的分數。評估這種修改時，先為這類句子選定表示方式，再在有答案的驗證資料上比較整體表現。</p>",
+      "source_refs": []
+    },
+    {
+      "id": "tv-zero-versus-ignore",
+      "title": "OOV 設零與直接略過，什麼情況分數相同？",
+      "html": "<p>假設一個句子共有 m 個 token，其中 k 個有向量，且它們的總和為 \\(u\\neq0\\)。設零後的平均是 \\(u/m\\)，略過後的平均是 \\(u/k\\)，兩者只差正的倍率：</p><div class=\"math-block\">\\[s_{\\rm zero}=\\frac{k}{m}s_{\\rm ignore}.\\]</div><p>cosine 會除掉向量長度，因此對話與候選兩邊的已知詞向量總和都非零時，這兩種方法得到相同分數。Notebook 的二維例子兩邊都算出 0.650791。</p><p>若 k=0，略過後沒有可平均的向量；全零向量也沒有方向。上節的 186 題正是在提醒我們：想改這個規則，還得把這種實際出現的輸入納入方法設計。</p>",
+      "source_refs": []
+    },
+    {
+      "id": "tv-24-runs",
+      "title": "24 次參數實驗，逐列保留原報告",
+      "html": "<p>原團隊記錄了下面 24 組 Word2Vec 設定。其他共同設定沿前面的 CBOW 方法；表格中的 score 是原報告的 public score。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"size、window、min_count、iter、public score\"><table style=\"min-width:590px\"><thead><tr><th scope=\"col\">size</th><th scope=\"col\">window</th><th scope=\"col\">min_count</th><th scope=\"col\">iter</th><th scope=\"col\">public score</th></tr></thead><tbody><tr><td>64</td><td>24</td><td>3</td><td>300</td><td>0.53950</td></tr><tr><td>128</td><td>24</td><td>3</td><td>300</td><td>0.53715</td></tr><tr><td>96</td><td>16</td><td>3</td><td>300</td><td>0.53715</td></tr><tr><td>320</td><td>16</td><td>3</td><td>300</td><td>0.52450</td></tr><tr><td>64</td><td>16</td><td>3</td><td>300</td><td>0.53675</td></tr><tr><td>128</td><td>16</td><td>3</td><td>300</td><td>0.53873</td></tr><tr><td>256</td><td>16</td><td>3</td><td>300</td><td>0.53636</td></tr><tr><td>384</td><td>24</td><td>3</td><td>300</td><td>0.52292</td></tr><tr><td>384</td><td>16</td><td>3</td><td>300</td><td>0.52371</td></tr><tr><td>384</td><td>16</td><td>3</td><td>50</td><td>0.50632</td></tr><tr><td>384</td><td>16</td><td>3</td><td>15</td><td>0.49920</td></tr><tr><td>128</td><td>16</td><td>3</td><td>15</td><td>0.50711</td></tr><tr><td>256</td><td>12</td><td>3</td><td>15</td><td>0.49683</td></tr><tr><td>256</td><td>20</td><td>3</td><td>15</td><td>0.49960</td></tr><tr><td>256</td><td>24</td><td>3</td><td>15</td><td>0.50948</td></tr><tr><td>256</td><td>16</td><td>3</td><td>15</td><td>0.51343</td></tr><tr><td>256</td><td>10</td><td>3</td><td>15</td><td>0.49604</td></tr><tr><td>256</td><td>5</td><td>3</td><td>15</td><td>0.46719</td></tr><tr><td>256</td><td>8</td><td>1</td><td>15</td><td>0.48853</td></tr><tr><td>256</td><td>8</td><td>3</td><td>15</td><td>0.48853</td></tr><tr><td>128</td><td>8</td><td>5</td><td>15</td><td>0.48221</td></tr><tr><td>512</td><td>8</td><td>5</td><td>15</td><td>0.45849</td></tr><tr><td>384</td><td>8</td><td>5</td><td>15</td><td>0.48063</td></tr><tr><td>256</td><td>8</td><td>5</td><td>15</td><td>0.48379</td></tr></tbody></table></div><figure><a href=\"assets/slides/ml2017-final-tv-yao/page-007.webp\"><img src=\"assets/slides/ml2017-final-tv-yao/page-007.webp\" loading=\"lazy\" alt=\"原報告完整超參數表。正文將每一列重排成可直接對照的表格。 &lt;a href=&quot;sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=7&quot;&gt;原報告第 7 頁&lt;/a&gt;。\"></a><figcaption>原報告完整超參數表。正文將每一列重排成可直接對照的表格。 <a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=7\">原報告第 7 頁</a>。</figcaption></figure><p>表內最佳列為 64 維、window 24、min_count 3、300 iterations，寫成 0.53950；同 repository 的 final/README 寫 0.53952。這裡保留兩個原記錄各自的數字。十個較好模型的 ensemble 在報告中為 0.55810。</p><p class=\"source-note\">來源：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=7\">當屆團隊原報告，第 7 頁</a>。</p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-report",
+          "pages": [
+            7
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-read-parameter-results",
+      "title": "先挑只差一項的列，才看得見這次改了什麼",
+      "html": "<p>固定 size=384、window=16、min_count=3，報告的 15、50、300 次迭代依序為 0.49920、0.50632、0.52371。這三列很適合看訓練次數的變化。</p><p>固定 size=256、min_count=3、iter=15，window 5、10、12、16、20、24 的分數依序是 0.46719、0.49604、0.49683、0.51343、0.49960、0.50948。這組結果在 16 最高，後面兩個較大的 window 沒有繼續上升。</p><p>固定 window=8、min_count=5、iter=15，128、256、384、512 維的分數則為 0.48221、0.48379、0.48063、0.45849。維度加大會增加表示能力與訓練量；這份資料與這組設定的最佳值要從同條件比較讀出來。</p><figure><a href=\"assets/labs/ml2017-final-tv/figure-04-runs.png\"><img src=\"assets/labs/ml2017-final-tv/figure-04-runs.png\" loading=\"lazy\" alt=\"把原 24 列按迭代次數畫出來。每群仍混有其他參數的差異，逐列比較請回上表。\"></a><figcaption>把原 24 列按迭代次數畫出來。每群仍混有其他參數的差異，逐列比較請回上表。</figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=7\">當屆團隊原報告，第 7 頁</a>。</p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-report",
+          "pages": [
+            7
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-deep-fc-target",
+      "title": "Deep FC 換了目標：用前三句，預測下一句向量",
+      "html": "<p>第二種方法先把 Word2Vec 換成 200 維、window 5、min_count 5、iter 15；sample、negative、hs、sg、workers 仍為 1e-4、10、0、0、8。報告這部分寫使用官方 jieba 詞典。</p><p>接著每四句切成一筆樣本：前三句當前文，第四句當答案。前三句所有 token 的向量取平均，得到 200 維輸入；答案也轉成句向量，讓全連接網路學「這段前文的下一句向量應該在哪裡」。</p><p>預測時，網路先輸出一個向量，再拿它和六個候選的平均詞向量各算 cosine。這次比較的 q 已經經過學習到的映射，取代原方法直接使用的前文平均。</p><p class=\"source-note\">來源：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=5\">當屆團隊原報告，第 5 頁</a>。</p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-report",
+          "pages": [
+            5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-deep-fc-layers",
+      "title": "4096 → 2048 → 1024，最後回到 200 維",
+      "html": "<p>原頁的網路是 200 維輸入，依序接 4096、2048、1024 個單元；每層後面接 Batch Normalization、ReLU、Dropout 0.5，最後用 200 維 tanh 輸出。最佳化器是 Adam。</p><figure><a href=\"assets/slides/ml2017-final-tv-yao/page-005.webp\"><img src=\"assets/slides/ml2017-final-tv-yao/page-005.webp\" loading=\"lazy\" alt=\"看原頁中段：三句輸入的切法，以及下方 200→4096→2048→1024→200 的程式。 &lt;a href=&quot;sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=5&quot;&gt;原報告第 5 頁&lt;/a&gt;。\"></a><figcaption>看原頁中段：三句輸入的切法，以及下方 200→4096→2048→1024→200 的程式。 <a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=5\">原報告第 5 頁</a>。</figcaption></figure><p>這頁程式圖寫 <code>compile(loss='mse', optimizer='adam')</code>；第 8 頁討論文字寫 rmse。照原程式圖實作時使用 MSE，也就是各維預測誤差平方後取平均。</p><p>tanh 把每個輸出維度限制在 −1 到 1。若答案向量未做相應縮放，就值得直接檢查目標各維的範圍與誤差分布。這是沿原架構提出的後續實驗，重建這個 200 維版本後，可以先量測答案句向量的範圍與誤差分布。</p><p class=\"source-note\">來源：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=5\">當屆團隊原報告，第 5、8 頁</a>。</p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-report",
+          "pages": [
+            5,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-seq2seq-path",
+      "title": "seq2seq 先生成一句話，再拿來選答案",
+      "html": "<p>第三種方法把前文送進 encoder LSTM，保存最後的 hidden state 與 cell state。decoder 以這兩個狀態開始，逐步產生輸出 token；原報告兩邊的 latent dimension 都是 256。</p><figure><a href=\"assets/slides/ml2017-final-tv-yao/page-006.webp\"><img src=\"assets/slides/ml2017-final-tv-yao/page-006.webp\" loading=\"lazy\" alt=\"原 encoder 取最後兩個狀態；decoder 回傳整段輸出，再接 softmax。 &lt;a href=&quot;sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=6&quot;&gt;原報告第 6 頁&lt;/a&gt;。\"></a><figcaption>原 encoder 取最後兩個狀態；decoder 回傳整段輸出，再接 softmax。 <a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=6\">原報告第 6 頁</a>。</figcaption></figure><p>原程式圖的 decoder 使用 <code>return_sequences=True</code>，每一步 hidden state 都經 Dense＋softmax 成為 token 分布，訓練用 RMSprop 與 categorical cross-entropy。這個設定讓模型直接學下一句的序列，而不是只學平均向量。</p><p>測試時又多了一步：先讓 seq2seq 產生一句話，再把生成句與六個候選算 cosine，選最相近者。所以結果同時受生成內容及最後向量排序影響。要分析某題失誤，保存中間生成句會比只留最終編號有用。</p><p class=\"source-note\">來源：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=6\">當屆團隊原報告，第 6 頁</a>。</p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-report",
+          "pages": [
+            6
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-report-outcomes",
+      "title": "當屆結果：多加幾層，分數反而掉了",
+      "html": "<p>原報告的 Deep FC 4096–2048–1024 為 public score 0.25；4096–4096–4096 為 0.16。seq2seq 訓練 80 epochs、花超過八小時後記錄 0.42。團隊在時間內把主要精力放回 Word2Vec 的參數與集成。</p><p>他們也做了 5、10、15 個 fold 的嘗試，報告記錄約 0.45–0.46，沒有給出每一折切法與各別分數。集成八個高於 0.51 的模型得到 0.55271；再集成十個高於 0.52 的模型，得到 0.55810。repository 首頁另列最後 public 第 2、private 第 5／92，private score 0.54466。</p><figure><a href=\"assets/slides/ml2017-final-tv-yao/page-008.webp\"><img src=\"assets/slides/ml2017-final-tv-yao/page-008.webp\" loading=\"lazy\" alt=\"原報告後半列出 Deep FC、seq2seq、fold、集成結果與尚想嘗試的方向。 &lt;a href=&quot;sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=8&quot;&gt;原報告第 8 頁&lt;/a&gt;。\"></a><figcaption>原報告後半列出 Deep FC、seq2seq、fold、集成結果與尚想嘗試的方向。 <a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=8\">原報告第 8 頁</a>。</figcaption></figure><p>這份結果最有用的地方是把預算決策留下來：當訓練較慢的方法還沒調順，已經能工作的簡單模型，可以透過資料、參數和多模型差異繼續改善。</p><p class=\"source-note\">來源：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=8\">當屆團隊原報告，第 8 頁</a>。</p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-report",
+          "pages": [
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-original-next-experiments",
+      "title": "原團隊還想做什麼，現在可以怎麼接著試",
+      "html": "<p>原報告列出四個後續方向：把 sg 改成 1 試 skip-gram、換中研院詞典、調整 seq2seq 的訓練工具，以及改 OOV 的處理。這些是報告提出的實驗方向；本篇已先把 OOV 略過的分數完整算過一次。</p><p>接著可以挑一個具體問題：保持模型不變，只換斷詞會改哪些題？保持語料與其餘參數，CBOW 換 skip-gram 後哪類詞的表示變了？seq2seq 先看生成句是否接得下去，再看候選排序是否把它選回來。每次把改動對應到一個中間輸出，失敗也會提供下一步。</p><p class=\"source-note\">來源：<a href=\"sources/code/ml2017-fall-final-tv/yao/final/Report.pdf#page=8\">當屆團隊原報告，第 8 頁</a>。</p>",
+      "source_refs": [
+        {
+          "id": "ml2017-tv-yao-report",
+          "pages": [
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tv-run-the-notebook",
+      "title": "把這篇變成你自己的實驗",
+      "html": "<p><a href=\"notebooks/ml2017-final-tv-examples.ipynb\">已執行 Notebook</a>有 23 格，其中 11 格程式：二維 cosine、真實斷詞、七詞平均、六項排序、5,060 題重播、OOV 比較、詞序與縮放、CBOW loss、LSTM loss、投票和 24 組原分數。四張實驗圖都由這些程式產生。</p><p>在專案或離線包根目錄安裝依賴後，可直接執行：</p><pre><code>python -m pip install -r assets/labs/ml2017-final-tv/requirements.txt\npython assets/labs/ml2017-final-tv/baseline.py</code></pre><p>結果寫到 <code>assets/labs/ml2017-final-tv/predictions.csv</code>。要改測試檔或輸出位置，使用 <code>--test</code>、<code>--output</code>。往後讀 LSTM 的各節時，可回到 Notebook 的 loss 和投票小算例，先算懂分數怎麼被推動，再接完整訓練流程。</p>",
+      "source_refs": []
+    }
+  ],
+  "exercises": [
+    {
+      "section_id": "tv-parse-six",
+      "question": "六個候選中的第二句被選上，ans 應寫什麼？",
+      "options": [
+        "0",
+        "1",
+        "2",
+        "6"
+      ],
+      "answer": 1,
+      "explanation": "原資料與程式使用0到5編號；第二句是options[1]。"
+    },
+    {
+      "section_id": "tv-cbow-parameters",
+      "question": "原64維最佳單模型的 sg=0，使用哪種訓練方式？",
+      "options": [
+        "CBOW",
+        "Skip-gram",
+        "LSTM",
+        "Transformer"
+      ],
+      "answer": 0,
+      "explanation": "Gensim的sg=0表示CBOW，從附近詞的表示預測中間詞。"
+    },
+    {
+      "section_id": "tv-dictionary-vocabulary",
+      "question": "jieba 把「復原」切成一詞，而保存的 Word2Vec 沒有該詞，接下來原碼怎麼做？",
+      "options": [
+        "刪除整題",
+        "給該詞一個快取的隨機64維向量",
+        "改成字元分類器",
+        "使用下一題答案"
+      ],
+      "answer": 1,
+      "explanation": "詞典負責斷詞；模型詞表查無此詞後，原碼首次抽Uniform(-9,9)向量並跨題重用。"
+    },
+    {
+      "section_id": "tv-text8-boundaries",
+      "question": "原訓練檔一行一句，Text8Corpus 怎樣處理換行？",
+      "options": [
+        "每行一定形成獨立訓練句",
+        "換行也當空白，token串可跨原行",
+        "遇換行就停止訓練",
+        "只讀每行第一詞"
+      ],
+      "answer": 1,
+      "explanation": "Text8Corpus用split取得連續token，再按最大長度分段；LineSentence才逐行產生句子。"
+    },
+    {
+      "section_id": "tv-cosine-by-hand",
+      "question": "q=(1,1)、a=(2,0) 的 cosine 最接近哪個值？",
+      "options": [
+        "0",
+        "0.5",
+        "0.707107",
+        "2"
+      ],
+      "answer": 2,
+      "explanation": "點積2除以sqrt(2)×2，得到1/sqrt(2)。"
+    },
+    {
+      "section_id": "tv-order-information",
+      "question": "固定token後，把句中詞順序顛倒，平均詞向量會如何？",
+      "options": [
+        "必定反向",
+        "維度加倍",
+        "平均值相同",
+        "每個值都變零"
+      ],
+      "answer": 2,
+      "explanation": "向量加法可交換，平均值不追蹤詞序；角色交換可能因此消失在表示中。"
+    },
+    {
+      "section_id": "tv-oov-cache",
+      "question": "原程式第二次遇到同一未知詞，使用哪個向量？",
+      "options": [
+        "重新抽一個",
+        "上一次為該詞保存的向量",
+        "全零",
+        "前一個已知詞向量"
+      ],
+      "answer": 1,
+      "explanation": "OOV詞及向量保存在跨全測試集的快取，讓同一詞保持同一表示。"
+    },
+    {
+      "section_id": "tv-replay-5060",
+      "question": "5,060 題逐列相同的比對，直接核對了什麼？",
+      "options": [
+        "與原保存預測一致",
+        "全部題目的語意正解",
+        "每個新模型的準確率",
+        "訓練語料沒有噪音"
+      ],
+      "answer": 0,
+      "explanation": "比對對象是repo的EN48.csv保存預測；當屆public/private分數另由原報告與README讀取。"
+    },
+    {
+      "section_id": "tv-oov-counterfactual",
+      "question": "OOV略過實驗中，644題改答案的分母是哪一組？",
+      "options": [
+        "757,000行訓練台詞",
+        "12,202個未知詞",
+        "4,874題六個分數皆可計算的題目",
+        "24組參數"
+      ],
+      "answer": 2,
+      "explanation": "5,060題中有186題至少一個句向量無法由已知詞形成；其餘4,874題用來比較完整六選一。"
+    },
+    {
+      "section_id": "tv-zero-versus-ignore",
+      "question": "各句的已知詞向量總和非零時，OOV設零與略過OOV的cosine為何相同？",
+      "options": [
+        "兩種平均只差正倍率",
+        "它們都刪掉所有詞",
+        "cosine只看字數",
+        "未知詞向量已訓練完成"
+      ],
+      "answer": 0,
+      "explanation": "總和相同，平均的分母不同；cosine除以向量長度後抵消正倍率。"
+    },
+    {
+      "section_id": "tv-read-parameter-results",
+      "question": "固定384維、window16、min_count3，原報告15→50→300 iterations的score如何？",
+      "options": [
+        "0.49920→0.50632→0.52371",
+        "0.52371→0.50632→0.49920",
+        "三者都是0.55810",
+        "沒有這三列"
+      ],
+      "answer": 0,
+      "explanation": "這三列只改iter，適合用來讀該組設定下的迭代次數變化。"
+    },
+    {
+      "section_id": "tv-deep-fc-target",
+      "question": "原Deep FC的200維輸入，如何從四句視窗形成？",
+      "options": [
+        "只取第四句",
+        "把前三句所有詞向量平均",
+        "把四句答案編號平均",
+        "把每句長度相加"
+      ],
+      "answer": 1,
+      "explanation": "前三句當前文、第四句當答案；輸入是前三句全部token的200維向量平均。"
+    },
+    {
+      "section_id": "tv-deep-fc-layers",
+      "question": "原報告第5頁程式圖的compile loss寫的是？",
+      "options": [
+        "binary_crossentropy",
+        "mse",
+        "categorical_hinge",
+        "rmse"
+      ],
+      "answer": 1,
+      "explanation": "程式圖清楚寫mse，optimizer是adam；第8頁文字另寫rmse，講義保留來源差異。"
+    },
+    {
+      "section_id": "tv-seq2seq-path",
+      "question": "原seq2seq方法生成一句話後，怎樣產生六選一答案？",
+      "options": [
+        "把生成句和六個候選算cosine",
+        "只輸出生成句第一個字",
+        "直接選最短候選",
+        "按候選編號隨機抽"
+      ],
+      "answer": 0,
+      "explanation": "報告先生成預測句，再用其與各候選的向量相似度選最高者。"
+    }
+  ],
+  "source_read_complete": true,
+  "native_pages_read": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+  ],
+  "notebook": "notebooks/ml2017-final-tv-examples.ipynb"
+}

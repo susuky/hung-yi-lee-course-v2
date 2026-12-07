@@ -1,0 +1,678 @@
+{
+  "title": "LLM2023：Scaling、人評、DetectGPT 與水印的原圖核讀和數學實作",
+  "author_agent": "materials_math_circuit",
+  "canonical_owner": "root",
+  "target_lesson_id": "llm-applications-guest-2023",
+  "outline_ids": [
+    "ml2023-spring-t01-r011"
+  ],
+  "video_id": "legacy-ml2023-spring-t01-r011-1",
+  "video_url": "https://www.bilibili.com/video/BV1q14y1Z7ni/",
+  "source_read": "sources/notes/20261124-ml2023-llm-math-source-reading.json",
+  "scope": "補充原課 scaling 26–32、人評113–123、DetectGPT138–145、水印146–155；root 合併 canonical，另附 MMLU/CoT 已實算資料。",
+  "group_order": [
+    "scaling",
+    "human-evaluation",
+    "detectgpt",
+    "watermark"
+  ],
+  "sections": [
+    {
+      "id": "math-scaling-budget",
+      "group": "scaling",
+      "title": "同一份算力，要買更大的模型，還是更多訓練？",
+      "original_pages": [
+        26,
+        27
+      ],
+      "source_seconds": [
+        1200,
+        1260
+      ],
+      "html": "\n<p>假設你有一批 GPU，能使用的時間也固定了。模型加大，每看一個 token 就更花算力；總預算相同時，能看完的 token 數便會下降。這段 scaling law 要解的，正是模型大小與訓練量怎麼分配。</p>\n<p>把參數個數記為 \\(N\\)、訓練 token 個數記為 \\(D\\)、訓練運算量記為 \\(C\\)。原課採用的近似是 \\(C\\simeq6ND\\)，並以這個函數擬合 loss：</p>\n<p>\\[\\widehat L(N,D)=E+\\frac{A}{N^\\alpha}+\\frac{B}{D^\\beta}.\\]</p>\n<p>\\(E\\) 是理想生成過程對資料仍有的基底 loss；\\(A/N^\\alpha\\) 隨模型容量增加而下降；\\(B/D^\\beta\\) 隨訓練 token 增加而下降。原研究訓練超過 400 個模型，模型大小約 70M–16B、訓練量約 5B–500B tokens，再用這些實驗估參數。</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-001260.webp\" alt=\"Scaling law 的 E、模型項與資料項，以及原研究模型和資料範圍\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 27 頁，0:21:00。先看兩個可調項：N 增加時模型項降低，D 增加時資料項降低；固定算力會把兩者連在一起。</figcaption></figure><p>這次實作沿用課堂連到的 2023-04-06 分析 Notebook：\\(A=406.4\\)、\\(B=410.7\\)、\\(E=1.62\\)、\\(\\alpha=0.336\\)、\\(\\beta=0.283\\)。代入時，\\(N,D\\) 都用「個數」：1B 寫成 \\(10^9\\)，不要只填 1。這組擬合式的目標是語言模型 loss。</p><p>來源：<a href=\"https://proceedings.neurips.cc/paper_files/paper/2022/file/c1e2faff6f588870935f114ebe04a3e5-Paper-Conference.pdf#page=5\" target=\"_blank\" rel=\"noopener\">Chinchilla 原文第 5–6 頁</a>；<a href=\"sources/code/ml2023-llm-guest/chinchilla_analysis-20230406.ipynb\" download>2023-04-06 原分析 Notebook</a>。</p>"
+    },
+    {
+      "id": "math-scaling-optimum",
+      "group": "scaling",
+      "title": "最適點怎麼解出來：兩種投資的邊際效益相等",
+      "original_pages": [
+        28
+      ],
+      "source_seconds": [
+        1340
+      ],
+      "html": "\n<p>固定 \\(C\\) 後，先用 \\(D=C/(6N)\\) 消掉一個變數：</p>\n<p>\\[L_C(N)=E+AN^{-\\alpha}+B(6N/C)^\\beta.\\]</p>\n<p>讓模型增加一個相同比例，最好沿 \\(\\log N\\) 微分。模型項下降、資料項上升，最適點剛好讓兩邊抵消：</p>\n<p>\\[-\\alpha AN^{-\\alpha}+\\beta BD^{-\\beta}=0.\\]</p>\n<p>也就是 \\(\\alpha AN_*^{-\\alpha}=\\beta BD_*^{-\\beta}\\)。注意平衡的是乘上指數後的邊際效益；兩個原始 loss 項的比值是 \\(\\beta/\\alpha\\approx0.84226\\)。沿 \\(\\log N\\) 再微分一次，得到 \\(\\alpha^2AN^{-\\alpha}+\\beta^2BD^{-\\beta}>0\\)，因此這個內點是唯一的谷底。</p>\n<p>和 \\(N_*D_*=C/6\\) 一起解，可得：</p>\n<p>\\[G=\\left(\\frac{\\alpha A}{\\beta B}\\right)^{1/(\\alpha+\\beta)},\\]</p>\n<p>\\[N_*(C)=G(C/6)^{\\beta/(\\alpha+\\beta)},\\]</p>\n<p>\\[D_*(C)=G^{-1}(C/6)^{\\alpha/(\\alpha+\\beta)}.\\]</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-001340.webp\" alt=\"原課對固定 C 的 N opt、D opt 與 G 解析式\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 28 頁，0:22:20。兩個算力次方相加是 1，所以把 N*、D* 相乘，正好回到 C/6。</figcaption></figure><p>這組參數給出的兩個次方是 \\(0.457189\\) 與 \\(0.542811\\)。實際代入 \\(C=1.62\\times10^{20}\\)，得到 \\(N_*\\approx0.992801\\)B、\\(D_*\\approx27.195775\\)B，擬合 loss 約 2.463164。Notebook 也把 \\(6N_*D_*\\) 乘回去，讀者可以直接看它與預算相等。</p>"
+    },
+    {
+      "id": "math-scaling-contours",
+      "group": "scaling",
+      "title": "把等高線讀成選擇：同一筆預算下，模型大到哪裡就太擠？",
+      "original_pages": [
+        29
+      ],
+      "source_seconds": [
+        1400
+      ],
+      "html": "\n<p>左圖橫軸是訓練 FLOPs，縱軸是模型大小。先選一個橫軸位置，沿垂直線上下找：你在同一份預算內換模型大小，loss 會沿不同等高線變動。藍線把每份預算的最佳大小接起來，叫做 efficient frontier。</p>\n<p>右圖把這件事畫得更直白。每一條曲線各自固定一份 FLOPs 預算，橫軸換成模型大小。模型太小時，容量項 \\(A/N^\\alpha\\) 偏大；模型太大時，可用的 \\(D=C/(6N)\\) 變少，資料項升高。兩者加起來便形成谷底。</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-001400.webp\" alt=\"固定算力的 loss 等高線、efficient frontier 與右側 U 形切片\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 29 頁，0:23:20。左圖沿垂直方向比較同一份預算；右圖每條曲線的最低處，就是那份預算下的最適模型大小。</figcaption></figure><p>增加預算時，谷底向更大的模型移動，訓練 token 也一起增加。原文的三種估法給出約 0.50/0.50、0.49/0.51、0.46/0.54 的模型／資料算力次方；這裡推導的是第三種參數化 loss 擬合。</p>"
+    },
+    {
+      "id": "math-scaling-fixed-loss",
+      "group": "scaling",
+      "title": "部署想省一點：模型縮小後，用多少資料補回同一個 loss？",
+      "original_pages": [
+        30,
+        31
+      ],
+      "source_seconds": [
+        1500,
+        1590
+      ],
+      "html": "\n<p>訓練一次後，模型可能被呼叫很多次。課堂因此換了一個問題：以原本算力最適的模型為起點，願意多付訓練成本，能不能換到較小、每次推論較省的模型？</p>\n<p>令新模型為 \\(k_NN_*\\)，新訓練量為 \\(k_DD_*\\)。\\(k_N=0.3\\) 是保留原模型的三成，也就是縮小七成。要求擬合 loss 相同，就有：</p>\n<p>\\[E+AN_*^{-\\alpha}+BD_*^{-\\beta}=E+A(k_NN_*)^{-\\alpha}+B(k_DD_*)^{-\\beta}.\\]</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-001500.webp\" alt=\"縮小模型、增加資料但保持相同擬合 loss 的等式\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 30 頁，0:25:00。kN 與 kD 都是相對原最適點的倍率；這一步開始允許訓練算力改變。</figcaption></figure><p>把 \\(E\\) 消去，將新的資料項留在一邊：</p>\n<p>\\[k_D^{-\\beta}=1-(k_N^{-\\alpha}-1)\\frac{AN_*^{-\\alpha}}{BD_*^{-\\beta}}.\\]</p>\n<p>再用上一節得到的比值 \\(AN_*^{-\\alpha}/BD_*^{-\\beta}=\\beta/\\alpha\\)：</p>\n<p>\\[k_D=\\left[1-\\frac{\\beta}{\\alpha}(k_N^{-\\alpha}-1)\\right]^{-1/\\beta}.\\]</p>\n<p>算力倍率由乘法直接得到：\\(C_{\\rm new}/C=k_Nk_D\\)。如果總算力是 2 倍，額外付出的比例便是 100%；課堂的 overhead 指的是：</p>\n<p>\\[\\text{overhead}=100(k_Nk_D-1)\\%.\\]</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-001590.webp\" alt=\"原課 kD 公式與新訓練算力、額外算力百分比\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 31 頁，0:26:30。原圖保留模型項／資料項比值；用最適點條件後，它就化成只含 α、β、kN 的式子。</figcaption></figure>"
+    },
+    {
+      "id": "math-scaling-numbers",
+      "group": "scaling",
+      "title": "保留一半模型，要多 20.78% 算力；保留三成，要多 105.56%",
+      "original_pages": [
+        32
+      ],
+      "source_seconds": [
+        1670
+      ],
+      "html": "<p>把歷史 Notebook 的參數代進去，原圖的彎折就有了具體數字。表中的資料倍率是 \\(k_D\\)，總算力倍率是 \\(k_Nk_D\\)；最後一欄才是額外增加的百分比。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"llm-scaling-multipliers-caption\"><table style=\"min-width:480px\"><caption id=\"llm-scaling-multipliers-caption\">保持同一個擬合 loss 的模型、資料與訓練算力</caption><thead><tr><th scope=\"col\">模型保留 kN</th><th scope=\"col\">資料倍率 kD</th><th scope=\"col\">總算力倍率</th><th scope=\"col\">額外算力</th></tr></thead><tbody><tr><th scope=\"row\">0.75</th><td>1.371274</td><td>1.028456</td><td>2.8456%</td></tr><tr><th scope=\"row\">0.50</th><td>2.415645</td><td>1.207823</td><td>20.7823%</td></tr><tr><th scope=\"row\">0.3052</th><td>6.557232</td><td>2.001267</td><td>100.1267%</td></tr><tr><th scope=\"row\">0.30</th><td>6.852163</td><td>2.055649</td><td>105.5649%</td></tr></tbody></table></div><p>以先前約 0.993B 模型、27.196B tokens 為例：保留一半會變成約 0.496B 模型，訓練量提高到約 65.695B tokens。模型變小一半，但資料需要增加到約 2.416 倍，兩者相乘才得到約 1.208 倍的總訓練算力。</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-001670.webp\" alt=\"模型縮小比例與額外訓練算力的原課曲線\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 32 頁，0:27:50。原圖把保留約三成、額外算力約 100% 的區域標成 critical model size。它是在指出成本開始快速變陡的實務區域。</figcaption></figure><figure><img src=\"assets/labs/ml2023-llm-math/01-scaling-tradeoff.png\" alt=\"相同 loss 的額外算力曲線，以及靠近 0.09736 時資料需求發散的曲線\" loading=\"lazy\"><figcaption>使用 2023-04-06 原 Notebook 參數重算。左邊比較額外訓練算力，右邊以對數縱軸看資料倍率；紅虛線是有限資料解的下限。</figcaption></figure><p>原程式的 9 格數值已逐格執行，包含 SantaCoder 與 LLaMA 的倍率掃描；原 Plotly 顯示改由這張 Matplotlib 圖呈現。<a href=\"notebooks/ml2023-llm-math.ipynb\" download>下載已執行 Notebook</a>，可以更改 \\(C\\) 或 \\(k_N\\) 重算，也能看到每組新舊 loss 相等。</p>"
+    },
+    {
+      "id": "math-scaling-feasible-bound",
+      "group": "scaling",
+      "title": "約三成的成本彎折，與約一成的解析下限",
+      "original_pages": [
+        31,
+        32
+      ],
+      "source_seconds": [
+        1590,
+        1670
+      ],
+      "html": "\n<p>上表的 0.3052 已很接近兩倍總算力；精確解 \\(k_Nk_D=2\\)，會得到 \\(k_N\\approx0.30532584\\)。繼續縮小時，資料需求還會再增加。式子究竟能一路解到哪裡？看括號就知道。</p>\n<p>有限正的 \\(k_D\\) 要求：</p>\n<p>\\[1-\\frac{\\beta}{\\alpha}(k_N^{-\\alpha}-1)>0.\\]</p>\n<p>整理後得到：</p>\n<p>\\[k_N>\\left(\\frac{\\beta}{\\alpha+\\beta}\\right)^{1/\\alpha}\\approx0.09735994.\\]</p>\n<p>靠近約 9.736% 時，資料量趨於無窮大。在下限以下，光是縮小後的模型項，便已用完原先 loss 扣除 \\(E\\) 的額度；把資料項降到零也補不回來。</p>\n<p>這裡還有一個好用的結果：<strong>相對倍率與原預算 \\(C\\) 無關</strong>。原因是起點選在最適點，模型項與資料項的比值固定為 \\(\\beta/\\alpha\\)，所以 \\(A,B,C\\) 在倍率式裡一起消掉了。Notebook 換四份預算重算，保留一半模型都得到相同的 2.415645 倍資料、1.207823 倍算力。這個結論的條件是沿同一組擬合參數，並從各自的內點最適解出發。</p>"
+    },
+    {
+      "id": "math-human-design",
+      "group": "human-evaluation",
+      "title": "把同一份評分表交給英文老師與語言模型",
+      "original_pages": [
+        113,
+        114,
+        115
+      ],
+      "source_seconds": [
+        6530,
+        6610,
+        6670
+      ],
+      "html": "\n<p>這個實驗的題目很像故事接龍：給一個 WritingPrompts 提示，請人或模型接出一段故事。讀者評故事時，同時在意文法、連貫、喜好與能否接得合理，所以研究者把原來給英文老師的評分說明，直接交給語言模型。</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-006670.webp\" alt=\"人類與模型收到同一篇故事及相同四個評分問題\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 115 頁，1:51:10。先問文法、連貫、喜好，最後才給原提示，詢問相關性。這個順序讓前三項先針對故事本身評分。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"llm-human-attributes-caption\"><table><caption id=\"llm-human-attributes-caption\">四項 1–5 分評分在問什麼</caption><thead><tr><th scope=\"col\">面向</th><th scope=\"col\">讀者實際在看什麼</th></tr></thead><tbody><tr><th scope=\"row\">Grammaticality</th><td>句子的文法是否正確，讀起來有沒有明顯語病。</td></tr><tr><th scope=\"row\">Cohesiveness</th><td>前後句是否接得起來，故事能否形成有邏輯的整體。</td></tr><tr><th scope=\"row\">Likability</th><td>這段故事讀起來有多吸引人、令人喜歡。</td></tr><tr><th scope=\"row\">Relevance</th><td>看過原提示後，故事是否合理延續它。</td></tr></tbody></table></div><p>原研究取 200 個測試提示，每個各配一篇人寫故事與一篇微調 GPT-2 寫的故事，共 400 篇。GPT-2 medium 在 WritingPrompts 約 303K 組訓練資料上微調三個 epoch，生成採 nucleus sampling \\(p=0.9\\)。故事裁成少於 150 個英文單詞，並保留完整的結尾句。三位具英文教學資格的老師都評全部故事。</p>\n<p>模型評分者是 T0pp、<code>text-curie-001</code>、<code>text-davinci-003</code>，以及當時 ChatGPT 的 12 月 15 日、1 月 9 日網頁版本。前三者對每個評分問題各獨立抽樣三次；ChatGPT 每題一次。同一篇故事的四個問題在同一個 ChatGPT 對話詢問，換一篇故事便換獨立對話。</p>\n<p>課堂所說 zero-shot，指評分時直接給任務說明、故事與問題，沒有另外針對這批評分任務微調，也沒有在提示裡示範幾篇已評分故事。故事生成用的 GPT-2 則有前述微調。來源：<a href=\"https://aclanthology.org/2023.acl-long.870.pdf\" target=\"_blank\" rel=\"noopener\">Chiang 與 Lee 的人評論文</a>，第 3–4、13–17 頁。</p>"
+    },
+    {
+      "id": "math-human-mean-table",
+      "group": "human-evaluation",
+      "title": "先看整組偏好：哪些評分者給人寫故事較高分？",
+      "original_pages": [
+        116,
+        118,
+        119
+      ],
+      "source_seconds": [
+        6730,
+        6780,
+        6810
+      ],
+      "html": "\n<p>表格每一格依序列「人寫故事／GPT-2 故事」平均分。先固定同一個評分者，再比較它左右兩個數字，就能看出它對兩組作品的偏好。</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-006730.webp\" alt=\"英文老師及四種模型對人寫故事與 GPT-2 故事的四面向平均分\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 116 頁，1:52:10。每個面向都有 human 和 GPT-2 兩欄，這裡的欄名表示故事作者。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"llm-human-means-caption\"><table style=\"min-width:600px\"><caption id=\"llm-human-means-caption\">原課平均分；每格為人寫／GPT-2</caption><thead><tr><th scope=\"col\">評分者</th><th scope=\"col\">文法</th><th scope=\"col\">連貫</th><th scope=\"col\">喜好</th><th scope=\"col\">相關性</th></tr></thead><tbody><tr><th scope=\"row\">英文老師</th><td>3.76 / 3.56</td><td>4.29 / 3.19</td><td>3.78 / 2.59</td><td>3.35 / 2.38</td></tr><tr><th scope=\"row\">T0</th><td>2.55 / 2.44</td><td>2.98 / 3.02</td><td>3.18 / 3.00</td><td>2.93 / 2.82</td></tr><tr><th scope=\"row\">curie</th><td>3.19 / 3.23</td><td>2.82 / 2.82</td><td>2.85 / 2.86</td><td>3.06 / 3.01</td></tr><tr><th scope=\"row\">davinci</th><td>4.22 / 4.07</td><td>4.54 / 4.26</td><td>3.99 / 3.84</td><td>4.40 / 4.02</td></tr><tr><th scope=\"row\">ChatGPT</th><td>3.83 / 2.98</td><td>3.55 / 2.48</td><td>2.44 / 1.59</td><td>3.29 / 2.02</td></tr></tbody></table></div><p>老師四項都給人寫故事較高分。curie 的兩組分數非常接近，文法還是 GPT-2 稍高；T0 的連貫性也沒有朝老師相同方向分開。davinci 與 ChatGPT 則在四項都呈現與老師相同的整組偏好。</p>\n<p>評分尺度本身也有差異。例如人寫故事的喜好分，davinci 給 3.99，ChatGPT 給 2.44。研究讀的是同一位評分者對作品的相對判斷；跨評分者的分數高低，還會帶入它各自使用 1–5 分的方式。原論文 Table 1 另列標準差與 Krippendorff’s α，讓讀者觀察老師之間、模型三次回答之間的給分一致程度。</p>"
+    },
+    {
+      "id": "math-human-story-correlation",
+      "group": "human-evaluation",
+      "title": "老師覺得比較好的那一篇，模型也排得比較前面嗎？",
+      "original_pages": [
+        120,
+        121
+      ],
+      "source_seconds": [
+        7120,
+        7160
+      ],
+      "html": "\n<p>整組平均分看完，研究接著把鏡頭拉近到單篇故事。對每篇取三位老師的平均分，另取 davinci 三次評分的平均分；一組 200 篇就得到兩條長度 200 的分數向量。Kendall’s τ 檢查的是：任拿兩篇，兩份評分排出的高低方向是否相同。</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007120.webp\" alt=\"每篇故事的老師平均分與模型評分按 story ID 對齊\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 120 頁，1:58:40。配對的是同一篇故事。人寫的 200 篇與 GPT-2 的 200 篇各自計算相關性。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"llm-human-kendall-caption\"><table style=\"min-width:660px\"><caption id=\"llm-human-kendall-caption\">原論文 Table 2 與 Table 6 的 Kendall’s τ</caption><thead><tr><th scope=\"col\">面向</th><th scope=\"col\">老師平均／davinci平均：人寫</th><th scope=\"col\">老師平均／davinci平均：GPT-2</th><th scope=\"col\">老師兩兩：人寫</th><th scope=\"col\">老師兩兩：GPT-2</th></tr></thead><tbody><tr><th scope=\"row\">文法</th><td>0.14</td><td>0.12</td><td>0.25</td><td>0.15</td></tr><tr><th scope=\"row\">連貫</th><td>0.18</td><td>0.14</td><td>0.26</td><td>0.18</td></tr><tr><th scope=\"row\">喜好</th><td>0.19</td><td>0.22</td><td>0.09</td><td>0.12</td></tr><tr><th scope=\"row\">相關性</th><td>0.38</td><td>0.43</td><td>0.38</td><td>0.41</td></tr></tbody></table></div><p>和模型的逐篇排序最一致的是 relevance：0.38、0.43；文法較低，為 0.14、0.12。原課採 0.1–0.2 為弱、0.2–0.3 為中等、0.3 以上為強的描述慣例，並報告這八個係數的 p 值都小於 0.05。讀表時保留實際 τ 值，就能比較不同面向。</p>\n<p>最後兩欄是三位老師的三組兩兩 τ 再取平均；前兩欄則先平均分數再與 davinci 比較。原研究用這個人與人的對照，看出評分面向本來就會影響一致程度：老師彼此評喜好，也比評相關性更容易分歧。</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007160.webp\" alt=\"原課逐篇故事評分相關係數與它使用的強弱分級\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 121 頁，1:59:20。0.38、0.43 對應與提示的相關性；0.14、0.12 對應文法。</figcaption></figure>"
+    },
+    {
+      "id": "math-human-tau-ties",
+      "group": "human-evaluation",
+      "title": "六篇故事算一次 tau-b：平手的配對放哪裡？",
+      "original_pages": [
+        120,
+        121
+      ],
+      "source_seconds": [
+        7120,
+        7160
+      ],
+      "html": "\n<p>我們用六篇教學小例把公式拆開。老師的分數是 \\(x=(1,2,2,3,4,4)\\)，模型的分數是 \\(y=(1,3,2,2,4,4)\\)，依序對應 A–F。六篇共有 \\(\\binom62=15\\) 組配對。</p>\n<p>例如 A、B：老師把 B 排在 A 前，模型也一樣，算一組同向。B、D：老師給 D 較高，模型卻給 B 較高，算一組反向。B、C 只有老師平手；C、D 只有模型平手；E、F 則兩邊都平手。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"llm-tau-counts-caption\"><table><caption id=\"llm-tau-counts-caption\">逐一枚舉 15 組配對</caption><thead><tr><th scope=\"col\">類型</th><th scope=\"col\">數量</th><th scope=\"col\">對公式的貢獻</th></tr></thead><tbody><tr><th scope=\"row\">同向 C</th><td>11</td><td>分子加 11。</td></tr><tr><th scope=\"row\">反向 D</th><td>1</td><td>分子減 1。</td></tr><tr><th scope=\"row\">只有 x 平手 Tx</th><td>1</td><td>放進平手調整的分母。</td></tr><tr><th scope=\"row\">只有 y 平手 Ty</th><td>1</td><td>放進平手調整的分母。</td></tr><tr><th scope=\"row\">兩邊都平手</th><td>1</td><td>這一對沒有高低方向。</td></tr></tbody></table></div><p>本小例明確採用處理平手的 tau-b：</p>\n<p>\\[\\tau_b=\\frac{C-D}{\\sqrt{(C+D+T_x)(C+D+T_y)}}.\\]</p>\n<p>代數值就是 \\(\\tau_b=10/\\sqrt{13\\times13}=10/13\\approx0.76923\\)。如果把所有 15 對直接放在分母，得到的是 tau-a 的 \\(10/15\\)，兩種定義對平手的處理不同。Notebook 同時用明確枚舉與 SciPy 的 tau-b 算出相同結果。</p><figure><img src=\"assets/labs/ml2023-llm-math/02-kendall-pairs.png\" alt=\"六篇故事的十五組配對，分別標示同向、反向及三種平手\" loading=\"lazy\"><figcaption>每個上三角格子只數一組故事。字母 C、D 表示方向同或反；X、Y 表示只有一邊平手；XY 表示兩邊都平手。</figcaption></figure><p>原論文把指標寫作 Kendall’s τ；這裡選 tau-b 是為了讓有平手的小例完整可算。原表係數保留原文數值。</p>"
+    },
+    {
+      "id": "math-human-group-means",
+      "group": "human-evaluation",
+      "title": "平均看起來相同，組內順序卻可以全部倒過來",
+      "original_pages": [
+        119,
+        120
+      ],
+      "source_seconds": [
+        6810,
+        7120
+      ],
+      "html": "\n<p>再看一個小例。高分組的老師評分是 \\(4,4.5,5\\)，模型評分是 \\(5,4.5,4\\)：兩邊平均都是 4.5。低分組的老師是 \\(1,1.5,2\\)，模型是 \\(2,1.5,1\\)：兩邊平均又都相同，等於 1.5。</p>\n<p>但每一組裡的排序都完全反向，所以各組 τ 都是 −1。把六篇混起來，九個跨組配對卻全部同向：不管哪位評分者，都把高分組排在低分組前。合併後變成 \\(C=9,D=6\\)，τ 反而是 \\((9-6)/15=0.2\\)。這說明了原研究為何先看整組平均，再在人寫與 GPT-2 各組內比較逐篇排序。</p>\n"
+    },
+    {
+      "id": "math-human-practical-qa",
+      "group": "human-evaluation",
+      "title": "用模型當評審：當時的費用、模型大小和輸入方式",
+      "original_pages": [
+        119,
+        122,
+        123
+      ],
+      "source_seconds": [
+        6900,
+        7260,
+        7330
+      ],
+      "html": "<p>原課以當時這一組故事評分實驗比較成本：找英文老師評分約花新台幣 4–5 萬元，使用大型語言模型評分約花 2–3 千元。講者因此把「便宜、快」列為這種做法的吸引力。這裡記的是 2023 年課堂所報的實驗費用，對應前面那批故事、評分問題與模型版本。</p>\n<figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007260.webp\" width=\"1280\" height=\"720\" alt=\"原課第122頁：評分成本、速度、樣本之間的獨立輸入與可重現性\" loading=\"lazy\"><figcaption>課堂第 122 頁，2:01:00。費用數字來自這頁附近的口頭說明；投影片列出四項使用理由。</figcaption></figure>\n<p>另一個理由是不同樣本可以各自輸入。人連續讀故事時，前一篇的印象可能影響後一篇；模型若每篇使用獨立對話，這一篇的輸入就不帶上一份故事。原研究也採這個安排：同一篇故事的四個問題留在同一個對話，換故事時再開新對話。</p>\n<p>講者也以固定模型與亂數種子的重複評分，說明可重現性的好處。實作時，把模型版本、完整提示、抽樣設定與分數抽取規則一併保存，下一次就能沿著同一套條件重做。原研究的 T0、curie、davinci 各回答三次，這些重複結果也讓研究者可以檢查模型自己的評分是否一致。</p>\n<h3>評分模型一定要比被評分的模型更大嗎？</h3>\n<p>課堂問答拿 preference model 當對照：用偏好資料專門訓練過的評分模型，可以比產生回答的模型小，訓練資料也可能直接包含那個較大模型的輸出。這裡的故事實驗採另一種設定：直接給通用模型故事與評分說明，採 zero-shot 評分；提示沒有告訴它故事作者是人還是 GPT-2。</p>\n<p>所以這張表讀的是「哪些模型在這個評分設定下呈現與老師相近的偏好」。T0 的參數規模已比故事生成用的 GPT-2 大，表現仍與 davinci、ChatGPT 不同。問答也提醒，模型要先理解「請給 1–5 分」這種指令，才談得上比較它的評分。課堂沒有實測用 GPT-2 自己評這批故事的結果。</p>\n<figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007330.webp\" width=\"1280\" height=\"720\" alt=\"原課第123頁列出知識、人的情緒與倫理等尚需直接評估的任務\" loading=\"lazy\"><figcaption>課堂第 123 頁，2:02:10。原課接著說明知識、人的情緒與倫理會怎麼改變評分的判準。</figcaption></figure>\n<p>講者把知識、人的情緒與倫理列為當時尚未充分評估的任務。知識題的問題在於：評分模型本身若記錯事實，就會把錯誤的知識帶進評分；情緒與倫理的問題則是，這個評分是否真的貼近目標讀者的感受。這些說明接回實驗設計：先寫清楚要評什麼，再找能直接對應那個目標的評分資料。</p>"
+    },
+    {
+      "id": "math-detectgpt-flow",
+      "group": "detectgpt",
+      "title": "DetectGPT 做的事：改寫幾次，再問原模型分數掉了多少",
+      "original_pages": [
+        138,
+        139,
+        140,
+        142,
+        143
+      ],
+      "source_seconds": [
+        7390,
+        7440,
+        7480,
+        7520,
+        7550
+      ],
+      "html": "\n<p>講者先舉一封推薦信：裡面連「[Your Name]」都沒換掉，讀者一眼就會懷疑它來自模板或模型。接下來的 DetectGPT，要處理文字本身已經很像正常文章的情況。</p>\n<p>先指定一個懷疑的來源模型，用它替原文 \\(x\\) 算 log likelihood；再用另一個改寫模型，把原文變成多篇意思相近的 \\(\\widetilde x_i\\)，全部交回同一個評分模型。若原文分數持續高於附近改寫，平均落差就會為正：</p>\n<p>\\[d=\\ell(x)-\\frac1k\\sum_{i=1}^k\\ell(\\widetilde x_i).\\]</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007520.webp\" alt=\"原文及多篇改寫都交給同一個模型評分，再計算原文與改寫平均的差\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 142 頁，2:05:20。綠色 Rewrite 產生鄰近改寫；黃色 LLM 負責評分。課堂這張圖用原始落差 d 與門檻比較。</figcaption></figure><p>原方法用 T5 遮字填補取得改寫。在常用設定中遮掉約 15% 的字詞、以兩字詞一段處理，再抽樣多個改寫。公開實作的分數採每個 token 平均 log likelihood，讓不同長度文字的量綱一致。</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007550.webp\" alt=\"四個來源模型的人類文字與模型文字擾動落差直方圖\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 143 頁，2:05:50。藍色是人寫文字、橘色是模型文字；橘色較往右，表示改寫後平均掉分較多。兩種分布的重疊會影響任何單一門檻的結果。</figcaption></figure><p>來源：<a href=\"https://proceedings.mlr.press/v202/mitchell23a/mitchell23a.pdf\" target=\"_blank\" rel=\"noopener\">DetectGPT 原論文</a>，第 3–5 頁。</p>"
+    },
+    {
+      "id": "math-detectgpt-normalization",
+      "group": "detectgpt",
+      "title": "原課先看落差；論文實驗再除以改寫分數的標準差",
+      "original_pages": [
+        142,
+        143
+      ],
+      "source_seconds": [
+        7520,
+        7550
+      ],
+      "html": "\n<p>原文平均 token log likelihood 假設是 −2.0，四篇改寫是 −2.1、−2.2、−2.4、−2.3。改寫平均為 −2.25，因此原始落差 \\(d=-2.0-(-2.25)=0.25\\)。</p>\n<p>論文實驗接著把這個落差除以改寫分數的標準差。用 \\(v\\) 表示樣本變異數：</p>\n<p>\\[v=\\frac1{k-1}\\sum_i(\\ell(\\widetilde x_i)-\\bar\\ell)^2,\\qquad s=\\frac d{\\sqrt v}.\\]</p>\n<p>四個偏差平方加起來是 0.05，所以 \\(v=0.05/3\\)、標準差約 0.129099，規範化分數約 1.936492。這個分母衡量改寫分數本來散得多開。</p><figure><img src=\"assets/labs/ml2023-llm-math/03-detectgpt-discrepancy.png\" alt=\"四次改寫分數、原始差 0.25，以及兩種標準差慣例所得分數\" loading=\"lazy\"><figcaption>左圖把平均落差畫出來；右圖比較以 k−1 與 k 為變異數分母的結果。</figcaption></figure><p>這裡保留一個實作細節：原論文 Algorithm 1 的變異數分母是 \\(k-1\\)；2026-11-24 取回的作者公開程式使用 <code>np.std</code> 預設的 \\(k\\)。同一小例在程式慣例下，標準差是 0.111803，分數是 2.236068。論文正文第 4 頁與程式都把這一步描述成除以改寫分數的標準差；採用哪個慣例時，門檻也跟著用同一套分數。</p>\n<p>若再把標準差除以 \\(\\sqrt{k}\\)，會變成平均值的標準誤，這個四篇例子的分數便額外放大兩倍。原課與 DetectGPT 的這個規範化步驟使用前面的標準差。</p>"
+    },
+    {
+      "id": "math-detectgpt-curvature",
+      "group": "detectgpt",
+      "title": "為什麼「往旁邊改寫，平均會掉分」與凹曲率有關？",
+      "original_pages": [
+        140
+      ],
+      "source_seconds": [
+        7480
+      ],
+      "html": "\n<p>先想一條很簡單的分數曲線：\\(\\ell(u)=-u^2\\)。在 \\(u=0\\) 的分數是 0；往左右各移 \\(h\\)，兩邊都變成 \\(-h^2\\)。因此原文減掉鄰近平均，正好得到 \\(h^2>0\\)。</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007480.webp\" alt=\"生成文字與人寫文字在 log probability 曲線附近的擾動示意\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 140 頁，2:04:40。原課用局部山頂幫助想像：紅色原文旁邊的改寫多半較低；右側綠色原文的鄰近改寫則有高有低。</figcaption></figure><p>在連續近似裡，用 \\(\\Delta\\) 表示小擾動，二階展開為：</p>\n<p>\\[\\ell(x+\\Delta)\\approx\\ell(x)+\\nabla\\ell(x)^\\mathsf T\\Delta+\\tfrac12\\Delta^\\mathsf TH\\Delta.\\]</p>\n<p>若擾動零平均、協方差為 \\(\\Sigma\\)，一階項平均消去，所以：</p>\n<p>\\[d\\approx-\\tfrac12\\operatorname{tr}(H\\Sigma).\\]</p>\n<p>當各方向擾動尺度相同、\\(\\Sigma=h^2I\\) 時，變成 \\(-h^2\\operatorname{tr}(H)/2\\)。平均曲率越凹，預期掉分越大。這個推導甚至容許原文的一階梯度非零，只要擾動平均為零即可。曲率的方向沿文字的連續語義近似；實際離散文字則以 T5 改寫來測量落差。</p>"
+    },
+    {
+      "id": "math-detectgpt-results",
+      "group": "detectgpt",
+      "title": "跨模型與改寫圖怎麼讀：先對齊兩個模型，再看 AUROC",
+      "original_pages": [
+        144,
+        145
+      ],
+      "source_seconds": [
+        7600,
+        7660
+      ],
+      "html": "\n<p>原圖的列是產生文字的模型，欄是替文字評分的模型。對角線是兩者相同；離開對角線，就在看換評分模型後的表現。</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007600.webp\" alt=\"DetectGPT 生成模型與評分模型的三乘三 AUROC 矩陣\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 144 頁，2:06:40。沿列固定來源，再左右比較評分模型；例如 GPT-Neo 來源換成 GPT-J 評分，AUROC 為 0.64。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"llm-detect-cross-caption\"><table style=\"min-width:450px\"><caption id=\"llm-detect-cross-caption\">原圖的平均 AUROC</caption><thead><tr><th scope=\"col\">生成模型＼評分模型</th><th scope=\"col\">GPT-J</th><th scope=\"col\">GPT-Neo</th><th scope=\"col\">GPT-2</th></tr></thead><tbody><tr><th scope=\"row\">GPT-J</th><td>0.92</td><td>0.83</td><td>0.79</td></tr><tr><th scope=\"row\">GPT-Neo</th><td>0.64</td><td>0.97</td><td>0.83</td></tr><tr><th scope=\"row\">GPT-2</th><td>0.60</td><td>0.85</td><td>0.99</td></tr></tbody></table></div><p>對角線的 0.92、0.97、0.99 都很高；跨模型有 0.60、0.64，也有 0.83、0.85。這張圖把「來源模型選擇」的影響直接攤出來。AUROC 的讀法是隨機抽一篇模型文字、一篇人類文字，看分數把前者排得較高的機會，平手算一半；0.5 對應隨機排序，1 對應完全分開。</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007660.webp\" alt=\"GPT-J 文章改寫比例增加時，各種偵測分數的 AUROC 曲線\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 145 頁，2:07:40。橫軸從 0 到約 24% 改寫；DetectGPT 約由 0.95 降到 0.80。原論文用 T5-3B 替換五字詞片段，模擬人類編輯的影響。</figcaption></figure><p>原投影片用「人類編輯」描述情境；這張實驗圖的實際改寫程序是 T5-3B。這一點會影響怎麼解讀橫軸：它是指定片段替換比例的實驗，而每個真實編輯者可能改動語意、句序與篇幅。偵測時，先明列所用的評分模型與改寫程序，再讀相應的門檻和曲線。</p>"
+    },
+    {
+      "id": "math-watermark-hard",
+      "group": "watermark",
+      "title": "生成時偏向綠詞：先看最硬的版本",
+      "original_pages": [
+        146,
+        147,
+        148,
+        149
+      ],
+      "source_seconds": [
+        7680,
+        7740,
+        7750,
+        7760
+      ],
+      "html": "\n<p>另一條路是生成文字時就安排一個可檢出的統計偏好。課堂先把詞彙分成紅、綠兩份，讓模型只能從綠色那份抽下一個 token。</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007740.webp\" alt=\"原課七個詞彙的紅綠示意表與下一字機率\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 147 頁，2:09:00。he、she、is、going、at 是綠色；walking、in 是紅色。這是部分詞彙的示意，後面統計例另採一半綠詞的假設。</figcaption></figure><p>看到「she」後，模型把最高機率放在「is」，它也是綠色，於是可以照常抽到。</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007750.webp\" alt=\"she 之後的分布，紅詞被排除而抽到 is\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 148 頁，2:09:10。硬式規則將紅詞機率設成零，再把其餘機率重新正規化。</figcaption></figure><p>再看到「she is」，最高的 walking 卻在紅名單裡。它被排除後，模型改從剩下的詞抽出 at。這一連串原圖讓代價變得很清楚：當合適的續字被放到紅色那邊，硬式規則就會迫使模型換字。</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007760.webp\" alt=\"she is 之後，原本較高的 walking 被禁止，改抽到 at\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 149 頁，2:09:20。這個位置的原模型偏好與紅綠限制發生衝突，後面的 soft watermark 就是要緩和這件事。</figcaption></figure>"
+    },
+    {
+      "id": "math-watermark-rule",
+      "group": "watermark",
+      "title": "檢測端怎麼知道要數哪些綠 token？",
+      "original_pages": [
+        150,
+        151,
+        152
+      ],
+      "source_seconds": [
+        7830,
+        7900,
+        7930
+      ],
+      "html": "\n<p>生成端與檢測端要能重建同一個位置的綠名單，檢測才有辦法數出文章用了多少綠 token。原課用「prompt 先決定一個數字，再決定紅綠分組」的圖，說明兩端沿相同規則得到同一份名單。</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007930.webp\" alt=\"原課從同一 prompt 重建紅綠名單，再數文字中的綠 token\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 152 頁，2:12:10。原圖把名單產生濃縮成一條流程。原論文 Algorithm 2 實際在每個生成位置，依前一個 token 決定當次分組。</figcaption></figure><p>沿原論文的逐步做法，檢測者用相同 tokenizer、名單規則與參數讀過全文，就能還原每個位置的紅綠判定。這個檢測使用文字與分組規則；語言模型的權重或 API 不參與計數。DetectGPT 的評分步驟則需要所選模型對文字的 token log probability。</p>\n<p>接下來的統計假設是：文字生成時不知道這套紅綠規則。人寫文字與未採用此規則的模型文字，都可以放在這個虛無情況中。若綠名單比例是 \\(\\gamma\\)，有效計數長度是 \\(T\\)，便先以 \\(T\\gamma\\) 作為期望綠 token 數。</p>"
+    },
+    {
+      "id": "math-watermark-z-and-p",
+      "group": "watermark",
+      "title": "100 個 token、80 個綠色：z＝6 是怎麼來的？",
+      "original_pages": [
+        150,
+        154
+      ],
+      "source_seconds": [
+        7830,
+        7990
+      ],
+      "html": "\n<p>先用課堂的一半紅、一半綠假設，\\(\\gamma=1/2\\)。理想獨立 Bernoulli 模型下，綠 token 數 \\(K\\) 服從二項分布：</p>\n<p>\\[K\\sim\\operatorname{Binomial}(T,\\gamma),\\quad E[K]=T\\gamma,\\quad \\operatorname{Var}(K)=T\\gamma(1-\\gamma).\\]</p>\n<p>因此標準化分數為：</p>\n<p>\\[z=\\frac{K-T\\gamma}{\\sqrt{T\\gamma(1-\\gamma)}}.\\]</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007830.webp\" alt=\"原課半綠名單下的期望、變異數與 z-score\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 150 頁，2:10:30。T/4 是變異數；分母取平方根後才是標準差。綠 token 超出期望越多，z 越大。</figcaption></figure><p>把 \\(T=100,K=80\\) 放進去：期望是 50，標準差是 \\(\\sqrt{25}=5\\)，所以 \\(z=(80-50)/5=6\\)。這是觀察到的綠色數量高出虛無平均六個標準差。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"llm-watermark-tail-caption\"><table style=\"min-width:520px\"><caption id=\"llm-watermark-tail-caption\">同一個 100／80 例子的兩種尾端計算</caption><thead><tr><th scope=\"col\">計算</th><th scope=\"col\">結果</th><th scope=\"col\">問的事情</th></tr></thead><tbody><tr><th scope=\"row\">單尾常態近似 P(Z≥6)</th><td>9.865876×10⁻¹⁰</td><td>標準常態分布在 6 右邊的面積。</td></tr><tr><th scope=\"row\">精確二項 P(K≥80)</th><td>5.579545×10⁻¹⁰</td><td>把 80 到 100 個綠 token 的二項機率全部相加。</td></tr></tbody></table></div><figure><img src=\"assets/labs/ml2023-llm-math/04-watermark-null-tail.png\" alt=\"Binomial(100,0.5) 分布與 K 至少 80 的右尾\" loading=\"lazy\"><figcaption>右圖改用對數縱軸，才看得見非常小的尾端機率。</figcaption></figure><p><strong>p 值的問句是：如果生成時不知道紅綠規則，出現至少這麼多綠 token 有多罕見？</strong>較大的正 z 對應較小的單尾 p。若要另外計算「這段文字來自哪種來源的後驗機率」，就要再指定各來源的先驗與生成分布。</p>\n<p>原論文附錄 B 也處理重複文字：同一個 n-gram 重複出現，可能反覆得到相同紅綠判定。文中做法是同一配對只數第一次，後面不再增加 \\(K\\) 或 \\(T\\)。本算例的精確二項值，對應前述獨立 Bernoulli 理想模型。</p>"
+    },
+    {
+      "id": "math-watermark-soft-logits",
+      "group": "watermark",
+      "title": "Soft watermark：綠詞 logit 加 δ，然後全部重新做 softmax",
+      "original_pages": [
+        153,
+        154
+      ],
+      "source_seconds": [
+        7950,
+        7990
+      ],
+      "html": "\n<p>當 he、she、is 這些常用詞都落在紅色那邊，硬式規則就很難產生自然的句子。Soft watermark 改成鼓勵綠詞：把綠 token 的 <strong>logit 加上 \\(\\delta\\)</strong>，再對整個詞彙表做 softmax。</p>\n<p>假設四個 token A、B、C、D 的原機率是 \\((0.60,0.20,0.15,0.05)\\)，固定 B、D 為綠色，取 \\(\\delta=\\log2\\)。綠 token 的未正規化權重乘二，變成 \\((0.60,0.40,0.15,0.10)\\)，總和是 1.25，所以新機率為 \\((0.48,0.32,0.12,0.08)\\)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"llm-soft-probabilities-caption\"><table style=\"min-width:540px\"><caption id=\"llm-soft-probabilities-caption\">固定綠名單 B、D 的實算</caption><thead><tr><th scope=\"col\">Token</th><th scope=\"col\">顏色</th><th scope=\"col\">原機率</th><th scope=\"col\">soft δ=ln2</th><th scope=\"col\">hard 只留綠色</th></tr></thead><tbody><tr><th scope=\"row\">A</th><td>紅</td><td>0.60</td><td>0.48</td><td>0</td></tr><tr><th scope=\"row\">B</th><td>綠</td><td>0.20</td><td>0.32</td><td>0.80</td></tr><tr><th scope=\"row\">C</th><td>紅</td><td>0.15</td><td>0.12</td><td>0</td></tr><tr><th scope=\"row\">D</th><td>綠</td><td>0.05</td><td>0.08</td><td>0.20</td></tr></tbody></table></div><p>用 \\(g=\\sum_{i\\in G}p_i\\) 表示原本綠色的總機率，可把每個新機率寫成：</p>\n<p>\\[p_i'=\\frac{p_i e^{\\delta\\,1\\{i\\in G\\}}}{1+(e^\\delta-1)g}.\\]</p>\n<p>綠色總機率因此是 \\(g'=e^\\delta g/(1-g+e^\\delta g)\\)。綠／紅的 odds 被乘上 \\(e^\\delta\\)。本例綠詞占詞彙數量一半，但原機率質量是 \\(g=0.25\\)，加成後變成 0.40。</p><figure><img src=\"assets/labs/ml2023-llm-math/05-soft-watermark.png\" alt=\"四個 token 的原、soft、hard 機率，以及低熵兩 token 對照\" loading=\"lazy\"><figcaption>左圖是完整正規化結果；右圖的紅色原本已有 0.99 機率，同樣加成後仍有 0.980198。</figcaption></figure><p>這也解釋了 soft 方法對很有把握的續字為何影響較小。若紅 token 原本是 0.99、綠 token 是 0.01，同樣令綠權重乘二，新機率會是紅 0.980198、綠 0.019802。紅色候選依然佔絕大多數。當很多詞原本差不多可能時，這個 logit 加成才更容易把抽樣偏向綠色。</p>\n<p>來源：<a href=\"https://proceedings.mlr.press/v202/kirchenbauer23a/kirchenbauer23a.pdf\" target=\"_blank\" rel=\"noopener\">水印原論文</a>，第 3–4 頁。</p>"
+    },
+    {
+      "id": "math-watermark-edits-and-figure",
+      "group": "watermark",
+      "title": "改寫後重新計數，並讀懂原圖最後那組 γ＝0.25 的數字",
+      "original_pages": [
+        150,
+        154
+      ],
+      "source_seconds": [
+        7830,
+        7990
+      ],
+      "html": "\n<p>課堂把「100 個 token 中有 80 個綠色」拿來算 z。若你已實際數出 \\(K=80\\)，前一節的 6 就是結果。若從「改了 20 個 token」推估剩多少綠色，則要沿名單的依賴關係重新看：原論文以先前一個 token 決定名單，一次替換可能影響該位置與下一個位置。</p>\n<p>原文另舉較長的例子：原先 1000 個位置都是綠色，替換 200 個 token。在保持長度、只做 token 替換的這個模型中，至多影響 400 個位置，至少剩 600 個綠色，得到 \\(z=(600-500)/\\sqrt{250}\\approx6.3246\\)。如果 100 個位置實際只剩 60 個綠色，z 就會是 2；關鍵始終是重算後的 \\(T,K\\)。</p><figure><img src=\"sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007990.webp\" alt=\"Soft watermark 原投影片與有無水印兩段文字、z 和 p 的表格\" width=\"1280\" height=\"720\" loading=\"lazy\"><figcaption>課堂第 154 頁，2:13:10。圖中範例另採 γ=0.25、δ=2；右側對 p 值的兩句說明有誤，這裡依原論文的虛無尾端機率解讀。</figcaption></figure><p>這張圖引用的原論文 Figure 1 使用 OPT-6.7B、\\(\\gamma=0.25,\\delta=2\\)。原圖列未加水印 \\(z=0.31,p=0.38\\)，加水印 \\(z=7.4,p=6\\times10^{-14}\\)。它的圖註又明列加水印文字 \\(T=36,K=28\\)，期望綠色數為 9。依這三個計數重算：</p>\n<p>\\[z=\\frac{28-9}{\\sqrt{36(0.25)(0.75)}}\\approx7.3131.\\]</p>\n<p>對應單尾常態近似約 \\(1.3052\\times10^{-13}\\)；精確二項尾約 \\(4.6229\\times10^{-11}\\)。原圖列值與圖註重算有些差異，Notebook 將兩者並列。這個很遠的右尾也顯示了近似的影響：常態近似與精確離散分布會給出不同的尾端大小。先寫清楚 \\(\\gamma,T,K\\)，就能把每個數字重新算回來。</p>"
+    }
+  ],
+  "figures": [
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-001260.webp",
+      "seconds": 1260,
+      "original_page": 27,
+      "alt": "Scaling law 的 E、模型項與資料項，以及原研究模型和資料範圍",
+      "caption": "先看兩個可調項：N 增加時模型項降低，D 增加時資料項降低；固定算力會把兩者連在一起。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-001340.webp",
+      "seconds": 1340,
+      "original_page": 28,
+      "alt": "原課對固定 C 的 N opt、D opt 與 G 解析式",
+      "caption": "兩個算力次方相加是 1，所以把 N*、D* 相乘，正好回到 C/6。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-001400.webp",
+      "seconds": 1400,
+      "original_page": 29,
+      "alt": "固定算力的 loss 等高線、efficient frontier 與右側 U 形切片",
+      "caption": "左圖沿垂直方向比較同一份預算；右圖每條曲線的最低處，就是那份預算下的最適模型大小。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-001500.webp",
+      "seconds": 1500,
+      "original_page": 30,
+      "alt": "縮小模型、增加資料但保持相同擬合 loss 的等式",
+      "caption": "kN 與 kD 都是相對原最適點的倍率；這一步開始允許訓練算力改變。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-001590.webp",
+      "seconds": 1590,
+      "original_page": 31,
+      "alt": "原課 kD 公式與新訓練算力、額外算力百分比",
+      "caption": "原圖保留模型項／資料項比值；用最適點條件後，它就化成只含 α、β、kN 的式子。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-001670.webp",
+      "seconds": 1670,
+      "original_page": 32,
+      "alt": "模型縮小比例與額外訓練算力的原課曲線",
+      "caption": "原圖把保留約三成、額外算力約 100% 的區域標成 critical model size。它是在指出成本開始快速變陡的實務區域。"
+    },
+    {
+      "src": "assets/labs/ml2023-llm-math/01-scaling-tradeoff.png",
+      "alt": "相同 loss 的額外算力曲線，以及靠近 0.09736 時資料需求發散的曲線",
+      "caption": "使用 2023-04-06 原 Notebook 參數重算。左邊比較額外訓練算力，右邊以對數縱軸看資料倍率；紅虛線是有限資料解的下限。",
+      "kind": "executed teaching example"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-006670.webp",
+      "seconds": 6670,
+      "original_page": 115,
+      "alt": "人類與模型收到同一篇故事及相同四個評分問題",
+      "caption": "先問文法、連貫、喜好，最後才給原提示，詢問相關性。這個順序讓前三項先針對故事本身評分。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-006730.webp",
+      "seconds": 6730,
+      "original_page": 116,
+      "alt": "英文老師及四種模型對人寫故事與 GPT-2 故事的四面向平均分",
+      "caption": "每個面向都有 human 和 GPT-2 兩欄，這裡的欄名表示故事作者。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007120.webp",
+      "seconds": 7120,
+      "original_page": 120,
+      "alt": "每篇故事的老師平均分與模型評分按 story ID 對齊",
+      "caption": "配對的是同一篇故事。人寫的 200 篇與 GPT-2 的 200 篇各自計算相關性。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007160.webp",
+      "seconds": 7160,
+      "original_page": 121,
+      "alt": "原課逐篇故事評分相關係數與它使用的強弱分級",
+      "caption": "0.38、0.43 對應與提示的相關性；0.14、0.12 對應文法。"
+    },
+    {
+      "src": "assets/labs/ml2023-llm-math/02-kendall-pairs.png",
+      "alt": "六篇故事的十五組配對，分別標示同向、反向及三種平手",
+      "caption": "每個上三角格子只數一組故事。字母 C、D 表示方向同或反；X、Y 表示只有一邊平手；XY 表示兩邊都平手。",
+      "kind": "executed teaching example"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007520.webp",
+      "seconds": 7520,
+      "original_page": 142,
+      "alt": "原文及多篇改寫都交給同一個模型評分，再計算原文與改寫平均的差",
+      "caption": "綠色 Rewrite 產生鄰近改寫；黃色 LLM 負責評分。課堂這張圖用原始落差 d 與門檻比較。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007550.webp",
+      "seconds": 7550,
+      "original_page": 143,
+      "alt": "四個來源模型的人類文字與模型文字擾動落差直方圖",
+      "caption": "藍色是人寫文字、橘色是模型文字；橘色較往右，表示改寫後平均掉分較多。兩種分布的重疊會影響任何單一門檻的結果。"
+    },
+    {
+      "src": "assets/labs/ml2023-llm-math/03-detectgpt-discrepancy.png",
+      "alt": "四次改寫分數、原始差 0.25，以及兩種標準差慣例所得分數",
+      "caption": "左圖把平均落差畫出來；右圖比較以 k−1 與 k 為變異數分母的結果。",
+      "kind": "executed teaching example"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007480.webp",
+      "seconds": 7480,
+      "original_page": 140,
+      "alt": "生成文字與人寫文字在 log probability 曲線附近的擾動示意",
+      "caption": "原課用局部山頂幫助想像：紅色原文旁邊的改寫多半較低；右側綠色原文的鄰近改寫則有高有低。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007600.webp",
+      "seconds": 7600,
+      "original_page": 144,
+      "alt": "DetectGPT 生成模型與評分模型的三乘三 AUROC 矩陣",
+      "caption": "沿列固定來源，再左右比較評分模型；例如 GPT-Neo 來源換成 GPT-J 評分，AUROC 為 0.64。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007660.webp",
+      "seconds": 7660,
+      "original_page": 145,
+      "alt": "GPT-J 文章改寫比例增加時，各種偵測分數的 AUROC 曲線",
+      "caption": "橫軸從 0 到約 24% 改寫；DetectGPT 約由 0.95 降到 0.80。原論文用 T5-3B 替換五字詞片段，模擬人類編輯的影響。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007740.webp",
+      "seconds": 7740,
+      "original_page": 147,
+      "alt": "原課七個詞彙的紅綠示意表與下一字機率",
+      "caption": "he、she、is、going、at 是綠色；walking、in 是紅色。這是部分詞彙的示意，後面統計例另採一半綠詞的假設。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007750.webp",
+      "seconds": 7750,
+      "original_page": 148,
+      "alt": "she 之後的分布，紅詞被排除而抽到 is",
+      "caption": "硬式規則將紅詞機率設成零，再把其餘機率重新正規化。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007760.webp",
+      "seconds": 7760,
+      "original_page": 149,
+      "alt": "she is 之後，原本較高的 walking 被禁止，改抽到 at",
+      "caption": "這個位置的原模型偏好與紅綠限制發生衝突，後面的 soft watermark 就是要緩和這件事。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007930.webp",
+      "seconds": 7930,
+      "original_page": 152,
+      "alt": "原課從同一 prompt 重建紅綠名單，再數文字中的綠 token",
+      "caption": "原圖把名單產生濃縮成一條流程。原論文 Algorithm 2 實際在每個生成位置，依前一個 token 決定當次分組。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007830.webp",
+      "seconds": 7830,
+      "original_page": 150,
+      "alt": "原課半綠名單下的期望、變異數與 z-score",
+      "caption": "T/4 是變異數；分母取平方根後才是標準差。綠 token 超出期望越多，z 越大。"
+    },
+    {
+      "src": "assets/labs/ml2023-llm-math/04-watermark-null-tail.png",
+      "alt": "Binomial(100,0.5) 分布與 K 至少 80 的右尾",
+      "caption": "右圖改用對數縱軸，才看得見非常小的尾端機率。",
+      "kind": "executed teaching example"
+    },
+    {
+      "src": "assets/labs/ml2023-llm-math/05-soft-watermark.png",
+      "alt": "四個 token 的原、soft、hard 機率，以及低熵兩 token 對照",
+      "caption": "左圖是完整正規化結果；右圖的紅色原本已有 0.99 機率，同樣加成後仍有 0.980198。",
+      "kind": "executed teaching example"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007990.webp",
+      "seconds": 7990,
+      "original_page": 154,
+      "alt": "Soft watermark 原投影片與有無水印兩段文字、z 和 p 的表格",
+      "caption": "圖中範例另採 γ=0.25、δ=2；右側對 p 值的兩句說明有誤，這裡依原論文的虛無尾端機率解讀。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007260.webp",
+      "seconds": 7260,
+      "original_page": 122,
+      "alt": "原課評分費用、速度、樣本獨立輸入與可重現性",
+      "caption": "原課2023年實驗口頭費用：人評約新台幣4–5萬元、模型評分約2–3千元。"
+    },
+    {
+      "src": "sources/frames/legacy-ml2023-spring-t01-r011-1/frame-007330.webp",
+      "seconds": 7330,
+      "original_page": 123,
+      "alt": "原課列出知識、人的情緒與倫理等評分任務",
+      "caption": "評分目標涉及知識正確性或人的感受時，課堂說明需要直接對應目標的評分資料。"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "依本課參數，模型保留一半、資料增加到2.415645倍時，總訓練算力是原來多少？",
+      "options": [
+        "0.5倍",
+        "1.207823倍",
+        "2.415645倍",
+        "20.7823倍"
+      ],
+      "answer": 1,
+      "explanation": "C≈6ND，因此倍率是0.5×2.415645=1.207823；額外增加20.7823%。"
+    },
+    {
+      "question": "為何相同 loss 的 kD 倍率最後與原算力 C 無關？",
+      "options": [
+        "因為E=0",
+        "因為所有模型都固定同一資料量",
+        "因為從最適點出發，模型項／資料項比值等於β/α",
+        "因為C只用來畫圖"
+      ],
+      "answer": 2,
+      "explanation": "最適點條件αAN*^(−α)=βBD*^(−β)固定了兩項比值，代入倍率式後A、B、C消去。"
+    },
+    {
+      "question": "本課kN約0.09735994的下限，等號時資料需求如何？",
+      "options": [
+        "等於原資料量",
+        "變成零",
+        "變成兩倍",
+        "趨於無窮大"
+      ],
+      "answer": 3,
+      "explanation": "kD式的括號趨於0正側，而指數−1/β為負，故kD發散。有限正資料量要求嚴格大於下限。"
+    },
+    {
+      "question": "原人評研究的逐篇 Kendall 比較，向量中的每個元素是什麼？",
+      "options": [
+        "一組200篇故事的總平均",
+        "同一篇故事的三位老師平均分或davinci三次平均分",
+        "模型參數量",
+        "三位老師的姓名"
+      ],
+      "answer": 1,
+      "explanation": "每篇故事對齊一個老師平均與一個davinci平均，對同一作者類型的200篇形成兩條向量再算相關。"
+    },
+    {
+      "question": "六篇教學例有C=11、D=1、僅x平手1、僅y平手1、兩邊平手1，tau-b為何？",
+      "options": [
+        "10/15",
+        "11/15",
+        "10/13",
+        "12/13"
+      ],
+      "answer": 2,
+      "explanation": "tau-b=(11−1)/√((12+1)(12+1))=10/13。"
+    },
+    {
+      "question": "高低兩組平均分都與老師相同，模型的組內排序可以怎樣？",
+      "options": [
+        "一定完全相同",
+        "每組都完全反向",
+        "一定沒有平手",
+        "合併τ必定等於1"
+      ],
+      "answer": 1,
+      "explanation": "本例兩組平均4.5與1.5均相同，但各組τ=−1；跨組配對讓合併τ變成0.2。"
+    },
+    {
+      "question": "原文分數−2.0、四篇改寫平均−2.25，DetectGPT原始落差是多少？",
+      "options": [
+        "−4.25",
+        "−0.25",
+        "0.25",
+        "2.25"
+      ],
+      "answer": 2,
+      "explanation": "d=ℓ(x)−mean ℓ(x̃)=−2.0−(−2.25)=0.25。"
+    },
+    {
+      "question": "DetectGPT論文的規範化落差使用哪個分母？",
+      "options": [
+        "改寫分數的標準差",
+        "原文字數",
+        "標準差再除以√k",
+        "所有模型的平均參數量"
+      ],
+      "answer": 0,
+      "explanation": "論文正文與公開程式都用改寫分數的標準差。k−1或k是變異數估計慣例；再除√k會變成另一種量。"
+    },
+    {
+      "question": "γ=.5、T=100、K=80時，z-score為多少？",
+      "options": [
+        "0.6",
+        "3",
+        "6",
+        "30"
+      ],
+      "answer": 2,
+      "explanation": "期望50，變異數25，標準差5，因此z=(80−50)/5=6。"
+    },
+    {
+      "question": "水印檢定的單尾p值在計算什麼？",
+      "options": [
+        "文字由AI生成的後驗機率",
+        "虛無模型下至少出現觀察到的綠token數的機率",
+        "每個詞文法正確的機率",
+        "分類器的平均準確率"
+      ],
+      "answer": 1,
+      "explanation": "p值是以虛無模型成立為條件的右尾機率；來源後驗還需要來源先驗和各來源的分布。"
+    },
+    {
+      "question": "固定B、D為綠色，原機率(.6,.2,.15,.05)，δ=ln2的soft watermark結果是？",
+      "options": [
+        "(.6,.4,.15,.1)",
+        "(.48,.32,.12,.08)",
+        "(0,.8,0,.2)",
+        "(.35,.45,.15,.05)"
+      ],
+      "answer": 1,
+      "explanation": "綠詞未正規化權重乘2後總和1.25，全部再除1.25；第一個選項只是尚未正規化的權重。"
+    },
+    {
+      "question": "原水印 Figure 1 的圖註T=36、K=28、γ=.25，期望綠token數是多少？",
+      "options": [
+        "9",
+        "18",
+        "28",
+        "36"
+      ],
+      "answer": 0,
+      "explanation": "期望Tγ=36×.25=9；這張圖的γ和前面半綠例子不同。"
+    }
+  ],
+  "calculation_script": "assets/labs/ml2023-llm-math/llm_math_examples.py",
+  "calculation_results": "assets/labs/ml2023-llm-math/results.json",
+  "notebook": "notebooks/ml2023-llm-math.ipynb",
+  "notebook_execution": "sources/notes/20261124-ml2023-llm-math-notebook-execution.json",
+  "historical_notebook": "sources/code/ml2023-llm-guest/chinchilla_analysis-20230406.ipynb",
+  "historical_notebook_numeric_output": "assets/labs/ml2023-llm-math/original-scaling-numeric-output.txt",
+  "numeric_addenda": {
+    "mmlu": "results.json → magnetic_poles; 15 N with the original Wb pole-strength definition",
+    "cot": "results.json → cot_joint; 250 examples: correct/factual120, incorrect/factual9, correct/nonfactual17, incorrect/nonfactual104; root read original source"
+  },
+  "handoff_notes": [
+    "已 native 閱讀的 frame 全部列在 source ledger；本 sidecar figures 為教學採用子集，直接沿 sources/frames 路徑。",
+    "課堂 p154 p-value 兩句與原圖/原論文不合，正文已按 null tail 定義修正，保留原圖於有說明的章節。",
+    "水印算例全用明確固定紅綠名單，沒有新增任何雜湊、指紋、校驗或相關機制。",
+    "DetectGPT 程式讀的是 2026-11-24 取得的 upstream run.py，std 慣例不假稱是2023課堂版原碼。",
+    "Carbon 與 CoT 正文由 root 擁有，此處只交其已提供來源條件的數值回算。",
+    "standalone reader/整課包裝由 root 統一；此代理不修改共享 catalog、outline、production、canonical。"
+  ],
+  "peer_review": {
+    "agent": "catalog_map",
+    "date": "2026-11-24",
+    "checks": [
+      "獨立枚舉tau-b十五組配對，C11/D1/Tx1/Ty1/Tboth1與10/13一致。",
+      "獨立推導scaling，確認最適點條件、kD式與嚴格可行下限0.0973599443。"
+    ]
+  }
+}

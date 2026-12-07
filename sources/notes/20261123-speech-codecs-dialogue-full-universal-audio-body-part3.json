@@ -1,0 +1,837 @@
+[
+  {
+    "id": "twenty-seconds-eight-thousand-tokens",
+    "title": "二十秒聲音，怎麼變成八千個 token",
+    "html": "<p>投影片給一個很具體的長序列例子：16 kHz音訊經320倍降採樣，每秒剩50幀；若每幀使用8層RVQ，20秒就是50×20×8=8,000個token。這個長度來自「時間幀×每幀碼本數」。</p><div class=\"math\">\\[T={16000\\times20\\over320}=1000,\\qquad L=TN=1000\\times8=8000\\]</div><p>若直接攤平，序列模型必須依次處理八千個位置；增加碼本以提高重建品質，也同步增加長序列負擔。CodecFormer想保留層內的自回歸關係，同時把跨時間的長序列縮回一千個幀位置。</p><figure><a href=\"assets/frames/ExDfqz8NfnE/frame-000880.webp\"><img src=\"assets/frames/ExDfqz8NfnE/frame-000880.webp\" alt=\"二十秒與八層RVQ的8000 token計算\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>每個時間幀的八個碼字各占一個位置。圖下方把同一幀的RVQ組在一起，正是下一個架構設計的出發點。 <a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=880s\">原片 14:40</a></figcaption></figure><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=25\">universal-audio-slides，PDF 第 25 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=880s\">原片 14:40</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=4\">uniaudio-icml，PDF 第 4 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 25
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 880
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 4
+      }
+    ],
+    "original_pages": [
+      25
+    ],
+    "video_entry_seconds": 880,
+    "example_groups": [
+      "U01",
+      "U06"
+    ]
+  },
+  {
+    "id": "residual-order-within-a-frame",
+    "title": "同一幀的碼字，有自然的先後關係",
+    "html": "<p>第一層選完，第二層才知道剩下哪部分；第二層選完，第三層再補剩餘誤差。這個順序讓「先產生粗的，再補細的」成為合理的生成安排。生成第k層時，可以把同幀前k−1層當條件。</p><div class=\"math\">\\[j_1=Q_1(z),\\quad j_2=Q_2(z-q_1),\\quad j_3=Q_3(z-q_1-q_2)\\]</div><p>這裡的z是該幀encoder表示，包含encoder已整理好的音訊資訊。模型生成時沒有待編碼的原始z，而是要從過去條件預測這一幀的碼字；因此接下來需要一個跨幀的context向量。</p><figure><a href=\"assets/frames/ExDfqz8NfnE/frame-000900.webp\"><img src=\"assets/frames/ExDfqz8NfnE/frame-000900.webp\" alt=\"RVQ逐層殘差與同幀碼字順序\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>右邊是一個音訊codec，左邊把每幀的多個碼字與重建加總攤開。紫色方程顯示每層處理前面留下的殘差。 <a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=900s\">原片 15:00</a></figcaption></figure><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=26\">universal-audio-slides，PDF 第 26 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=900s\">原片 15:00</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=3\">uniaudio-icml，PDF 第 3 頁</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=4\">uniaudio-icml，PDF 第 4 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 26
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 900
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 3
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 4
+      }
+    ],
+    "original_pages": [
+      26
+    ],
+    "video_entry_seconds": 900,
+    "example_groups": []
+  },
+  {
+    "id": "global-patch-local-token",
+    "title": "大模型看幀與幀，小模型處理同一幀的碼字",
+    "html": "<p>CodecFormer有兩個decoder-only Transformer。Patch predictor看時間上的patch序列；每個音訊patch就是一幀的N個碼字，其向量用這N個碼字embedding相加。Token predictor拿到全域context，再自回歸產生下一幀的N個碼字。</p><div class=\"math\">\\[e_t=\\sum_{k=1}^{N}E_k[z_t^k],\\qquad h_t=G(e_{\\le t})\\]</div><div class=\"math\">\\[z_{t+1}^k\\sim p\\!\\left(z_{t+1}^k\\mid h_t,z_{t+1}^{&lt;k}\\right)\\]</div><p>同一個h_t會加到local predictor每個輸入embedding上。全域模型處理長時間關係；局部模型反覆做長度固定、只有幾個碼字的工作。圖中token predictor畫成好幾個方塊，是同一局部模型在不同幀的使用位置。</p><figure><a href=\"assets/frames/ExDfqz8NfnE/frame-000920.webp\"><img src=\"assets/frames/ExDfqz8NfnE/frame-000920.webp\" alt=\"CodecFormer的patch predictor與token predictor\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>下方先把一幀的碼字embedding相加，送入patch predictor；上方局部模型以h₁產生patch2，以h₂產生patch3。 <a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=920s\">原片 15:20</a></figcaption></figure><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=27\">universal-audio-slides，PDF 第 27 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=920s\">原片 15:20</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=4\">uniaudio-icml，PDF 第 4 頁</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=5\">uniaudio-icml，PDF 第 5 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 27
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 920
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 4
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 5
+      }
+    ],
+    "original_pages": [
+      27
+    ],
+    "video_entry_seconds": 920,
+    "example_groups": []
+  },
+  {
+    "id": "keep-the-next-patch-shift",
+    "title": "追一次索引，就知道模型是否看到了答案",
+    "html": "<p>原圖h₁來自patch1及更早的內容，用來產生patch2。Local predictor輸入先放開始符號，再依序放已知的前一個碼字，目標則向前移一位。訓練時這叫teacher forcing：用已知前綴預測下一個token。</p><div class=\"table-scroll\"><table><thead><tr><th>要預測的token</th><th>global可用資訊</th><th>local可用資訊</th></tr></thead><tbody><tr><td>patch2的第1碼字</td><td>patch1與更早內容</td><td>開始符號</td></tr><tr><td>patch2的第2碼字</td><td>同一h₁</td><td>patch2第1碼字</td></tr><tr><td>patch2的第3碼字</td><td>同一h₁</td><td>patch2第1、2碼字</td></tr><tr><td>patch3的第1碼字</td><td>已完整產生的patch2及之前內容</td><td>新的開始符號</td></tr></tbody></table></div><p>在訓練的平行計算中，causal mask控制這些可見位置；在生成時，則依相同依賴順序逐步填入。檢查一張架構圖時，沿著h_t→下一patch的箭頭走一次，就能確定時間位移。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=27\">universal-audio-slides，PDF 第 27 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=920s\">原片 15:20</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=4\">uniaudio-icml，PDF 第 4 頁</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=5\">uniaudio-icml，PDF 第 5 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 27
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 920
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 4
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 5
+      }
+    ],
+    "original_pages": [
+      27
+    ],
+    "video_entry_seconds": 920,
+    "example_groups": [
+      "U05"
+    ]
+  },
+  {
+    "id": "the-context-sufficiency-assumption",
+    "title": "把過去壓成h_t，是這個架構的假設",
+    "html": "<p>CodecFormer假設全域模型產生的h_t，足以支援下一幀的局部預測。於是完整歷史對每個local token的作用，透過這個context向量傳入；同幀先前碼字則由local predictor直接處理。</p><div class=\"math\">\\[p(z\\mid c)=\\prod_t\\prod_k p\\!\\left(z_t^k\\mid h_{t-1}(c,z_{&lt;t}),z_t^{&lt;k}\\right)\\]</div><p>RVQ原本就逐幀、逐殘差層選碼字，提供這個拆法的動機；架構是否保留了足夠資訊，作者用生成品質與效率實驗檢查。這也讓讀者知道要如何改模型：若跨時間context不足，調整global模型；若同幀細節預測不足，查看local模型及碼本表示。</p><figure><a href=\"assets/frames/ExDfqz8NfnE/frame-000960.webp\"><img src=\"assets/frames/ExDfqz8NfnE/frame-000960.webp\" alt=\"同一架構圖的最後揭露\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>新增的結論強調階層式安排可以支援多個VQ層。正文把它具體化成h_t的資訊假設與後續比較表。 <a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=960s\">原片 16:00</a></figcaption></figure><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=27\">universal-audio-slides，PDF 第 27 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=960s\">原片 16:00</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=5\">uniaudio-icml，PDF 第 5 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 27
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 960
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 5
+      }
+    ],
+    "original_pages": [
+      27
+    ],
+    "video_entry_seconds": 960,
+    "example_groups": []
+  },
+  {
+    "id": "non-audio-patches",
+    "title": "文字與音符怎麼塞進相同patch格式",
+    "html": "<p>Audio patch包含N個碼本token；phoneme、MIDI、semantic與特殊符號的一個token本身就有完整意義。論文把這些非音訊token重複N次，填滿一個patch，讓global模型仍以一個patch為單位前進。</p><p>連續T5 embedding也用相同方式重複。其預測目標用連續位置專用的&lt;continuous_token&gt;符號標記，模型因而能在共同序列裡同時接收連續條件與預測離散音訊。整段的起訖另外加上開始與結束patch。</p><div class=\"table-scroll\"><table><thead><tr><th>原始輸入單位</th><th>N=3時的一個patch</th></tr></thead><tbody><tr><td>一幀audio</td><td>[第1本索引, 第2本索引, 第3本索引]</td></tr><tr><td>phoneme token p</td><td>[p,p,p]</td></tr><tr><td>MIDI token m</td><td>[m,m,m]</td></tr><tr><td>T5向量v</td><td>[v,v,v]</td></tr></tbody></table></div><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=24\">universal-audio-slides，PDF 第 24 頁</a>、<a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=27\">universal-audio-slides，PDF 第 27 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=960s\">原片 16:00</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=5\">uniaudio-icml，PDF 第 5 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 24
+      },
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 27
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 960
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 5
+      }
+    ],
+    "original_pages": [
+      24,
+      27
+    ],
+    "video_entry_seconds": 960,
+    "example_groups": []
+  },
+  {
+    "id": "a-small-causal-model-forward-pass",
+    "title": "用十五個參數，跑出九次下一碼字預測",
+    "html": "<p>U05把global與local關係縮成一個可手算的小模型。每幀三本、每本三個固定二維embedding，共三幀；global以A和bg把過去所有幀的embedding總和轉成h，local把h加上本幀前一層的embedding，再用W、b產生三個logit。這裡使用線性層與softmax，方便完整追蹤因果條件與梯度。</p><div class=\"math\">\\[c_t=c_{\\rm input}+\\sum_{s&lt;t}\\sum_k E_k[z_s^k],\\quad h_t=Ac_t+b_g\\]</div><div class=\"math\">\\[u_{t,k}=h_t+e_{t,k-1},\\quad a_{t,k}=Wu_{t,k}+b,\\quad p_{t,k}=\\operatorname{softmax}(a_{t,k})\\]</div><p>k=0時前一碼字向量取[0,0]。第一步c₀=[.3,−.2]，A=[[.5,.1],[−.2,.4]]，bg=[.05,−.03]，所以h₀=[.18,−.17]。乘上W並加b，得到logits[.091,−.114,.014]。</p><div class=\"table-scroll\"><table><thead><tr><th>t</th><th>層k</th><th>目標索引</th><th>context</th><th>h</th><th>local輸入</th><th>目標機率</th><th>−log p</th></tr></thead><tbody><tr><td>0</td><td>0</td><td>0</td><td>[0.3, -0.2]</td><td>[0.18, -0.17]</td><td>[0.18, -0.17]</td><td>0.3648919675</td><td>1.0081539486</td></tr><tr><td>0</td><td>1</td><td>1</td><td>[0.3, -0.2]</td><td>[0.18, -0.17]</td><td>[0.28, -0.17]</td><td>0.2888814319</td><td>1.2417389454</td></tr><tr><td>0</td><td>2</td><td>2</td><td>[0.3, -0.2]</td><td>[0.18, -0.17]</td><td>[0.28, -0.07]</td><td>0.340090458</td><td>1.0785436438</td></tr><tr><td>1</td><td>0</td><td>1</td><td>[0.4, -0.3]</td><td>[0.22, -0.23]</td><td>[0.22, -0.23]</td><td>0.2894672822</td><td>1.2397130033</td></tr><tr><td>1</td><td>1</td><td>0</td><td>[0.4, -0.3]</td><td>[0.22, -0.23]</td><td>[0.22, -0.03]</td><td>0.3553247912</td><td>1.034723003</td></tr><tr><td>1</td><td>2</td><td>1</td><td>[0.4, -0.3]</td><td>[0.22, -0.23]</td><td>[0.42, -0.33]</td><td>0.2659275845</td><td>1.324531246</td></tr><tr><td>2</td><td>0</td><td>2</td><td>[0.8, 0]</td><td>[0.45, -0.19]</td><td>[0.45, -0.19]</td><td>0.3384112751</td><td>1.083493333</td></tr><tr><td>2</td><td>1</td><td>2</td><td>[0.8, 0]</td><td>[0.45, -0.19]</td><td>[0.35, -0.09]</td><td>0.3400796211</td><td>1.0785755091</td></tr><tr><td>2</td><td>2</td><td>0</td><td>[0.8, 0]</td><td>[0.45, -0.19]</td><td>[0.25, -0.19]</td><td>0.3722513718</td><td>0.9881859222</td></tr></tbody></table></div><p>九次cross entropy取平均，初始loss=1.1197398394；九個目標機率相乘，完整目標序列的條件機率=0.0000420077。所有context都由已給的條件與較早幀計算，embedding固定。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=27\">universal-audio-slides，PDF 第 27 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=920s\">原片 15:20</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=4\">uniaudio-icml，PDF 第 4 頁</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=5\">uniaudio-icml，PDF 第 5 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 27
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 920
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 4
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 5
+      }
+    ],
+    "original_pages": [
+      27
+    ],
+    "video_entry_seconds": 920,
+    "example_groups": [
+      "U05"
+    ]
+  },
+  {
+    "id": "a-small-causal-model-gradients",
+    "title": "從softmax把誤差傳回global與local",
+    "html": "<p>令M=9，y是當次正確碼字的one-hot。對每次預測，cross entropy對logits的導數是(p−y)/9。先沿W回到u，再沿A回到global參數；同一參數收到九次預測的貢獻後相加。</p><div class=\"math\">\\[\\delta_a={p-y\\over9},\\quad \\delta_u=W^{\\mathsf T}\\delta_a\\]</div><div class=\"math\">\\[\\nabla_W\\ell=\\delta_a u^{\\mathsf T},\\quad \\nabla_b\\ell=\\delta_a\\]</div><div class=\"math\">\\[\\nabla_A\\ell=\\delta_u c_t^{\\mathsf T},\\quad \\nabla_{b_g}\\ell=\\delta_u\\]</div><p>第一步目標是索引0，所以δa=[-0.0705675592, 0.0330286958, 0.0375388634]，δu=[-0.0240221206, 0.0277760069]。例如A₀₀的這一步貢獻=δu₀×c₀₀=-0.0072066362。</p><div class=\"table-scroll\"><table><thead><tr><th>參數</th><th>九次貢獻總和</th></tr></thead><tbody><tr><td>A00</td><td>-0.0022040615</td></tr><tr><td>A01</td><td>-0.013487961</td></tr><tr><td>A10</td><td>-0.0019844562</td></tr><tr><td>A11</td><td>0.0100760673</td></tr><tr><td>bg0</td><td>0.0215250992</td></tr><tr><td>bg1</td><td>-0.0210215353</td></tr><tr><td>W00</td><td>0.0385831975</td></tr><tr><td>W01</td><td>-0.0185407007</td></tr><tr><td>W10</td><td>-0.0181848763</td></tr><tr><td>W11</td><td>0.0347896101</td></tr><tr><td>W20</td><td>-0.0203983212</td></tr><tr><td>W21</td><td>-0.0162489095</td></tr><tr><td>b0</td><td>0.0400288151</td></tr><tr><td>b1</td><td>-0.0450644538</td></tr><tr><td>b2</td><td>0.0050356386</td></tr></tbody></table></div><p>詳解會把每個預測對15個參數的貢獻全部攤開。因為本題把已知token與embedding固定，global context是明列的輸入；更新的是A、bg、W、b。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=27\">universal-audio-slides，PDF 第 27 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=920s\">原片 15:20</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=5\">uniaudio-icml，PDF 第 5 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 27
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 920
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 5
+      }
+    ],
+    "original_pages": [
+      27
+    ],
+    "video_entry_seconds": 920,
+    "example_groups": [
+      "U05"
+    ]
+  },
+  {
+    "id": "a-small-causal-model-twenty-four-updates",
+    "title": "把這十五個參數真的更新二十四次",
+    "html": "<p>使用普通全批次梯度下降，η=.25。每輪都用同一組三幀標籤與固定embedding重新前傳，計算平均cross entropy，再一起更新15個參數。</p><div class=\"math\">\\[\\theta^{(j+1)}=\\theta^{(j)}-.25\\nabla_\\theta L\\]</div><div class=\"table-scroll\"><table><thead><tr><th>輪</th><th>更新前loss</th><th>更新後loss</th></tr></thead><tbody><tr><td>0</td><td>1.1197398394</td><td>1.117610511</td></tr><tr><td>1</td><td>1.117610511</td><td>1.115823913</td></tr><tr><td>2</td><td>1.115823913</td><td>1.1142964753</td></tr><tr><td>3</td><td>1.1142964753</td><td>1.1129663474</td></tr><tr><td>4</td><td>1.1129663474</td><td>1.1117873058</td></tr><tr><td>5</td><td>1.1117873058</td><td>1.1107245044</td></tr><tr><td>6</td><td>1.1107245044</td><td>1.1097514646</td></tr><tr><td>7</td><td>1.1097514646</td><td>1.1088479162</td></tr><tr><td>8</td><td>1.1088479162</td><td>1.107998231</td></tr><tr><td>9</td><td>1.107998231</td><td>1.1071902764</td></tr><tr><td>10</td><td>1.1071902764</td><td>1.1064145666</td></tr><tr><td>11</td><td>1.1064145666</td><td>1.1056636325</td></tr><tr><td>12</td><td>1.1056636325</td><td>1.1049315477</td></tr><tr><td>13</td><td>1.1049315477</td><td>1.1042135725</td></tr><tr><td>14</td><td>1.1042135725</td><td>1.1035058828</td></tr><tr><td>15</td><td>1.1035058828</td><td>1.1028053636</td></tr><tr><td>16</td><td>1.1028053636</td><td>1.1021094516</td></tr><tr><td>17</td><td>1.1021094516</td><td>1.1014160129</td></tr><tr><td>18</td><td>1.1014160129</td><td>1.1007232496</td></tr><tr><td>19</td><td>1.1007232496</td><td>1.100029627</td></tr><tr><td>20</td><td>1.100029627</td><td>1.0993338164</td></tr><tr><td>21</td><td>1.0993338164</td><td>1.0986346515</td></tr><tr><td>22</td><td>1.0986346515</td><td>1.0979310932</td></tr><tr><td>23</td><td>1.0979310932</td><td>1.0972222026</td></tr></tbody></table></div><p>第24次更新後，loss=1.0972222026。這裡的改善量來自明列的小模型與資料；Notebook可以改條件、標籤、初值及步長，重新生成每一步的預測與參數日記。</p><div class=\"table-scroll\"><table><thead><tr><th>參數</th><th>最後值</th></tr></thead><tbody><tr><td>A00</td><td>0.5685063545</td></tr><tr><td>A01</td><td>0.1723455427</td></tr><tr><td>A10</td><td>-0.2022787021</td></tr><tr><td>A11</td><td>0.3818825756</td></tr><tr><td>bg0</td><td>0.0126671856</td></tr><tr><td>bg1</td><td>-0.0008554426</td></tr><tr><td>W00</td><td>0.1242730715</td></tr><tr><td>W01</td><td>-0.0204875739</td></tr><tr><td>W10</td><td>-0.1595556362</td></tr><tr><td>W11</td><td>0.2269775363</td></tr><tr><td>W20</td><td>0.2352825647</td></tr><tr><td>W21</td><td>0.2935100375</td></tr><tr><td>b0</td><td>-0.0386901015</td></tr><tr><td>b1</td><td>0.0800919406</td></tr><tr><td>b2</td><td>-0.0014018391</td></tr></tbody></table></div><p><a href=\"#/lesson/universal-audio-foundation-2024?tab=worked&amp;group=U05\">展開 U05 的全部輸入與逐步詳解</a>。同一組方程可在 Notebook 更換輸入。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=27\">universal-audio-slides，PDF 第 27 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=960s\">原片 16:00</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=5\">uniaudio-icml，PDF 第 5 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 27
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 960
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 5
+      }
+    ],
+    "original_pages": [
+      27
+    ],
+    "video_entry_seconds": 960,
+    "example_groups": [
+      "U05"
+    ]
+  },
+  {
+    "id": "five-token-schedules",
+    "title": "五種token安排：每一輪究竟產生哪些位置",
+    "html": "<p>用四幀、每幀三個碼字，把token標成z[t,k]。Flatten照時間與碼本順序逐一產生；parallel在一個時間位置同時預測各本；delay把第k本延後k個步；coarse first先完成第一本的全時間序列，再逐層補其餘碼本；hierarchical保留逐token條件關係，讓global處理幀、local處理同幀碼字。</p><div class=\"table-scroll\"><table><thead><tr><th>方法</th><th>本題每輪輸出</th></tr></thead><tbody><tr><td>Flatten</td><td>[[z[0,0]], [z[0,1]], [z[0,2]], [z[1,0]], [z[1,1]], [z[1,2]], [z[2,0]], [z[2,1]], [z[2,2]], [z[3,0]], [z[3,1]], [z[3,2]]]</td></tr><tr><td>Parallel</td><td>[[z[0,0], z[0,1], z[0,2]], [z[1,0], z[1,1], z[1,2]], [z[2,0], z[2,1], z[2,2]], [z[3,0], z[3,1], z[3,2]]]</td></tr><tr><td>Delay</td><td>[[z[0,0]], [z[0,1], z[1,0]], [z[0,2], z[1,1], z[2,0]], [z[1,2], z[2,1], z[3,0]], [z[2,2], z[3,1]], [z[3,2]]]</td></tr><tr><td>Coarse first</td><td>[[z[0,0]], [z[1,0]], [z[2,0]], [z[3,0]], [z[0,1], z[1,1], z[2,1], z[3,1]], [z[0,2], z[1,2], z[2,2], z[3,2]]]</td></tr></tbody></table></div><p>Coarse first的具體示意是先AR產生第0本，再對每個後續碼本做全時間並行預測。VALL-E的兩階段系統屬於這個路線。Hierarchy每幀仍要依序產生N個碼字，同時把大模型的時間序列縮到T個patch。</p><figure><a href=\"assets/frames/ExDfqz8NfnE/frame-001000.webp\"><img src=\"assets/frames/ExDfqz8NfnE/frame-001000.webp\" alt=\"五種預測排列與效率比較表\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>右圖比較碼本與時間兩個方向的預測順序；左表則以相近參數量測量品質、記憶體與訓練時間。 <a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1000s\">原片 16:40</a></figcaption></figure><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=28\">universal-audio-slides，PDF 第 28 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1000s\">原片 16:40</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=7\">uniaudio-icml，PDF 第 7 頁</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=9\">uniaudio-icml，PDF 第 9 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 28
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1000
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 7
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 9
+      }
+    ],
+    "original_pages": [
+      28
+    ],
+    "video_entry_seconds": 1000,
+    "example_groups": [
+      "U06"
+    ]
+  },
+  {
+    "id": "compare-visible-tokens",
+    "title": "看同一個目標token，各方法已經知道什麼",
+    "html": "<p>現在固定目標z[1,1]，也就是第二幀的第二本。Flatten已完成第一幀全部碼字與本幀第一本。Parallel同一幀各本同時預測，所以它的可見集合到前一幀為止。Delay依t+k分輪，能用的資訊則隨這個斜線順序變化。</p><div class=\"table-scroll\"><table><thead><tr><th>安排</th><th>預測z[1,1]前已產生的token</th></tr></thead><tbody><tr><td>Flatten</td><td>[z[0,0], z[0,1], z[0,2], z[1,0]]</td></tr><tr><td>Hierarchical條件集合</td><td>[z[0,0], z[0,1], z[0,2], z[1,0]]</td></tr><tr><td>Parallel</td><td>[z[0,0], z[0,1], z[0,2]]</td></tr><tr><td>Delay</td><td>[z[0,0], z[0,1], z[1,0]]</td></tr><tr><td>Coarse first</td><td>[z[0,0], z[1,0], z[2,0], z[3,0]]</td></tr></tbody></table></div><p>Delay中某些較晚時間的低層token，會早於目前時間的高層token產生；這是碼本延遲排程的效果。Coarse first在補高層前已看過整段低層序列。這些可見資訊影響可用的並行方式，也影響模型需要學的條件分布。</p><p><a href=\"#/lesson/universal-audio-foundation-2024?tab=worked&amp;group=U06\">展開 U06 的全部輸入與逐步詳解</a>。同一組方程可在 Notebook 更換輸入。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=28\">universal-audio-slides，PDF 第 28 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1000s\">原片 16:40</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=7\">uniaudio-icml，PDF 第 7 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 28
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1000
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 7
+      }
+    ],
+    "original_pages": [
+      28
+    ],
+    "video_entry_seconds": 1000,
+    "example_groups": [
+      "U06"
+    ]
+  },
+  {
+    "id": "attention-entry-counts",
+    "title": "把注意力矩陣的大小算出來",
+    "html": "<p>直接flatten的注意力矩陣以TN個位置為邊長，格數是(TN)²。Hierarchy的global矩陣是T²；每幀還有N²的local矩陣，全部T幀合計TN²。把兩部分都計入，得到T²+TN²。</p><div class=\"math\">\\[C_{\\rm flat}=(TN)^2,\\qquad C_{\\rm hierarchical}=T^2+TN^2\\]</div><div class=\"table-scroll\"><table><thead><tr><th>T=4、N=3</th><th>dense格數</th><th>只數causal下三角格數</th></tr></thead><tbody><tr><td>Flatten</td><td>144</td><td>78</td></tr><tr><td>Global</td><td>16</td><td>10</td></tr><tr><td>所有Local合計</td><td>36</td><td>24</td></tr><tr><td>Hierarchy合計</td><td>52</td><td>34</td></tr></tbody></table></div><p>用投影片的T=1000、N=8，flatten是64,000,000格；global是1,000,000格，所有local是64,000格，合計1,064,000格。原論文將主要長序列負擔寫成O(T²)；local工作量仍隨N增加。實際GPU記憶體還包含不同層數、hidden維度、activation與實作方式，下一表直接看作者量測。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=25\">universal-audio-slides，PDF 第 25 頁</a>、<a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=27\">universal-audio-slides，PDF 第 27 頁</a>、<a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=28\">universal-audio-slides，PDF 第 28 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=960s\">原片 16:00</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=8\">uniaudio-icml，PDF 第 8 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 25
+      },
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 27
+      },
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 28
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 960
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 8
+      }
+    ],
+    "original_pages": [
+      25,
+      27,
+      28
+    ],
+    "video_entry_seconds": 960,
+    "example_groups": [
+      "U06"
+    ]
+  },
+  {
+    "id": "codecformer-measured-quality-and-speed",
+    "title": "相近參數量下，CodecFormer省了多少",
+    "html": "<p>Table6在LibriTTS測試，使用20秒音訊，GPU記憶體與每輪訓練時間為100次平均。各模型參數量相近，碼本數N仍列在表中。</p><div class=\"table-scroll\"><table><thead><tr><th>結構</th><th>N</th><th>MOS ↑</th><th>MCD ↓</th><th>GPU GB</th><th>秒／iteration</th></tr></thead><tbody><tr><td>Coarse first</td><td>8</td><td>3.48±.05</td><td>7.37</td><td>18.7</td><td>0.58</td></tr><tr><td>Parallel</td><td>3</td><td>3.14±.07</td><td>7.89</td><td>13.56</td><td>0.53</td></tr><tr><td>Delay</td><td>3</td><td>3.48±.05</td><td>6.95</td><td>13.65</td><td>0.59</td></tr><tr><td>Naive flatten</td><td>3</td><td>3.80±.09</td><td>6.56</td><td>36.7</td><td>1.63</td></tr><tr><td>CodecFormer</td><td>3</td><td>3.77±.05</td><td>6.52</td><td>19.4</td><td>0.73</td></tr><tr><td>CodecFormer</td><td>8</td><td>3.84±.06</td><td>6.27</td><td>24</td><td>1.1</td></tr></tbody></table></div><p>同為N=3，CodecFormer的memory36.7→19.4GB，少17.3GB，約47.14%；訓練1.63→.73秒，每輪約2.23倍速度。MOS平均3.80→3.77，MCD6.56→6.52，品質接近。增加到N=8後，CodecFormer的MOS3.84、MCD6.27，記憶體24GB、時間1.10秒。</p><p>Parallel與delay在表中速度更快、記憶體更少；這張實驗讓讀者同時看到效率與品質的位置。U08依每個指標的方向計算變化。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=28\">universal-audio-slides，PDF 第 28 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1000s\">原片 16:40</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=9\">uniaudio-icml，PDF 第 9 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 28
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1000
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 9
+      }
+    ],
+    "original_pages": [
+      28
+    ],
+    "video_entry_seconds": 1000,
+    "example_groups": [
+      "U08"
+    ]
+  },
+  {
+    "id": "music-token-schedule-results",
+    "title": "音樂任務也比較同樣的排程",
+    "html": "<p>Table7在Million Song Dataset的text-to-music任務比較N=3的四種安排。Naive flatten與CodecFormer的各項分數接近；parallel與delay在這組實驗中較低。</p><div class=\"table-scroll\"><table><thead><tr><th>結構</th><th>FAD ↓</th><th>KL ↓</th><th>OVL ↑</th><th>REL ↑</th></tr></thead><tbody><tr><td>Parallel</td><td>6.92</td><td>2.36</td><td>60.4±2.3</td><td>61.3±1.5</td></tr><tr><td>Delay</td><td>6.07</td><td>2.23</td><td>62.8±1.9</td><td>63.9±1.6</td></tr><tr><td>Naive flatten</td><td>5.18</td><td>1.83</td><td>64.8±1.8</td><td>65.2±2.0</td></tr><tr><td>CodecFormer</td><td>5.24</td><td>1.8</td><td>64.4±2.1</td><td>66.2±2.4</td></tr></tbody></table></div><p>CodecFormer的KL與REL較好，naive flatten的FAD與OVL略好。講者主張的重點由此變得具體：用階層式安排保留逐token條件關係，取得接近flatten的品質，同時降低長序列負擔。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=28\">universal-audio-slides，PDF 第 28 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1000s\">原片 16:40</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=9\">uniaudio-icml，PDF 第 9 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 28
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1000
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 9
+      }
+    ],
+    "original_pages": [
+      28
+    ],
+    "video_entry_seconds": 1000,
+    "example_groups": []
+  },
+  {
+    "id": "the-actual-codecformer-size",
+    "title": "正式模型裡，global比local大在哪裡",
+    "html": "<div class=\"table-scroll\"><table><thead><tr><th>設定</th><th>Patch predictor</th><th>Token predictor</th></tr></thead><tbody><tr><td>Transformer層數</td><td>24</td><td>8</td></tr><tr><td>Attention dimension</td><td>1536</td><td>1536</td></tr><tr><td>Attention heads</td><td>12</td><td>12</td></tr><tr><td>Feed-forward dimension</td><td>6144</td><td>6144</td></tr><tr><td>Position encoding</td><td>Absolute</td><td>Absolute</td></tr><tr><td>Normalization</td><td>LayerNorm</td><td>LayerNorm</td></tr><tr><td>參數M</td><td>744</td><td>238</td></tr><tr><td>最大context（原表token單位）</td><td>3000</td><td>4</td></tr><tr><td>Causality</td><td>Yes</td><td>Yes</td></tr></tbody></table></div><p>這是N=3的Table10：global與local的hidden維度相同，主要以層數區分模型容量，總參數約982M。Local context4可容納三個碼字的短序列加開始位置。模型使用pre-LayerNorm、GeLU、dropout0。</p><p>附錄A.2文字列learning rate6e−4、sequence length6000、訓練2epochs；緊接的Table11另列正式預訓練／微調配置。這兩段設定不同，本篇並列來源值，做重現時使用選定的一組完整設定。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=27\">universal-audio-slides，PDF 第 27 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=960s\">原片 16:00</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=15\">uniaudio-icml，PDF 第 15 頁</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=16\">uniaudio-icml，PDF 第 16 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 27
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 960
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 15
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 16
+      }
+    ],
+    "original_pages": [
+      27
+    ],
+    "video_entry_seconds": 960,
+    "example_groups": []
+  },
+  {
+    "id": "training-and-sampling-settings",
+    "title": "訓練整段序列，推論從token predictor抽樣",
+    "html": "<div class=\"table-scroll\"><table><thead><tr><th>Table11設定</th><th>預訓練</th><th>微調</th></tr></thead><tbody><tr><td>Batch patches／GPU</td><td>8k</td><td>8k</td></tr><tr><td>Peak learning rate</td><td>1e−4</td><td>1e−5</td></tr><tr><td>AdamW betas</td><td>(.9,.95)</td><td>(.9,.95)</td></tr><tr><td>Warmup steps</td><td>100k</td><td>1k</td></tr><tr><td>Training steps</td><td>800k</td><td>50k</td></tr><tr><td>Learning-rate decay</td><td>Noam</td><td>Noam</td></tr></tbody></table></div><p>主文列使用16張AMD MI20064GB完成訓練與微調。Cross entropy作用於條件與目標整段序列。推論時patch predictor先產生連續context；真正選擇離散token的抽樣發生在token predictor，使用top-k=30、temperature=.8。</p><div class=\"math\">\\[p_i={\\exp(a_i/\\tau)\\over\\sum_j\\exp(a_j/\\tau)},\\qquad \\tau=.8\\]</div><p>Temperature先改變logits分布的尖銳程度，top-k再把抽樣限制在候選集合內並重新正規化。這些選擇會影響生成多樣性與錯誤，也和前述TTS五個候選的選樣流程一起構成實驗設定。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=27\">universal-audio-slides，PDF 第 27 頁</a>、<a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=28\">universal-audio-slides，PDF 第 28 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1000s\">原片 16:40</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=5\">uniaudio-icml，PDF 第 5 頁</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=16\">uniaudio-icml，PDF 第 16 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 27
+      },
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 28
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1000
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 5
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 16
+      }
+    ],
+    "original_pages": [
+      27,
+      28
+    ],
+    "video_entry_seconds": 1000,
+    "example_groups": []
+  },
+  {
+    "id": "tts-voice-conversion-results",
+    "title": "語音生成先分內容、音色與自然度看",
+    "html": "<div class=\"table-scroll\"><table><thead><tr><th>TTS系統</th><th>SIM-r ↑</th><th>SIM-o ↑</th><th>WER ↓</th><th>MOS ↑</th><th>SMOS ↑</th></tr></thead><tbody><tr><td>YourTTS</td><td>0.337</td><td>0.31</td><td>7.7</td><td>3.66±.07</td><td>3.02±.07</td></tr><tr><td>VALL-E</td><td>0.58</td><td>—</td><td>5.9</td><td>—</td><td>—</td></tr><tr><td>Make-A-Voice</td><td>0.498</td><td>0.45</td><td>5.7</td><td>3.74±.08</td><td>3.11±.06</td></tr><tr><td>NaturalSpeech2</td><td>0.62</td><td>0.55</td><td>2.3</td><td>3.83±.10</td><td>3.11±.10</td></tr><tr><td>SPEAR-TTS</td><td>0.56</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>Voicebox</td><td>0.681</td><td>0.66</td><td>1.9</td><td>—</td><td>—</td></tr><tr><td>UniAudio</td><td>0.708</td><td>0.56</td><td>2</td><td>3.81±.07</td><td>3.56±.10</td></tr></tbody></table></div><p>TTS原始錄音WER1.9、MOS3.99±.08。UniAudio的SIM-r與SMOS在列出的結果中較高，Voicebox的SIM-o與WER更好，NaturalSpeech2的MOS平均3.83、UniAudio3.81。這樣可以分別看到說話者相似度、可懂度與自然度。</p><div class=\"table-scroll\"><table><thead><tr><th>VC系統</th><th>SIM ↑</th><th>WER ↓</th><th>MOS ↑</th><th>SMOS ↑</th></tr></thead><tbody><tr><td>PPG-VC</td><td>0.78</td><td>12.3</td><td>3.41±.10</td><td>3.47±.10</td></tr><tr><td>YourTTS</td><td>0.719</td><td>10.1</td><td>3.61±.10</td><td>3.26±.10</td></tr><tr><td>Make-A-Voice</td><td>0.678</td><td>6.2</td><td>3.43±.09</td><td>3.47±.10</td></tr><tr><td>LM-VC</td><td>0.82</td><td>4.91</td><td>3.41±.08</td><td>3.17±.09</td></tr><tr><td>UniAudio</td><td>0.868</td><td>4.8</td><td>3.54±.07</td><td>3.56±.07</td></tr></tbody></table></div><p>VC在VCTK隨機選200組音訊配對；UniAudio的SIM、WER與SMOS較好，YourTTS的MOS平均3.61較高。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=29\">universal-audio-slides，PDF 第 29 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1040s\">原片 17:20</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=16\">uniaudio-icml，PDF 第 16 頁</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=17\">uniaudio-icml，PDF 第 17 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 29
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1040
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 16
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 17
+      }
+    ],
+    "original_pages": [
+      29
+    ],
+    "video_entry_seconds": 1040,
+    "example_groups": []
+  },
+  {
+    "id": "enhancement-extraction-and-singing-results",
+    "title": "去噪、抽取說話者與歌聲，各有自己的評分重點",
+    "html": "<div class=\"table-scroll\"><table><thead><tr><th>任務與系統</th><th>PESQ ↑</th><th>ViSQOL ↑</th><th>DNSMOS ↑</th><th>MOS ↑</th></tr></thead><tbody><tr><td>SE FullSubNet+</td><td>3.41</td><td>2.99</td><td>3.34</td><td>3.42±.08</td></tr><tr><td>SE SGMSE+</td><td>3.21</td><td>2.72</td><td>3.29</td><td>3.56±.08</td></tr><tr><td>SE UniAudio</td><td>2.63</td><td>2.44</td><td>3.66</td><td>3.68±.07</td></tr><tr><td>TSE SpeakerBeam</td><td>2.89</td><td>2.25</td><td>3.18</td><td>3.68±.10</td></tr><tr><td>TSE VoiceFilter</td><td>2.41</td><td>2.36</td><td>3.35</td><td>3.43±.09</td></tr><tr><td>TSE UniAudio</td><td>1.88</td><td>1.68</td><td>3.96</td><td>3.72±.06</td></tr></tbody></table></div><p>這裡依附錄Table14逐模型列出。UniAudio在DNSMOS與人工MOS較高，在PESQ、ViSQOL較低；作者把這種現象連到生成式模型的評測方式。主文Table3的FullSubNet+ MOS印3.56、SpeakerBeam印3.43，與附錄對應模型不同，兩版保留在原頁；正文選用有完整模型列的Table14。</p><div class=\"table-scroll\"><table><thead><tr><th>SVS系統</th><th>MOS ↑</th><th>SMOS ↑</th></tr></thead><tbody><tr><td>DiffSinger</td><td>3.94±.02</td><td>4.05±.06</td></tr><tr><td>Make-A-Voice</td><td>3.96±.03</td><td>4.04±.05</td></tr><tr><td>UniAudio</td><td>4.08±.04</td><td>4.04±.05</td></tr></tbody></table></div><p>歌聲測試使用M4Singer。這裡SMOS評音色、情緒與韻律風格；UniAudio的MOS平均最高，SMOS與兩個比較系統接近。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=29\">universal-audio-slides，PDF 第 29 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1040s\">原片 17:20</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=6\">uniaudio-icml，PDF 第 6 頁</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=17\">uniaudio-icml，PDF 第 17 頁</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=18\">uniaudio-icml，PDF 第 18 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 29
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1040
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 6
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 17
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 18
+      }
+    ],
+    "original_pages": [
+      29
+    ],
+    "video_entry_seconds": 1040,
+    "example_groups": []
+  },
+  {
+    "id": "text-sound-and-music-results",
+    "title": "音效與音樂，聲音品質和文字相關性一起看",
+    "html": "<div class=\"table-scroll\"><table><thead><tr><th>Text-to-sound系統</th><th>FAD ↓</th><th>KL ↓</th><th>OVL ↑</th><th>REL ↑</th></tr></thead><tbody><tr><td>DiffSound</td><td>7.8</td><td>6.53</td><td>—</td><td>—</td></tr><tr><td>AudioGen</td><td>2.55</td><td>2.5</td><td>63.84±2.1</td><td>72.12±1.8</td></tr><tr><td>Tango</td><td>3.61</td><td>2.59</td><td>66.2±1.7</td><td>68.57±1.5</td></tr><tr><td>Make-an-Audio2</td><td>2.13</td><td>2.49</td><td>61.52±1.6</td><td>69.9±1.5</td></tr><tr><td>AudioLDM</td><td>4.93</td><td>2.6</td><td>60.95±1.9</td><td>65.7±1.8</td></tr><tr><td>UniAudio</td><td>3.12</td><td>2.57</td><td>61.9±1.9</td><td>66.1±1.5</td></tr></tbody></table></div><p>音效採Clotho測試，AudioGen訓練資料包含Clotho，原表特別指出這個資料條件。UniAudio的FAD比Tango低，OVL與REL則低於Tango。</p><div class=\"table-scroll\"><table><thead><tr><th>Text-to-music系統</th><th>訓練音訊小時</th><th>FAD ↓</th><th>KL ↓</th><th>OVL ↑</th><th>REL ↑</th></tr></thead><tbody><tr><td>Riffusion</td><td>—</td><td>14.8</td><td>2.06</td><td>—</td><td>—</td></tr><tr><td>Mousai</td><td>—</td><td>7.5</td><td>1.59</td><td>—</td><td>—</td></tr><tr><td>MusicLM</td><td>280k</td><td>4</td><td>—</td><td>—</td><td>—</td></tr><tr><td>Noise2Music</td><td>280k</td><td>2.1</td><td>—</td><td>—</td><td>—</td></tr><tr><td>MusicGen</td><td>20k</td><td>4.52</td><td>1.41</td><td>73.28±1.5</td><td>71.28±1.7</td></tr><tr><td>UniAudio（Table16）</td><td>8k</td><td>3.65</td><td>1.87</td><td>67.85±1.70</td><td>70.0±1.5</td></tr></tbody></table></div><p>音樂使用MusicCaps評測。UniAudio的FAD低於MusicGen，MusicGen的KL、OVL與REL較好。不同模型的訓練資料量也在表中，讓讀者保留比較的條件。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=29\">universal-audio-slides，PDF 第 29 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1040s\">原片 17:20</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=18\">uniaudio-icml，PDF 第 18 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 29
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1040
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 18
+      }
+    ],
+    "original_pages": [
+      29
+    ],
+    "video_entry_seconds": 1040,
+    "example_groups": []
+  },
+  {
+    "id": "four-new-tasks-after-finetuning",
+    "title": "微調後，四種新任務怎麼接進來",
+    "html": "<p>Audio edit透過新task label加入指令與原音訊；dereverberation給帶殘響語音；Prompt TTS給風格文字加phoneme；speech edit在訓練時遮掉部分單字，讓模型依phoneme恢復內容，推論時遮要修改的區域再提供新詞。</p><div class=\"table-scroll\"><table><thead><tr><th>新任務</th><th>比較</th><th>UniAudio結果</th></tr></thead><tbody><tr><td>Audio edit整體</td><td>AUDIT FD20.78／KL.86</td><td>FD17.78／KL.77</td></tr><tr><td>Dereverberation</td><td>SGMSE+ PESQ2.87／DNSMOS3.42</td><td>PESQ2.13／DNSMOS3.51</td></tr><tr><td>Prompt TTS</td><td>GT MOS3.77±.07／SMOS3.85±.08</td><td>MOS3.61±.09／SMOS3.71±.09</td></tr><tr><td>Speech edit</td><td>整句TTS再生成 MCD6.98／MOS3.69±.08</td><td>MCD5.12／MOS3.82±.06</td></tr></tbody></table></div><p>Speech edit檢查替換、插入、刪除單字，每類從LibriTTS test-clean選10句。Dereverberation用LibriTTS與room impulse response合成約100小時訓練、1小時測試。這些任務都沿用原本已知的模態表示，新增的是條件與目標的組合。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=23\">universal-audio-slides，PDF 第 23 頁</a>、<a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=29\">universal-audio-slides，PDF 第 29 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1040s\">原片 17:20</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=7\">uniaudio-icml，PDF 第 7 頁</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=19\">uniaudio-icml，PDF 第 19 頁</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=20\">uniaudio-icml，PDF 第 20 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 23
+      },
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 29
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1040
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 7
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 19
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 20
+      }
+    ],
+    "original_pages": [
+      23,
+      29
+    ],
+    "video_entry_seconds": 1040,
+    "example_groups": []
+  },
+  {
+    "id": "editing-scratch-versus-finetune",
+    "title": "音效編輯拆開來看，才看得見哪個子任務受益",
+    "html": "<div class=\"table-scroll\"><table><thead><tr><th>Audio edit子任務</th><th>系統</th><th>FD ↓</th><th>KL ↓</th></tr></thead><tbody><tr><td>Adding</td><td>AUDIT</td><td>21.8</td><td>0.92</td></tr><tr><td>Adding</td><td>UniAudio scratch</td><td>20.2</td><td>0.99</td></tr><tr><td>Adding</td><td>UniAudio fine-tune</td><td>19.69</td><td>0.934</td></tr><tr><td>Dropping</td><td>AUDIT</td><td>22.4</td><td>0.95</td></tr><tr><td>Dropping</td><td>UniAudio scratch</td><td>27.76</td><td>1.38</td></tr><tr><td>Dropping</td><td>UniAudio fine-tune</td><td>23.1</td><td>1.1</td></tr><tr><td>Super-resolution</td><td>AUDIT</td><td>18.14</td><td>0.73</td></tr><tr><td>Super-resolution</td><td>UniAudio scratch</td><td>11.51</td><td>0.29</td></tr><tr><td>Super-resolution</td><td>UniAudio fine-tune</td><td>10.54</td><td>0.289</td></tr></tbody></table></div><p>微調比從頭訓練，在三個子任務的兩項指標都改善。與AUDIT相比，dropping的FD與KL仍較高；adding的FD較低、KL略高；super-resolution兩項較低。主文整體分數與子任務表各自保留，讓改進出現在哪裡可以直接查。</p><p>其他新任務也有scratch對照：去殘響PESQ1.23→2.13、DNSMOS3.18→3.51；Prompt TTS的SMOS3.67→3.71、MOS3.62→3.61。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=29\">universal-audio-slides，PDF 第 29 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1040s\">原片 17:20</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=19\">uniaudio-icml，PDF 第 19 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 29
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1040
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 19
+      }
+    ],
+    "original_pages": [
+      29
+    ],
+    "video_entry_seconds": 1040,
+    "example_groups": []
+  },
+  {
+    "id": "single-task-versus-multitask",
+    "title": "一起訓練的好處，用同任務模型來對照",
+    "html": "<p>作者另訓練每個任務自己的單任務版本，與共同模型比較。下面把Table20的全部任務保留下來，用箭頭表示single→multi。</p><div class=\"table-scroll\"><table><thead><tr><th>任務</th><th>客觀指標：single→multi</th><th>人工評分平均：single→multi</th></tr></thead><tbody><tr><td>TTS</td><td>SIM .64→.71；WER2.4→2.0</td><td>MOS3.77→3.81；SMOS3.46→3.56</td></tr><tr><td>VC</td><td>SIM .84→.87；WER5.4→4.8</td><td>MOS3.45→3.54；SMOS3.44→3.56</td></tr><tr><td>SE</td><td>PESQ2.35→2.63；ViSQOL2.30→2.44；DNSMOS3.45→3.66</td><td>MOS3.65→3.68</td></tr><tr><td>TSE</td><td>PESQ1.97→1.88；ViSQOL1.61→1.68；DNSMOS3.90→3.96</td><td>MOS3.58→3.72</td></tr><tr><td>SVS</td><td>—</td><td>MOS4.14→4.08；SMOS4.02→4.04</td></tr><tr><td>Text-to-sound</td><td>FAD3.84→3.12；KL2.7→2.6</td><td>OVL60→61.9；REL61.2→66.1</td></tr><tr><td>Text-to-music</td><td>FAD5.24→3.65；KL1.8→1.9</td><td>OVL64.4→67.9；REL66.2→70</td></tr><tr><td>Audio edit</td><td>FD19.82→17.78；KL.92→.77</td><td>—</td></tr><tr><td>Dereverberation</td><td>PESQ1.23→2.13；DNSMOS3.18→3.51</td><td>—</td></tr><tr><td>Prompt TTS</td><td>—</td><td>MOS3.62→3.61；SMOS3.67→3.71</td></tr><tr><td>Speech edit</td><td>MCD5.26→5.12</td><td>MOS3.73→3.82</td></tr></tbody></table></div><p>共同訓練在多數欄位改善；TSE的PESQ、SVS與PromptTTS的MOS、音樂KL有反向變化。這組結果支持多任務共享資訊的價值，也讓讀者知道這個價值具體反映在哪些指標。</p><figure><a href=\"assets/frames/ExDfqz8NfnE/frame-001040.webp\"><img src=\"assets/frames/ExDfqz8NfnE/frame-001040.webp\" alt=\"單任務與多任務比較的第一階段圖\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>這一幀只揭露共同訓練比較；下一幀再加入資料規模實驗。正文用完整Table20補上投影片沒有列出的欄位。 <a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1040s\">原片 17:20</a></figcaption></figure><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=29\">universal-audio-slides，PDF 第 29 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1040s\">原片 17:20</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=6\">uniaudio-icml，PDF 第 6 頁</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=21\">uniaudio-icml，PDF 第 21 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 29
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1040
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 6
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 21
+      }
+    ],
+    "original_pages": [
+      29
+    ],
+    "video_entry_seconds": 1040,
+    "example_groups": []
+  },
+  {
+    "id": "cross-domain-transfer",
+    "title": "加語音與音效資料，音樂生成也有變化",
+    "html": "<p>跨領域消融固定其他設定，只改訓練資料組合，再測text-to-music。這樣直接檢查講者一開始提出的問題：其他聲音領域能否提供有用的知識。</p><div class=\"table-scroll\"><table><thead><tr><th>訓練資料</th><th>FAD ↓</th><th>KL ↓</th><th>OVL ↑</th><th>REL ↑</th></tr></thead><tbody><tr><td>Music</td><td>5.24</td><td>1.8</td><td>64.4±2.1</td><td>66.2±2.4</td></tr><tr><td>Music+Sound</td><td>4.35</td><td>1.93</td><td>65.8±1.9</td><td>66.5±2.3</td></tr><tr><td>Music+Speech</td><td>4.66</td><td>1.97</td><td>64.9±1.7</td><td>67.6±2.0</td></tr><tr><td>Music+Sound+Speech</td><td>3.65</td><td>1.9</td><td>67.9±1.8</td><td>70.0±1.5</td></tr></tbody></table></div><p>加入其他領域後，OVL、REL與FAD改善，KL從music-only的1.80升到1.90–1.97。附錄另外測聲音與語音：Sound加Music的FAD3.84→3.42、KL2.70→2.66；Speech加Music的WER仍2.40、SIM.64→.65。結果顯示跨域資料能在部分評測提供幫助，各指標的反應可以不同。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=4\">universal-audio-slides，PDF 第 4 頁</a>、<a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=29\">universal-audio-slides，PDF 第 29 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1040s\">原片 17:20</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=8\">uniaudio-icml，PDF 第 8 頁</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=25\">uniaudio-icml，PDF 第 25 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 4
+      },
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 29
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1040
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 8
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 25
+      }
+    ],
+    "original_pages": [
+      4,
+      29
+    ],
+    "video_entry_seconds": 1040,
+    "example_groups": [
+      "U08"
+    ]
+  },
+  {
+    "id": "data-scaling-results",
+    "title": "資料減半、減到四分之一，表現怎麼走",
+    "html": "<p>Figure5對每個任務均勻抽樣，把資料減為1/2與1/4，再和完整資料比較。這裡直接列三種資料量的結果。音效與音樂兩組的原圖KL/FAD文字互換，本表依Table16對應的數值名稱列出。</p><div class=\"table-scroll\"><table><thead><tr><th>任務／指標</th><th>完整資料</th><th>1/2資料</th><th>1/4資料</th></tr></thead><tbody><tr><td>TTS SIM ↑</td><td>0.71</td><td>0.6</td><td>0.57</td></tr><tr><td>TTS WER ↓</td><td>2</td><td>3.2</td><td>3.9</td></tr><tr><td>VC SIM ↑</td><td>0.86</td><td>0.84</td><td>0.8</td></tr><tr><td>VC WER ↓</td><td>4.8</td><td>5.3</td><td>5.9</td></tr><tr><td>SE PESQ ↑</td><td>2.65</td><td>2.48</td><td>2.07</td></tr><tr><td>SE DNSMOS ↑</td><td>3.66</td><td>3.3</td><td>3.2</td></tr><tr><td>TSE PESQ ↑</td><td>1.75</td><td>1.23</td><td>1.2</td></tr><tr><td>TSE DNSMOS ↑</td><td>3.96</td><td>3.6</td><td>3.5</td></tr><tr><td>Sound FAD ↓（圖上標KL）</td><td>3.12</td><td>5.29</td><td>5.75</td></tr><tr><td>Sound KL ↓（圖上標FAD）</td><td>2.57</td><td>2.96</td><td>3.03</td></tr><tr><td>Music FAD ↓（圖上標KL）</td><td>3.65</td><td>5.41</td><td>9.28</td></tr><tr><td>Music KL ↓（圖上標FAD）</td><td>1.87</td><td>1.96</td><td>2.39</td></tr><tr><td>SVS MCD ↓</td><td>6.26</td><td>6.68</td><td>7.16</td></tr></tbody></table></div><p>完整資料在這些列中都朝較好的方向。這支持增加可用資料的效果；結尾有人進一步問是否出現新能力，講者會把觀察到的分數改善與尚未觀察到的emergence分開回答。</p><figure><a href=\"assets/frames/ExDfqz8NfnE/frame-001050.webp\"><img src=\"assets/frames/ExDfqz8NfnE/frame-001050.webp\" alt=\"多任務與完整資料、半資料、四分之一資料的兩張圖\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>這一幀的下方scaling圖已完整顯示。上圖改變任務共享方式，下圖改變資料量，各自回答不同的實驗問題。 <a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1050s\">原片 17:30</a></figcaption></figure><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=29\">universal-audio-slides，PDF 第 29 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1050s\">原片 17:30</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=8\">uniaudio-icml，PDF 第 8 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 29
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1050
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 8
+      }
+    ],
+    "original_pages": [
+      29
+    ],
+    "video_entry_seconds": 1050,
+    "example_groups": []
+  },
+  {
+    "id": "after-adding-new-tasks",
+    "title": "加新任務後，回頭測原本七種任務",
+    "html": "<p>Figure6比較加入四種新任務之前與之後。下面保留完整前後數值；原圖音效／音樂的KL、FAD標籤同樣互換，這裡依原論文其他表的數值對應標示。</p><div class=\"table-scroll\"><table><thead><tr><th>任務／指標</th><th>微調前</th><th>微調後</th></tr></thead><tbody><tr><td>TTS SIM ↑</td><td>0.71</td><td>0.71</td></tr><tr><td>TTS WER ↓</td><td>2</td><td>2</td></tr><tr><td>VC SIM ↑</td><td>0.86</td><td>0.85</td></tr><tr><td>VC WER ↓</td><td>4.8</td><td>4.9</td></tr><tr><td>SE PESQ ↑</td><td>2.65</td><td>2.63</td></tr><tr><td>SE ViSQOL ↑</td><td>2.36</td><td>2.44</td></tr><tr><td>SE DNSMOS ↑</td><td>3.66</td><td>3.6</td></tr><tr><td>TSE PESQ ↑</td><td>1.75</td><td>1.88</td></tr><tr><td>TSE ViSQOL ↑</td><td>1.69</td><td>1.68</td></tr><tr><td>TSE DNSMOS ↑</td><td>3.96</td><td>3.86</td></tr><tr><td>Sound FAD ↓</td><td>3.12</td><td>3.12</td></tr><tr><td>Sound KL ↓</td><td>2.57</td><td>2.59</td></tr><tr><td>Music FAD ↓</td><td>3.65</td><td>3.68</td></tr><tr><td>Music KL ↓</td><td>1.87</td><td>1.91</td></tr><tr><td>SVS MOS ↑</td><td>4.08</td><td>4.02</td></tr><tr><td>SVS SMOS ↑</td><td>4.04</td><td>3.98</td></tr></tbody></table></div><p>舊任務大多維持接近的分數，也有小幅上升或下降。作者用這組觀察支持持續加入任務的做法；微調設計包含前述任務資料重平衡。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=29\">universal-audio-slides，PDF 第 29 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1050s\">原片 17:30</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=20\">uniaudio-icml，PDF 第 20 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 29
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1050
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 20
+      }
+    ],
+    "original_pages": [
+      29
+    ],
+    "video_entry_seconds": 1050,
+    "example_groups": []
+  },
+  {
+    "id": "model-scale-and-expressive-speech",
+    "title": "模型大小與額外語音測試",
+    "html": "<p>審稿期間的Table22固定訓練資料，改模型大小。原表Small與Medium都印200M，本篇沿用原標記，直接比較列出的模型配置與結果。</p><div class=\"table-scroll\"><table><thead><tr><th>原表模型名稱</th><th>TTS SIM ↑</th><th>VC SIM ↑</th><th>TSE DNSMOS ↑</th><th>SE DNSMOS ↑</th><th>Sound FAD ↓</th><th>Music FAD ↓</th></tr></thead><tbody><tr><td>Small (200M)</td><td>0.619</td><td>0.85</td><td>3.7</td><td>3.49</td><td>4.03</td><td>5.72</td></tr><tr><td>Medium (200M)</td><td>0.64</td><td>0.857</td><td>3.79</td><td>3.52</td><td>3.89</td><td>5.06</td></tr><tr><td>Large (1B)</td><td>0.708</td><td>0.868</td><td>3.96</td><td>3.66</td><td>3.65</td><td>4.31</td></tr></tbody></table></div><p>額外的SwitchBoard測80位說話者，每位兩段，第一段當prompt、第二段當目標；重做的VALL-E SIM.71，UniAudio.77。RAVDESS用24位演員×8種情緒，共192段，prompt取同說話者、同情緒的另一段：VALL-E MCD4.84、情緒分類ACC60.4；UniAudio4.42、68.7；原始錄音ACC87.2。</p><p>這些測試把「說話者像不像」與「情緒是否跟上prompt」進一步拉開檢查。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=29\">universal-audio-slides，PDF 第 29 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1050s\">原片 17:30</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=25\">uniaudio-icml，PDF 第 25 頁</a>；<a href=\"sources/papers/20261123-speech-codecs-dialogue-full-uniaudio-icml.pdf#page=26\">uniaudio-icml，PDF 第 26 頁</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 29
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1050
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 25
+      },
+      {
+        "source": "scd2024-uniaudio-icml",
+        "page": 26
+      }
+    ],
+    "original_pages": [
+      29
+    ],
+    "video_entry_seconds": 1050,
+    "example_groups": []
+  },
+  {
+    "id": "qa-emergent-capabilities",
+    "title": "問答：資料變多之後，有觀察到新能力嗎",
+    "html": "<p>主持人接續前一位講者的觀察，問Dongchao是否看到audio language model的emergent capability，以及怎麼讓它出現。Dongchao回答，資料規模增加時能得到更好的表現；以自己當時的實驗，他還沒有觀察到很明確的新興能力，猜測資料規模可能還不夠大。</p><p>這個回答讓演講中的scaling結果有了適當的解讀範圍：表格展示既有任務指標隨資料量改善，講者對「突然能做先前做不到的事」則仍在探索。閱讀時把實驗觀察與他的下一步假設各自記下。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=29\">universal-audio-slides，PDF 第 29 頁</a>、<a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=31\">universal-audio-slides，PDF 第 31 頁</a>、<a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=32\">universal-audio-slides，PDF 第 32 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1120s\">原片 18:40</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 29
+      },
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 31
+      },
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 32
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1120
+      }
+    ],
+    "original_pages": [
+      29,
+      31,
+      32
+    ],
+    "video_entry_seconds": 1120,
+    "example_groups": []
+  },
+  {
+    "id": "qa-emotion-and-accent",
+    "title": "問答：情緒、口音，該怎麼留在碼字裡",
+    "html": "<p>聽眾問，下一代audio codec怎麼保留emotion、accent這些paralinguistic資訊。講者把焦點放在「如何呈現，讓語言模型容易建模」：直接codec學到的資訊還需要整理成適合模型利用的形式。</p><p>他提出一個方向：量化SSL representation，再用decoder還原波形；量化過程加入有監督的loss，針對想保留的資訊提供學習訊號。若目標是情緒或口音，設計時就要選擇能引導這些資訊的監督與評測，觀察它們在token表示中是否仍可用。</p><p>這段回答也把前面的semantic／consistency loss連了回來：每個輔助目標都在告訴codec，除了重建聲音，還有哪些資訊值得以較容易讀取的方式留下。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=14\">universal-audio-slides，PDF 第 14 頁</a>、<a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=16\">universal-audio-slides，PDF 第 16 頁</a>、<a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=31\">universal-audio-slides，PDF 第 31 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1200s\">原片 20:00</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 14
+      },
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 16
+      },
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 31
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1200
+      }
+    ],
+    "original_pages": [
+      14,
+      16,
+      31
+    ],
+    "video_entry_seconds": 1200,
+    "example_groups": []
+  },
+  {
+    "id": "qa-semantic-tokens-for-music",
+    "title": "問答：音樂也會有semantic token嗎",
+    "html": "<p>最後一題問：語音有semantic與acoustic token，音效或音樂是否也能做相似分工，單層語意表示是否足夠。講者回答可以往這個方向做，提到MusicLM會用音樂資料訓練自監督表示，再取得音樂的semantic token。</p><p>他把建立通用semantic token列為值得做的方向。這裡的「語意」會跟著音訊類型改變：語音可能關注內容，音樂則要由音樂資料與任務定義有用的結構。演講提出方向，後續還要用適合該模態的表示與任務實驗去設計。</p><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=31\">universal-audio-slides，PDF 第 31 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1300s\">原片 21:40</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 31
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1300
+      }
+    ],
+    "original_pages": [
+      31
+    ],
+    "video_entry_seconds": 1300,
+    "example_groups": []
+  },
+  {
+    "id": "where-the-two-lines-meet",
+    "title": "回到一開始：什麼表示，配什麼模型",
+    "html": "<p>前半場從codec走到Llama詞彙：少量token、重建品質、語意資訊和可預測性需要一起設計。LLM-Codec用多尺度、固定詞彙向量與輔助loss，讓音訊能接上既有語言模型的few-shot介面。</p><p>後半場從任務格式走到CodecFormer：把條件和目標整理成共同序列，再利用「幀與幀、同幀各層」的結構處理長音訊。原論文的表格顯示效率、跨任務共享和資料規模的實際變化，也留下各指標不同方向的結果。</p><p>結尾提出兩個後續方向：繼續改善codec，使表示更精簡、完整且有語意；生成模型則可探索diffusion-based pretraining，或結合LM與diffusion。閱讀完這篇，再看Moshi的時間／深度Transformer與Mimi，就會看見同一組音訊token問題如何進入即時對話。</p><figure><a href=\"assets/frames/ExDfqz8NfnE/frame-001100.webp\"><img src=\"assets/frames/ExDfqz8NfnE/frame-001100.webp\" alt=\"表示與建模兩條線的結論\" loading=\"lazy\" width=\"1280\" height=\"720\"></a><figcaption>完整結論同時保留codec設計與生成模型路線。這兩項選擇會共同決定後面模型看到的資訊、序列長度與推論方式。 <a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1100s\">原片 18:20</a></figcaption></figure><p class=\"source-note\"><a href=\"sources/pdf/20261123-speech-codecs-dialogue-full-universal-audio-slides.pdf#page=31\">universal-audio-slides，PDF 第 31 頁</a>；<a href=\"https://www.youtube.com/watch?v=ExDfqz8NfnE&amp;t=1100s\">原片 18:20</a></p>",
+    "source_refs": [
+      {
+        "source": "scd2024-universal-audio-slides",
+        "page": 31
+      },
+      {
+        "source": "scd2024-universal-audio-video",
+        "seconds": 1100
+      }
+    ],
+    "original_pages": [
+      31
+    ],
+    "video_entry_seconds": 1100,
+    "example_groups": []
+  }
+]

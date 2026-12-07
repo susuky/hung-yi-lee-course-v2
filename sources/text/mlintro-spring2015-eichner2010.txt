@@ -1,0 +1,2478 @@
+PAGE 1
+ETH Zurich, D-ITET, BIWI
+Technical Report No 272
+2D Articulated Human Pose Estimation and Retrieval in (Almost)
+Unconstrained Still Images
+M. Eichner, M. Marin-Jimenez, A. Zisserman, V. Ferrari
+Abstract We present a technique for estimating the spatial
+layout of humans in still images – the position of the head,
+torso and arms. The theme we explore is that once a per-
+son is localized using an upper body detector, the search
+for their body parts can be considerably simpliﬁed using
+weak constraints on position and appearance arising from
+that detection. Our approach is capable of estimating upper
+body pose in highly challenging uncontrolled images, with-
+out prior knowledge of background, clothing, lighting, or
+the location and scale of the person in the image. People are
+only required to be upright and seen from the front or the
+back (not side).
+We evaluate the stages of our approach experimentally
+using ground truth layout annotation on a variety of chal-
+lenging material, such as images from the PASCAL VOC
+2008 challenge and video frames from TV shows and fea-
+ture ﬁlms.
+We also propose and evaluate techniques for searching a
+video dataset for people in a speciﬁc pose. To this end, we
+develop three new pose descriptors and compare their clas-
+M. Eichner
+ETH Zurich
+E-mail: eichner(AT)vision.ee.ethz.ch
+M. Marin-Jimenez
+University of Cordoba
+E-mail: mjmarin(AT)uco.es
+A. Zisserman
+University of Oxford
+E-mail: az(AT)robots.ox.ac.uk
+V. Ferrari
+ETH Zurich
+E-mail: ferrari(AT)vision.ee.ethz.ch
+siﬁcation and retrieval performance to two baselines built on
+state-of-the-art object detection models.
+Keywords articulated human pose estimation search
+retrieval
+1 Introduction
+Our goal is to automatically detect and estimate the 2D pose
+of humans in images under the uncontrolled imaging con-
+ditions typical of amateur photos, movies and TV shows
+(ﬁg. 1). Such images are often very cluttered and people may
+appear at any scale; illumination varies over a diverse palette
+of lighting conditions; contrast may be poor and motion blur
+from camera movement (in videos) or shake (in photos) can
+also be present (ﬁg. 8, 12, 19, 21). A person’s appearance is
+unconstrained, as she can wear any kind of clothing, short or
+long sleeves, and any colors/textures. In this work 2D pose
+refers to the image position of the head, torso and limbs.
+There are numerous reasons why detecting humans and
+obtaining their pose is useful. A fundamental one is that of-
+ten the pose, or a pose sequence, characterizes a person’s
+attitude or action. More generally, applications range from
+video understanding and search through to surveillance. In-
+deed 2D human segmentation is often the ﬁrst step in deter-
+mining 3D human pose from individual frames [1, 26].
+In this work we focus on human upper-bodies only, as
+they convey the majority of information necessary to rec-
+ognize the actions carried out by a person. Moreover, TV
+shows and feature ﬁlms usually consist of close-ups or medium-
+shots where legs stay outside the visible frame.
+The method we present is for general still images as it
+requires no prior knowledge of the background, clothing,
+
+
+PAGE 2
+2
+(b)
+(c)
+(a)
+Fig. 1 Objective of this work. (a) Input image. (b) Soft-labeling of
+pixels to body parts or background. Red indicates torso, blue upper
+arms, green lower arms and head. Brighter pixels are more likely to
+belong to a part. Color planes are added up, so that yellow indicates
+overlap between lower-arm and torso, purple between upper-arm and
+torso, and so on. (c) Stickman representation of pose, obtained by ﬁt-
+ting straight line segments to the segmentations in (b). For enhanced
+visibility, the lower arms are in yellow and the head is in purple.
+lighting, or the location and scale of the people in the image.
+We assume very little about the pose of a person – only that
+they are upright and in near frontal or rear viewpoints. This
+requirement is rather weak, as the vast majority of people in
+photographs and movies appear upright. Importantly, there
+is no constraint on the pose of the arms. The main theme of
+the paper is that from an upper body detection we can derive
+valuable information about the layout and appearance of the
+person, and this can be employed to reduce the search for
+their 2D pose (and consequently increase the chances of a
+correct estimate). For example, we know the scale and ap-
+proximate location of the head and torso. Moreover, we can
+estimate good person- and image-speciﬁc appearance mod-
+els, which is very important for pictorial structures whose
+success depends critically on having good appearance mod-
+els.
+The proposed method supports a variety of poses, such
+as arms folded over the torso or stretching outwards. Start-
+ing from the estimated pose, various pose representations
+can be derived, such as a soft-labeling of every pixel as be-
+longing to a particular body part or the background (ﬁg. 1b);
+or the ‘stickman’ [10] of ﬁgure 1c, indicating the location,
+orientation, and size of body parts.
+As an application of human pose estimation (HPE), we
+present here a retrieval system based on poses, which is able
+to retrieve video shots containing a particular pose from a
+data set of videos. The pose is speciﬁed by a single query
+frame and we can retrieve shots containing that pose for
+different people, lighting, clothing, scale and backgrounds.
+Being able to search video material by pose provides yet
+another access mechanism over searching for shots contain-
+ing a particular object or location [60], person [4, 43, 61],
+action [7, 40], object category or scene category (e.g. in-
+doors/outdoors).
+The paper has two main parts. In sections 2 to 8 we
+present and evaluate our human pose estimation algorithm,
+and then in the second part we focus on an application called
+pose search (sec. 9 onwards). In section 2 we summarize
+previous works related to HPE and deﬁne concepts on which
+we build. Section 3 describes our model and outlines the
+processing pipeline. The building blocks of our HPE ap-
+proach are detailed in sections 4 to 7. In section 8 we un-
+dertake a comprehensive evaluation of the HPE algorithm,
+and compare experimentally to [3]. In section 9 we deﬁne
+and evaluate the pose search task, based on the presented
+HPE algorithm. In the last section we conclude and propose
+possible extensions to our work.
+Preliminary versions of several parts of this work were
+published in [15, 22, 23].
+2 Background and Related Works
+The literature on 2D human pose estimation in still images
+and videos is vast, and dates back as far as [24, 29]. Both
+bottom-up [27, 42, 51] and top-down approaches [19, 44]
+have been proposed. Methods trying to recover the spatial
+conﬁguration of a human include: matching the entire hu-
+man shape [25, 45], assembling poses from segmentations [51],
+relying on detected skin color regions [27, 42], and exploit-
+ing contours/gradients to model the shape of body parts [3,
+36, 49]. Both exact and approximate inference schemes have
+been proposed depending on the model structure. For ex-
+act inference, tree structured graphs have been extensively
+used [19, 49, 52], whereas for approximate inference, MCMC
+sampling [42, 51], loopy belief propagation [57], linear pro-
+gramming [30], or integer quadratic programming [51] al-
+gorithms have been employed.
+In this section we focus our attention on works most sim-
+ilar in spirit to ours, i.e. those based on pictorial structures.
+We give special attention to the human parsing technique
+of Ramanan [49], on which we build directly. Early appli-
+cations of PS succeeded for naked humans on uncluttered
+backgrounds [29]. For more challenging images with natural
+backgrounds and people in unknown clothing it is important
+to have good appearance models. Many previous works have
+put great care in estimating them [9, 19, 49, 50]. The most
+reliable way, but the least automatic, is to derive the appear-
+ance models from manually segmented parts in a few video
+frames [9]. Another approach is to apply background sub-
+traction, and use the number of foreground pixels at a given
+position as a unary potential [19, 37, 38]. The strike-a-pose
+work [50] searches all frames for a predeﬁned characteris-
+tic pose, easier to detect than a general pose. In this pose
+all parts are visible and don’t overlap, enabling the learning
+of good appearance models, which are then used to estimate
+pose in all other frames (assuming stable part appearance
+over time).
+The above strategies cannot be applied to a single im-
+age as they require video. The best known automatic method
+for obtaining person-speciﬁc appearance models from a sin-
+gle image, without prior knowledge of the background, is
+the one of Ramanan [49], described in detail in sec. 2.2. It
+
+
+PAGE 3
+3
+ﬁrst tries an initial pose estimation using only generic fea-
+tures, i.e. edges, and then repeat the process with appear-
+ance models built on the pose from the initial estimation
+(ﬁg. 2). This image parsing technique was a big advance to-
+wards estimating the pose of people with unknown appear-
+ance (clothing, poses) from a single image. Recent advances
+in HPE include using adaptive pose priors [54] or sophisti-
+cated image features for detecting body parts, based on gra-
+dients [3, 33, 36, 59] or color segmentation [32].
+Our pose search application is related to action recog-
+nition. The methods we develop are human-centric, as we
+explicitly detect people in the image and represent the spa-
+tial conﬁguration of their body parts. This is complemen-
+tary to recent works on recognizing actions using low level
+spatio-temporal features [7, 14, 40, 41, 46] (e.g. shapes from
+silhouettes [7], histograms of oriented gradients and opti-
+cal ﬂow extracted densely [40], interest points [41, 46]).
+There also exist a few works operating at an intermediate
+level, i.e. detecting people and then describing their action
+with low-level spatio-temporal features [18]. Our human-
+centric representations can provide the starting point for ac-
+tion recognition using 2D silhouettes [28] or motion history
+images [8].
+As mentioned above, our approach is based on the im-
+age parsing algorithm of [49] which employs the Pictorial
+Structures framework introduced in [19]. In the rest of this
+section we review both concepts.
+2.1 Pictorial Structure Model
+We brieﬂy review here the general framework of pictorial
+structures for human pose estimation.
+A person’s body parts are represented by a conditional
+random ﬁeld. Typically, parts li are rectangular image patches
+and their position is parametrized by location (x,y), orien-
+tation θ, scale s, and sometimes foreshortening [9, 19]. The
+posterior of a conﬁguration of parts L = {li} given an image
+I is
+P(L|I,Θ) ∝exp
+ 
+∑
+(i,j)∈E
+Ψ(li,lj)+∑
+i
+Φ(I|li,Θ)
+!
+(1)
+The unary potential Φ(I|li,Θ) corresponds to the local
+image evidence for a part in a particular position (likeli-
+hood). It depends on appearance models Θ describing how
+parts should look like. It computes the dissimilarity between
+the image patch at li and the appearance model for part i. The
+appearance models are parameters of the Pictorial Structures
+and must be provided by an external mechanism.
+The pairwise potentialΨ(li,lj) corresponds to a prior on
+the relative position of parts. It embeds kinematic constraints
+(e.g. the upper arms must be attached to the torso) and, in a
+…
+a
+b
+c
+d
+e
+f
+iter 1
+iter 2
+Fig. 2 Ramanan’s image parsing algorithm. a) input image, b)
+edges, c) edge templates, d) initial pose soft-estimates after using
+generic edge-template models only, e-f) reﬁned pose soft-estimates af-
+ter using both generic and person-speciﬁc models
+few works, other relations such as a smooth contour connec-
+tion between parts [55], occlusion constraints [57] or coor-
+dination between physically unconnected parts [37] (e.g. left
+leg and right arm of a walking person). In many works the
+model structure E is a tree [19, 22, 49, 50, 52], which en-
+ables efﬁcient exact inference, though some works have ex-
+plored more complex topologies [5, 9, 37, 57, 58, 62, 63, 66]
+or even fully connected models [64].
+Inference returns the single most probable conﬁguration
+L∗[5, 19], or posterior marginal distributions over the posi-
+tion of each part [22, 49].
+2.2 Image Parsing [49]
+In Ramanan’s work [49], body parts li are oriented patches
+of ﬁxed size, with position parametrized by location (x,y)
+and orientation θ. They are tied together using eq. (1) into a
+tree structure E with edges Ψ(li,l j) carrying kinematic con-
+straints of the form
+ψ(li,l j) = αT
+i bin(li −lj)
+(2)
+where bin(·) is a vectorized count of spatial and angular his-
+togram bins and li −l j is the relative distance between part
+i and part j in the coordinate system of the joint between
+them (hence actually redeﬁning the ’-’ operator locally for
+this sentence). Here αi is a model parameter that favors cer-
+tain (relative) spatial and angular bins for part i with respect
+to its parent. This enables capturing more complex distribu-
+tions than Gaussian priors [3, 19]. The αi are used for the
+relative orientation component of Ψ which is an arbitrary
+multinomial distribution, whereas the relative position (x,y)
+component of Ψ is a truncated cost that has a uniform value
+close to the joint location and +∞everywhere else. In sec-
+tion 7 we will detail how to perform efﬁcient inference in
+this model.
+Since the parts’ appearances are initially unknown, Ra-
+manan [49] proposes an iterative Image parsing procedure
+(ﬁg. 2). In a ﬁrst iteration, the unary potential Φ only consid-
+ers image edges, with part templates that are person-independent.
+After inference, a soft-segmentation for each body part is
+obtained from the resulting marginal distribution over the
+part position, by convolving it with a rectangle representing
+
+
+PAGE 4
+4
+Y
+Y
+l h
+l t
+Y
+l lla
+l
+l lua
+l rua
+Y
+Y
+rla
+(a)
+(b)
+(x,y)
+Ψ
+Θ
+Fig. 3 Pictorial Structures models. Each node represents a body part
+(h: head, t: torso, left/right upper/lower arms lua, rua, lla, rla). (a) The
+kinematic tree includes edges between every two body parts which are
+physically connected in the human body. (b) Cardboard representation
+where body parts are rectangular patches, parametrized by position
+(x,y) and orientation θ, connected by kinematic priors Ψ.
+the body part. Part appearance models represented by color
+histograms are then derived from the soft-segmentations. Fi-
+nally, inference is repeated with an extended Φ which in-
+cludes both person-independent edge templates and the newly
+acquired color models, which are speciﬁc to this particular
+person and image.
+In this scheme, the ﬁrst inference stage is the mechanism
+to obtain appearance models. Unfortunately, the edge-based
+model is not speciﬁc enough and the ﬁrst inference stage
+typically fails in the presence of somewhat cluttered back-
+ground leading to poor appearance models and, eventually,
+incorrect pose estimation.
+3 The Human Upper Body Model in Overview
+In this section we describe our model and introduce the key
+theme of this work: how we can beneﬁt from a generic upper
+body detection for restricting the position and appearance of
+the body parts of a person in a particular image. We also give
+an overview of the algorithm to ﬁt the model to a test image
+(inference). The following sections then elaborate on the ﬁt-
+ting and on how the model is learnt at the various levels.
+3.1 Beneﬁting from an upper-body detection
+The general idea behind our approach to HPE is to exploit
+the fact that in the vast majority of amateur photos, movies
+or TV shows, people appear roughly upright, i.e. their head
+is above their torso. This underpins the design of the helpful
+preprocessing stages such as upper-body detection (sec. 4)
+and foreground highlighting (sec. 5). The former ﬁnds an
+approximate position of people in the image and the latter
+removes background clutter around them. Moreover, we de-
+velop orientation priors which naturally emerge out of the
+head-above-torso assumption (see below) and even derive
+person-speciﬁc appearance models out of part segmentation
+priors learnt with respect to the detection window (sec. 6).
+All these innovations progressively reduce the search space
+for body parts and greatly facilitate the task of Pictorial Struc-
+tures inference.
+3.2 Model description
+Our upper body Pictorial Structures model consists of 6 body
+parts, namely torso, head, upper and lower arms connected
+in a tree structure by the kinematic priors Ψ(li,l j) (ﬁg. 3a).
+We base the model on [49] (ﬁg. 3b) and extend it with orien-
+tation priors described next in this section. We also reduce
+the spatial extent of the kinematic prior Ψ, to specialize it
+for near-frontal and near-rear views.
+Orientation priors. Here, we show how the upright assump-
+tion can be directly exploited inside the Pictorial Structures
+model (sec. 2.1).
+We extend the model (1) by adding priorsϒ(lhead),ϒ(ltorso)
+requiring the orientation of the torso and head to be near-
+vertical:
+P(L|I) ∝exp
+
+∑
+(i,j)∈E
+Ψ(li,l j)+∑
+i
+Φ(li)+ϒ(lhead)+ϒ(ltorso)
+
+(3)
+ϒ(·) gives uniform probability to a few values of θ around
+vertical, and zero probability to other orientations. This re-
+duces the search space for torso and head, thus improving
+the chances that they will be correctly estimated. Moreover,
+it also beneﬁts the pose estimation for the arms, because the
+torso induces constraints on their position through the kine-
+matic prior Ψ.
+3.3 Fitting the model
+Here we describe how the model is ﬁtted to novel test im-
+ages. This process can be summarized in the following stages
+(ﬁg. 4):
+1. Human detection and tracking. We start by detecting
+human upper-bodies in every image, using a sliding win-
+dow detector based on the part-based model of [20]. If video
+frames are processed, then we associate detections over time
+and each resulting track connects the detections of a differ-
+ent person in every shot.
+Detections carry information about the rough position
+and scale of people in the image. This reduces the search
+space by setting bounds on the possible (x,y) locations of
+the body parts and by ﬁxing their scale, thus removing a
+dimension of the Pictorial Structures’ state space entirely. In
+practice, for each detected person the state space is reduced
+to a region of the image around the detection, covering the
+possible arms extent of the person (ﬁg. 4.1).
+
+
+PAGE 5
+5
+torso
+head
+lower arms
+upper arms
+c
+B
+B
+B
+F
+F
+F
+U
+U
+1
+3
+4
+b)
+(a)
+(c)
+(a)
+(b)
+(d)
+(c)
+(d)
+2
+Fig. 4 Model Fitting. 1) Upper body detection: The detected person (inner rectangle) and enlarged window where further processing is applied
+(outer rectangle). 2) Foreground Highlighting: (a) sub-regions for initializing Grabcut; (b) foreground region output by Grabcut; (c) edges within
+R; (d) edges remaining after the foreground highlighting stage 3) Estimating appearance models: (a) Part-speciﬁc segmentation priors (SP)
+applied to R; (b) Initial appearance models obtained from SP (c) appearance models reﬁnement in the appearance transfer stage; (d) Part speciﬁc
+segmentation computed from the reﬁned appearance models; clockwise: torso, upper arms, head and lower arms. 4) Inference. Pose representing
+ﬁtted model
+2. Foreground highlighting. At this stage the search for
+body parts is only limited by the maximum extent possible
+for a human of that scale centered on the detected position.
+We restrict the search area further by exploiting prior knowl-
+edge about the structure of the detection window. Relative to
+it, some areas are very likely to contain part of the person,
+whereas other areas are very unlikely. This allows the ini-
+tialization of a GrabCut segmentation [53], which removes
+part of the background clutter. This stage further constrains
+the search space by limiting the (x,y) locations to lie within
+the foreground area determined by GrabCut (ﬁg. 4.2b).
+3. Estimating appearance models. We describe a mecha-
+nism for estimating good image and person-speciﬁc appear-
+ance models from a single image based on two observations:
+(i) certain body parts have rather stable location w.r.t. the de-
+tection window; (ii) often a person’s body parts share sim-
+ilar appearance. This mechanism is then used to compute
+appearance models speciﬁc to new instances found in stage
+1 (ﬁg. 4.3d).
+4. Parsing. An articulated pose is estimated by running in-
+ference (eq. (3)) with person-speciﬁc appearance models (com-
+puted in stage 3) and generic appearance models (edges).
+The area to be parsed is restricted to the region output of
+foreground highlighting. Since the person’s scale has been
+ﬁxed by stage 1, no explicit search for body parts over scales
+is necessary.
+The output of the parsing stage is the posterior marginal
+distribution Pi(x,y,θ) for every body part of each person
+detected in the image (ﬁg. 4.4). In the following sections
+we describe the role of the main components of our ap-
+proach (sec. 4–7) and evaluate their importance experimen-
+tally (sec. 8).
+3.4 Overview of learning – annotation requirements
+Before performing model ﬁtting on new images, several el-
+ements of our approach have to be trained (sec. 3.3).
+To train the upper body detector used in stage 1 we use
+images with annotated bounding-boxes around the head and
+shoulder of humans. The training dataset is described in de-
+tail in section 8.1.1.
+In order to train the mechanism for estimating person
+speciﬁc appearance models (stage 3), we use images with
+annotated parts location. For this purpose we use the stick-
+man annotation (ﬁg. 8), i.e. a line segment per body part.
+The training procedure is described in sections 6.1 and 6.2.
+The datasets used for training and testing are detailed in sec-
+tion 8.1.2.
+For the generic edge templates and kinematic priors within
+the Pictorial Structures (stage 4) we use the models as trained
+in [49] and we refer to that paper for further details.
+4 Upper Body Detection and Tracking
+In most shots of movies or TV shows, as well as in many
+consumer photographs, only the upper body is visible. Here,
+we train and evaluate a number of upper-body detectors,
+based on approaches which have previously yielded excel-
+lent performance on the related task of rigid object detec-
+tion [13, 20, 65]. All these detectors use a sliding window
+mechanism followed by non-maximum suppression.
+We start with the approach of [13], where each exam-
+ined window is subdivided into tiles described by Histogram
+of Oriented Gradients (HOG) and classiﬁed using a linear
+SVM. Next, we investigate the improvement brought by a
+part-based hierarchical extension of [13] proposed in [20]
+
+
+PAGE 6
+6
+(PBM). Finally we check whether complementing an upper-
+body PBM with a face detector [65] improves performance.
+To combine face and upper-body detections, we ﬁrst trans-
+form each face detection to cover the same head-and-shoulder
+region as an upper-body detection, by regression on the de-
+tection window coordinates. The regression parameters are
+pre-trained to maximize the area of intersection-over-union
+(IoU) between the regressed windows and real upper-body
+detections on a separate set of about 10 images. If an upper-
+body detection and a face detection overlap more than 0.3 in
+IoU, we discard the latter. This effectively removes double
+detections of the same person, giving priority to the upper-
+body detections, which are typically geometrically more ac-
+curate.
+In section 8.1.1 we summarize datasets used to train and
+test the detectors. Then, in section 8.2 we evaluate the de-
+tectors and show that the combined face and upper-body de-
+tector performs the best among the the proposed ones.
+4.1 Temporal Association
+When video is available we perform an additional temporal
+association of the detections. After applying the upper-body
+detector to every frame in the shot independently, we asso-
+ciate the resulting bounding-boxes over time by maximizing
+their temporal continuity. This produces tracks, each con-
+necting detections of the same person.
+Temporal association is cast as a grouping problem [61],
+where the elements to be grouped are bounding-boxes. As
+similarity measure s(a,b) between two bounding-boxes a,b
+we use IoU, which subsumes both location and scale infor-
+mation, damped over time:
+s(a,b) = IoU(a,b)·e−(|at−bt|−1)2/σ2
+(4)
+where wt is the frame index where bounding-box t was de-
+tected and σ = 2 controls the rate of temporal damping.
+We group detections based on these similarities using the
+Clique Partitioning algorithm of [21], under the constraint
+that no two detections from the same frame can be grouped.
+Essentially, this forms groups maximizing the IoU between
+nearby time frames.
+This algorithm is very rapid, taking less than a second
+per shot, and is robust to missed detections, because a high
+IoU attracts bounding-boxes even across a gap of several
+frames. Moreover, the procedure allows people to overlap
+partially or to pass in front of each other, because IoU injects
+a preference for continuity scale in the grouping process, in
+addition to location, which acts as a disambiguation factor.
+This because the IoU of two bounding-boxes with similar
+location but different scales is low.
+In general, the ‘detect & associate’ paradigm is substan-
+tially more robust than regular tracking, as recently demon-
+strated by several authors [48, 61].
+The temporal association mechanism allows us to fur-
+ther reduce the number of false positives produced by the
+detector by ﬁltering out short tracks lasting for less than half
+a second.
+5 Foreground highlighting
+The location and scale information delivered by an upper-
+body detection greatly constrains the space of possible body
+parts. They are now conﬁned to the image area surrounding
+the detection, and their approximate size is known, as pro-
+portional to the detection’s scale. However, to accommodate
+for all possible arm poses we must still explore a sizable area
+(ﬁg. 4.1). Stretching out the arms in any direction forms a
+large circle centered between the shoulders. In challenging
+images from TV shows, this area can be highly cluttered,
+confusing the body part estimator.
+Fortunately, we have prior knowledge about the struc-
+ture of the search area. The head lies somewhere in the mid-
+dle upper-half of the detection window, and the torso is di-
+rectly underneath it (ﬁg. 4.1). In contrast the arms could be
+anywhere. This is known because the detector has been ex-
+plicitly trained to respond to such structures. We exploit this
+knowledge to initialize Grabcut [53], by learning initial fore-
+ground/background color models from regions where the
+person is likely to be present/absent. The resulting segmen-
+tation removes much of the background clutter, substantially
+simplifying the later search for body parts (ﬁg. 4.2b).
+Let R be a region of interest obtained by enlarging the
+detection window as in ﬁgure 4.1. R is divided into four
+sub-regions F,Fc,B,U (see ﬁgure 4.2a). Grabcut is initial-
+ized as follows: the foreground model is learnt from F and
+Fc (Fc is known to belong to the person, while F contains
+mostly foreground, but some background as well); and the
+background model from B (it covers mostly background,
+but it might also include part of the arms, depending on
+the pose). Furthermore, the region Fc is clamped as fore-
+ground, but Grabcut is free to set pixel labels in all other sub-
+regions (we have extended the original Grabcut algorithm
+to enable these operations). The U region is neutral and no
+color model is learnt from it. The setup accurately expresses
+our prior knowledge and results in a controlled, upper-body-
+speciﬁc segmentation, assisted by as much information as
+we can derive from the previous object detection process.
+Near the head, B and Fc compete for the U region, with the
+foreground growing outwards until it meets a background-
+colored area, resulting in a good head segmentation. Along
+the sides, the background ﬂoods into the initial F to segment
+the shoulders, while at the same time the arms get labeled as
+foreground because they are colored more similarly to the
+initial F than to the initial B (ﬁg. 5).
+
+
+PAGE 7
+7
+Fig. 5 Examples of foreground highlighting. Green overlays depict
+foreground segmentation selected by our foreground highlighting al-
+gorithm. In the presented examples those segmentations include all the
+body parts and discard the majority of background clutter in the en-
+larged detection window area.
+a)
+c)
+b)
+torso
+upper arms
+lower arms
+head
+Fig. 6 Learning segmentation priors. (a) A training image. (b) De-
+tection windows (cyan); ground-truth stickman (red); expected win-
+dow (magenta) for this stickman, derived from head and torso sticks
+together with detector’s aspect ratio; detection window (white) associ-
+ated to the stickman as it overlaps strongly with the expected window;
+body part rectangles (green) obtained by widening the sticks. (c) Learnt
+segmentation priors. By estimating left/right arm parts together we in-
+crease the number of training examples (this exploits the appearance
+similarity of symmetric parts, as done in [22, 31, 49]).
+6 Estimating Appearance Models
+Employing a person detector greatly reduced the pose search
+space by ﬁxing the scale dimension, setting bounds on (x,y)
+locations, and as an initialization in the foreground high-
+lighting stage. Here we propose an even more sophisticated
+application of the initial detection stage – estimating good
+person-speciﬁc part appearance models from a single image
+before running the Pictorial Structures inference.
+Our approach is motivated by two main observations:
+(i) the location of some parts relative to the detection win-
+dow W = (x,y,s) is rather stable (e.g. the torso is typically in
+the middle of an upper-body detection window) while others
+have much higher variability (e.g. lower arms); (ii) the ap-
+pearances of different body parts are related (e.g. the upper-
+arms often have the same color as the torso).
+To exploit these observations, we learn the relative loca-
+tion distribution of parts w.r.t W and the dependencies be-
+tween the appearance of different parts from training data.
+These relations are exploited to generate appearance models
+for body parts in a new image. In this fashion, parts which
+are well localized w.r.t to W (e.g. torso) help determining the
+appearance model for more mobile parts (e.g. lower arms).
+If no inter-part dependencies exist, our approach naturally
+degenerate to estimating each part independently.
+As the two observations hold in a statistical sense, we
+learn (i) a segmentation prior (SP) capturing the distribution
+of the body part locations relative to W (sec. 6.1); (ii) an ap-
+pearance transfer mechanism to improve the models derived
+from the segmentation prior by linearly combining models
+for different body parts (sec. 6.2). SPs are learnt inside the
+enlarged detection area where the pose estimation algorithm
+is applied (ﬁg. 4.1). The training data consists of images
+with ground-truth pose annotated by a stickman (sec. 3.4)
+After learning, our method is ready to estimate appear-
+ance models on new, unannotated test images (sec. 6.3). Ini-
+tial appearance models are estimated given W and the learnt
+segmentation priors. These models are then reﬁned by the
+appearance transfer mechanism.
+6.1 Training: learning segmentation priors
+For each body part i, we learn a segmentation prior SPi(x,y) ∈
+[0,1]: the prior probability for a pixel (x,y) to be covered by
+the part, before considering the actual image data (ﬁg. 6a).
+Importantly, pixel coordinates are relative to the detection
+window, so that SPs can be employed later on test images.
+Thanks to SPs, we can estimate initial appearance models
+before running a pictorial structure inference (as opposed
+to [49]). As in our implementation appearance models are
+color histograms Pi(c|fg), they are obtained by weighting
+pixel contributions by SPi(x,y) (details in section 7).
+We learn SPs from training images with ground-truth
+pose annotated by a stickman (ﬁg. 6a). We ﬁrst obtain detec-
+tion windows by running the detector on these images. Next,
+we associate stickmen to detection windows as in ﬁgure 6b.
+Based on the detection windows, we now project all train-
+ing stickmen to a common coordinate frame, where they are
+roughly aligned in location and scale. This imitates the con-
+ditions at test time, so that the learnt SPs account for the in-
+accuracies of the detector. In this common coordinate frame,
+the SPs are learnt in maximum likelihood fashion: SPi(x,y)
+is the fraction of training images where part i covers pixel
+(x,y). SPs are estimated for every pixel in the enlarged de-
+tection area where pose estimation is applied (ﬁg. 4.1).
+Example SPs are presented in ﬁgure 6c. SPs for the head
+and torso are quite sharply localized, while SPs for the arms
+are more diffuse. Interestingly, the location of lower arms
+
+
+PAGE 8
+8
+torso
+upper arms
+lower arms
+head
+torso
+1
+0.13
+0.12
+0
+upper arms
+0
+0.87
+0.30
+0
+lower arms
+0
+0
+0.34
+0
+head
+0
+0
+0.24
+1
+Table 1 Learned appearance transfer weights. Each entry wit de-
+notes the contribution of part i (row) to the appearance model of part t
+(column).
+appears very uncertain a priori, matching our expectation
+that they can move around freely.
+Notice how SPs are learned in the coordinate frame ob-
+tained by actually running the object detector on the train-
+ing images, as opposed to deriving ideal detection windows
+from the stickmen. This procedure delivers realistic SPs,
+tuned to the behavior we expect at test time, as they already
+account for the uncertainty in the localization of the detec-
+tion window.
+6.2 Training: transferring appearance models between body
+parts
+Given an image of a person with lower arms behind their
+back, can we predict their color based on the visible body
+parts? Intuitively, we can, because we know that usually
+people wear either a rather uniformly colored pullover with
+long-sleeves, in which case the lower arms are colored like
+the torso, or wear short sleeves, in which case the lower arms
+have skin color (the same as the face). While external factors
+might help our reasoning, such as scene type (e.g. beach vs
+ofﬁce) and season (winter vs summer), our ability to predict
+is rooted in the intrinsic relations between the appearance of
+different body parts.
+Inspired by the power of the above relations, here we
+learn a transfer mechanism to combine the appearance mod-
+els of different body parts. The input appearance models are
+derived from SPs (sec 6.1). The appearance transfer mecha-
+nism estimates the new appearance model of a part as a lin-
+ear combination of the input appearance models of all parts.
+Learning mixing weights. The new appearance model AMTM
+i
+for a part t is given by
+AMTM
+t
+= ∑
+i
+witAMSP
+i
+(5)
+where wit is the mixing weight of part i, in the combination
+for part t, and AMSP is the initial appearance model (derived
+from the segmentation prior).
+The parameters of the transfer mechanism are the mix-
+ing weights wit. We learn them by minimizing the squared
+difference between the appearance models produced by the
+transfer mechanism (AMTM
+i
+) and those derived from the ground-
+truth stickmen (AMGT):
+min
+wt
+∑
+s ∑
+k
+ 
+∑
+i
+witAMSP
+ski −AMGT
+skt
+!2
+(6)
+s.t :
+0 ≤wit ≤1,
+∑
+i
+wit = 1
+where i runs over all parts, s runs over training samples, and
+k runs over the components of the appearance model (entries
+of a color histogram, in our case). Ground truth color his-
+tograms are computed over rectangular part masks obtained
+by widening the line segments of the annotated stickman
+by a predeﬁned factor (ﬁg. 6b). Since (6) has a quadratic
+objective function with linear inequality constraints, it is a
+quadratic program. We can ﬁnd its global optimum efﬁciently
+using standard quadratic programming solvers [47]. The mix-
+ing weights wt are found for each part t separately by solving
+a new quadratic program (6) for each part.
+Table 1 shows the mixing weights learnt based on the
+segmentation prior of ﬁgure 6c. Two interesting observa-
+tions can be made: (i) for parts that are rather stationary w.r.t.
+the detection window (torso, head), the reﬁned appearance
+model is identical to the input model from SP; (ii) mobile
+parts beneﬁt from the contribution of stationary parts with
+similar appearance. Upper arms models are improved by ap-
+pearance transfer from the torso. Lower arms, which have
+the highest localization uncertainty, get strong contribution
+from all other parts. This because people tend to either wear
+uniformly colored clothes with long sleeves (contribution
+from upper arms and torso), or wear short sleeves (contri-
+bution from head, which is also skin-colored). These results
+conﬁrm our intuition that exploiting relations between the
+appearance of different body parts leads to better appearance
+models.
+6.3 Test: estimating appearance models for a new image
+After learning SPs and mixing weights of AT, our method
+is ready to estimate good appearance models for new test
+images. For clarity, we explain the procedure here for the
+case where appearance models are color histograms (as in
+our case). However, our scheme can be applied for other ap-
+pearance models as well, such as texture histograms.
+Step 1. Estimate color models. The procedure entails three
+steps. First, the detection window W is transformed to the
+standard coordinate frame where the SPs were learned from,
+by cropping the enlarged W out of the image and rescaling it
+to a ﬁxed size. Second, initial color models are derived from
+the SPs, by weighting color contributions according to the
+SP values. Third, the color models are reﬁned by applying
+appearance transfer as in equation (5), leading to the ﬁnal
+color models Pi(c|fg).
+
+
+PAGE 9
+9
+Step 2. Estimate color segmentations. The color models es-
+timated above characterize the appearance of the body parts
+themselves. Following [49], we also estimate here a back-
+ground model Pi(c|bg) for each body part, derived from the
+complement of the SP (i.e. 1 −SPi(x,y)). The foreground
+Pi(c|fg) and background Pi(c|bg) models are used to derive
+the posterior probability for a pixel to belong to a part i (us-
+ing Bayes theorem, assuming Pi(fg) = Pi(bg))
+Pi(fg|c) =
+Pi(c|fg)
+Pi(c|fg)+Pi(c|bg)
+(7)
+The posterior foreground probabilities are then used to de-
+rive a color soft-segmentation of the image for each body
+part, which is the cue used in the unary term of the pictorial
+structure (Φ in equation (1)) (ﬁg. 4.3d). Note that the SPs
+are used only in steps 1 and 2 to derive appearance models.
+They are not used to restrict the possible location of the parts
+during pictorial structure inference.
+7 Implementation details
+Here we summarize important technical details of our ap-
+proach.
+Unary terms. The generic and person speciﬁc unary terms
+(eq. 3) are computed by convolving part templates with an
+edge image (ﬁg. 4.2b) and a part-speciﬁc foreground pos-
+terior image (ﬁg. 4.3d, equation (7)) respectively, at all lo-
+cations and orientations (quantized into 24 values) within
+the enlarged area R (ﬁg. 4.1). As part templates, we use
+the discriminatively trained ones of Ramanan [49]. They are
+trained on the dataset introduced in [49].
+Efﬁcient Pictorial Structure inference. The posterior mar-
+ginals in a tree model (eq. (1)) can be computed using belief
+propagation (BP), which has O(nh2) complexity when real-
+ized using dynamic programming. In our case, the number
+of body parts n is 6 and the number of states h is |x|·|y|·|θ|
+in the enlarged area after resizing to a standard scale (typi-
+cally |x| ≃|y| = 150, |θ| = 24). As shown in [19], for certain
+parametric pairwise kinematic priors Ψ (e.g. Gaussian) the
+complexity can be reduced to O(nh) by exploiting efﬁcient
+distance transforms.
+In this paper we adopt the non-parametric kinematic prior
+Ψ of Ramanan [49] (eq. (2)), which could lead to a slow in-
+ference (O(nh2)). In practice though, the relative position
+(x,y) component of Ψ, is a truncated cost corresponding to
+a uniform probability close to the joint location and zero ev-
+erywhere else. Exploiting this allows us to perform efﬁcient
+BP using integral images [12] in time independent of the
+truncation size, which effectively removes a factor |x| · |y|
+from the complexity. On the other hand, the relative orien-
+tation component of Ψ is a true non-parametric distribution,
+but BP can still be implemented efﬁciently by using the Fast
+Fourier Transform to accelerate convolutions. The overall
+complexity of belief propagation as in [49] is then O(n·|x|·
+|y| · |θ| · log|θ|) which is very close to O(n|x| · |y| · |θ|) for
+|θ| << |x| ≃|y|.
+Enlarged detection area. As shown in Figure 4.1, pose es-
+timation is carried out in a restricted area around a detection
+window (sec. 3.3), which increases the speed of the algo-
+rithm signiﬁcantly. On the other hand, this area should be
+large enough to cover the maximal possible arm extent of
+the detected person. We learn this extent using the training
+stickman annotations. The procedure is similar to the one
+used for learning segmentation priors (SP) (sec. 6.1). A de-
+tector is run over training images and detections are associ-
+ated with the ground-truth stickmen (ﬁg. 6). Next, all stick-
+men are put in the same common coordinate frame, by nor-
+malizing the detection window. Finally, we set the enlarged
+area to be the smallest rectangle enclosing all training body
+parts. This way, we account for the localization uncertainty
+of the detector expected at test time, as when learning SP
+(sec. 6.1).
+Computation times. We give here a breakdown of the run-
+time of our HPE pipeline (sec. 3.3). The results are aver-
+aged over 10 runs on a 720 × 405 image using a Intel Core
+2 Duo E8400 3GHz. The implementation is a mix of C++
+and Matlab code [70, 72]. Human detection takes 3.3 sec.
+All further processing stages are repeated independently for
+each detection: (1) foreground highlighting 2.3 sec.; (2) esti-
+mating appearance models: 0.6 sec.; (3) parsing: computing
+unary terms 1.5 sec., inference 0.8 sec. (4) overhead of load-
+ing models, image resizing, etc.: 1.4 sec.
+After human detection, the total time for HPE on a person is
+6.6 sec. The total time for an image is 3.3+6.6P sec., with
+P the number of detections.
+8 Human Pose Estimation Evaluation
+Here we present a comprehensive evaluation of our human
+pose estimation algorithm (HPE). We start by describing
+the datasets used for training and testing (sec. 8.1). Then
+we evaluate individually the following components: (i) the
+upper-body detector (sec. 8.2); (ii) the foreground highlight-
+ing stage (sec. 8.3); (iii) the soft-segmentations derived from
+the new appearance models (sec. 8.4). Finally, we present
+an extensive evaluation of the actual HPE performance and
+analyze the impact of various components of our method
+(sec. 8.5).
+8.1 Datasets
+Here we summarize datasets used to train and test various
+components of our system.
+
+
+PAGE 10
+10
+Fig. 7 Cropped bounding boxes used to train the upper-body de-
+tector. This training set contains both frontal and back views.
+8.1.1 For person detector
+The upper-body detectors presented in section 4 are trained
+on a single set of images from three movies (Run Lola run,
+Pretty woman, Groundhog day), manually annotated with
+bounding-boxes enclosing upper-bodies. This training set
+contains 96 images which have been selected to maximize
+diversity, and include many different persons, with only a
+few images of each, wearing different clothes and/or in dif-
+ferent poses. Figure 7 shows some samples from this dataset.
+The detectors’ evaluation is carried out on a test set of
+video frames from ‘Buffy: the vampire slayer’ (season 5
+episode 2). This dataset contains 164 frames, of which 85
+are negative images (i.e. no frontal upper-bodies are visi-
+ble) and the remaining ones contain 102 instances of frontal
+upper-bodies. We have released the detectors together with
+the training and test sets available online [67, 72].
+8.1.2 For pose estimation
+Pose estimation performance is evaluated on video frames
+from the ‘Buffy: the vampire slayer’ TV show and images
+from the PASCAL VOC 2008 challenge [17]. We annotated
+stickmen on episodes 2–6 of Buffy’s season 5, for a total
+of 748 frames. This data is challenging due to uncontrolled
+conditions, with very cluttered images, often dark illumina-
+tion, people appearing at a wide range of scales and wear-
+ing clothing of any kind and color. The PASCAL data is
+even more demanding, as it consists mainly of amateur pho-
+tographs, featuring diverse illumination conditions, low im-
+age quality and higher pose variability. A subset of 549 im-
+ages is used.
+For both the Buffy and the PASCAL data, in each image
+we annotated one roughly upright, approximately frontal per-
+son by a 6 part stickman (head, torso, upper and lower arms).
+This person is visible at least from the waist up and its 6
+upper-body parts are fully visible. We name the datasets
+Buffy Stickmen and ETHZ PASCAL Stickmen, respectively.
+Annotation examples from both datasets are shown in
+ﬁg. 8 (top), and the pose variability across the datasets is
+visualized in ﬁg. 8 (bottom). As can be seen, the ETHZ
+PASCAL Stickmen test set offers greater pose variability
+than the Buffy Stickmen test set. However, pose variability
+is only one dimension of the challenge posed by a dataset.
+In terms of scale, location, clothing and illumination, both
+datasets are highly challenging. We have released both datasets
+online [68, 69]. No images from these pose estimation datasets
+were used for training the person detector (sec. 4).
+Later in this section, we investigate the impact of vari-
+ous components of our method on HPE performance in two
+datasets: (i) when we test on Buffy episodes 2,5,6 (in to-
+tal 276 images, later referred to as ‘Buffy test set’) we train
+on the ETHZ PASCAL dataset and Buffy episodes 3 and 4;
+(ii) when testing on the ETHZ PASCAL dataset instead, we
+train from all 5 Buffy episodes.
+Additionally we present here some qualitative results on
+the Perona November 2009 Challenge, which is a set of im-
+ages captured by Pietro Perona and his coworkers in order to
+challenge our pose estimator. When testing on this dataset,
+we train our method on all 5 Buffy episodes and all ETHZ
+PASCAL images.
+8.2 Person detector evaluation
+Here we evaluate the detectors, described earlier in section 4,
+on the test set detailed in 8.1.1. Figure 9 shows the compar-
+ison (detection rate (DR) versus false positives per image
+(FPPI)) between two frontal view upper-body (ub) detec-
+tors: (i) HOG-based ub detector [22]; and (ii) part-based [20]
+(PBM) ub detector (new in this paper).
+In practice both detectors work well for viewpoints up
+to 30 degrees away from straight-on frontal and back views.
+We can see in the plot that the PBM detector improves on
+the HOG-based ub detector [22] by reducing the number of
+false positives per image. In particular, if we accept one false
+positive every ten images (i.e. FPPI = 0.1), the detection rate
+is about 90% (PBM). A detection is counted as correct if its
+IoU with a ground-truth bounding-box exceeds 0.5, which
+is the standard PASCAL VOC criterion.
+By combining (as described in sec. 4) the PBM ub de-
+tector working at an operating point of 0.92 DR / 0.15 FPPI
+with the face detector of [65] we reach 0.94 DR at 0.43 FPPI.
+Note that if the operating point of the PBM ub detector were
+changed to reach the same DR as the combined detector,
+then its FPPI would increase to 1.57 FPPI. We use the com-
+bined face and part-based ub detector (face+PBMub) in the
+remainder of this paper.
+
+
+PAGE 11
+11
+(a) Buffy Stickmen episodes 3,4
+(b) Buffy Stickmen episodes 2,5,6
+(c) ETHZ PASCAL Stickmen
+(training subset)
+(test subset)
+(whole dataset = test set)
+Fig. 8 Stickmen datasets. (top) Example stickmen annotations from the Buffy and ETHZ PASCAL datasets. (bottom) Scatter plots depicting
+pose variability over a dataset, inspired by [64]. Stickmen are centered on the neck, and scale normalized by the distance between the center of
+the torso and the top of the head. Hence, the plots capture only pose variability and do not show scale and location variability. The number of
+annotations in each set are (a) 472, (b) 276, (c) 549. When testing on the Buffy Stickmen test set, we train on the whole ETHZ PASCAL Stickmen
+and on Buffy episodes 3,4. When testing on ETHZ PASCAL Stickmen instead, we train on all 5 Buffy episodes.
+0
+0.5
+1
+1.5
+2
+2.5
+3
+0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1
+False positives per image (FPPI)
+Detection Rate (DR)
+UB detection − DR vs FPPI
+HOG UB 0.5
+PBM UB 0.5
+Fig. 9 Comparison of two frontal upper-body detectors: HOG [13]
+and PBM [20]. Test on Buffy video frames: 164 frames with 102 pos-
+itive instances of frontal upper-bodies and 85 negative images. The
+curves correspond to a correct detection criterion of IoU > 0.5. Detec-
+tion rate is 0.9 at 0.1 FPPI.
+8.3 Foreground highlighting evaluation
+The foreground highlighting procedure of section 5 is rather
+conservative and it often retains parts of the background.
+The goal is not to achieve a perfect segmentation, but to re-
+duce the amount of background clutter (ﬁg. 5). It is more
+important not to lose body parts, as they cannot be recov-
+ered later.
+To validate this behavior, we evaluate the obtained fore-
+ground segmentations against the annotated stickmen. We
+count a body part as covered by the foreground segmenta-
+tion if at least 75% of its stick is covered. On the Buffy test
+set, foreground highlighting successfully discards 68% of
+the enlarged detection area while at the same time covering
+93.5% of all body parts. This conﬁrms foreground highlight-
+ing as an effective preprocessing stage for removing back-
+ground clutter while preserving the vast majority of the body
+parts.
+In contrast to traditional background subtraction, used in
+many previous works to extract silhouettes [7, 19, 28], our
+foreground highlighting method does not need to know the
+background a priori, and allows the background to change
+over time (in video).
+8.4 Soft-segmentation evaluation
+We compare the quality of part-speciﬁc soft-segmentations
+derived from appearance models generated by several ap-
+proaches (ﬁg. 10) on the Buffy test set. These segmenta-
+tions are important for pose estimation, as they form the
+unary term Φ of the pictorial structure equation (1). We
+compare our method to three alternative approaches for esti-
+mating color models: (a) edge-based parsing [49]; (b) edge-
+based parsing aided by foreground highlighting [22]; (c) de-
+rive color models from the widened ground-truth stickmen
+(AMGT in the equation (6)) – this provides an upper bound
+on the quality of the segmentation that can be achieved with
+this kind of appearance models. For all approaches, we de-
+rive a soft-segmentation from the color models as detailed
+in section 6.3. All approaches start from detection windows
+obtained by our upper-body detector (sec. 4)
+As ﬁgure 10a shows, on average over all body parts, we
+obtain segmentations on the level of the competing meth-
+ods already from the initial color models based on segmen-
+tation priors (sec. 6.1). Results improve signiﬁcantly after
+
+
+PAGE 12
+12
+0
+5
+10
+15
+20
+25
+30
+35
+0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1
+background coverage (normalized by area of the body parts)
+part coverage
+average over all parts
+ 
+ 
+upper bound − color models computed from ground truth data
+color models computed by segmentation prior only
+color models computed by segmentation prior with transfer
+(Ramanan NIPS06) color models after initial parsing stage
+as above but aided by foreground highlighting
+0
+10
+20
+30
+40
+50
+60
+0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1
+lower arms
+ 
+ 
+part coverage
+background coverage (normalized by area of the body parts)
+upper bound − color models computed from ground truth data
+color models computed by segmentation prior only
+color models computed by segmentation prior with transfer
+(Ramanan NIPS06) color models after initial parsing stage
+as above but aided by foreground highlighting
+0
+5
+10
+15
+20
+25
+0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1
+upper arms
+ 
+ 
+part coverage
+background coverage (normalized by area of the body parts)
+upper bound − color models computed from ground truth data
+color models computed by segmentation prior only
+color models computed by segmentation prior with transfer
+(Ramanan NIPS06) color models after initial parsing stage
+as above but aided by foreground highlighting
+(a)
+(b)
+(c)
+Fig. 10 Evaluation of segmentation induced by color models. Each curve is averaged over all images in the Buffy test set (episodes 2,5,6).
+Points on the curve are obtained by thresholding to the soft-segmentation with an increasing threshold. The Y-axis shows how much of the area A
+of the ground-truth rectangle for a part is covered by the segmentation, in percentage. The X-axis shows how much of the segmentation lies out of
+the ground-truth rectangle (i.e. on another part or on the background), in multiples of A.
+the appearance transfer stage (sec. 6.2). Interestingly, the
+color models generated from SPs produce a rather poor seg-
+mentation of the lower arms, which have the most diffuse
+SP (ﬁg. 10b). However, segmentation performance improves
+substantially after reﬁning the color models by appearance
+transfer, reaching the performance of the best competing ap-
+proach. Note, that the competing approaches already involve
+a Pictorial Structures inference stage. As ﬁgure 10c shows,
+we obtain a considerable improvement over the competitors
+for upper arms. Arms are especially interesting because they
+move more than head and torso w.r.t. the detection window,
+making their pose harder to estimate, and because they carry
+most of the semantic pose information necessary to recog-
+nize gestures and actions. Importantly, even the ground-truth
+color models don’t lead to perfect segmentation, because the
+same color might occur on another body part or on the back-
+ground. On average over all parts, the segmentations derived
+from our color models are not far from the upper bound
+(ﬁg. 10a). The largest margin left for improvement is for the
+lower arms (ﬁg. 10b).
+As a side note, ﬁgure 10 also shows that foreground
+highlighting helps [49] ﬁnding better appearance models,
+thus providing a deeper explanation for the improved pose
+estimation reported in the next section.
+8.5 Pose estimation evaluation
+Here, we evaluate how various components of the proposed
+HPE approach impact the pose estimation performance and
+we compare to the approach of [3]. The evaluation is carried
+out for two datasets, i.e. on the Buffy test set or on ETHZ
+PASCAL test set (details in section 8.1.2).
+Performance is measured by PCP: the Percentage of Cor-
+rectly estimated body Parts. An estimated body part is con-
+sidered correct if its segment endpoints lie within fraction of
+the length of the ground-truth segment from their annotated
+location. Varying the fraction (PCP-threshold) between 0.1
+and 0.5 we obtain a PCP-curve (ﬁg. 11). The lower the PCP-
+threshold, the stricter the criterion and the more accurate the
+estimated body parts are deemed correct.
+PCP is evaluated only for stickmen that have been cor-
+rectly localized by the initial upper-body detector (accord-
+ing to the standard IoU 0.5 PASCAL VOC criterion); this is
+the same criterion used to associate detections to stickmen
+when learning SPs (ﬁg. 6b). This protocol allows to cleanly
+evaluate the person detection and pose estimation tasks sep-
+arately. In all the pose estimation evaluations we used the de-
+tector yielding the best performance according to the evalu-
+ation from section 8.2, namely the part-based [20] ub detec-
+tor combined with the face detector of [65] (face+PBMub).
+The correct localization rate for the Buffy test set and ETHZ
+PASCAL test set are 95.3% and 75.1% respectively. There-
+fore, the fact that our approach relies on an initial person
+detector is not a limiting factor for human pose estimation
+on the Buffy dataset.
+A detailed evaluation of HPE performance for the Buffy
+test set is shown in ﬁgure 11a and summarized in table 2.
+First, we point out that the original approach of [49] 1 pro-
+duces very poor results on uncontrolled imagery such as
+Buffy. Among the reasons for this failure, [49] runs at a ﬁxed
+scale. Including the scale parameter explicitly into the Pic-
+torial Structures formulation (eq. (1)) could cause vulnera-
+bility to local minima and would substantially increase the
+run-time making the algorithm impractical. The detection
+preprocessing stage from section 4 allows to estimate poses
+on images containing people at any scale, while preserving
+the run-time of [49]. Moreover, it also focuses pose estima-
+1 In all experiments, we use the pictorial structures model of [49]
+modiﬁed by tightened the kinematic prior to specialize it to near frontal
+and back views, as discussed in section 3.2. This modiﬁcation, together
+with the better person detector presented in this paper, are the reasons
+for the different absolute PCP performance values reported in this pa-
+per, compared to the earlier versions [15, 22, 23]. The ranking of the
+different methods however remained the same.
+
+
+PAGE 13
+13
+0.1
+0.15
+0.2
+0.25
+0.3
+0.35
+0.4
+0.45
+0.5
+0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+PCP−threshold
+PCP [%]
+PCP evaluation on Buffy test set
+ 
+ 
+hybrid (complete + [3])
+[49] + D + ϒ  + F + SPAT (complete approach)
+Andriluka et al. 09 [3]
+[49] + D + ϒ + foreground highlighting F
+[49] + D + orientation prior ϒ
+[49] + detector D
+Ramanan NIPS06 [49]
+0.1
+0.15
+0.2
+0.25
+0.3
+0.35
+0.4
+0.45
+0.5
+0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+PCP evaluation on ETHZ PASCAL Stickmen
+PCP [%]
+PCP−threshold
+ 
+ 
+hybrid (complete + [3])
+[49] + D + ϒ + F + SPAT (complete approach)
+Andriluka et al. 09 [3]
+[49] + detector D
+Ramanan NIPS06 [49]
+(a)
+(b)
+Fig. 11 Pose estimation evaluation - PCP curves: The performance of the basic framework of [49] is shown as a baseline. The remaining curves
+show improvements brought by various components of our approach when added on top of [49], namely: person detector (sec. 4); orientation
+priors (sec. 3.2); foreground highlighting (sec. 5); person-speciﬁc appearance model estimation (SPAT, sec. 6). Additionally we show results of the
+alternative HPE framework proposed by [3] initialized from our person detector, and of a hybrid method which uses the body part detectors of [3]
+inside our complete approach. Results are presented on the Buffy test set (a) and the ETHZ PASCAL stickmen dataset (b).
+average
+PCP-threshold
+Dataset
+[49]
++ D
++ D + ϒ
++ D + ϒ + F
++ D + ϒ + F + SPAT
+[3]
+hybrid
+over parts
+(sec. 4)
+(sec. 3.2)
+(sec. 5)
+(sec. 6) (complete approach)
+all
+0.5
+Buffy
+6.0%
+71.0%
+72.8%
+79.3%
+83.3%
+78.5%
+84.5%
+PASCAL
+3.8%
+58.5%
+—
+—
+68.6%
+67.0%
+72.6%
+0.2
+Buffy
+0.0%
+41.8%
+46.6%
+50.3%
+56.4%
+52.9%
+60.4%
+PASCAL
+0.8%
+26.1%
+—
+—
+33.8%
+26.9%
+39.7%
+lower arms
+0.5
+Buffy
+3.6%
+47.3%
+47.5%
+57.4%
+61.0%
+50.8%
+60.3%
+PASCAL
+2.7%
+30.0%
+—
+—
+38.1%
+41.9%
+41.7%
+0.2
+Buffy
+0.0%
+20.5%
+22.8%
+26.4%
+31.8%
+22.4%
+26.4%
+PASCAL
+0.4%
+9.8%
+—
+—
+12.7%
+12.5%
+12.3%
+upper arms
+0.5
+Buffy
+6.4%
+67.9%
+71.9%
+81.9%
+89.2%
+87.8%
+93.2%
+PASCAL
+2.9%
+57.2%
+—
+—
+74.6%
+73.3%
+79.7%
+0.2
+Buffy
+0.0%
+32.1%
+37.3%
+43.5%
+52.9%
+57.4%
+68.6%
+PASCAL
+0.7%
+23.1%
+—
+—
+34.8%
+35.0%
+43.2%
+Table 2 Pose estimation evaluation - summary. Each entry reports a PCP value for a body-parts-selection, PCP-threshold, Dataset and system-
+setup quadruplet. The setups are incremental (i.e. each setup includes all components of the one on its left), except the column labeled [3] which
+reports the performance of [3].
+tion on a small region around the person, removing part of
+the background clutter and other people in the same image.
+By running [49] on the scale-normalized enlarged detection
+area (ﬁg. 4) we already achieve a reasonable performance
+of 71% (at PCP-threshold 0.5). Incorporating the orienta-
+tion priors into the Pictorial Structure rises the performance
+by about 2% (sec. 3.2). Furthermore, removing background
+clutter using our foreground highlighting procedure brings
+another 6.5% (sec. 5). Finally, including also the person-
+speciﬁc appearance models (SPAT, sec. 8.4) further boosts
+PCP by 4.0%. Our complete method outperforms the recent
+technique [3] over most of the PCP curve (but not at the
+strictest PCP-thresholds, below 0.18). For this comparison
+we used the code released by the authors 2, initialized from
+the same person detections as our method.
+For the ETHZ PASCAL stickmen dataset our approach
+performs consistently better than the competitors [3, 49] over
+the whole PCP curve (ﬁg. 11b and table 2). On this dataset
+all evaluated methods perform worse than on the Buffy test
+set. This is due to the greater difﬁculty of the amateur PAS-
+CAL images, compared to the professional images from the
+TV Show Buffy (ﬁg. 8, 12).
+The main strength of [3] is in discriminatively trained
+part detectors based on the shape context descriptor. In a ﬁ-
+nal experiment, we include these part detectors as unary po-
+2 We thank Andriluka and Schiele for help in evaluating their ap-
+proach on our dataset.
+
+
+PAGE 14
+14
+Fig. 13 HPE failures. Typical failures occur due to different types
+of occlusion (top-left: occlusion between people, top-right: body parts
+out of the image), wrong initial scale estimate (bottom-left) or frontal
+person detector ﬁring on a strongly side pose (bottom-right);
+tentials in our complete approach. This hybrid system fur-
+ther improves performance over the whole PCP curve, for
+both datasets. This conﬁrms the importance of good part de-
+tectors [3], and shows that the techniques we propose are
+nicely complementary to them. In particular, both generic
+and image speciﬁc features are important for HPE.
+We can quantify the overall success of a HPE pipeline,
+including both the person detector and the HPE itself, by
+the percentage of correctly estimated body parts across all
+annotated people in a dataset, not only those correctly local-
+ized by the person detector. We deﬁne the Total PCP mea-
+sure by multiplying PCP by the person localization rate. The
+Total PCP for our complete pipeline are 79.4% and 51.5%
+on the Buffy and ETHZ PASCAL datasets respectively (at
+0.5 PCP-threshold). For the Hybrid approach they are 80.5%
+and 54.5% respectively.
+In ﬁgure 12 we present some qualitative examples. Fail-
+ures may occur due to the lack of occlusion handling, in-
+correct detection scale or violation of the near frontal/back
+assumption (when our frontal upper-body detector ﬁres on a
+strongly side view pose) (ﬁg. 13).
+Repulsive Model A well-known problem with Pictorial Struc-
+tures models is that different body parts can take on similar
+(x,y,θ) states, and therefore cover the same image pixels.
+Typically this happens for the left and right lower arms,
+when the image likelihood for one is substantially better
+than the likelihood for the other. It is a consequence of the
+model being a tree, assuming conditional independence be-
+tween the left and right arms. This is referred to as the double-
+counting problem and has been noted by other authors [57].
+One solution, adopted in previous work, is to explicitly model
+limb occlusion by introducing layers into the model [2, 35,
+57], though the graphical model is then no longer a tree.
+In order to alleviate the double-counting problem we ex-
+perimented with a simpler method than layers. We add to
+the kinematic tree model two repulsive edges, connecting
+the left upper arm to the right upper arm, and the left lower
+arm to the right lower arm. Again, the model is no longer
+Fig. 14 Pose classes. Typical poses in the pose classes dataset. From
+top to bottom: hips, rest and folded.
+a tree. These new edges carry a repulsive prior which gives
+lower probability when two parts overlap than when they
+don’t. Therefore, the extended model prefers conﬁgurations
+of body parts where the left and right arms are not superim-
+posed, but it does not forbid them. Approximate inference in
+the extended model is performed with sum-product Loopy
+Belief Propagation [6].
+Adding the repulsive prior brought a moderate improve-
+ment to a stripped down version of our approach when fore-
+ground highlighting and estimation of appearance models
+is not included. However, it did not signiﬁcantly affect the
+HPE performance of our complete approach. Therefore, it is
+not used in the pose search application in the next section.
+Omitting the repulsive prior keeps the model a tree, which
+enables efﬁcient exact inference.
+9 Application of HPE – Pose Retrieval
+We deﬁne pose retrieval as the task of retrieving shots in
+videos containing any person in a given pose from a (pos-
+sibly large) database of videos (retrieval database). Analo-
+gous to image retrieval the user can specify the target pose
+by selecting a single frame containing it. This query frame is
+not required to belong to the retrieval database, i.e. external
+queries are also supported. A related task was demonstrated
+in [56], but the query pose was speciﬁed by a sketch instead
+of an image as here. The method employed was very differ-
+ent and involved matching a pattern of self-similarities.
+As a second mode of operation, a set of training frames
+containing the desired pose can be provided, typically cov-
+ering various people in diverse environments. In this mode,
+the system has the opportunity to learn a classiﬁer speciﬁc
+to the desired pose (see ﬁg. 14 for some typical examples).
+We refer to the two modes as query mode (sec. 9.2), and
+classiﬁer mode (sec. 9.3) respectively.
+
+
+PAGE 15
+15
+(1)
+(2)
+(3)
+(4)
+(5)
+(6)
+(7)
+Fig. 12 HPE qualitative results. rows 1-3: from the ETHZ PASCAL Stickmen dataset; rows 4-6: from the Buffy dataset; row 7: results from the
+Perona Challenge (note the pose failure in the right-most Shiva-like example).
+
+
+PAGE 16
+16
+a
+c
+b
+Fig. 15 Detailed pose estimate. (a) Input frame (cropped to the en-
+larged region, as in ﬁgure 4.1). (b) Estimated pose for right upper arm
+(RUA, top) and right lower arm (RLA bottom). Each row shows the
+posterior marginal P(li = (x,y,θ)) as a function of (x,y) for four val-
+ues of θ (out of 24). (c) Visualization obtained by convolving rectan-
+gles representing body parts, with their corresponding posterior.
+We investigate the pose retrieval on two parallel threads.
+The ﬁrst, the most ﬂexible, is based on the 2D spatial lay-
+out of body parts returned by our articulated pose estimation
+system summarized in section 3.3. Given the spatial layout,
+we deﬁne three pose descriptors and associated similarity
+measures and compare their performance for pose retrieval
+(sec. 9.1).
+At the end of the section, we explore the second thread,
+an alternative pose retrieval system based on simpler, lower
+level features (HOG), which is used as a baseline for com-
+parison with the ﬁrst thread (sec. 9.4).
+9.1 Pose descriptors
+When video is processed, the procedure in section 3.3 out-
+puts a track of pose estimates for each person in a shot. For
+each frame in a track, the pose estimate E = {Ei}i=1..N con-
+sists of the posterior marginal distributions Ei = P(li = (x,y,θ))
+over the position of each body part i (ﬁg. 4.4), where N is the
+number of parts. Location (x,y) is in the scale-normalized
+coordinate frame centered on the person’s head delivered by
+the initial upper body detection, making the representation
+translation and scale invariant. Moreover, the pose estima-
+tion process factors out variations due to clothing and back-
+ground, making E well suited for pose retrieval, as it con-
+veys a purely spatial arrangements of body parts.
+In this section we present three pose descriptors derived
+from E. Of course there is a wide range of descriptors that
+could be derived and here we only probe three points, vary-
+ing the dimension of the descriptor and what is represented
+from E. Each one is chosen to emphasize different aspects,
+e.g. whether absolute position (relative to the original upper
+body detection) should be used, or only relative (to allow for
+translation errors in the original detection).
+Descriptor A: part positions. A simple descriptor is obtained
+by downsizing E to make it more compact and robust to
+small shifts and intra-class variation. Each Ei is initially a
+141 × 159 × 24 discrete distribution over (x,y,θ), and it is
+resized down separately to 20 × 16 × 8 bins (ﬁg. 16). The
+θ
+right lower arm (rla)
+...
+torso
+y
+x
+x
+y
+Fig. 16 Descriptor A. Obtained by downsizing and concatenating the
+posterior marginal distributions Ei of all body parts (torso and rla
+shown, for the example in ﬁg. 15a).
+90
+0
+180
+−90
+−15
+(0,0)
+a
+b
+c
+Fig. 17 Descriptor B. (a) Distribution over orientations (x-axis) for
+RUA P(lo
+RUA = θ) from ﬁgure 15b. (b) Distribution over relative ori-
+entation (x-axis) from RUA to RLA P(r(lRUA,lRLA) = ρ), in degrees.
+(c) Distribution over relative location (x-axis) from RUA to RLA
+P(lxy
+RLA −lxy
+RUA = δ).
+overall descriptor dA(E) is composed of the 6 resized Ei,
+and has 20×16×8×6 = 15360 values.
+Descriptor B: part orientations, relative locations, and rel-
+ative orientations. The second descriptor encodes the rela-
+tive locations and relative orientations between pairs of body
+parts, in addition to absolute orientations of individual body
+parts.
+The probability P(lo
+i = θ) that part li has orientation θ
+is obtained by marginalizing out location (ﬁg. 17a)
+P(lo
+i = θ) = ∑
+(x,y)
+P(li = (x,y,θ))
+(8)
+The probability P(r(lo
+i ,lo
+j ) = ρ) that the relative orientation
+r(lo
+i ,lo
+j ) from part li to lj is ρ is
+P(r(lo
+i ,lo
+j ) = ρ) = ∑
+(θi,θ j)
+P(lo
+i = θi)·P(lo
+j = θj)·1(r(θi,θ j) = ρ)
+(9)
+where r(a,b) = modulo(a −b,|θ|) is a circular difference
+operator, and the indicator function 1(·) is 1 when the argu-
+ment is true, and 0 otherwise. This sums the product of the
+
+
+PAGE 17
+17
+probabilities of the parts taking on a pair of orientations,
+over all pairs leading to relative orientation ρ (ﬁg. 17b).
+It can be implemented efﬁciently by building a 2D table
+T(lo
+i ,lo
+j ) = P(lo
+i = θi)·P(lo
+j = θ j) and summing over the di-
+agonals (each diagonal corresponds to a different ρ).
+The probability P(lxy
+i −lxy
+j = δ) of relative location δ =
+(δx,δy) is built in an analogous way (ﬁg. 17c). It involves
+the 4D table T(lx
+i ,ly
+i ,lx
+j,ly
+j), and summing over lines corre-
+sponding to constant δ.
+By recording geometric relations between parts, this de-
+scriptor can capture local structures characteristic for a pose,
+such as the right angle between the upper and lower arm in
+the ‘hips’ pose (ﬁg. 14). Moreover, locations of individual
+parts are not included, only relative locations between parts.
+This makes the descriptor fully translation invariant, and un-
+affected by inaccurate initial detections.
+To compose the overall descriptor, a distribution over θ
+is computed using (8) for each body part, and distributions
+over ρ and over δ are computed (9) for each pair of body
+parts. For the upper-body case, there are 15 pairs and the
+overall descriptor is the collection of these 6+15+15 = 36
+distributions. Each orientation distribution, and each relative
+orientation distribution, has 24 bins. The relative location is
+downsized to 7×9, resulting in 24·6+24·15+9·7·15 =
+1449 total values.
+Descriptor C: part soft-segmentations. The third descrip-
+tor is based on soft-segmentations. For each body part li, we
+derive a soft-segmentation of the image pixels as belonging
+to li or not. This is achieved by convolving a rectangle rep-
+resenting the body part with its corresponding distribution
+P(li). Every pixel in the soft-segmentation takes on a value
+in [0,1], and can be interpreted as the probability that it be-
+longs to li (ﬁg. 18).
+Each soft-segmentation is now downsized to 20×16 for
+compactness and robustness, leading to an overall descrip-
+tor of dimensionality 20×16×6 = 1920. As this descriptor
+captures the silhouette of individual body parts separately, it
+provides a more distinctive representation of pose compared
+to a single global silhouette, e.g. as used in [7, 34].
+9.2 Query mode
+In query mode, the user speciﬁes the target pose with a sin-
+gle frame q. Through the techniques above, for every person
+in a shot of the retrieval database we obtain a series of pose
+descriptors df , one per video frame f in the track.
+In order to search the database for shots containing the
+target pose, we need (i) a similarity measure between pose
+descriptors, for comparing the query dq to descriptors df
+from the database, and (ii) a strategy to score a shot, based
+on the similarity scores to all the descriptors it contains. The
+ﬁnal output of the pose retrieval system is a list of all shots,
+ranked by their score.
+Fig. 18 Descriptor C. Soft-segmentations for torso, RUA, RLA and
+head from ﬁgure 15b (displayed here in full resolution; the actual de-
+scriptor is downsized).
+Similarity measures. Each descriptor type (A–C) has an ac-
+companying similarity measure sim(dq,df ):
+Descriptor A. The combined Bhattacharyya similarity ρ of
+the descriptor di for each body part i: simA(dq,df ) = ∑i ρ(di
+q,di
+f ).
+As argued in [11], ρ(a,b) = ∑j
+p
+a(j)·b(j) is a suitable
+measure of the similarity between two discrete distributions
+a,b (with j running over the histogram bins). Descriptor B.
+The combined Bhattacharyya similarity over all descriptor
+components: orientation for each body part, relative orienta-
+tion and relative location for each pair of body parts.
+Descriptor C. The sum over the similarity of the soft-segmentations
+di for each part: simC(dq,df ) = ∑i di
+q ·di
+f . The dot-product ·
+computes the overlap area between two soft-segmentations,
+and therefore is a suitable similarity measure.
+Shot scores. The score of a shot is set to that of the best
+scoring track, i.e. the person considered most likely to be
+carrying out the query pose. We propose here different strate-
+gies for scoring a track:
+One-to-one. The track score is simply the maximum simi-
+larity of dq to every frame: maxi sim(dq,di).
+Top-k average. The track score is the average over the top k
+frames most similar to dq.
+Query interval. Consider a short time interval around the
+query frame q. The score of a track frame is the maximum
+similarity over this query interval. This improves results when
+pose estimation performs better in a frame near q.
+The last two strategies can be combined, resulting in
+a track score integrating several query frames and several
+track frames.
+9.3 Classiﬁer mode
+In classiﬁer mode, a set S + of training frames is made
+available to the system. S + includes all frames containing
+the target pose, from a small number of videos V (e.g. from
+examples of that pose from a number of shots covering dif-
+ferent people and clothing). For frames containing multiple
+people, S + also indicates which of them is performing the
+target pose. A discriminative classiﬁer speciﬁc to the desired
+pose is ﬁrst learnt, and then used for scoring shots from the
+retrieval database.
+
+
+PAGE 18
+18
+Fig. 19 Query mode. Left: Hips. Top 15 returned shots for the result with the highest AP (43.1). The system also returns a box around the person
+with pose most similar to the query (marked green when correct, and red otherwise). The query is the ﬁrst frame (Buffy). Among these top few
+returns there are instances of Buffy wearing different clothes (ranks 3, 4, 6, 13) as well as entirely different characters such as Harmony, Joyce,
+Riley, and even a vampire (ranks 5, 9, 11, 15 respectively). Notice the large variability in background and lighting conditions. Right: Rest. Top 15
+returned shots for the result with the highest AP (61.3). Again, the query is the ﬁrst frame. Note the variety of clothing, backgrounds, and people
+retrieved starting from a single query frame.
+Training a classiﬁer. A linear SVM is trained from S + and
+a negative training set S −of frames not containing the tar-
+get pose. S −is constructed by randomly sampling frames
+from V, and then removing those in S +. The descriptors
+presented in subsection 9.1 are extracted for all frames in
+S + and S −, and presented as feature vectors to the SVM
+trainer. For a frame of S +, only the descriptor correspond-
+ing to the person performing the pose is included.
+Optionally, S + can be augmented by perturbing the orig-
+inal pose estimates E with small translations and scalings
+before computing their descriptors. As noted by [39], this
+practice improves the generalization ability of the classiﬁer.
+The augmented S + is 7 times larger.
+Searching the database. When searching the database the
+SVM classiﬁer is applied to all descriptors, and the output
+distance to the hyperplane is used as a score. Therefore,
+the SVM plays the same role as the similarity measure in
+query mode. Apart from this, the system operates as in query
+mode, including using the top-k average shot scoring strat-
+egy (but not the query interval strategy as classiﬁer mode
+has no query). The classiﬁer mode has the potential to be
+more accurate than query mode, as it explicitly learns to dis-
+tinguish the target pose from others. As an additional bene-
+ﬁt, the linear SVM can learn which of the components of the
+feature vector are important from the hyperplane weighting.
+9.4 Baseline – Hog-based Pose Retrieval
+We describe now our baseline pose retrieval system, which
+uses a Histograms of Oriented Gradients (HOG) [13] de-
+scriptor for each upper body detection in a track, rather than
+the pose descriptors computed from the pictorial structure
+inference. In order to be able to capture the pose at all in a
+descriptor, the window must be enlarged over the size of the
+original upper body detection, and we use here the enlarged
+region show in ﬁgure 4.1 (the same region is used as the
+starting point for ﬁtting the articulated model). For the HOG
+computation this is resized to a standard 116 × 130 pixels
+(width × height).
+We employ the HOG pose descriptor for pose retrieval
+in the same manner as the descriptors of section 9.1:
+Query mode. The HOG-based query mode proceeds as in
+section 9.2, using the negative Euclidean distance between
+two HOG descriptors as a similarity measure. Other than
+scale and translation invariance we do not expect this de-
+scriptor to have the same invariances as the articulated model
+descriptors (such as clothing invariance). In particular, we
+expect it to be very sensitive to background clutter since ev-
+ery gradient in the enlarged region counts.
+Classiﬁer mode. Here a classiﬁer is trained for speciﬁc poses,
+e.g. hips, using the same training data as in section 9.3. This
+has a similar objective to the keyframe pose search of [40]
+(e.g. a classiﬁer for the pose of coffee at the mouth). As
+
+
+PAGE 19
+19
+in [13], we use a round of bootstrapping to improve the
+performance. The classiﬁer from the ﬁrst round is applied
+to a large set of negative frames from the training videos
+(constructed as S −in section 9.3). In the second round we
+add to the negative set the most positively scoring negative
+frames, so as to double its size, and the classiﬁer is then re-
+trained.
+We would expect the classiﬁer to learn to suppress back-
+ground clutter to some extent, so that this mode would have
+superior performance over the query mode.
+9.5 Evaluation of Pose Retrieval
+We present experiments on a video database consisting of
+TV show episodes and Hollywood movies. For each video
+the following steps are carried out: ﬁrst it is partitioned into
+shots; then our best person detector (face+PBMub) is run on
+every frame and tracked through the shot (sec. 4, 8.2); for
+each track, we apply the complete pose estimation algorithm
+from section 8.5 on every detection; and ﬁnally for each de-
+tection we have three descriptors (A–C) computed from the
+ﬁtted articulated model (sec. 9.1), and a HOG descriptor of
+the enlarged region (which is used for the baseline compar-
+isons, section 9.4).
+Video data and ground truth labelling. We show quanti-
+tative evaluations on ﬁve episodes of the TV series ‘Buffy
+the Vampire Slayer’ (episodes 2–6 of the ﬁfth season, a total
+of 1394 shots containing any upper body, or about 130000
+frames). In addition, we also show retrieval examples on ﬁve
+Hollywood movies, ‘Gandhi’, ‘Four Weddings and a Fu-
+neral’, ‘Love Actually’, ‘About a Boy’, ‘Notting Hill’ for a
+total of 1960 shots with upper bodies (about 316000 frames).
+For the ﬁve Buffy episodes every shot is ground truth la-
+belled as to which of three canonical poses it contains: hips,
+rest, and folded (ﬁg. 14). Three labels are possible indicat-
+ing whether the shot contains the pose, does not contain the
+pose, of if the frame is ambiguous for that pose. Ambigu-
+ous cases, e.g. when one arm is occluded or outside the im-
+age, are ignored in both training and testing. The statistics
+for these poses are given in table 3. As the ground truth la-
+belling of these episodes is algorithm independent, we use
+it to assess precision/recall performance for the target poses,
+and to compare different descriptors and search options. We
+have released this ground truth annotation online [71].
+9.5.1 Query Mode - Buffy
+For each pose we select 7 query frames from the 5 Buffy
+episodes. Having several queries for each pose allows to av-
+erage out performance variations due to different queries,
+leading to more stable quantitative evaluations. Each query
+is searched for in all 5 episodes, which form the retrieval
+database for this experiment. For each query, performance
+is assessed by the average precision (AP), which is the area
+A
+B
+C
+HOG
+instances
+chance
+hips
+24.8
+32.5
+22.0
+8.9
+31 / 983
+3.2 %
+rest
+47.3
+52.8
+47.2
+20.3
+108 / 950
+11.4 %
+folded
+16.8
+16.2
+14.5
+8.9
+49 / 991
+4.9 %
+Table 3 Experiment 1. Query mode (test set = episodes 2–6). For
+each pose and descriptor, the table reports the mean average precision
+(mAP) over 7 query frames. The ‘instances’ column shows the number
+of instances of the pose in the database, versus the total number of
+shots searched (the number of shot varies due to different poses having
+different numbers of shots marked as ambiguous in the ground-truth).
+The ‘chance’ column shows the corresponding chance level.
+under the precision/recall curve. As a summary measure for
+each pose, we compute the mean AP over its 7 queries (mAP).
+Four queries for each pose are shown in ﬁgure 14. In all
+quantitative evaluations, we run the search over all shots
+containing at least one upper body track.
+Shot scores. We investigate the impact of the different strate-
+gies for scoring tracks, while keeping the descriptor ﬁxed to
+A (sec. 9.2). Both ideas of query interval and top-k average
+bring a moderate improvement. We found a query interval
+of 5 frames and k = 10 to perform best overall, e.g.it im-
+proves mAP for ‘rest’ to 52.8%, from the 49.3% achieved
+by the straightforward one-to-one approach. In the follow-
+ing experiments, we leave these parameters ﬁxed at these
+values.
+Descriptors. As table 3 shows, pose retrieval based on ar-
+ticulated pose estimation performs substantially better than
+the HOG baseline (sec. 9.4), on all poses, and for all three
+descriptors we propose (sec. 9.1). As the query pose oc-
+curs infrequently in the database, absolute performance is
+far above chance (e.g. ‘hips’ occurs only in 3% of the shots),
+and we consider it very good given the high challenge posed
+by the task 3. Notice how HOG also performs better than
+chance, because shots with frames very similar to the query
+are highly ranked, but it fails to generalize.
+As shown in ﬁgure 19, our method succeeds in returning
+different people, wearing different clothes, at various scales,
+background, and lighting conditions, starting from a single
+query frame. Interestingly, the complex descriptor B per-
+forms best on average, which shows the beneﬁts of capturing
+the geometry of poses as completely as possible. Moreover,
+the simpler soft-segmentation descriptor C performs worst
+(among the three we propose).
+9.5.2 Classiﬁer Mode - Buffy
+We evaluate here the classiﬁer mode. For each pose we use
+episodes 2 and 3 as the set V used to train the classiﬁer
+(sec. 9.3). The positive training set S + contains all time
+intervals over which a person holds the pose (also marked
+3 The pose retrieval task is harder than simply classifying images
+into three pose classes. For each query the entire database of 5 full-
+length episodes is searched, which contains many different poses.
+
+
+PAGE 20
+20
+Classiﬁer Mode
+Query mode
+A
+B
+C
+HOG
+A
+B
+C
+HOG
+hips
+27.7
+30.9
+12.6
+5.3
+19.6
+27.5
+16.4
+2.1
+rest
+51.0
+54.6
+46.5
+24.6
+45.2
+47.6
+48.4
+14.9
+folded
+11.1
+8.6
+8.7
+13.3
+10.8
+12.0
+12.4
+5.9
+Table 4 Experiment 2. Left columns: classiﬁer mode (test set =
+episodes 4–6). Right columns: query mode on same test episodes 4–
+6 and using only queries from episodes 2 and 3. Each entry reports
+AP for a different combination of pose and descriptor, averaged over 3
+runs (as the negative training samples S −are randomly sampled).
+in the ground-truth). The classiﬁer is then tested on the re-
+maining episodes (4,5,6). Again we assess performance us-
+ing mAP. In order to compare fairly to query mode, for each
+pose we re-run using only query frames from episodes 2
+and 3 and searching only on episodes 4–6 (there are 3 such
+queries for hips, 3 for rest, and 2 for folded). Results are
+given in table 4, which report averages over 3 runs (as the
+negative training samples S −are randomly sampled).
+Several interesting observations can be made. First, the
+three articulated pose descriptors A–C do substantially bet-
+ter than HOG on hips and rest also in classiﬁer mode. This
+highlights their suitability for pose retrieval. On folded, for
+which very few training examples are available, descriptor
+A performs close to HOG. Second, when compared on the
+same test data, HOG performs better in classiﬁer mode than
+in query mode, for all poses. This conﬁrms our expectations
+from section 9.4, as it can learn to suppress background clut-
+ter and to generalize to other clothing/people, to some ex-
+tent. Third, the complex articulated pose descriptors A and
+B, which do well already in query mode, beneﬁt from classi-
+ﬁer mode when there is enough training data (i.e. on the hips
+and rest poses). There are 43 instances of rest in episodes 2
+and 3, and 17 of hips, but only 11 of folded. To further com-
+plicate the learning task, not all training poses are correctly
+estimated (see evaluation in section 8.5). This phenomenon
+is consistent over all three descriptors. As in section 9.5.1,
+descriptor B performs best overall.
+9.5.3 Pose speciﬁc part-based models (PBM)
+In this experiment, we use the model proposed by Felzen-
+szwalb et al [20], which is the state-of-the art in object cat-
+egory detection [17]. We use this model to train discrimi-
+native pose speciﬁc detectors for our three pose classes (i.e.
+hips, rest and folded).
+The positive training set comes from the enlarged re-
+gions derived from the upper body detections, as in sec-
+tion 9.4. The negative training set, for a given pose class,
+is composed of samples from the two other pose classes 4 .
+4 Number of positive training samples (annotated image windows
+on ub detections) per pose: 563 hips, 2206 rest and 777 folded. The
+negative sets (other poses) contain: 2983 for hips, 1340 for rest and
+2769 for folded.
+Fig. 20 Part-based models. Columns (from left to right): root HOG
+ﬁlter; HOG ﬁlters per part; deformation models per part. Rows corre-
+spond to pose classes (from top to bottom): hips, rest and folded. Note
+how the respective pose class is visible in the learned ﬁlters.
+Pose
+Exp-A
+Exp-B
+Exp-C
+hips
+21.1
+29.9
+27.5
+rest
+34.7
+58.3
+62.8
+folded
+12.8
+28.7
+16.2
+Table 5 Part-based speciﬁc pose detection (classiﬁer mode): mAP
+over 3 runs. Each column corresponds to a different experimental
+setup (see main text for details).
+Additionally, experiment Exp-C also uses additional back-
+ground images without people (rightmost column of table 5,
+more details below).
+Exp-A uses models consisting of just the root ﬁlter of [20],
+whereas models in column Exp-B have also six parts each
+(see right column in ﬁg.20). Both experiments are exactly
+comparable to the two approaches evaluated in section 9.5.2)
+since they only evaluate the enlarged upper-body detection
+windows. In order to push to its limits the idea of doing pose
+search through a generic object detector, in Exp-C we run
+the pose detectors in sliding-window mode (i.e. evaluating
+every window instead of only those returned by the upper-
+body detector). Models for this experiment are trained with
+additional negative images containing no people (i.e. the IN-
+RIA Person negative training dataset 5) since they must learn
+to reject image windows without people at test time.
+Table 5 shows the results (mAP over 3 runs, as negative
+training samples are randomly selected). The strategy used
+to score the shots is the top-k average with k = 10 as in query
+mode (sec. 9.2). The model parts signiﬁcantly improve per-
+formance (from Exp-A to Exp-B, table 5). Moreover, these
+5 http://pascal.inrialpes.fr/data/human/
+
+
+PAGE 21
+21
+PBM models perform much better than the HOG ones (ta-
+ble 4, ‘classiﬁer mode’, HOG column) and about as well
+as our descriptors based on explicit human pose estimation
+for hips and rest (table 4 ‘classiﬁer mode’, B column). An
+important advantage of the proposed descriptors based on
+human pose estimation over the more direct PBM approach
+is that they enable pose retrieval given a single query frame
+(sec. 9.2). In fact our pose descriptors perform comparably
+well in query mode as in classiﬁer mode. This opens the way
+for realistic video search applications. The PBM approach
+instead is only possible in classiﬁer mode, where the user
+must provide several positive training samples of the pose
+class. Finally, note how Exp-C performs slightly below Exp-
+B on average over all pose classes, suggesting that evaluat-
+ing only upper-body detection windows does not limit the
+performance of the direct PBM approach. Notice how Exp-
+C could not be used for pose search in practice, as it takes
+several seconds per video frame.
+Figure 20 shows the three learned pose speciﬁc models
+for experiment Exp-B. Each row corresponds to a different
+pose class. The left column shows the root ﬁlter, the middle
+column the six parts overlaid on the root ﬁlter, and the right
+column the spatial layout of the deformation model.
+9.5.4 Hollywood Movies
+To test the generalization ability of the proposed pose repre-
+sentation even further, we search several Hollywood movies
+(‘Gandhi’, ‘Four Weddings and a Funeral’, ‘Love Actually’,
+‘About a Boy’, and ‘Notting Hill’) using several queries from
+the ﬁrst three movies (ﬁg. 21). As the ﬁgure shows, our
+method can retrieve a variety of different poses, and ﬁnds
+matches over different people and across different movies.
+10 Conclusions
+We have presented a fully automated 2D articulated human
+pose estimation able to work with uncontrolled images. As
+it estimates poses based on a single image, it can be used to
+process both videos and individual images. It handles peo-
+ple appearing at any scale, in diverse illumination condi-
+tions and wearing any type/color clothes. The method works
+equally well for any skin color (ﬁg. 12, ﬁrst row). The only
+assumption we exploit is that people appear upright and are
+seen from an approximately frontal or back viewpoint. Our
+HPE approach is not speciﬁc to upper-bodies only and can
+easily be extended to full-body conﬁgurations (as already
+available in our software release [70]).
+We showed experimentally that all components of the
+proposed HPE approach contribute to pose estimation per-
+formance and that our complete approach improves over the
+recent technique [3] as well as the earlier method of [49],
+on which our method builds. However, after our results were
+1
+2
+3
+4
+5
+5
+6
+7
+4
+1
+2−3
+3
+4
+2
+1
+5
+Fig. 21 Retrieval on Hollywood movies. The top few returned shots
+for each of 3 queries (rank marked on the top left; an image with several
+ranks indicates a succession of very similar returns). The queries are
+from ‘Gandhi’, ‘Four Weddings and a Funeral’, and ‘Love Actually’,
+and the search is over all of those three and ‘About a boy’, ’Notting
+Hill’. The ﬁrst image is the query in each case. Notice the difference in
+illumination conditions, background, clothing and person between the
+query and the returned shots. Also, often the system successfully re-
+turns correct shots from a different movie than the one the query comes
+from (e.g. the 5th ranked return in the top example is from ‘Gandhi’,
+while the query is from ‘Four Weddings and a Funeral’). We have man-
+ually marked incorrect returns in red (we do not have ground-truth for
+these videos).
+originally published [15], better results were reported by Sapp
+et al [54]. Their work ﬁnds the most similar training images
+to a test image, and then builds an image speciﬁc pose prior
+from the corresponding stickmen annotations. Their method
+outperforms both our approach and [3], achieving 85.9 and
+79.0 PCP at 0.5 PCP-threshold on the Buffy Stickmen and
+ETHZ PASCAL Stickmen datasets respectively.
+Additionally, we presented a successful application of
+our HPE technique, called pose search. We demonstrated
+that pose retrieval is possible on video material of high dif-
+ﬁculty and variety, starting from a single query frame. This
+opens up the possibility of further video analysis looking at
+combinations of poses over time, and over several characters
+
+
+PAGE 22
+22
+within the same shot (interactions). Analogous pose search
+methods can also be developed for other (non-human) ani-
+mals.
+Future work. As shown in ﬁgure 13, there is still room for
+improvement in terms of pose estimation, as currently it can
+neither handle occlusions nor recover from a wrong initial
+scale estimate. We intend to address these issues in the fu-
+ture. In our recent paper [16] we present a ﬁrst attempt at
+dealing with occlusions caused by other nearby people or by
+the limited extent of the image (but not by occluding objects
+such as desks or lampposts).
+Acknowledgements We are grateful to Deva Ramanan for help un-
+derstanding his code; to Pietro Perona for collecting the Perona Chal-
+lenge images; to Micha Andriluka and Bernt Schiele for help running
+their technique on our datasets. This work was partially funded by the
+European research project CLASS, the Swiss National Science Foun-
+dation (SNSF), ERC grant VisRec no. 228180, the Royal Academy of
+Engineering, Microsoft and Junta de Andaluc´ıa.
+Appendix: Released materials
+We have released a variety of output from the research that
+led to this paper: (i) the person detectors together with their
+training and test sets [67, 72]; (ii) the Buffy Stickmen [68]
+and ETHZ PASCAL Stickmen [69] datasets together with
+the matlab code of our HPE evaluation framework and our
+PCP performance curves; (iii) the complete source code of
+our HPE technique [70]; (iv) a demo webpage where users
+can upload their images and get the pose estimation result
+back [73]; (v) the ground truth annotation for pose search
+on the Buffy data [71].
+References
+1. Agarwal A, Triggs B (2004) 3d human pose from sil-
+houettes by relevance vector regression. In: CVPR
+2. Agarwal A, Triggs B (2004) Tracking articulated mo-
+tion using a mixture of autoregressive models. In:
+ECCV
+3. Andriluka M, Roth S, Schiele B (2009) Pictorial struc-
+tures revisited: People detection and articulated pose es-
+timation. In: CVPR
+4. Arandjelovic O, Zisserman A (2005) Automatic face
+recognition for ﬁlm character retrieval in feature-length
+ﬁlms. In: CVPR
+5. Bergtholdt M, Knappes J, Schnorr C (2008) Learning of
+graphical models and efﬁcient inference for object class
+recognition. In: DAGM
+6. Bishop C (2006) Pattern recognition and machine learn-
+ing. Springer
+7. Blank M, Gorelick L, Shechtman E, Irani M, Basri R
+(2005) Actions as space-time shapes. In: ICCV
+8. Bobick A, Davis J (2001) The recognition of human
+movement using temporal templates. PAMI 23(3):257–
+267
+9. Buehler P, Everinghan M, Huttenlocher D, Zisserman A
+(2008) Long term arm and hand tracking for continuous
+sign language tv broadcasts. In: BMVC
+10. Cham T, Rehg J (1999) A multiple hypothesis approach
+to ﬁgure tracking. In: CVPR
+11. Comaniciu D, Meer P (2002) Mean shift: A robust ap-
+proach toward feature space analysis. In: PAMI
+12. Crow F (1984) Summed-area tables for texture map-
+ping. In: SIGGRAPH
+13. Dalal N, Triggs B (2005) Histogram of Oriented Gradi-
+ents for Human Detection. In: CVPR, vol 2, pp 886–893
+14. Dollar P, Rabaud V, Cottrell G, Belongie S (2005) Be-
+havior recognition via sparse spatio-temporal features.
+In: ICCV VS-PETS
+15. Eichner M, Ferrari V (2009) Better appearance models
+for pictorial structures. In: BMVC
+16. Eichner M, Ferrari V (2010) We are family: Joint pose
+estimation of multiple persons. In: ECCV
+17. Everingham
+M,
+Van
+Gool
+L,
+Williams
+CKI,
+Winn
+J,
+Zisserman
+A
+(2008)
+The
+PAS-
+CAL
+Visual
+Object
+Classes
+Challenge
+2008
+(VOC2008)
+Results.
+http://www.pascal-
+network.org/challenges/VOC/voc2008/workshop/index.html
+18. Fathi A, Mori G (2008) Action recognition by learning
+mid-level motion features. In: CVPR
+19. Felzenszwalb P, Huttenlocher D (2005) Pictorial struc-
+tures for object recognition. IJCV 61(1)
+20. Felzenszwalb P, McAllester D, Ramanan D (2008) A
+discriminatively trained, multiscale, deformable part
+model. In: CVPR
+21. Ferrari V, Tuytelaars T, Van Gool L (2001) Real-time
+afﬁne region tracking and coplanar grouping. In: CVPR
+22. Ferrari V, Marin-Jimenez M, Zisserman A (2008) Pro-
+gressive search space reduction for human pose estima-
+tion. In: CVPR
+23. Ferrari V, Marin-Jimenez M, Zisserman A (2009) Pose
+search: retrieving people using their pose. In: CVPR
+24. Forsyth D, Fleck M (1997) Body plans. In: CVPR
+25. Gavrilla DM (2000) Pedestrian detection from a moving
+vehicle. In: ECCV00, vol 2, pp 37–49
+26. Guan P, Weiss A, Balan A, Black M (2009) Estimating
+human shape and pose from a single image. In: ICCV
+27. Hua G, Yang MH, Wu Y (2005) Learning to estimate
+human pose with data driven belief propagation. In:
+CVPR
+28. Ikizler N, Duygulu P (2007) Human action recognition
+using distribution of oriented rectangular patches. In:
+ICCV workshop on Human Motion Understanding
+29. Ioffe S, Forsyth D (1999) Finding people by sampling.
+In: ICCV
+
+
+PAGE 23
+23
+30. Jiang H (2009) Human pose estimation using consistent
+max-covering. In: ICCV
+31. Jiang H, Martin DR (2008) Global pose estimation us-
+ing non-tree models. In: CVPR
+32. Johnson S, Everingham M (2009) Combining discrimi-
+native appearance and segmentation cues for articulated
+human pose estimation. In: MLVMA
+33. Johnson S, Everingham M (2010) Clustered pose and
+nonlinear appearance models for human pose estima-
+tion. In: BMVC
+34. Ke Y, Sukthankar R, Hebert M (2007) Spatio-temporal
+shape and ﬂow correlation for action recognition. In:
+CVPR
+35. Kumar MP, Torr PHS, Zisserman A (2004) Learning
+layered pictorial structures from video. In: ICVGIP, pp
+148–153
+36. Kumar MP, Torr PHS, Zisserman A (2009) Efﬁcient dis-
+criminative learning of parts-based models. In: ICCV
+37. Lan X, Huttenlocher D (2005) Beyond trees: Common-
+factor models for 2D human pose recovery. In: ICCV,
+vol 1
+38. Lan X, Huttenlocher DP (2004) A uniﬁed spatio-
+temporal articulated model for tracking. In: CVPR,
+vol 1, pp 722–729
+39. Laptev I (2006) Improvements of object detection using
+boosted histograms. In: BMVC
+40. Laptev I, Perez P (2007) Retrieving actions in movies.
+In: ICCV
+41. Laptev I, Marszałek M, Schmid C, Rozenfeld B (2008)
+Learning realistic human actions from movies. In:
+CVPR
+42. Lee MW, Cohen I (2004) Proposal maps driven mcmc
+for estimating human body pose in static images. In:
+CVPR
+43. Li P, Ai H, Li Y, Huang C (2007) Video parsing based
+on head tracking and face recognition. In: CIVR
+44. Mikolajczyk K, Schmid C, Zisserman A (2004) Human
+detection based on a probabilistic assembly of robust
+part detectors. In: ECCV, Springer-Verlag
+45. Mori G, Malik J (2002) Estimating human body conﬁg-
+urations using shape context matching. In: CVPR
+46. Niebles J, Fei-Fei L (2007) A hierarchical model model
+of shape and appearance for human action classiﬁca-
+tion. In: CVPR
+47. Nocedal J, Wright S (2006) Numerical Optimization,
+Springer-Verlag
+48. Ozuysal M, Lepetit V, Fleuret F, Fua P (2006) Feature
+harvesting for tracking-by-detection. In: ECCV
+49. Ramanan D (2006) Learning to parse images of articu-
+lated bodies. In: NIPS
+50. Ramanan D, Forsyth DA, Zisserman A (2005) Strike
+a pose: Tracking people by ﬁnding stylized poses. In:
+CVPR, vol 1, pp 271–278
+51. Ren X, Berg A, Malik J (2005) Recovering human body
+conﬁgurations using pairwise constraints between parts.
+In: CVPR
+52. Ronfard R, Schmid C, Triggs B (2002) Learning to
+parse pictures of people. In: ECCV
+53. Rother C, Kolmogorov V, Blake A (2004) Grabcut:
+interactive foreground extraction using iterated graph
+cuts. SIGGRAPH 23(3):309–314, DOI http://doi.acm.
+org/10.1145/1015706.1015720
+54. Sapp B, Jordan C, Taskar B (2010) Adaptive pose priors
+for pictorial structures. In: CVPR
+55. Sapp B, Toshev A, Taskar B (2010) Cascaded models
+for articulated pose estimation. In: ECCV
+56. Shechtman E, Irani M (2007) Matching local self-
+similarities across images and videos. In: CVPR, Min-
+neapolis, MN, USA
+57. Sigal L, Black M (2006) Measure locally, reason glob-
+ally: Occlusion-sensitive articulated pose estimation.
+In: CVPR
+58. Sigal L, Isard M, Sigelman BH, Black MJ (2003) At-
+tractive people: Assembling loose-limbed models using
+non-parametric belief propagation. In: NIPS
+59. Singh VK, Nevatia R, Huang C (2010) Improved human
+parsing with a full relational model. In: ECCV
+60. Sivic J, Zisserman A (2003) Video Google: A text re-
+trieval approach to object matching in videos. In: ICCV
+61. Sivic J, Everingham M, Zisserman A (2005) Person
+spotting: video shot retrieval for face sets. In: CIVR
+62. Tian TP, Sclaroff S (2010) Fast globally optimal 2d hu-
+man detection with loopy graph models. In: CVPR
+63. Tian TP, Sclaroff S (2010) Fast multi-aspect 2d human
+detection. In: ECCV
+64. Tran D, Forsyth D (2010) Improved human parsing with
+a full relational model. In: ECCV
+65. Viola P, Jones M (2001) Rapid object detection using a
+boosted cascade of simple features. In: CVPR, pp 511–
+518
+66. Wang Y, Mori G (2008) Multiple tree models for occlu-
+sion and spatial constraints in human pose estimation.
+In: ECCV
+67. website
+(2008)
+VGG
+Upper
+body
+detector.
+http://www.robots.ox.ac.uk/~vgg/software/
+UpperBody/
+68. website (2009) Buffy Stickmen dataset. http://www.
+robots.ox.ac.uk/~vgg/data/stickmen/
+69. website (2009) ETHZ PASCAL Stickmen dataset.
+http://www.vision.ee.ethz.ch/~calvin/ethz_
+pascal_stickmen/
+70. website (2009) HPE software. http://www.vision.
+ee.ethz.ch/~calvin/articulated_human_pose_
+estimation_code/
+71. website (2009) VGG pose estimation and search.
+http://www.robots.ox.ac.uk/~vgg/research/
+
+
+PAGE 24
+24
+pose_estimation/
+72. website
+(2010)
+CALVIN
+Upper
+Body
+Detector.
+http://www.vision.ee.ethz.ch/~calvin/
+calvin_upperbody_detector/
+73. website (2010) HPE online demo. http://www.
+vision.ee.ethz.ch/~hpedemo/

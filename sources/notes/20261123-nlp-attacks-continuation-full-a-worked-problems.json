@@ -1,0 +1,475 @@
+[
+  {
+    "id": "a-worked-01",
+    "title": "從兩個位置的機率算出攻擊與防禦 loss",
+    "prompt": "<p>本題使用自然對數；所有向量、類別與 token 索引從 0 起算。</p><p>生成器要保留原句意思，同時降低受害分類器對正解的機率。原向量 a=(1,0)，生成向量 h=(0.8,0.6)；兩個重建位置的正解機率為 0.8、0.6。受害模型的正解機率是 0.25；防禦模型在原句與生成句的正解機率依序是 0.8、0.7。取 λ₁=0.6、λ₂=0.7。</p><p>令重建 loss 為兩位置負 log 機率的總和，語意 loss 為 1−cos(a,h)，攻擊項為 log p_C(y|x′)，防禦項為原句與生成句 CE 的平均。請算兩種總 loss、三項實際權重，以及語意 loss 對 h 的完整梯度。</p><div class=\"math-block\">\\[\\begin{aligned}L&amp;=\\lambda_1[\\lambda_2L_{\\rm rec}\\\\&amp;\\quad +(1-\\lambda_2)L_{\\rm sem}]\\\\&amp;\\quad +(1-\\lambda_1)L_{\\rm cls}.\\end{aligned}\\]</div>",
+    "answer": "<h3>1．先把三個權重攤開</h3><p>重建、語意、分類三項的係數依序是 0.6×0.7、0.6×0.3、1−0.6。它們相加為 1。</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>重建係數</td><td>0.42</td></tr><tr><td>語意係數</td><td>0.18</td></tr><tr><td>分類係數</td><td>0.4</td></tr></tbody></table></div><h3>2．每個 loss 都依原先的 sum／mean 算</h3><div class=\"math-block\">\\[\\begin{aligned}L_{\\rm rec}&amp;=-\\log .8-\\log .6,\\\\L_{\\rm sem}&amp;=1-.8=.2,\\\\L_{\\rm attack}&amp;=\\log .25,\\\\L_{\\rm defense}&amp;=-\\tfrac12(\\log .8+\\log .7).\\end{aligned}\\]</div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>L_rec</td><td>0.733969175</td></tr><tr><td>cos(a,h)</td><td>0.8</td></tr><tr><td>L_sem</td><td>0.2</td></tr><tr><td>攻擊分類項</td><td>-1.38629436</td></tr><tr><td>防禦分類項</td><td>0.289909248</td></tr><tr><td>攻擊總 loss</td><td>-0.210250691</td></tr><tr><td>防禦總 loss</td><td>0.460230753</td></tr></tbody></table></div><p>攻擊總值可以為負，原因在 log(0.25) 為負；沿下降方向讓這一項更負，就會把正解機率壓得更低。防禦時改用正的 CE，下降會提高正解機率。</p><h3>3．語意項對向量的梯度</h3><div class=\"math-block\">\\[\\begin{aligned}&amp;\\nabla_h(1-\\cos(a,h))\\\\&amp;\\quad=-\\frac{a}{\\|a\\|\\|h\\|}\\\\&amp;\\qquad+\\frac{\\cos(a,h)}{\\|h\\|^2}h.\\end{aligned}\\]</div><p>兩個向量長度都為 1，因此梯度是 −(1,0)+0.8(0.8,0.6)。若算總 loss 的語意貢獻，再乘上 0.18。</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>∇_h L_sem</td><td>-0.36</td><td>0.48</td></tr></tbody></table></div><p>對照課文：<a href=\"#generator-loss-weight-example\">把三項 loss 用一組數字接起來</a>、<a href=\"#generator-semantic-sign\">語意相似項：原圖的 cosine 要怎麼接進 loss</a>。</p>",
+    "section_id": "generator-loss-weight-example",
+    "section_refs": [
+      "generator-loss-weight-example",
+      "generator-semantic-sign"
+    ],
+    "example_groups": [
+      "A01"
+    ],
+    "source_refs": [
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 300,
+        "end": 420
+      },
+      {
+        "source": "nlp-continuation-greybox",
+        "page": 3
+      },
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 320,
+        "end": 400
+      },
+      {
+        "source": "nlp-continuation-lecture",
+        "page": 78
+      }
+    ]
+  },
+  {
+    "id": "a-worked-02",
+    "title": "固定三個 uniform 值，把 Gumbel-softmax 算到 Jacobian",
+    "prompt": "<p>本題使用自然對數；所有向量、類別與 token 索引從 0 起算。</p><p>三個 token 的機率 π=(0.2,0.3,0.5)，固定 uniform 值 U=(0.4,0.7,0.6)。先算 gᵢ=−log(−log Uᵢ) 與 vᵢ=log πᵢ+gᵢ，再算 hard token。分別用 τ=2、1、0.5、0.1 求 s=softmax(v/τ) 與每個 3×3 Jacobian ∂s/∂ℓ；這裡 ℓ=log π，以 ℓ 作獨立 logits。說明降低溫度會如何改變這一次抽樣。</p>",
+    "answer": "<h3>1．固定同一組 noise，先決定最高分</h3><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>log π</td><td>[-1.60943791, -1.2039728, -0.693147181]</td></tr><tr><td>g</td><td>[0.0874215718, 1.03093043, 0.671726992]</td></tr><tr><td>v=log π+g</td><td>[-1.52201634, -0.173042371, -0.0214201885]</td></tr><tr><td>argmax v</td><td>2</td></tr><tr><td>hard one-hot</td><td>[0, 0, 1]</td></tr></tbody></table></div><p>同一組 v 除以任何正溫度，都保留大小次序，所以這四次的 hard token 都是 2。軟權重的集中程度會隨溫度改變。</p><h3>2．各溫度的三個權重與全部九個偏導</h3><div class=\"math-block\">\\[\\begin{aligned}s_i&amp;=\\frac{e^{v_i/\\tau}}{\\sum_j e^{v_j/\\tau}},\\\\\\frac{\\partial s_i}{\\partial\\ell_j}&amp;=\\frac{s_i(\\mathbf1[i=j]-s_j)}{\\tau}.\\end{aligned}\\]</div><p>τ=2</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>0</th><th>1</th><th>2</th></tr></thead><tbody><tr><td>s</td><td>0.196824946</td><td>0.386372419</td><td>0.416802635</td></tr></tbody></table></div><p>Jacobian：列是 sᵢ，欄是 ℓⱼ</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th><th>2</th></tr></thead><tbody><tr><td>0</td><td>0.0790424434</td><td>-0.0380238653</td><td>-0.0410185781</td></tr><tr><td>1</td><td>-0.0380238653</td><td>0.118544386</td><td>-0.0805205211</td></tr><tr><td>2</td><td>-0.0410185781</td><td>-0.0805205211</td><td>0.121539099</td></tr></tbody></table></div><p>τ=1</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>0</th><th>1</th><th>2</th></tr></thead><tbody><tr><td>s</td><td>0.107091247</td><td>0.412672876</td><td>0.480235877</td></tr></tbody></table></div><p>Jacobian：列是 sᵢ，欄是 ℓⱼ</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th><th>2</th></tr></thead><tbody><tr><td>0</td><td>0.0956227114</td><td>-0.0441936527</td><td>-0.0514290587</td></tr><tr><td>1</td><td>-0.0441936527</td><td>0.242373973</td><td>-0.198180321</td></tr><tr><td>2</td><td>-0.0514290587</td><td>-0.198180321</td><td>0.249609379</td></tr></tbody></table></div><p>τ=0.5</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>0</th><th>1</th><th>2</th></tr></thead><tbody><tr><td>s</td><td>0.0278096599</td><td>0.412952005</td><td>0.559238335</td></tr></tbody></table></div><p>Jacobian：列是 sᵢ，欄是 ℓⱼ</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th><th>2</th></tr></thead><tbody><tr><td>0</td><td>0.0540725654</td><td>-0.0229681096</td><td>-0.0311044557</td></tr><tr><td>1</td><td>-0.0229681096</td><td>0.484845293</td><td>-0.461877184</td></tr><tr><td>2</td><td>-0.0311044557</td><td>-0.461877184</td><td>0.492981639</td></tr></tbody></table></div><p>τ=0.1</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>0</th><th>1</th><th>2</th></tr></thead><tbody><tr><td>s</td><td>2.49343261e-07</td><td>0.180018504</td><td>0.819981247</td></tr></tbody></table></div><p>Jacobian：列是 sᵢ，欄是 ℓⱼ</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th><th>2</th></tr></thead><tbody><tr><td>0</td><td>2.49343199e-06</td><td>-4.48864008e-07</td><td>-2.04456798e-06</td></tr><tr><td>1</td><td>-4.48864008e-07</td><td>1.47611842</td><td>-1.47611797</td></tr><tr><td>2</td><td>-2.04456798e-06</td><td>-1.47611797</td><td>1.47612002</td></tr></tbody></table></div><p>每列 Jacobian 的和為 0，對所有 logits 加上同一常數，softmax 不變。τ=0.1 時 token 2 的權重較集中，但 token 1 仍有可見權重；這正反映此組 noise 下最高兩個分數相近。用新 U 再抽一次，hard token 才可能改變。</p><p>對照課文：<a href=\"#gumbel-numeric-temperatures\">固定同一組亂數，看四種溫度</a>、<a href=\"#softmax-token-jacobian\">梯度怎麼穿過那一排詞權重？</a>。</p>",
+    "section_id": "gumbel-numeric-temperatures",
+    "section_refs": [
+      "gumbel-numeric-temperatures",
+      "softmax-token-jacobian"
+    ],
+    "example_groups": [
+      "A02"
+    ],
+    "source_refs": [
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 1320,
+        "end": 1560
+      },
+      {
+        "source": "nlp-continuation-lecture",
+        "page": 85
+      },
+      {
+        "source": "nlp-continuation-lecture",
+        "page": 86
+      },
+      {
+        "source": "nlp-continuation-lecture",
+        "page": 88
+      },
+      {
+        "source": "nlp-continuation-gumbel-softmax",
+        "page": 2
+      },
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 1560,
+        "end": 1680
+      },
+      {
+        "source": "nlp-continuation-lecture",
+        "page": 89
+      },
+      {
+        "source": "nlp-continuation-gumbel-softmax",
+        "page": 3
+      }
+    ]
+  },
+  {
+    "id": "a-worked-03",
+    "title": "soft 與 straight-through：走完同一個分類器的兩條路",
+    "prompt": "<p>本題使用自然對數；所有向量、類別與 token 索引從 0 起算。</p><p>使用下列三詞生成器與二類線性分類器。soft 路徑設 s=softmax((ℓ+g)/τ)、h=sE、z=hW+b、p=softmax(z)，loss=−log p₀。ST 路徑在 forward 用 v=onehot(argmax s)、h=vE，在 backward 對 ℓ 沿同一個 soft Jacobian 傳遞。請各自算完整 forward、ℓ/E/W/b 的所有梯度，以及只更新 ℓ 一步後的新值。固定 U；本題在同一組原始參數上分別計算兩條路。</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>生成器 logits ℓ</td><td>[-1.60943791, -1.2039728, -0.693147181]</td></tr><tr><td>固定 U</td><td>[0.4, 0.7, 0.6]</td></tr><tr><td>τ</td><td>0.7</td></tr><tr><td>正解 y</td><td>0</td></tr><tr><td>生成器下降步長 η</td><td>0.1</td></tr></tbody></table></div><p>候選詞向量 E（每列一個詞）</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>1</td><td>0</td></tr><tr><td>1</td><td>0</td><td>1</td></tr><tr><td>2</td><td>-0.5</td><td>0.5</td></tr></tbody></table></div><p>分類器 W，z=hW+b</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>1.2</td><td>-0.6</td></tr><tr><td>1</td><td>-0.3</td><td>0.8</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>分類器 b</td><td>0.1</td><td>-0.1</td></tr></tbody></table></div>",
+    "answer": "<h3>1．從分類器反傳到詞權重</h3><div class=\"math-block\">\\[\\begin{aligned}g_z&amp;=p-e_y,\\\\g_h&amp;=g_zW^\\top,\\qquad g_s=g_hE^\\top,\\\\m&amp;=\\sum_j s_jg_{s,j},\\\\g_{\\ell,i}&amp;=\\frac{s_i}{\\tau}(g_{s,i}-m).\\end{aligned}\\]</div><div class=\"math-block\">\\[\\begin{aligned}\\nabla_E L&amp;=v^\\top g_h,\\\\\\nabla_W L&amp;=h^\\top g_z,\\quad\\nabla_bL=g_z,\\\\\\ell^{\\prime}&amp;=\\ell-\\eta g_\\ell.\\end{aligned}\\]</div><p>向量以 h 為 row vector 排進分類器；表中的外積依 E 為 3×2、W 為 2×2 排列。soft 路徑 v=s；ST 路徑 v 是 one-hot。</p><h3>2．soft forward 的完整結果</h3><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>Gumbel noise g</td><td>[0.0874215718, 1.03093043, 0.671726992]</td></tr><tr><td>soft 權重 s</td><td>[0.0609733146, 0.418862194, 0.520164491]</td></tr><tr><td>forward 實際權重 v</td><td>[0.0609733146, 0.418862194, 0.520164491]</td></tr><tr><td>hard token</td><td>2</td></tr><tr><td>h=vE</td><td>[-0.199108931, 0.67894444]</td></tr><tr><td>z=hW+b</td><td>[-0.342614049, 0.56262091]</td></tr><tr><td>p=softmax(z)</td><td>[0.287975901, 0.712024099]</td></tr><tr><td>−log p_y</td><td>1.24487848</td></tr><tr><td>∂L/∂z</td><td>[-0.712024099, 0.712024099]</td></tr><tr><td>∂L/∂h</td><td>[-1.28164338, 0.783226509]</td></tr><tr><td>E(∂L/∂h)</td><td>[-1.28164338, 0.783226509, 1.03243494]</td></tr></tbody></table></div><p>∂s/∂ℓ</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th><th>2</th></tr></thead><tbody><tr><td>0</td><td>0.0817936707</td><td>-0.0364848805</td><td>-0.0453087902</td></tr><tr><td>1</td><td>-0.0364848805</td><td>0.347738081</td><td>-0.3112532</td></tr><tr><td>2</td><td>-0.0453087902</td><td>-0.3112532</td><td>0.35656199</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>∂L/∂ℓ</td><td>[-0.18018462, -0.00223039182, 0.182415012]</td></tr></tbody></table></div><p>∂L/∂E</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>-0.0781460449</td><td>0.0477559163</td></tr><tr><td>1</td><td>-0.536831958</td><td>0.328063974</td></tr><tr><td>2</td><td>-0.666665376</td><td>0.407406619</td></tr></tbody></table></div><p>∂L/∂W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.141770357</td><td>-0.141770357</td></tr><tr><td>1</td><td>-0.483424803</td><td>0.483424803</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>∂L/∂b</td><td>[-0.712024099, 0.712024099]</td></tr><tr><td>ℓ − η ∂L/∂ℓ</td><td>[-1.59141945, -1.20374977, -0.711388682]</td></tr></tbody></table></div><h3>3．hard forward、soft backward 的完整結果</h3><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>Gumbel noise g</td><td>[0.0874215718, 1.03093043, 0.671726992]</td></tr><tr><td>soft 權重 s</td><td>[0.0609733146, 0.418862194, 0.520164491]</td></tr><tr><td>forward 實際權重 v</td><td>[0, 0, 1]</td></tr><tr><td>hard token</td><td>2</td></tr><tr><td>h=vE</td><td>[-0.5, 0.5]</td></tr><tr><td>z=hW+b</td><td>[-0.65, 0.6]</td></tr><tr><td>p=softmax(z)</td><td>[0.222700139, 0.777299861]</td></tr><tr><td>−log p_y</td><td>1.50192908</td></tr><tr><td>∂L/∂z</td><td>[-0.777299861, 0.777299861]</td></tr><tr><td>∂L/∂h</td><td>[-1.39913975, 0.855029847]</td></tr><tr><td>E(∂L/∂h)</td><td>[-1.39913975, 0.855029847, 1.1270848]</td></tr></tbody></table></div><p>∂s/∂ℓ</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th><th>2</th></tr></thead><tbody><tr><td>0</td><td>0.0817936707</td><td>-0.0364848805</td><td>-0.0453087902</td></tr><tr><td>1</td><td>-0.0364848805</td><td>0.347738081</td><td>-0.3112532</td></tr><tr><td>2</td><td>-0.0453087902</td><td>-0.3112532</td><td>0.35656199</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>∂L/∂ℓ</td><td>[-0.196703286, -0.00243486597, 0.199138152]</td></tr></tbody></table></div><p>∂L/∂E</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>-0</td><td>0</td></tr><tr><td>1</td><td>-0</td><td>0</td></tr><tr><td>2</td><td>-1.39913975</td><td>0.855029847</td></tr></tbody></table></div><p>∂L/∂W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.388649931</td><td>-0.388649931</td></tr><tr><td>1</td><td>-0.388649931</td><td>0.388649931</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>∂L/∂b</td><td>[-0.777299861, 0.777299861]</td></tr><tr><td>ℓ − η ∂L/∂ℓ</td><td>[-1.58976758, -1.20372932, -0.713060996]</td></tr></tbody></table></div><p>兩條路共用 s 與 ∂s/∂ℓ，forward 的 h 不同，所以分類器的 p、g_z、g_h 也不同，最後得到不同的生成器梯度。ST 這次實際選到 token 2，因此 E 的直接梯度集中在第 2 列；產生器 logits 的 surrogate 梯度仍有三個座標。</p><p>這一步只把 ℓ 改成表末的新值；E、W、b 的梯度完整列出，方便核對哪一條路徑傳到哪個參數。</p><p>對照課文：<a href=\"#gumbel-full-forward-example\">從三個詞到二類分類：把整段 forward 算完</a>、<a href=\"#gumbel-full-backward-example\">再沿原路把分類誤差送回生成器</a>、<a href=\"#straight-through-hard-forward\">原論文補充：forward 選真詞，backward 借軟梯度</a>。</p>",
+    "section_id": "gumbel-full-forward-example",
+    "section_refs": [
+      "gumbel-full-forward-example",
+      "gumbel-full-backward-example",
+      "straight-through-hard-forward"
+    ],
+    "example_groups": [
+      "A03",
+      "A04"
+    ],
+    "source_refs": [
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 1440,
+        "end": 1680
+      },
+      {
+        "source": "nlp-continuation-lecture",
+        "page": 88
+      },
+      {
+        "source": "nlp-continuation-lecture",
+        "page": 89
+      },
+      {
+        "source": "nlp-continuation-gumbel-softmax",
+        "page": 2
+      },
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 1560,
+        "end": 1680
+      },
+      {
+        "source": "nlp-continuation-gumbel-softmax",
+        "page": 3
+      },
+      {
+        "source": "nlp-continuation-greybox",
+        "page": 3
+      }
+    ]
+  },
+  {
+    "id": "a-worked-04",
+    "title": "枚舉兩位置五動作：policy gradient 與最適 baseline",
+    "prompt": "<p>本題使用自然對數；所有向量、類別與 token 索引從 0 起算。</p><p>句子有兩個可編輯位置，各有五個動作。動作依序是保持、上位詞、下位詞、同義詞、同層詞。兩位置獨立抽樣，各自用 softmax 將下列 logits 變成機率。受害分類器固定，原句正解機率為 0.9；表中第 i 列、第 j 欄是採兩個動作後的正解機率。</p><p>兩位置的 action logits</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th></tr></thead><tbody><tr><td>0</td><td>0.4</td><td>-0.2</td><td>0.1</td><td>0.3</td><td>-0.1</td></tr><tr><td>1</td><td>0.2</td><td>0.1</td><td>-0.3</td><td>0.4</td><td>0</td></tr></tbody></table></div><p>受害模型正解機率 pᵢⱼ</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th></tr></thead><tbody><tr><td>0</td><td>0.9</td><td>0.82</td><td>0.74</td><td>0.85</td><td>0.68</td></tr><tr><td>1</td><td>0.78</td><td>0.65</td><td>0.55</td><td>0.7</td><td>0.48</td></tr><tr><td>2</td><td>0.72</td><td>0.58</td><td>0.44</td><td>0.61</td><td>0.36</td></tr><tr><td>3</td><td>0.86</td><td>0.76</td><td>0.64</td><td>0.79</td><td>0.57</td></tr><tr><td>4</td><td>0.65</td><td>0.49</td><td>0.34</td><td>0.53</td><td>0.24</td></tr></tbody></table></div><p>分別用 r=0.9−pᵢⱼ 與 r=log(0.9)−log pᵢⱼ，枚舉全部 25 種結果，求期望 reward、全部十個 policy gradient 座標與步長 0.2 的梯度上升更新。再比較 baseline=0、E[r]、最小總座標變異的 b*。變異定義為各座標 Var[(r−b)∇log P(i,j)] 的和；受害模型的表值在求 policy gradient 時固定。</p>",
+    "answer": "<h3>1．兩個位置的 softmax 與 25 個抽樣機率</h3><p>π₀、π₁</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th></tr></thead><tbody><tr><td>0</td><td>0.263088804</td><td>0.144386197</td><td>0.19490098</td><td>0.238052594</td><td>0.159571426</td></tr><tr><td>1</td><td>0.219707712</td><td>0.198799759</td><td>0.133259463</td><td>0.268351605</td><td>0.17988146</td></tr></tbody></table></div><div class=\"math-block\">\\[\\begin{aligned}P(i,j)&amp;=\\pi_{0i}\\pi_{1j},\\\\s(i,j)&amp;=(e_i-\\pi_0,\\ e_j-\\pi_1).\\end{aligned}\\]</div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>動作 (i,j)</th><th>P(i,j)</th><th>pᵢⱼ</th><th>0.9−pᵢⱼ</th><th>log(.9)−log pᵢⱼ</th></tr></thead><tbody><tr><td>[0, 0]</td><td>0.0578026391</td><td>0.9</td><td>0</td><td>0</td></tr><tr><td>[0, 1]</td><td>0.0523019907</td><td>0.82</td><td>0.08</td><td>0.0930904231</td></tr><tr><td>[0, 2]</td><td>0.0350590728</td><td>0.74</td><td>0.16</td><td>0.195744577</td></tr><tr><td>[0, 3]</td><td>0.0706003029</td><td>0.85</td><td>0.05</td><td>0.0571584138</td></tr><tr><td>[0, 4]</td><td>0.0473247983</td><td>0.68</td><td>0.22</td><td>0.280301965</td></tr><tr><td>[1, 0]</td><td>0.031722761</td><td>0.78</td><td>0.12</td><td>0.143100844</td></tr><tr><td>[1, 1]</td><td>0.0287039411</td><td>0.65</td><td>0.25</td><td>0.3254224</td></tr><tr><td>[1, 2]</td><td>0.0192408271</td><td>0.55</td><td>0.35</td><td>0.492476485</td></tr><tr><td>[1, 3]</td><td>0.0387462677</td><td>0.7</td><td>0.2</td><td>0.251314428</td></tr><tr><td>[1, 4]</td><td>0.0259724</td><td>0.48</td><td>0.42</td><td>0.628608659</td></tr><tr><td>[2, 0]</td><td>0.0428212483</td><td>0.72</td><td>0.18</td><td>0.223143551</td></tr><tr><td>[2, 1]</td><td>0.0387462677</td><td>0.58</td><td>0.32</td><td>0.43936666</td></tr><tr><td>[2, 2]</td><td>0.0259724</td><td>0.44</td><td>0.46</td><td>0.715620036</td></tr><tr><td>[2, 3]</td><td>0.0523019907</td><td>0.61</td><td>0.29</td><td>0.388935806</td></tr><tr><td>[2, 4]</td><td>0.0350590728</td><td>0.36</td><td>0.54</td><td>0.916290732</td></tr><tr><td>[3, 0]</td><td>0.0523019907</td><td>0.86</td><td>0.04</td><td>0.0454623741</td></tr><tr><td>[3, 1]</td><td>0.0473247983</td><td>0.76</td><td>0.14</td><td>0.16907633</td></tr><tr><td>[3, 2]</td><td>0.031722761</td><td>0.64</td><td>0.26</td><td>0.340926587</td></tr><tr><td>[3, 3]</td><td>0.0638817958</td><td>0.79</td><td>0.11</td><td>0.130361818</td></tr><tr><td>[3, 4]</td><td>0.0428212483</td><td>0.57</td><td>0.33</td><td>0.456758402</td></tr><tr><td>[4, 0]</td><td>0.0350590728</td><td>0.65</td><td>0.25</td><td>0.3254224</td></tr><tr><td>[4, 1]</td><td>0.031722761</td><td>0.49</td><td>0.41</td><td>0.607989372</td></tr><tr><td>[4, 2]</td><td>0.0212644026</td><td>0.34</td><td>0.56</td><td>0.973449146</td></tr><tr><td>[4, 3]</td><td>0.0428212483</td><td>0.53</td><td>0.37</td><td>0.529517757</td></tr><tr><td>[4, 4]</td><td>0.0287039411</td><td>0.24</td><td>0.66</td><td>1.32175584</td></tr></tbody></table></div><h3>2．每個抽樣結果對十個 logits 的 score gradient</h3><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>(i,j)</th><th>s₀0</th><th>s₀1</th><th>s₀2</th><th>s₀3</th><th>s₀4</th><th>s₁0</th><th>s₁1</th><th>s₁2</th><th>s₁3</th><th>s₁4</th></tr></thead><tbody><tr><td>[0, 0]</td><td>0.736911196</td><td>-0.144386197</td><td>-0.19490098</td><td>-0.238052594</td><td>-0.159571426</td><td>0.780292288</td><td>-0.198799759</td><td>-0.133259463</td><td>-0.268351605</td><td>-0.17988146</td></tr><tr><td>[0, 1]</td><td>0.736911196</td><td>-0.144386197</td><td>-0.19490098</td><td>-0.238052594</td><td>-0.159571426</td><td>-0.219707712</td><td>0.801200241</td><td>-0.133259463</td><td>-0.268351605</td><td>-0.17988146</td></tr><tr><td>[0, 2]</td><td>0.736911196</td><td>-0.144386197</td><td>-0.19490098</td><td>-0.238052594</td><td>-0.159571426</td><td>-0.219707712</td><td>-0.198799759</td><td>0.866740537</td><td>-0.268351605</td><td>-0.17988146</td></tr><tr><td>[0, 3]</td><td>0.736911196</td><td>-0.144386197</td><td>-0.19490098</td><td>-0.238052594</td><td>-0.159571426</td><td>-0.219707712</td><td>-0.198799759</td><td>-0.133259463</td><td>0.731648395</td><td>-0.17988146</td></tr><tr><td>[0, 4]</td><td>0.736911196</td><td>-0.144386197</td><td>-0.19490098</td><td>-0.238052594</td><td>-0.159571426</td><td>-0.219707712</td><td>-0.198799759</td><td>-0.133259463</td><td>-0.268351605</td><td>0.82011854</td></tr><tr><td>[1, 0]</td><td>-0.263088804</td><td>0.855613803</td><td>-0.19490098</td><td>-0.238052594</td><td>-0.159571426</td><td>0.780292288</td><td>-0.198799759</td><td>-0.133259463</td><td>-0.268351605</td><td>-0.17988146</td></tr><tr><td>[1, 1]</td><td>-0.263088804</td><td>0.855613803</td><td>-0.19490098</td><td>-0.238052594</td><td>-0.159571426</td><td>-0.219707712</td><td>0.801200241</td><td>-0.133259463</td><td>-0.268351605</td><td>-0.17988146</td></tr><tr><td>[1, 2]</td><td>-0.263088804</td><td>0.855613803</td><td>-0.19490098</td><td>-0.238052594</td><td>-0.159571426</td><td>-0.219707712</td><td>-0.198799759</td><td>0.866740537</td><td>-0.268351605</td><td>-0.17988146</td></tr><tr><td>[1, 3]</td><td>-0.263088804</td><td>0.855613803</td><td>-0.19490098</td><td>-0.238052594</td><td>-0.159571426</td><td>-0.219707712</td><td>-0.198799759</td><td>-0.133259463</td><td>0.731648395</td><td>-0.17988146</td></tr><tr><td>[1, 4]</td><td>-0.263088804</td><td>0.855613803</td><td>-0.19490098</td><td>-0.238052594</td><td>-0.159571426</td><td>-0.219707712</td><td>-0.198799759</td><td>-0.133259463</td><td>-0.268351605</td><td>0.82011854</td></tr><tr><td>[2, 0]</td><td>-0.263088804</td><td>-0.144386197</td><td>0.80509902</td><td>-0.238052594</td><td>-0.159571426</td><td>0.780292288</td><td>-0.198799759</td><td>-0.133259463</td><td>-0.268351605</td><td>-0.17988146</td></tr><tr><td>[2, 1]</td><td>-0.263088804</td><td>-0.144386197</td><td>0.80509902</td><td>-0.238052594</td><td>-0.159571426</td><td>-0.219707712</td><td>0.801200241</td><td>-0.133259463</td><td>-0.268351605</td><td>-0.17988146</td></tr><tr><td>[2, 2]</td><td>-0.263088804</td><td>-0.144386197</td><td>0.80509902</td><td>-0.238052594</td><td>-0.159571426</td><td>-0.219707712</td><td>-0.198799759</td><td>0.866740537</td><td>-0.268351605</td><td>-0.17988146</td></tr><tr><td>[2, 3]</td><td>-0.263088804</td><td>-0.144386197</td><td>0.80509902</td><td>-0.238052594</td><td>-0.159571426</td><td>-0.219707712</td><td>-0.198799759</td><td>-0.133259463</td><td>0.731648395</td><td>-0.17988146</td></tr><tr><td>[2, 4]</td><td>-0.263088804</td><td>-0.144386197</td><td>0.80509902</td><td>-0.238052594</td><td>-0.159571426</td><td>-0.219707712</td><td>-0.198799759</td><td>-0.133259463</td><td>-0.268351605</td><td>0.82011854</td></tr><tr><td>[3, 0]</td><td>-0.263088804</td><td>-0.144386197</td><td>-0.19490098</td><td>0.761947406</td><td>-0.159571426</td><td>0.780292288</td><td>-0.198799759</td><td>-0.133259463</td><td>-0.268351605</td><td>-0.17988146</td></tr><tr><td>[3, 1]</td><td>-0.263088804</td><td>-0.144386197</td><td>-0.19490098</td><td>0.761947406</td><td>-0.159571426</td><td>-0.219707712</td><td>0.801200241</td><td>-0.133259463</td><td>-0.268351605</td><td>-0.17988146</td></tr><tr><td>[3, 2]</td><td>-0.263088804</td><td>-0.144386197</td><td>-0.19490098</td><td>0.761947406</td><td>-0.159571426</td><td>-0.219707712</td><td>-0.198799759</td><td>0.866740537</td><td>-0.268351605</td><td>-0.17988146</td></tr><tr><td>[3, 3]</td><td>-0.263088804</td><td>-0.144386197</td><td>-0.19490098</td><td>0.761947406</td><td>-0.159571426</td><td>-0.219707712</td><td>-0.198799759</td><td>-0.133259463</td><td>0.731648395</td><td>-0.17988146</td></tr><tr><td>[3, 4]</td><td>-0.263088804</td><td>-0.144386197</td><td>-0.19490098</td><td>0.761947406</td><td>-0.159571426</td><td>-0.219707712</td><td>-0.198799759</td><td>-0.133259463</td><td>-0.268351605</td><td>0.82011854</td></tr><tr><td>[4, 0]</td><td>-0.263088804</td><td>-0.144386197</td><td>-0.19490098</td><td>-0.238052594</td><td>0.840428574</td><td>0.780292288</td><td>-0.198799759</td><td>-0.133259463</td><td>-0.268351605</td><td>-0.17988146</td></tr><tr><td>[4, 1]</td><td>-0.263088804</td><td>-0.144386197</td><td>-0.19490098</td><td>-0.238052594</td><td>0.840428574</td><td>-0.219707712</td><td>0.801200241</td><td>-0.133259463</td><td>-0.268351605</td><td>-0.17988146</td></tr><tr><td>[4, 2]</td><td>-0.263088804</td><td>-0.144386197</td><td>-0.19490098</td><td>-0.238052594</td><td>0.840428574</td><td>-0.219707712</td><td>-0.198799759</td><td>0.866740537</td><td>-0.268351605</td><td>-0.17988146</td></tr><tr><td>[4, 3]</td><td>-0.263088804</td><td>-0.144386197</td><td>-0.19490098</td><td>-0.238052594</td><td>0.840428574</td><td>-0.219707712</td><td>-0.198799759</td><td>-0.133259463</td><td>0.731648395</td><td>-0.17988146</td></tr><tr><td>[4, 4]</td><td>-0.263088804</td><td>-0.144386197</td><td>-0.19490098</td><td>-0.238052594</td><td>0.840428574</td><td>-0.219707712</td><td>-0.198799759</td><td>-0.133259463</td><td>-0.268351605</td><td>0.82011854</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>ΣP(i,j)</td><td>1</td></tr><tr><td>E[s]</td><td>[4.42354486e-17, -1.73472348e-17, -2.60208521e-17, -9.54097912e-18, -3.46944695e-18, 1.90819582e-17, 2.25514052e-17, 1.73472348e-17, 1.82145965e-17, 1.73472348e-17]</td></tr></tbody></table></div><p>E[s] 的座標都為 0，表中的極小浮點尾數來自計算精度。這個等式讓任何與本次抽中動作無關的常數 baseline 都保留相同的期望梯度。</p><h3>3．把每一列 P×r×s 加起來，再上升一步</h3><div class=\"math-block\">\\[\\begin{aligned}&amp;\\nabla_\\ell E[r]\\\\&amp;\\quad=\\sum_{i,j}P(i,j)r(i,j)s(i,j),\\\\&amp;\\ell^{\\prime}=\\ell+0.2\\nabla_\\ell E[r].\\end{aligned}\\]</div><p>機率差 reward</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>E[r]</td><td>0.232854268</td></tr></tbody></table></div><p>完整 policy gradient</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th></tr></thead><tbody><tr><td>0</td><td>-0.0375262691</td><td>0.00275372549</td><td>0.0207698861</td><td>-0.0173080837</td><td>0.0313107412</td></tr><tr><td>1</td><td>-0.0287884745</td><td>-0.00290061828</td><td>0.0134169937</td><td>-0.0131691111</td><td>0.0314412103</td></tr></tbody></table></div><p>更新後 logits</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th></tr></thead><tbody><tr><td>0</td><td>0.392494746</td><td>-0.199449255</td><td>0.104153977</td><td>0.296538383</td><td>-0.0937378518</td></tr><tr><td>1</td><td>0.194242305</td><td>0.0994198763</td><td>-0.297316601</td><td>0.397366178</td><td>0.00628824205</td></tr></tbody></table></div><p>log 機率差 reward</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>E[r]</td><td>0.33717531</td></tr></tbody></table></div><p>完整 policy gradient</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th></tr></thead><tbody><tr><td>0</td><td>-0.0596749759</td><td>0.000736625122</td><td>0.0319160957</td><td>-0.0311843367</td><td>0.0582065918</td></tr><tr><td>1</td><td>-0.0461983963</td><td>-0.0085082275</td><td>0.0215077943</td><td>-0.025364163</td><td>0.0585629925</td></tr></tbody></table></div><p>更新後 logits</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th></tr></thead><tbody><tr><td>0</td><td>0.388065005</td><td>-0.199852675</td><td>0.106383219</td><td>0.293763133</td><td>-0.0883586816</td></tr><tr><td>1</td><td>0.190760321</td><td>0.0982983545</td><td>-0.295698441</td><td>0.394927167</td><td>0.0117125985</td></tr></tbody></table></div><h3>4．用同一個期望方向，比較三種抽樣變異</h3><div class=\"math-block\">\\[\\begin{aligned}V(b)&amp;=E[(r-b)^2\\|s\\|^2]\\\\&amp;\\quad-\\|E[rs]\\|^2,\\\\b^*&amp;=\\frac{E[r\\|s\\|^2]}{E[\\|s\\|^2]}.\\end{aligned}\\]</div><p>把 V 對 b 微分，得到 −2E[(r−b)‖s‖²]=0。於是 b* 依 score gradient 的平方長度加權 reward；各結果的 ‖s‖² 不同時，它會與 E[r] 不同。</p><p>機率差 reward</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>baseline 方式</th><th>b</th><th>期望梯度（十座標）</th><th>總座標變異</th></tr></thead><tbody><tr><td>zero</td><td>0</td><td>[-0.0375262691, 0.00275372549, 0.0207698861, -0.0173080837, 0.0313107412, -0.0287884745, -0.00290061828, 0.0134169937, -0.0131691111, 0.0314412103]</td><td>0.130832796</td></tr><tr><td>mean_reward</td><td>0.232854268</td><td>[-0.0375262691, 0.00275372549, 0.0207698861, -0.0173080837, 0.0313107412, -0.0287884745, -0.00290061828, 0.0134169937, -0.0131691111, 0.0314412103]</td><td>0.0381432995</td></tr><tr><td>variance_optimal</td><td>0.242403009</td><td>[-0.0375262691, 0.00275372549, 0.0207698861, -0.0173080837, 0.0313107412, -0.0287884745, -0.00290061828, 0.0134169937, -0.0131691111, 0.0314412103]</td><td>0.0379992468</td></tr></tbody></table></div><p>log 機率差 reward</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>baseline 方式</th><th>b</th><th>期望梯度（十座標）</th><th>總座標變異</th></tr></thead><tbody><tr><td>zero</td><td>0</td><td>[-0.0596749759, 0.000736625122, 0.0319160957, -0.0311843367, 0.0582065918, -0.0461983963, -0.0085082275, 0.0215077943, -0.025364163, 0.0585629925]</td><td>0.323732777</td></tr><tr><td>mean_reward</td><td>0.33717531</td><td>[-0.0596749759, 0.000736625122, 0.0319160957, -0.0311843367, 0.0582065918, -0.0461983963, -0.0085082275, 0.0215077943, -0.025364163, 0.0585629925]</td><td>0.126914676</td></tr><tr><td>variance_optimal</td><td>0.353323144</td><td>[-0.0596749759, 0.000736625122, 0.0319160957, -0.0311843367, 0.0582065918, -0.0461983963, -0.0085082275, 0.0215077943, -0.025364163, 0.0585629925]</td><td>0.126502713</td></tr></tbody></table></div><p>所有期望梯度一致；變異最小的一列是 variance_optimal。這題能枚舉 25 列，所以期望可以直接相加；真正用抽樣做更新時，baseline 的價值就在減少單次抽樣的波動。</p><p>對照課文：<a href=\"#lexicalat-twenty-five-outcomes\">25種改法全部加起來</a>、<a href=\"#lexicalat-exact-policy-update\">每個 logit 的方向，也逐格算出來</a>、<a href=\"#lexicalat-baseline-numeric-comparison\">平均方向相同，抽樣抖動可以差很多</a>。</p>",
+    "section_id": "lexicalat-twenty-five-outcomes",
+    "section_refs": [
+      "lexicalat-twenty-five-outcomes",
+      "lexicalat-exact-policy-update",
+      "lexicalat-baseline-numeric-comparison"
+    ],
+    "example_groups": [
+      "A05"
+    ],
+    "source_refs": [
+      {
+        "source": "nlp-continuation-lexicalat",
+        "page": 4
+      }
+    ]
+  },
+  {
+    "id": "a-worked-05",
+    "title": "同一個分類器，分別走三步 L₂ 與 L∞ PGD",
+    "prompt": "<p>本題使用自然對數；所有向量、類別與 token 索引從 0 起算。</p><p>二維 embedding x=(0.6,−0.2)，分類器的正解機率 p=σ((x+δ)·w+b)，w=(1.2,−0.8)、b=0.1；loss=−log p。從 δ₀=(0,0) 開始，做三次 δ̃=δ+0.4∇δ loss，再投影。分別限制 ‖δ‖₂≤0.5 與 ‖δ‖∞≤0.5。請列三次更新、每步的 logit／機率／loss／梯度，並求兩球內使 loss 最大的閉式解。</p>",
+    "answer": "<h3>1．先對擾動求梯度，方向朝降低正解機率</h3><div class=\"math-block\">\\[\\begin{aligned}z&amp;=(x+\\delta)^\\top w+b,\\\\p&amp;=\\sigma(z),\\qquad\\nabla_\\delta L=(p-1)w.\\end{aligned}\\]</div><p>每一步用這個實際梯度乘 0.4。L₂ 投影超出半徑時按比例縮回球面；L∞ 投影把每個座標截在 [−0.5,0.5]。</p><div class=\"math-block\">\\[\\begin{aligned}\\Pi_2(v)&amp;=v\\min(1,\\epsilon/\\|v\\|_2),\\\\\\Pi_\\infty(v)_i&amp;=\\max(-\\epsilon,\\min(\\epsilon,v_i)).\\end{aligned}\\]</div><h3>2．L₂ 的全部更新</h3><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>步</th><th>δ</th><th>logit z</th><th>p</th><th>−log p</th><th>∇δ L</th></tr></thead><tbody><tr><td>0</td><td>[0, 0]</td><td>0.98</td><td>0.727108216</td><td>0.318679959</td><td>[-0.32747014, 0.218313427]</td></tr><tr><td>1</td><td>[-0.130988056, 0.0873253708]</td><td>0.752954036</td><td>0.679822028</td><td>0.385924239</td><td>[-0.384213567, 0.256142378]</td></tr><tr><td>2</td><td>[-0.284673483, 0.189782322]</td><td>0.486565963</td><td>0.619297128</td><td>0.479170109</td><td>[-0.456843446, 0.304562298]</td></tr><tr><td>3</td><td>[-0.416025147, 0.277350098]</td><td>0.258889745</td><td>0.564363347</td><td>0.572057003</td><td>[-0.522763984, 0.348509322]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>最後 ‖δ‖₂</td><td>0.5</td></tr><tr><td>最後 ‖δ‖∞</td><td>0.416025147</td></tr></tbody></table></div><h3>3．L∞ 的全部更新</h3><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>步</th><th>δ</th><th>logit z</th><th>p</th><th>−log p</th><th>∇δ L</th></tr></thead><tbody><tr><td>0</td><td>[0, 0]</td><td>0.98</td><td>0.727108216</td><td>0.318679959</td><td>[-0.32747014, 0.218313427]</td></tr><tr><td>1</td><td>[-0.130988056, 0.0873253708]</td><td>0.752954036</td><td>0.679822028</td><td>0.385924239</td><td>[-0.384213567, 0.256142378]</td></tr><tr><td>2</td><td>[-0.284673483, 0.189782322]</td><td>0.486565963</td><td>0.619297128</td><td>0.479170109</td><td>[-0.456843446, 0.304562298]</td></tr><tr><td>3</td><td>[-0.467410861, 0.311607241]</td><td>0.169821174</td><td>0.542353555</td><td>0.611837174</td><td>[-0.549175734, 0.366117156]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>最後 ‖δ‖₂</td><td>0.561757942</td></tr><tr><td>最後 ‖δ‖∞</td><td>0.467410861</td></tr></tbody></table></div><h3>4．閉式解與有限三步更新對照</h3><p>−log σ(z) 隨 z 下降而上升，所以只要在限制集合內把 w·δ 最小化。L₂ 球用 Cauchy–Schwarz 得到反向的單位 w；L∞ 球則每個座標各自取反向邊界。</p><div class=\"math-block\">\\[\\begin{aligned}\\delta^*_2&amp;=-\\epsilon\\frac w{\\|w\\|_2},\\\\\\delta^*_{\\infty,i}&amp;=-\\epsilon\\operatorname{sign}(w_i).\\end{aligned}\\]</div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>限制</th><th>δ*</th><th>z*</th><th>p*</th><th>最大 loss</th></tr></thead><tbody><tr><td>l2</td><td>[-0.416025147, 0.277350098]</td><td>0.258889745</td><td>0.564363347</td><td>0.572057003</td></tr><tr><td>linf</td><td>[-0.5, 0.5]</td><td>-0.02</td><td>0.495000167</td><td>0.70319718</td></tr></tbody></table></div><p>這組 L₂ 更新第三步已碰到最優球面位置；L∞ 的三步還在方形內部，繼續迭代才會到兩個座標的邊界。比較攻擊時，要同時記下限制形狀、步長與迭代次數。</p><p>對照課文：<a href=\"#projected-gradient-complete-example\">三次投影更新，L₂ 與 L∞ 分開看</a>。</p>",
+    "section_id": "projected-gradient-complete-example",
+    "section_refs": [
+      "projected-gradient-complete-example"
+    ],
+    "example_groups": [
+      "A06"
+    ],
+    "source_refs": [
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 2260,
+        "end": 2540
+      },
+      {
+        "source": "nlp-continuation-lecture",
+        "page": 92
+      },
+      {
+        "source": "nlp-continuation-ascc",
+        "page": 5
+      }
+    ]
+  },
+  {
+    "id": "a-worked-06",
+    "title": "把 CE−entropy 的凸包攻擊完整上升一步",
+    "prompt": "<p>本題使用自然對數；所有向量、類別與 token 索引從 0 起算。</p><p>用三個候選詞向量形成 h=sE，s=softmax(a)，分類器 p=softmax(hW+b)。攻擊者最大化 J=−log p_y−αH(s)，H(s)=−Σsᵢlog sᵢ。以下是全部輸入，請算 J 對權重 s 與 logits a 的梯度，以步長 0.25 上升一次，重算新的 s、h、p、CE、entropy、J。</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>候選 logits a</td><td>[0.2, -0.1, 0.4]</td></tr><tr><td>α</td><td>0.3</td></tr><tr><td>正解 y</td><td>0</td></tr><tr><td>上升步長</td><td>0.25</td></tr></tbody></table></div><p>E</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>1</td><td>0</td></tr><tr><td>1</td><td>0</td><td>1</td></tr><tr><td>2</td><td>-0.5</td><td>0.5</td></tr></tbody></table></div><p>W，分類器 logits=hW+b</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>1.2</td><td>-0.6</td></tr><tr><td>1</td><td>-0.3</td><td>0.8</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>b</td><td>0.1</td><td>-0.1</td></tr></tbody></table></div>",
+    "answer": "<h3>1．分類項與 entropy 項一起對 s 求導</h3><p>沿 h=sE 的橫列寫法，以下向量梯度也排成橫列。</p><div class=\"math-block\">\\[\\begin{aligned}g_h&amp;=(p-e_y)W^\\top,\\\\g_s&amp;=g_hE^\\top+\\alpha(\\log s+\\mathbf1),\\\\m&amp;=\\sum_j s_jg_{s,j},\\\\g_{a,i}&amp;=s_i(g_{s,i}-m).\\end{aligned}\\]</div><p>因為目標是 CE−αH，entropy 的導數帶來 +α(log s+1)。若其餘條件固定，減少 H 會提高這個攻擊目標，鼓勵權重集中到少數候選。</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>s</td><td>[0.337584538, 0.250088777, 0.412326686]</td></tr><tr><td>h</td><td>[0.131421195, 0.456252119]</td></tr><tr><td>p</td><td>[0.483676008, 0.516323992]</td></tr><tr><td>CE</td><td>0.72634</td></tr><tr><td>H(s)</td><td>1.07850061</td></tr><tr><td>J</td><td>0.402789816</td></tr><tr><td>∂J/∂s</td><td>[-0.95516498, 0.452174595, 0.782887992]</td></tr><tr><td>∂J/∂a</td><td>[-0.360744678, 0.084713602, 0.276031076]</td></tr></tbody></table></div><h3>2．在 logits 空間上升，再重新 softmax</h3><div class=\"math-block\">\\[a^{\\prime}=a+0.25\\nabla_aJ.\\]</div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>0</th><th>1</th><th>2</th></tr></thead><tbody><tr><td>a′</td><td>0.10981383</td><td>-0.0788215995</td><td>0.469007769</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>s</td><td>[0.306723733, 0.253994349, 0.439281918]</td></tr><tr><td>h</td><td>[0.0870827741, 0.473635308]</td></tr><tr><td>p</td><td>[0.459029606, 0.540970394]</td></tr><tr><td>CE</td><td>0.778640571</td></tr><tr><td>H(s)</td><td>1.07193276</td></tr><tr><td>J</td><td>0.457060743</td></tr><tr><td>∂J/∂s</td><td>[-1.02828906, 0.483934456, 0.837622905]</td></tr><tr><td>∂J/∂a</td><td>[-0.369221029, 0.078348596, 0.290872433]</td></tr></tbody></table></div><p>新 J 從約 0.402790 增至 0.457061。用 logits 更新後再 softmax，可讓三個權重保持非負且加總為 1，h 也一直留在三個詞向量的凸包內。</p><p>對照課文：<a href=\"#ascc-entropy-sign\">減掉 entropy，鼓勵權重集中到少數詞</a>、<a href=\"#ascc-ce-entropy-one-step\">單位置例：CE 上升，entropy 略降</a>。</p>",
+    "section_id": "ascc-entropy-sign",
+    "section_refs": [
+      "ascc-entropy-sign",
+      "ascc-ce-entropy-one-step"
+    ],
+    "example_groups": [
+      "A07"
+    ],
+    "source_refs": [
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 2880,
+        "end": 3000
+      },
+      {
+        "source": "nlp-continuation-lecture",
+        "page": 97
+      },
+      {
+        "source": "nlp-continuation-ascc",
+        "page": 5
+      }
+    ]
+  },
+  {
+    "id": "a-worked-07",
+    "title": "ASCC：內圈升一次，再把 KL 兩條路完整反傳",
+    "prompt": "<p>本題使用自然對數；所有向量、類別與 token 索引從 0 起算。</p><p>三個候選詞的 softmax 權重 s=softmax(a)，原詞 x=E 的第 0 列，對抗向量 h=sE。兩條分類路徑共用 W、b：p_c=softmax(xW+b)，p_a=softmax(hW+b)。目標 J=CE(p_c,y)+βKL(p_c‖p_a)−αH(s)。用下列參數，先只對 a 上升一次；接著固定新 a，對 E、W、b 下降一次。請列每一層的值與全部梯度，特別把 KL 通往 clean、adversarial logits 的兩條路都算進去。外圈固定 a，不對內圈更新式再微分。</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>候選 logits a</td><td>[0.2, -0.1, 0.4]</td></tr><tr><td>α</td><td>0.15</td></tr><tr><td>正解 y</td><td>0</td></tr><tr><td>β</td><td>2</td></tr><tr><td>原詞在 E 的列</td><td>0</td></tr><tr><td>內圈上升步長</td><td>0.3</td></tr><tr><td>外圈下降步長</td><td>0.08</td></tr></tbody></table></div><p>E</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>1</td><td>0</td></tr><tr><td>1</td><td>0</td><td>1</td></tr><tr><td>2</td><td>-0.5</td><td>0.5</td></tr></tbody></table></div><p>W，分類器 logits=hW+b</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>1.2</td><td>-0.6</td></tr><tr><td>1</td><td>-0.3</td><td>0.8</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>b</td><td>0.1</td><td>-0.1</td></tr></tbody></table></div>",
+    "answer": "<h3>1．KL 的兩個輸入都依賴分類器</h3><p>沿 xW 與 hW 的寫法，所有向量與向量梯度都排成橫列。</p><div class=\"math-block\">\\[\\begin{aligned}u&amp;=\\log(p_c/p_a),\\\\d_c&amp;=\\sum_jp_{c,j}u_j,\\\\g_c&amp;=p_c-e_y\\\\&amp;\\quad+\\beta p_c\\odot(u-d_c),\\\\g_a&amp;=\\beta(p_a-p_c).\\end{aligned}\\]</div><p>g_c 包含原句 CE 與 KL 第一個參數的梯度；g_a 是 KL 第二個參數的梯度。先把兩條路列開，就能看見共享參數收到的兩份貢獻。</p><div class=\"math-block\">\\[\\begin{aligned}g_h&amp;=g_aW^\\top,\\\\g_s&amp;=g_hE^\\top+\\alpha(\\log s+\\mathbf1),\\\\m&amp;=\\sum_js_jg_{s,j},\\\\g_{a,i}^{\\rm weight}&amp;=s_i(g_{s,i}-m).\\end{aligned}\\]</div><p>這裡 g_a 是 adversarial logits 的梯度；帶上標 weight 的 gᵂᵉⁱᵍʰᵗ_a 才是候選權重 logits 的梯度。表格直接寫 ∂J/∂a，避免把兩種 a 混讀。</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>s</td><td>[0.337584538, 0.250088777, 0.412326686]</td></tr><tr><td>x</td><td>[1, 0]</td></tr><tr><td>h</td><td>[0.131421195, 0.456252119]</td></tr><tr><td>p_c</td><td>[0.880797078, 0.119202922]</td></tr><tr><td>p_a</td><td>[0.483676008, 0.516323992]</td></tr><tr><td>clean CE</td><td>0.126928011</td></tr><tr><td>KL(p_c || p_a)</td><td>0.353219908</td></tr><tr><td>H(s)</td><td>1.07850061</td></tr><tr><td>J</td><td>0.671592735</td></tr><tr><td>g_c=∂J/∂z_c</td><td>[0.314487609, -0.314487609]</td></tr><tr><td>g_a=∂J/∂z_a</td><td>[-0.794242139, 0.794242139]</td></tr><tr><td>∂J/∂a</td><td>[-0.554138041, 0.154260478, 0.399877563]</td></tr></tbody></table></div><p>∂J/∂E</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.0834547394</td><td>-0.0510001185</td></tr><tr><td>1</td><td>-0.357535881</td><td>0.218494149</td></tr><tr><td>2</td><td>-0.589477012</td><td>0.360235952</td></tr></tbody></table></div><p>∂J/∂W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.210107358</td><td>-0.210107358</td></tr><tr><td>1</td><td>-0.362374659</td><td>0.362374659</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>∂J/∂b</td><td>[-0.47975453, 0.47975453]</td></tr></tbody></table></div><h3>2．內圈先上升 a，外圈固定這次的 s</h3><div class=\"math-block\">\\[a^{\\prime}=a+0.3\\nabla_aJ.\\]</div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>0</th><th>1</th><th>2</th></tr></thead><tbody><tr><td>內圈更新後 a′</td><td>0.0337585878</td><td>-0.0537218566</td><td>0.519963269</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>s</td><td>[0.282296913, 0.258650817, 0.45905227]</td></tr><tr><td>x</td><td>[1, 0]</td></tr><tr><td>h</td><td>[0.0527707781, 0.488176952]</td></tr><tr><td>p_c</td><td>[0.880797078, 0.119202922]</td></tr><tr><td>p_a</td><td>[0.439791756, 0.560208244]</td></tr><tr><td>clean CE</td><td>0.126928011</td></tr><tr><td>KL(p_c || p_a)</td><td>0.42727212</td></tr><tr><td>H(s)</td><td>1.0642294</td></tr><tr><td>J</td><td>0.821837841</td></tr><tr><td>g_c=∂J/∂z_c</td><td>[0.351589837, -0.351589837]</td></tr><tr><td>g_a=∂J/∂z_a</td><td>[-0.882010644, 0.882010644]</td></tr><tr><td>∂J/∂a</td><td>[-0.566727773, 0.138934176, 0.427793596]</td></tr></tbody></table></div><p>∂J/∂E</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.184681718</td><td>-0.11286105</td></tr><tr><td>1</td><td>-0.410638993</td><td>0.250946051</td></tr><tr><td>2</td><td>-0.728800179</td><td>0.445377887</td></tr></tbody></table></div><p>∂J/∂W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.305045449</td><td>-0.305045449</td></tr><tr><td>1</td><td>-0.430577268</td><td>0.430577268</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>∂J/∂b</td><td>[-0.530420808, 0.530420808]</td></tr></tbody></table></div><h3>3．把 clean 與 adversarial 的參數梯度相加</h3><div class=\"math-block\">\\[\\begin{aligned}\\nabla_WJ&amp;=x^\\top g_c+h^\\top g_a,\\\\\\nabla_bJ&amp;=g_c+g_a,\\\\\\nabla_EJ&amp;=s^\\top g_h\\\\&amp;\\quad+e_0^\\top(g_cW^\\top).\\end{aligned}\\]</div><p>E 的第 0 列一方面參與 h=sE，另一方面就是 clean x，所以它收到兩條路的梯度。其他列只經 h 接到分類器。以 η=0.08 同時更新三組參數，所有梯度都取自上表同一個更新前狀態。</p><p>E′</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.985225463</td><td>0.00902888399</td></tr><tr><td>1</td><td>0.0328511194</td><td>0.979924316</td></tr><tr><td>2</td><td>-0.441695986</td><td>0.464369769</td></tr></tbody></table></div><p>W′</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>1.17559636</td><td>-0.575596364</td></tr><tr><td>1</td><td>-0.265553819</td><td>0.765553819</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>b′</td><td>[0.142433665, -0.142433665]</td></tr></tbody></table></div><h3>4．用新參數與固定 a′ 重算</h3><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>s</td><td>[0.282296913, 0.258650817, 0.45905227]</td></tr><tr><td>x</td><td>[0.985225463, 0.00902888399]</td></tr><tr><td>h</td><td>[0.0838615308, 0.469177048]</td></tr><tr><td>p_c</td><td>[0.880889152, 0.119110848]</td></tr><tr><td>p_a</td><td>[0.486991185, 0.513008815]</td></tr><tr><td>clean CE</td><td>0.126823481</td></tr><tr><td>KL(p_c || p_a)</td><td>0.348160227</td></tr><tr><td>H(s)</td><td>1.0642294</td></tr><tr><td>J</td><td>0.663509524</td></tr><tr><td>g_c=∂J/∂z_c</td><td>[0.311688957, -0.311688957]</td></tr><tr><td>g_a=∂J/∂z_a</td><td>[-0.787795934, 0.787795934]</td></tr><tr><td>∂J/∂a</td><td>[-0.465047563, 0.114335887, 0.350711676]</td></tr></tbody></table></div><p>∂J/∂E</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.156375551</td><td>-0.092074403</td></tr><tr><td>1</td><td>-0.356830144</td><td>0.210102681</td></tr><tr><td>2</td><td>-0.633300483</td><td>0.372889262</td></tr></tbody></table></div><p>∂J/∂W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.241018124</td><td>-0.241018124</td></tr><tr><td>1</td><td>-0.366801567</td><td>0.366801567</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>∂J/∂b</td><td>[-0.476106977, 0.476106977]</td></tr></tbody></table></div><p>J 在內圈由約 0.671593 升到 0.821838，再經外圈降到 0.663510。內圈尋找目前分類器較難處理的凸包位置；外圈則把共享的詞向量與分類器一起往改善這個目標的方向調。</p><p>對照課文：<a href=\"#ascc-formal-clean-kl-objective\">正式 ASCC-defense：乾淨 CE 加預測分布的 KL</a>、<a href=\"#ascc-formal-inner-step\">先更新凸組合權重，量出分布被推多遠</a>、<a href=\"#ascc-formal-outer-two-paths\">外層有兩條預測路徑，詞向量也跟著學</a>。</p>",
+    "section_id": "ascc-formal-clean-kl-objective",
+    "section_refs": [
+      "ascc-formal-clean-kl-objective",
+      "ascc-formal-inner-step",
+      "ascc-formal-outer-two-paths"
+    ],
+    "example_groups": [
+      "A08"
+    ],
+    "source_refs": [
+      {
+        "source": "nlp-continuation-ascc",
+        "page": 1
+      },
+      {
+        "source": "nlp-continuation-ascc",
+        "page": 5
+      },
+      {
+        "source": "nlp-continuation-ascc",
+        "page": 6
+      },
+      {
+        "source": "nlp-continuation-lecture",
+        "page": 97
+      },
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 2880,
+        "end": 3000
+      }
+    ]
+  },
+  {
+    "id": "a-worked-08",
+    "title": "Mixup：軟標籤 loss、兩筆輸入梯度與 λ 的兩條路",
+    "prompt": "<p>本題使用自然對數；所有向量、類別與 token 索引從 0 起算。</p><p>用 h=λx_a+(1−λ)x_b、q=λy_a+(1−λ)y_b 混合兩筆資料，λ=0.3。分類器 z=hW+b、p=softmax(z)。請算 CE(q,p)、H(q)、KL(q‖p)，列出 W、b、x_a、x_b 的梯度及 CE 對 λ 的完整導數，最後只對 W、b 做步長 0.2 的下降。λ 的導數要同時包含特徵混合與標籤混合。</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>x_a</td><td>[1, 0.2]</td></tr><tr><td>x_b</td><td>[-0.4, 0.8]</td></tr><tr><td>y_a</td><td>[1, 0, 0]</td></tr><tr><td>y_b</td><td>[0, 1, 0]</td></tr><tr><td>λ</td><td>0.3</td></tr><tr><td>η</td><td>0.2</td></tr></tbody></table></div><p>W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th><th>2</th></tr></thead><tbody><tr><td>0</td><td>0.5</td><td>-0.3</td><td>0.1</td></tr><tr><td>1</td><td>0.2</td><td>0.4</td><td>-0.5</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>0</th><th>1</th><th>2</th></tr></thead><tbody><tr><td>b</td><td>0.1</td><td>-0.1</td><td>0.05</td></tr></tbody></table></div>",
+    "answer": "<h3>1．混合後保留三類軟標籤</h3><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>h</td><td>[0.02, 0.62]</td></tr><tr><td>q</td><td>[0.3, 0.7, 0]</td></tr><tr><td>z</td><td>[0.234, 0.142, -0.258]</td></tr><tr><td>p</td><td>[0.396273835, 0.361443405, 0.24228276]</td></tr><tr><td>CE</td><td>0.990049805</td></tr><tr><td>H(q)</td><td>0.610864302</td></tr><tr><td>KL(q || p)</td><td>0.379185503</td></tr></tbody></table></div><div class=\"math-block\">\\[\\begin{aligned}CE(q,p)&amp;=-\\sum_iq_i\\log p_i,\\\\KL(q\\|p)&amp;=CE(q,p)-H(q).\\end{aligned}\\]</div><p>q 的第 2 類為 0，該項在 CE 與 entropy 的和中貢獻 0。這次 CE 與 KL 相差約 0.610864，正好是軟標籤的 entropy。</p><h3>2．從 logits 傳回兩筆輸入</h3><p>h、p 與它們的梯度都用橫列向量，讓 hW 與每個反傳矩陣的尺寸直接對上。</p><div class=\"math-block\">\\[\\begin{aligned}g_z&amp;=p-q,\\\\g_h&amp;=g_zW^\\top,\\\\\\nabla_W CE&amp;=h^\\top g_z,\\\\\\nabla_b CE&amp;=g_z,\\\\\\nabla_{x_a} CE&amp;=\\lambda g_h,\\\\\\nabla_{x_b} CE&amp;=(1-\\lambda)g_h.\\end{aligned}\\]</div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>g_z</td><td>[0.0962738347, -0.338556595, 0.24228276]</td></tr><tr><td>g_h</td><td>[0.173932172, -0.237309251]</td></tr></tbody></table></div><p>∂CE/∂W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th><th>2</th></tr></thead><tbody><tr><td>0</td><td>0.00192547669</td><td>-0.00677113189</td><td>0.0048456552</td></tr><tr><td>1</td><td>0.0596897775</td><td>-0.209905089</td><td>0.150215311</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>∂CE/∂b</td><td>[0.0962738347, -0.338556595, 0.24228276]</td></tr><tr><td>∂CE/∂x_a</td><td>[0.0521796515, -0.0711927753]</td></tr><tr><td>∂CE/∂x_b</td><td>[0.12175252, -0.166116476]</td></tr></tbody></table></div><h3>3．λ 有兩條影響 loss 的路</h3><div class=\"math-block\">\\[\\begin{aligned}\\Delta x&amp;=x_a-x_b,\\\\\\Delta y&amp;=y_a-y_b,\\\\\\frac{dCE}{d\\lambda}&amp;=\\sum_j\\Delta x_jg_{h,j}\\\\&amp;\\quad-\\sum_k\\Delta y_k\\log p_k.\\end{aligned}\\]</div><p>第一項來自 h 改變；第二項來自 q 改變。此處 y_a−y_b=(1,−1,0)，所以第二項就是 −log p₀+log p₁。</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>dCE/dλ</td><td>0.293890591</td></tr></tbody></table></div><p>W − 0.2∂CE/∂W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th><th>2</th></tr></thead><tbody><tr><td>0</td><td>0.499614905</td><td>-0.298645774</td><td>0.099030869</td></tr><tr><td>1</td><td>0.188062044</td><td>0.441981018</td><td>-0.530043062</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>b − 0.2∂CE/∂b</td><td>[0.0807452331, -0.0322886811, 0.00154344799]</td></tr></tbody></table></div><p>固定 λ、輸入與標籤而只調 W、b 時，H(q) 是常數，所以用 CE 或 KL 得到相同的 W、b 更新。若也調 λ，就要把 H(q) 隨 λ 改變的導數算進 KL 的更新。</p><p>對照課文：<a href=\"#mixup-feature-and-label\">官方補充：特徵與標籤一起混合</a>、<a href=\"#mixup-soft-label-numerics\">軟標籤的 CE 與 KL，差一個固定的 entropy</a>。</p>",
+    "section_id": "mixup-feature-and-label",
+    "section_refs": [
+      "mixup-feature-and-label",
+      "mixup-soft-label-numerics"
+    ],
+    "example_groups": [
+      "A09"
+    ],
+    "source_refs": [
+      {
+        "source": "nlp-continuation-lecture",
+        "page": 99
+      },
+      {
+        "source": "nlp-continuation-lecture",
+        "page": 100
+      },
+      {
+        "source": "nlp-continuation-lecture",
+        "page": 101
+      },
+      {
+        "source": "nlp-continuation-lecture",
+        "page": 102
+      },
+      {
+        "source": "nlp-continuation-mixada",
+        "page": 2
+      },
+      {
+        "source": "nlp-continuation-mixada",
+        "page": 3
+      }
+    ]
+  },
+  {
+    "id": "a-worked-09",
+    "title": "DISP：從四個位置的偵測，算到回歸與最近詞",
+    "prompt": "<p>本題使用自然對數；所有向量、類別與 token 索引從 0 起算。</p><p>DISP 小模型先用二類 detector 判斷四個位置，class 1 表示受到擾動，取 argmax。對其中一個待修復位置，context=(0.4,−0.2)，回歸器 ê=context·W，目標詞向量 e=(0.6,0.1)。loss 是兩個座標平方誤差的平均。請算 detector 的機率與標記位置，回歸器的全部梯度與步長 0.1 的 W 更新。最後用更新前 ê 對五個候選詞做平方歐氏距離檢索。</p><p>四位置的 detector logits</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>2</td><td>-1</td></tr><tr><td>1</td><td>0.2</td><td>0.8</td></tr><tr><td>2</td><td>1.4</td><td>-0.3</td></tr><tr><td>3</td><td>-0.1</td><td>0.9</td></tr></tbody></table></div><p>回歸 W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>1</td><td>0.5</td></tr><tr><td>1</td><td>-0.5</td><td>1</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>候選索引</th><th>詞</th><th>向量</th></tr></thead><tbody><tr><td>0</td><td>original</td><td>[0.6, 0.1]</td></tr><tr><td>1</td><td>imaginative</td><td>[0.45, -0.05]</td></tr><tr><td>2</td><td>ordinary</td><td>[0.8, 0.4]</td></tr><tr><td>3</td><td>awful</td><td>[-0.4, 0.6]</td></tr><tr><td>4</td><td>that</td><td>[0.1, 0.3]</td></tr></tbody></table></div>",
+    "answer": "<h3>1．逐位置 softmax，再取 class</h3><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>位置</th><th>P(clean)</th><th>P(perturbed)</th><th>argmax</th></tr></thead><tbody><tr><td>0</td><td>0.952574127</td><td>0.0474258732</td><td>0</td></tr><tr><td>1</td><td>0.354343694</td><td>0.645656306</td><td>1</td></tr><tr><td>2</td><td>0.845534735</td><td>0.154465265</td><td>0</td></tr><tr><td>3</td><td>0.268941421</td><td>0.731058579</td><td>1</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>標記位置</td><td>1</td><td>3</td></tr></tbody></table></div><h3>2．先回歸向量，再對平方誤差求導</h3><p>c、ê 與向量梯度都排成橫列；W 的梯度保留與 W 相同的矩陣形狀。</p><div class=\"math-block\">\\[\\begin{aligned}\\hat e&amp;=cW,\\\\L&amp;=\\tfrac12\\sum_{j=0}^1(\\hat e_j-e_j)^2,\\\\g_{\\hat e}&amp;=\\hat e-e,\\\\\\nabla_WL&amp;=c^\\top g_{\\hat e},\\\\g_c&amp;=g_{\\hat e}W^\\top.\\end{aligned}\\]</div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>ê</td><td>[0.5, 0]</td></tr><tr><td>座標平均 MSE</td><td>0.01</td></tr><tr><td>∂L/∂ê</td><td>[-0.1, -0.1]</td></tr></tbody></table></div><p>∂L/∂W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>-0.04</td><td>-0.04</td></tr><tr><td>1</td><td>0.02</td><td>0.02</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>∂L/∂context</td><td>[-0.15, -0.05]</td></tr></tbody></table></div><p>更新後 W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>1.004</td><td>0.504</td></tr><tr><td>1</td><td>-0.502</td><td>0.998</td></tr></tbody></table></div><h3>3．把更新前的 ê=(0.5,0) 放回詞向量空間</h3><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>詞</th><th>候選向量</th><th>‖ê−e候選‖²</th></tr></thead><tbody><tr><td>original</td><td>[0.6, 0.1]</td><td>0.02</td></tr><tr><td>imaginative</td><td>[0.45, -0.05]</td><td>0.005</td></tr><tr><td>ordinary</td><td>[0.8, 0.4]</td><td>0.25</td></tr><tr><td>awful</td><td>[-0.4, 0.6]</td><td>1.17</td></tr><tr><td>that</td><td>[0.1, 0.3]</td><td>0.25</td></tr></tbody></table></div><p>最近的是 imaginative，距離平方 0.005；original 的距離平方 0.02。ordinary 與 that 的數學距離同為 0.25，兩者的尾端浮點顯示可能略有差異，且都離最近候選更遠。</p><p>這個例子把偵測、向量回歸、最近鄰三步各算一次。訓練回歸器時用已知的原詞向量；實際修復時則用預測的向量查回詞。</p><p>對照課文：<a href=\"#disp-small-detector-table\">小例：四個位置中，第二與第四個被標出</a>、<a href=\"#disp-small-regression-update\">兩維回歸例：MSE 的分母也寫出來</a>、<a href=\"#disp-small-neighbor-distances\">最近的詞，可能和原詞不同</a>。</p>",
+    "section_id": "disp-small-detector-table",
+    "section_refs": [
+      "disp-small-detector-table",
+      "disp-small-regression-update",
+      "disp-small-neighbor-distances"
+    ],
+    "example_groups": [
+      "A10"
+    ],
+    "source_refs": [
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 3360,
+        "end": 3440
+      },
+      {
+        "source": "nlp-continuation-disp",
+        "page": 3
+      },
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 3440,
+        "end": 3480
+      },
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 3620,
+        "end": 3680
+      },
+      {
+        "source": "nlp-continuation-disp",
+        "page": 4
+      },
+      {
+        "source": "nlp-continuation-disp",
+        "page": 5
+      },
+      {
+        "source": "nlp-continuation-disp",
+        "page": 8
+      }
+    ]
+  },
+  {
+    "id": "a-worked-10",
+    "title": "FGWS 的三個嚴格不等號，逐詞逐類別判讀",
+    "prompt": "<p>本題使用自然對數；所有向量、類別與 token 索引從 0 起算。</p><p>FGWS 使用下列規則：原詞的 log 詞頻嚴格小於 δ 才考慮替換；在給定候選中取詞頻最高者，而且候選詞頻必須嚴格高於原詞。令 y=argmax f(X)，計算同一類別的機率下降 D=f(X)_y−f(X′)_y，D 嚴格大於 γ 才標記攻擊。請分別完成以下兩組設定，列每個詞的處理結果、X′、y、D 與最終判定。</p><p>原講義的四詞例</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>δ</td><td>4</td></tr><tr><td>γ</td><td>0.45</td></tr><tr><td>f(X)</td><td>[0.24, 0.76]</td></tr><tr><td>f(X′)</td><td>[0.99, 0.01]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>原詞</th><th>原 log 詞頻</th><th>候選及 log 詞頻</th></tr></thead><tbody><tr><td>I</td><td>13</td><td>I: 13</td></tr><tr><td>inordinately</td><td>0</td><td>highly: 7.4；extremely: 9.2；strongly: 8.2</td></tr><tr><td>recommend</td><td>7.1</td><td>recommend: 7.1</td></tr><tr><td>it</td><td>19.1</td><td>it: 19.1</td></tr></tbody></table></div><p>三個嚴格邊界</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>δ</td><td>4</td></tr><tr><td>γ</td><td>0.25</td></tr><tr><td>f(X)</td><td>[0.8, 0.2]</td></tr><tr><td>f(X′)</td><td>[0.55, 0.45]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>原詞</th><th>原 log 詞頻</th><th>候選及 log 詞頻</th></tr></thead><tbody><tr><td>edge</td><td>4</td><td>common: 9</td></tr><tr><td>rare</td><td>1</td><td>equal: 1；rarer: 0.5</td></tr><tr><td>odd</td><td>0</td><td>usual: 5</td></tr></tbody></table></div>",
+    "answer": "<h3>1．先做詞頻轉換，暫時不看分類器</h3><p>四詞例</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>原詞</th><th>原詞頻</th><th>可替換？</th><th>最高候選</th><th>候選詞頻</th><th>真的替換？</th><th>輸出詞</th></tr></thead><tbody><tr><td>I</td><td>13</td><td>False</td><td>I</td><td>13</td><td>False</td><td>I</td></tr><tr><td>inordinately</td><td>0</td><td>True</td><td>extremely</td><td>9.2</td><td>True</td><td>extremely</td></tr><tr><td>recommend</td><td>7.1</td><td>False</td><td>recommend</td><td>7.1</td><td>False</td><td>recommend</td></tr><tr><td>it</td><td>19.1</td><td>False</td><td>it</td><td>19.1</td><td>False</td><td>it</td></tr></tbody></table></div><p>X′ = I extremely recommend it</p><p>邊界例</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>原詞</th><th>原詞頻</th><th>可替換？</th><th>最高候選</th><th>候選詞頻</th><th>真的替換？</th><th>輸出詞</th></tr></thead><tbody><tr><td>edge</td><td>4</td><td>False</td><td>common</td><td>9</td><td>False</td><td>edge</td></tr><tr><td>rare</td><td>1</td><td>True</td><td>equal</td><td>1</td><td>False</td><td>rare</td></tr><tr><td>odd</td><td>0</td><td>True</td><td>usual</td><td>5</td><td>True</td><td>usual</td></tr></tbody></table></div><p>X′ = edge rare usual</p><p>四詞例把 inordinately 換成 extremely。邊界例中，edge 的詞頻等於 δ，所以保持；rare 的最佳候選只與原詞同頻，也保持；odd 則換成 usual。</p><h3>2．機率下降追蹤原先選到的同一類別</h3><p>四詞例</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>原 y</td><td>1</td></tr><tr><td>f(X)_y</td><td>0.76</td></tr><tr><td>f(X′)_y</td><td>0.01</td></tr><tr><td>D</td><td>0.75</td></tr><tr><td>γ</td><td>0.45</td></tr><tr><td>D &gt; γ？</td><td>True</td></tr><tr><td>X′ 的 argmax</td><td>0</td></tr></tbody></table></div><p>邊界例</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>原 y</td><td>0</td></tr><tr><td>f(X)_y</td><td>0.8</td></tr><tr><td>f(X′)_y</td><td>0.55</td></tr><tr><td>D</td><td>0.25</td></tr><tr><td>γ</td><td>0.25</td></tr><tr><td>D &gt; γ？</td><td>False</td></tr><tr><td>X′ 的 argmax</td><td>0</td></tr></tbody></table></div><p>四詞例是 0.76−0.01=0.75，超過 0.45。邊界例是 0.8−0.55=0.25，恰等於 γ，所以這次不標記。原句類別在計算 D 時固定，讓前後兩個機率可以直接相減。</p><p>對照課文：<a href=\"#fgws-first-frequency-threshold\">第一步：用 δ 決定哪些詞進入換詞程序</a>、<a href=\"#fgws-same-class-probability-drop\">第三步：前後都看原本預測的那個類別</a>、<a href=\"#fgws-strict-boundaries\">三個「剛好相等」，會走哪一條分支？</a>。</p>",
+    "section_id": "fgws-first-frequency-threshold",
+    "section_refs": [
+      "fgws-first-frequency-threshold",
+      "fgws-same-class-probability-drop",
+      "fgws-strict-boundaries"
+    ],
+    "example_groups": [
+      "A11-default",
+      "A11-custom"
+    ],
+    "source_refs": [
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 3920,
+        "end": 3980
+      },
+      {
+        "source": "nlp-continuation-lecture",
+        "page": 110
+      },
+      {
+        "source": "nlp-continuation-fgws",
+        "page": 3
+      },
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 4060,
+        "end": 4160
+      },
+      {
+        "source": "nlp-continuation-lecture",
+        "page": 112
+      },
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 3920,
+        "end": 4160
+      }
+    ]
+  },
+  {
+    "id": "a-worked-11",
+    "title": "從乾淨資料選門檻，再算偵測與任務的完整指標",
+    "prompt": "<p>本題使用自然對數；所有向量、類別與 token 索引從 0 起算。</p><p>用 D>γ 標記攻擊。先從十筆乾淨 validation drops 校正門檻，在給定候選中選最小且 validation FPR≤0.1 的 γ。接著把門檻用在下列十二筆 test，求 TP/FP/FN/TN、precision、recall、F1、test FPR；再依真實任務標籤算防禦前後 accuracy。最後，舊攻擊集 20 筆中答對 18 筆，針對新模型重新生成的攻擊集 20 筆答對 11 筆，請分別報告兩個 accuracy。</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>十筆乾淨 validation drops</td><td>[-0.05, 0, 0.02, 0.04, 0.06, 0.07, 0.1, 0.12, 0.15, 0.3]</td></tr><tr><td>γ 候選</td><td>[0, 0.02, 0.04, 0.06, 0.07, 0.1, 0.12, 0.15, 0.3]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>test 索引</th><th>drop</th><th>是否攻擊</th><th>任務 gold</th><th>防禦前預測</th><th>防禦後預測</th></tr></thead><tbody><tr><td>0</td><td>0.01</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>1</td><td>0.2</td><td>0</td><td>1</td><td>1</td><td>0</td></tr><tr><td>2</td><td>0.08</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>3</td><td>0.04</td><td>0</td><td>1</td><td>1</td><td>1</td></tr><tr><td>4</td><td>0.3</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>5</td><td>0.1</td><td>0</td><td>1</td><td>1</td><td>1</td></tr><tr><td>6</td><td>0.65</td><td>1</td><td>0</td><td>1</td><td>0</td></tr><tr><td>7</td><td>0.5</td><td>1</td><td>1</td><td>0</td><td>1</td></tr><tr><td>8</td><td>0.12</td><td>1</td><td>0</td><td>1</td><td>1</td></tr><tr><td>9</td><td>0.8</td><td>1</td><td>1</td><td>0</td><td>1</td></tr><tr><td>10</td><td>0.22</td><td>1</td><td>0</td><td>1</td><td>0</td></tr><tr><td>11</td><td>0.05</td><td>1</td><td>1</td><td>0</td><td>0</td></tr></tbody></table></div>",
+    "answer": "<h3>1．把每個候選門檻的乾淨誤報數數出來</h3><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>γ</th><th>誤報數／10</th><th>validation FPR</th></tr></thead><tbody><tr><td>0</td><td>8</td><td>0.8</td></tr><tr><td>0.02</td><td>7</td><td>0.7</td></tr><tr><td>0.04</td><td>6</td><td>0.6</td></tr><tr><td>0.06</td><td>5</td><td>0.5</td></tr><tr><td>0.07</td><td>4</td><td>0.4</td></tr><tr><td>0.1</td><td>3</td><td>0.3</td></tr><tr><td>0.12</td><td>2</td><td>0.2</td></tr><tr><td>0.15</td><td>1</td><td>0.1</td></tr><tr><td>0.3</td><td>0</td><td>0</td></tr></tbody></table></div><p>最小可用 γ=0.15。drop 恰等於 0.15 的 validation 點保持未標記，只有 0.3 那筆超過門檻，因此 FPR=1/10。</p><h3>2．逐筆判定後再合成混淆矩陣</h3><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>test 索引</th><th>drop</th><th>攻擊真值</th><th>標記</th><th>分類</th></tr></thead><tbody><tr><td>0</td><td>0.01</td><td>0</td><td>False</td><td>TN</td></tr><tr><td>1</td><td>0.2</td><td>0</td><td>True</td><td>FP</td></tr><tr><td>2</td><td>0.08</td><td>0</td><td>False</td><td>TN</td></tr><tr><td>3</td><td>0.04</td><td>0</td><td>False</td><td>TN</td></tr><tr><td>4</td><td>0.3</td><td>0</td><td>True</td><td>FP</td></tr><tr><td>5</td><td>0.1</td><td>0</td><td>False</td><td>TN</td></tr><tr><td>6</td><td>0.65</td><td>1</td><td>True</td><td>TP</td></tr><tr><td>7</td><td>0.5</td><td>1</td><td>True</td><td>TP</td></tr><tr><td>8</td><td>0.12</td><td>1</td><td>False</td><td>FN</td></tr><tr><td>9</td><td>0.8</td><td>1</td><td>True</td><td>TP</td></tr><tr><td>10</td><td>0.22</td><td>1</td><td>True</td><td>TP</td></tr><tr><td>11</td><td>0.05</td><td>1</td><td>False</td><td>FN</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>TP</th><th>FP</th><th>FN</th><th>TN</th></tr></thead><tbody><tr><td>4</td><td>2</td><td>2</td><td>4</td></tr></tbody></table></div><div class=\"math-block\">\\[\\begin{aligned}P&amp;=\\frac4{4+2}=\\frac23,\\\\R&amp;=\\frac4{4+2}=\\frac23,\\\\F_1&amp;=\\frac{2PR}{P+R}=\\frac23,\\\\FPR_{\\rm test}&amp;=\\frac2{2+4}=\\frac13.\\end{aligned}\\]</div><p>Test 的六筆乾淨資料有兩筆誤報，所以這份 test FPR 是 1/3；validation 的 1/10 是從另一批十筆資料得到的校正結果。</p><h3>3．另按任務 gold 計算答案對錯</h3><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>test 索引</th><th>gold</th><th>防禦前</th><th>前是否正確</th><th>防禦後</th><th>後是否正確</th></tr></thead><tbody><tr><td>0</td><td>0</td><td>0</td><td>True</td><td>0</td><td>True</td></tr><tr><td>1</td><td>1</td><td>1</td><td>True</td><td>0</td><td>False</td></tr><tr><td>2</td><td>0</td><td>0</td><td>True</td><td>0</td><td>True</td></tr><tr><td>3</td><td>1</td><td>1</td><td>True</td><td>1</td><td>True</td></tr><tr><td>4</td><td>0</td><td>0</td><td>True</td><td>0</td><td>True</td></tr><tr><td>5</td><td>1</td><td>1</td><td>True</td><td>1</td><td>True</td></tr><tr><td>6</td><td>0</td><td>1</td><td>False</td><td>0</td><td>True</td></tr><tr><td>7</td><td>1</td><td>0</td><td>False</td><td>1</td><td>True</td></tr><tr><td>8</td><td>0</td><td>1</td><td>False</td><td>1</td><td>False</td></tr><tr><td>9</td><td>1</td><td>0</td><td>False</td><td>1</td><td>True</td></tr><tr><td>10</td><td>0</td><td>1</td><td>False</td><td>0</td><td>True</td></tr><tr><td>11</td><td>1</td><td>0</td><td>False</td><td>0</td><td>False</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>任務防禦前 accuracy=6/12</td><td>0.5</td></tr><tr><td>任務防禦後 accuracy=9/12</td><td>0.75</td></tr><tr><td>舊攻擊集 accuracy=18/20</td><td>0.9</td></tr><tr><td>重新生成攻擊集 accuracy=11/20</td><td>0.55</td></tr></tbody></table></div><p>報告中把「偵測是否攻擊」與「最終任務答對多少」各列一組數字，再標出攻擊集是何時生成，就能追到效能變化的來源。</p><p>對照課文：<a href=\"#fgws-calibration-complete-example\">十筆乾淨驗證資料：把門檻一個個試完</a>、<a href=\"#fgws-test-confusion-matrix\">測試資料：先逐筆標記，再算 precision、recall 與 F1</a>、<a href=\"#fgws-detection-and-task-scores\">同一批資料，再看修復後的任務答案</a>、<a href=\"#static-and-regenerated-attacks\">新模型要面對哪一批攻擊？</a>。</p>",
+    "section_id": "fgws-calibration-complete-example",
+    "section_refs": [
+      "fgws-calibration-complete-example",
+      "fgws-test-confusion-matrix",
+      "fgws-detection-and-task-scores",
+      "static-and-regenerated-attacks"
+    ],
+    "example_groups": [
+      "A12"
+    ],
+    "source_refs": [
+      {
+        "source": "nlp-continuation-fgws",
+        "page": 4
+      },
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 4160,
+        "end": 4219.205079
+      },
+      {
+        "source": "nlp-continuation-fgws",
+        "page": 5
+      },
+      {
+        "source": "nlp-continuation-mixada",
+        "page": 3
+      },
+      {
+        "source": "nlp-continuation-mixada",
+        "page": 4
+      }
+    ]
+  },
+  {
+    "id": "a-worked-12",
+    "title": "一步攻擊、兩步防禦：從第一步追到最後選詞",
+    "prompt": "<p>本題使用自然對數；所有向量、類別與 token 索引從 0 起算。</p><p>把一個位置的三詞生成器與二類防禦分類器真正交替更新。候選 E、原句 x、正解 y 與初始參數如下；受害分類器 C 全程固定，防禦分類器 C* 從同一 W、b 開始。每輪先做一次 attack：只更新生成器 logits g；再做兩次 defense：同時更新 g 與 C* 的 W、b。所有更新用下降，Gumbel 的 U 每一步固定，embedding E 固定。</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>x</td><td>[1, 0]</td></tr><tr><td>原 token 索引</td><td>0</td></tr><tr><td>正解 y</td><td>0</td></tr><tr><td>U</td><td>[0.4, 0.7, 0.6]</td></tr><tr><td>τ</td><td>0.7</td></tr><tr><td>λ₁</td><td>0.1</td></tr><tr><td>λ₂</td><td>0.3</td></tr><tr><td>g₀</td><td>[1.5, -0.3, -0.3]</td></tr><tr><td>η_G</td><td>0.4</td></tr><tr><td>η_C*</td><td>0.15</td></tr><tr><td>輪數</td><td>80</td></tr><tr><td>每輪 defense 次數</td><td>2</td></tr></tbody></table></div><p>E</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>1</td><td>0</td></tr><tr><td>1</td><td>0.8</td><td>0.3</td></tr><tr><td>2</td><td>0.9</td><td>-0.3</td></tr></tbody></table></div><p>C 的固定 W，同時是 C* 初值</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.3</td><td>-0.3</td></tr><tr><td>1</td><td>-2</td><td>2</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>C 的固定 b，同時是 C* 初值</td><td>0.1</td><td>-0.1</td></tr></tbody></table></div><p>重建項為 −log softmax(g)₀；語意項為 1−cos(x,h)。attack 分類項是 log p_C(y|h)，defense 分類項是原句與生成句 CE 的平均；總 loss 為 λ₁[λ₂rec+(1−λ₂)sem]+(1−λ₁)分類項。請走完第一輪三次更新，列每次全部參數梯度與更新後參數，再讀取全程最後的 soft 與 greedy 結果。Greedy 評估直接取 argmax g，不加入 Gumbel noise。</p>",
+    "answer": "<h3>1．一個步驟內先算完全部梯度，再一起更新</h3><div class=\"math-block\">\\[\\begin{aligned}\\pi&amp;=\\operatorname{softmax}(g),\\\\s&amp;=\\operatorname{softmax}((g+G)/\\tau),\\\\h&amp;=sE,\\\\p&amp;=\\operatorname{softmax}(hW+b).\\end{aligned}\\]</div><p>令 a=λ₁λ₂、b_s=λ₁(1−λ₂)、c_s=1−λ₁。分類 logits 的未加權梯度 attack 為 e_y−p；defense 的生成路徑為 (p−e_y)/2，原句路徑為 (p_clean−e_y)/2。先乘 c_s 再合成 W、b 的梯度。</p><p>以下沿 h=sE、hW 的橫列約定，向量梯度也用橫列。</p><div class=\"math-block\">\\[\\begin{aligned}v&amp;=b_s\\nabla_h L_{\\rm sem}+c_sg_zW^\\top,\\\\u&amp;=vE^\\top,\\qquad m=\\sum_js_ju_j,\\\\\\nabla_gL&amp;=a(\\pi-e_0)\\\\&amp;\\quad+\\frac1\\tau s\\odot(u-m).\\end{aligned}\\]</div><p>每個階段都用當下參數重算 forward 與梯度。attack 的 C 保持原參數；defense 的 g、W、b 則同時減去各自步長乘上這次梯度。</p><h3>2．第一輪第 1 步：attack</h3><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>更新前 g</td><td>[1.5, -0.3, -0.3]</td></tr></tbody></table></div><p>更新前 C* W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.3</td><td>-0.3</td></tr><tr><td>1</td><td>-2</td><td>2</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>更新前 C* b</td><td>[0.1, -0.1]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>本階段總 loss</td><td>-0.362585812</td></tr><tr><td>重建</td><td>0.285628297</td></tr><tr><td>語意距離</td><td>0.000322809855</td></tr><tr><td>本階段分類項</td><td>-0.412419175</td></tr><tr><td>π</td><td>[0.751541914, 0.124229043, 0.124229043]</td></tr><tr><td>Gumbel G</td><td>[0.0874215718, 1.03093043, 0.671726992]</td></tr><tr><td>s</td><td>[0.680142187, 0.200085166, 0.119772646]</td></tr><tr><td>h</td><td>[0.948005702, 0.0240937559]</td></tr><tr><td>生成句 p</td><td>[0.662046705, 0.337953295]</td></tr><tr><td>原句 p</td><td>[0.689974481, 0.310025519]</td></tr><tr><td>∂L/∂g</td><td>[0.0302011346, -0.0997921253, 0.0695909908]</td></tr></tbody></table></div><p>分類器 ∂L/∂W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.288343486</td><td>-0.288343486</td></tr><tr><td>1</td><td>0.00732830777</td><td>-0.00732830777</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>分類器 ∂L/∂b</td><td>[0.304157966, -0.304157966]</td></tr></tbody></table></div><p>此表的分類器梯度是對固定 C 的導數，這一步只拿 ∂L/∂g 更新生成器；C 與 C* 參數都保持。</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>更新後 g</td><td>[1.48791955, -0.26008315, -0.327836396]</td></tr></tbody></table></div><p>更新後 C* W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.3</td><td>-0.3</td></tr><tr><td>1</td><td>-2</td><td>2</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>更新後 C* b</td><td>[0.1, -0.1]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>更新後評估</th><th>soft 正解機率</th><th>greedy token</th><th>greedy 正解機率</th></tr></thead><tbody><tr><td>C</td><td>0.65721915</td><td>0</td><td>0.689974481</td></tr><tr><td>C*</td><td>0.65721915</td><td>0</td><td>0.689974481</td></tr></tbody></table></div><h3>3．第一輪第 2 步：defense</h3><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>更新前 g</td><td>[1.48791955, -0.26008315, -0.327836396]</td></tr></tbody></table></div><p>更新前 C* W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.3</td><td>-0.3</td></tr><tr><td>1</td><td>-2</td><td>2</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>更新前 C* b</td><td>[0.1, -0.1]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>本階段總 loss</td><td>0.364619681</td></tr><tr><td>重建</td><td>0.290305799</td></tr><tr><td>語意距離</td><td>0.000474536541</td></tr><tr><td>本階段分類項</td><td>0.39541921</td></tr><tr><td>π</td><td>[0.748034784, 0.130248841, 0.121716374]</td></tr><tr><td>Gumbel G</td><td>[0.0874215718, 1.03093043, 0.671726992]</td></tr><tr><td>s</td><td>[0.671571026, 0.212797897, 0.115631077]</td></tr><tr><td>h</td><td>[0.945877313, 0.0291500461]</td></tr><tr><td>生成句 p</td><td>[0.65721915, 0.34278085]</td></tr><tr><td>原句 p</td><td>[0.689974481, 0.310025519]</td></tr><tr><td>∂L/∂g</td><td>[-0.0296872465, 0.0590051187, -0.0293178722]</td></tr></tbody></table></div><p>分類器 ∂L/∂W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>-0.285414367</td><td>0.285414367</td></tr><tr><td>1</td><td>-0.00449643491</td><td>0.00449643491</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>分類器 ∂L/∂b</td><td>[-0.293762866, 0.293762866]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>更新後 g</td><td>[1.49979444, -0.283685197, -0.316109247]</td></tr></tbody></table></div><p>更新後 C* W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.342812155</td><td>-0.342812155</td></tr><tr><td>1</td><td>-1.99932553</td><td>1.99932553</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>更新後 C* b</td><td>[0.14406443, -0.14406443]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>更新後評估</th><th>soft 正解機率</th><th>greedy token</th><th>greedy 正解機率</th></tr></thead><tbody><tr><td>C</td><td>0.660010098</td><td>0</td><td>0.689974481</td></tr><tr><td>C*</td><td>0.696909996</td><td>0</td><td>0.725866952</td></tr></tbody></table></div><h3>4．第一輪第 3 步：defense</h3><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>更新前 g</td><td>[1.49979444, -0.283685197, -0.316109247]</td></tr></tbody></table></div><p>更新前 C* W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.342812155</td><td>-0.342812155</td></tr><tr><td>1</td><td>-1.99932553</td><td>1.99932553</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>更新前 C* b</td><td>[0.14406443, -0.14406443]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>本階段總 loss</td><td>0.315268437</td></tr><tr><td>重建</td><td>0.285737573</td></tr><tr><td>語意距離</td><td>0.000384468931</td></tr><tr><td>本階段分類項</td><td>0.340743775</td></tr><tr><td>π</td><td>[0.751459794, 0.126284597, 0.12225561]</td></tr><tr><td>Gumbel G</td><td>[0.0874215718, 1.03093043, 0.671726992]</td></tr><tr><td>s</td><td>[0.678725164, 0.204436624, 0.116838212]</td></tr><tr><td>h</td><td>[0.947428854, 0.0262795236]</td></tr><tr><td>生成句 p</td><td>[0.696909996, 0.303090004]</td></tr><tr><td>原句 p</td><td>[0.725866952, 0.274133048]</td></tr><tr><td>∂L/∂g</td><td>[-0.026174594, 0.051578892, -0.025404298]</td></tr></tbody></table></div><p>分類器 ∂L/∂W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>-0.252580168</td><td>0.252580168</td></tr><tr><td>1</td><td>-0.0035842774</td><td>0.0035842774</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>分類器 ∂L/∂b</td><td>[-0.259750373, 0.259750373]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>更新後 g</td><td>[1.51026428, -0.304316754, -0.305947528]</td></tr></tbody></table></div><p>更新後 C* W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.38069918</td><td>-0.38069918</td></tr><tr><td>1</td><td>-1.99878789</td><td>1.99878789</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>更新後 C* b</td><td>[0.183026986, -0.183026986]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>更新後評估</th><th>soft 正解機率</th><th>greedy token</th><th>greedy 正解機率</th></tr></thead><tbody><tr><td>C</td><td>0.662371643</td><td>0</td><td>0.689974481</td></tr><tr><td>C*</td><td>0.729703736</td><td>0</td><td>0.75536843</td></tr></tbody></table></div><h3>5．全程最後的參數、soft 輸入與真正選出的詞</h3><p>80 輪／240 次更新</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>最後 g</td><td>[0.728717981, 1.59558094, -1.42429892]</td></tr></tbody></table></div><p>最後 C* W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>1.3410636</td><td>-1.3410636</td></tr><tr><td>1</td><td>-1.89297849</td><td>1.89297849</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>最後 C* b</td><td>[1.225387, -1.225387]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>最後 s</td><td>[0.0695112108, 0.923096247, 0.0073925419]</td></tr><tr><td>最後 h</td><td>[0.814641496, 0.274711112]</td></tr><tr><td>greedy token</td><td>1</td></tr><tr><td>greedy 向量</td><td>[0.8, 0.3]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>模型</th><th>soft 機率向量</th><th>greedy 機率向量</th></tr></thead><tbody><tr><td>C</td><td>[0.398897843, 0.601102157]</td><td>[0.372852234, 0.627147766]</td></tr><tr><td>C*</td><td>[0.973291497, 0.0267085026]</td><td>[0.969548306, 0.0304516944]</td></tr></tbody></table></div><p>第二組沿同一 E、x、y、固定 C 與 C* 初值，改用以下設定，再從其 g₀ 重新訓練。</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>U</td><td>[0.6, 0.45, 0.75]</td></tr><tr><td>τ</td><td>1</td></tr><tr><td>λ₁</td><td>0.15</td></tr><tr><td>λ₂</td><td>0.25</td></tr><tr><td>g₀</td><td>[1.2, -0.2, -0.2]</td></tr><tr><td>η_G</td><td>0.35</td></tr><tr><td>η_C*</td><td>0.12</td></tr><tr><td>輪數</td><td>60</td></tr></tbody></table></div><p>60 輪／180 次更新</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>最後 g</td><td>[1.89485235, -0.0485185215, -1.04633383]</td></tr></tbody></table></div><p>最後 C* W</p><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>列／座標</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>1.05970222</td><td>-1.05970222</td></tr><tr><td>1</td><td>-2.01150476</td><td>2.01150476</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>最後 C* b</td><td>[0.873551742, -0.873551742]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>量</th><th>值</th></tr></thead><tbody><tr><td>最後 s</td><td>[0.843609917, 0.0772929707, 0.0790971118]</td></tr><tr><td>最後 h</td><td>[0.976631695, -0.00054124235]</td></tr><tr><td>greedy token</td><td>0</td></tr><tr><td>greedy 向量</td><td>[1, 0]</td></tr></tbody></table></div><div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>模型</th><th>soft 機率向量</th><th>greedy 機率向量</th></tr></thead><tbody><tr><td>C</td><td>[0.68743267, 0.31256733]</td><td>[0.689974481, 0.310025519]</td></tr><tr><td>C*</td><td>[0.978525033, 0.0214749668]</td><td>[0.979497802, 0.0205021976]</td></tr></tbody></table></div><p>第一組最後選到候選 1；C 對正解的 greedy 機率約 0.372852，C* 約 0.969548。第二組最後選到候選 0，兩個對應機率約 0.689974、0.979498。畫 soft 訓練曲線時保留連續混合機率；報告最後生成詞的結果時，使用 greedy 那一欄。</p><p>每一次更新的完整參數與梯度可在兩本 Notebook 輸出的 training JSON 逐筆查看；第一輪上表提供手算起點，後續用相同更新規則接下去。</p><p>對照課文：<a href=\"#generator-alternating-updates\">一次攻擊、兩次防禦的完整順序</a>、<a href=\"#generator-running-example\">用三個候選詞跑一次完整交替訓練</a>。</p>",
+    "section_id": "generator-alternating-updates",
+    "section_refs": [
+      "generator-alternating-updates",
+      "generator-running-example"
+    ],
+    "example_groups": [
+      "A-training-default",
+      "A-training-custom"
+    ],
+    "source_refs": [
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 420,
+        "end": 600
+      },
+      {
+        "source": "nlp-continuation-greybox",
+        "page": 3
+      },
+      {
+        "source": "nlp-continuation-greybox",
+        "page": 8
+      },
+      {
+        "source": "nlp-continuation-part3",
+        "video_id": "LP3q72MwE7A",
+        "start": 80,
+        "end": 600
+      }
+    ]
+  }
+]

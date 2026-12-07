@@ -1,0 +1,213 @@
+{
+  "prefix": "20261123-vqa-fall-2015-full",
+  "part": 6,
+  "status": "author_draft_pending_native_source_review",
+  "sections": [
+    {
+      "id": "implementation-precompute-image-features",
+      "title": "同一張圖有多道題，CNN 特徵可以只算一次",
+      "html": "<p>資料的基本單位是一道「影像＋問題」，但同一張影像常會配到好幾個問題。先把每張影像送過一次固定的 CNN，存下特徵；訓練問答模型時，再依問題記錄裡的影像 ID 取回對應向量。</p><p>這樣安排後，CNN 特徵表有「影像數」列，問題表有「問題數」列。兩個表用影像 ID 相接。原課第 41 頁提供預先抽好的 COCO 特徵連結，第 43 頁再把影像特徵與問題特徵分批送進網路。</p><p>要連 CNN 一起微調時，就把影像讀入與前向傳播放回訓練步驟；固定特徵的做法則適合先把問題表示、答案介面與訓練流程跑通。</p><p class=\"source-note\"><a href=\"sources/pdf/mlds2015-introduction-to-visual-quesiton-answering.pdf#page=41\">原課第 41、43 頁</a>；<a href=\"https://github.com/avisingh599/visual-qa/blob/master/scripts/trainMLP.py\">連結程式的預算影像特徵與分批訓練</a></p>",
+      "source_refs": [
+        {
+          "source": "vqa2015-lecture",
+          "pages": [
+            41,
+            43
+          ]
+        },
+        {
+          "source": "vqa2015-avi-trainmlp",
+          "pages": []
+        }
+      ]
+    },
+    {
+      "id": "implementation-image-id-gather",
+      "title": "用 ID 取向量：把一個常見的配對錯誤攤開來看",
+      "html": "<p>本講義用三筆小特徵示範資料接合。假設檔案依下表儲存；第一列的影像 ID 是 <code>img20</code>，和題目順序無關。</p><table><thead><tr><th>特徵列</th><th>影像 ID</th><th>特徵</th></tr></thead><tbody><tr><td>0</td><td>img20</td><td>(0.1, 0.2)</td></tr><tr><td>1</td><td>img10</td><td>(0.3, 0.4)</td></tr><tr><td>2</td><td>img30</td><td>(0.5, 0.6)</td></tr></tbody></table><p>四道題的影像 ID 依序是 <code>[img10, img30, img10, img20]</code>，所以要取的列是 <code>[1, 2, 1, 0]</code>，送入模型的影像部分依序為 <code>[(0.3,0.4), (0.5,0.6), (0.3,0.4), (0.1,0.2)]</code>。</p><p>同一張 img10 被取兩次，這正是兩道題共用一張圖的情況。打亂訓練順序時，問題、答案與影像 ID 要使用同一個排列；向量仍由 ID 表取得。</p><p class=\"source-note\"><a href=\"https://github.com/avisingh599/visual-qa/blob/master/scripts/trainMLP.py\">原程式同時重排 questions、answers、image IDs；此表為新增算例</a></p><p>Avi 的原特徵矩陣採「特徵維度×影像」排列，取法是 <code>VGGfeatures[:, id_map[img_id]]</code>；上面的教學表採「影像×特徵」排列，取法是選一列。兩者都先由影像 ID 找到正確位置，再把整個特徵向量放進這一題。</p>",
+      "source_refs": [
+        {
+          "source": "vqa2015-avi-trainmlp",
+          "pages": []
+        },
+        {
+          "source": "vqa2015-avi-features"
+        }
+      ]
+    },
+    {
+      "id": "implementation-batch-memory",
+      "title": "分批讀特徵，記憶體差在哪裡",
+      "html": "<p>先只算向量本身。設每個數值用 4 bytes，影像特徵 4096 維，問題特徵 300 維；兩者串接後每題 4396 維。</p><table><thead><tr><th>儲存內容</th><th>計算</th><th>位元組</th></tr></thead><tbody><tr><td>82,783 張影像的特徵</td><td>82,783 × 4,096 × 4</td><td>1,356,316,672</td></tr><tr><td>一次 128 道題的串接特徵</td><td>128 × 4,396 × 4</td><td>2,250,752</td></tr><tr><td>146,962 道題全部先串接</td><td>146,962 × 4,396 × 4</td><td>2,584,179,808</td></tr></tbody></table><p>若很多題共用同一張圖，最後一種安排會把相同的影像向量複製很多次。分批安排則保留一份影像特徵表，當下需要哪些題，再取出並串接。模型權重、梯度、隱藏層輸出會另外占用記憶體；上表讓你先估計資料向量這一項。</p><p class=\"source-note\"><a href=\"sources/pdf/mlds2015-introduction-to-visual-quesiton-answering.pdf#page=43\">原課第 43 頁分批訓練</a>；<a href=\"assets/readers/20261123-vqa-fall-2015-full-original-pages.html#vqa2015-final-project-page-8\">專題第 8 頁的影像與問題數；位元組為本講義依 float32 計算</a></p>",
+      "source_refs": [
+        {
+          "source": "vqa2015-lecture",
+          "pages": [
+            43
+          ]
+        },
+        {
+          "source": "vqa2015-final-project",
+          "pages": [
+            8
+          ]
+        },
+        {
+          "source": "vqa2015-avi-blog",
+          "pages": []
+        }
+      ]
+    },
+    {
+      "id": "implementation-vocabulary-and-oov",
+      "title": "把斷詞與字典當成模型的一部分",
+      "html": "<p>前面 BOW 的 <code>games → game</code> 是一條明寫的正規化規則。換成詞向量後，問題仍然存在：<code>Red</code> 和 <code>red</code> 是否合併？標點是否切開？字典沒有的詞要用未知詞向量、零向量，還是由其他方式處理？</p><p>實作時先把這些規則定下來，訓練與預測都呼叫同一個文字轉換函式。若字典由本次資料學出，就用訓練資料建立，再把固定字典套到驗證與測試問題。使用外部預訓練詞向量時，也記下它的版本、維度與未知詞處理方式。</p><p>原課列出 word2vec、GloVe 與 sentence2vec，指的是不同的表示工具。你可以換表示方法，接到後面的答案模型；輸出的維度與斷詞約定要跟著一起改。</p><p class=\"source-note\"><a href=\"sources/pdf/mlds2015-introduction-to-visual-quesiton-answering.pdf#page=40\">原課第 40 頁工具連結</a>；本節補上可重跑實作所需的輸入規則。</p>",
+      "source_refs": [
+        {
+          "source": "vqa2015-lecture",
+          "pages": [
+            40
+          ]
+        },
+        {
+          "source": "vqa2015-avi-blog",
+          "pages": []
+        }
+      ]
+    },
+    {
+      "id": "implementation-answer-vocabulary",
+      "title": "答案字典會改變模型可以輸出的範圍",
+      "html": "<p>Avi 的分類範例先挑最常見的 1000 種答案，把這些答案編成類別；訓練時也依這個答案集合選取資料。換成課程的五選一任務，另一個做法是保留每題自己的五個候選，讓模型逐一打分。</p><p>兩種介面的資料表長得不同。分類器需要「答案文字 → 類別編號」；候選打分器需要「題目 ID → 五個答案文字及其順序」。預測完再沿同一張表轉回答案。</p><p>若同時比較這兩種模型，把哪些訓練題被保留、測試候選如何進入模型、答案如何正規化都寫在實驗設定中。這些設定會直接改變可選答案。</p><p class=\"source-note\"><a href=\"https://avisingh599.github.io/deeplearning/visual-qa/\">Avi 的 1000 答案分類設定</a>；<a href=\"sources/pdf/mlds2015-introduction-to-visual-quesiton-answering.pdf#page=15\">原課第 15 頁的五候選比較</a></p>",
+      "source_refs": [
+        {
+          "source": "vqa2015-avi-blog",
+          "pages": []
+        },
+        {
+          "source": "vqa2015-avi-trainmlp",
+          "pages": []
+        },
+        {
+          "source": "vqa2015-lecture",
+          "pages": [
+            15
+          ]
+        }
+      ]
+    },
+    {
+      "id": "implementation-original-keras-example",
+      "title": "讀懂原課那段 Keras：每一行在接什麼",
+      "html": "<p>原課第 42 頁放的是一個小型通用 MLP：20 維輸入，兩個 64 維隱藏層，最後輸出兩個類別的機率。兩個隱藏層各接 tanh 與 0.5 dropout；最後一層接 softmax。</p><table><thead><tr><th>層</th><th>權重與偏置</th><th>參數數量</th></tr></thead><tbody><tr><td>20 → 64</td><td>20×64 + 64</td><td>1,344</td></tr><tr><td>64 → 64</td><td>64×64 + 64</td><td>4,160</td></tr><tr><td>64 → 2</td><td>64×2 + 2</td><td>130</td></tr><tr><td>合計</td><td>三層相加</td><td>5,634</td></tr></tbody></table><p>原程式的 SGD 設定是學習率 0.1、decay 10⁻⁶、momentum 0.9，並開啟 Nesterov。訓練呼叫列出 20 個 epoch、batch size 16；最後用測試資料呼叫 evaluate。</p><p>這段程式把 loss 設為 <code>mean_squared_error</code>，也就是把輸出與目標向量的平方差取平均，梯度會再穿過 softmax。Avi 的 VQA 範例則使用 categorical cross-entropy 與 RMSprop；前面算出的 <span class=\"math-inline\">p-y</span> 是交叉熵搭配 softmax 的 logit 梯度。</p><p>看懂這段範例後，要換成 VQA 就把輸入維度接到影像與問題的串接向量，輸出維度接到自己選定的答案介面。這份講義的可跑版本把前向與反傳明寫在 NumPy 模組中。</p><p class=\"source-note\"><a href=\"sources/pdf/mlds2015-introduction-to-visual-quesiton-answering.pdf#page=42\">原課第 42 頁的完整程式圖</a>；<a href=\"https://github.com/avisingh599/visual-qa/blob/master/scripts/trainMLP.py\">Avi 原訓練程式</a></p>",
+      "source_refs": [
+        {
+          "source": "vqa2015-lecture",
+          "pages": [
+            42
+          ]
+        },
+        {
+          "source": "vqa2015-avi-trainmlp",
+          "pages": []
+        }
+      ]
+    },
+    {
+      "id": "implementation-dropout-small-example",
+      "title": "Dropout 的訓練值與預測值，直接算一次",
+      "html": "<p>連結範例在隱藏層後加 dropout。用保留率 1/2 的縮放版本做一個小例子：隱藏向量是 <code>h=(1,2,3,4)</code>，這一次抽到保留遮罩 <code>m=(1,0,1,0)</code>。</p><div class=\"math-block\">\\widetilde h=(m\\odot h)/(1/2)=(2,0,6,0).</div><p>每個座標有一半機會變成原來的兩倍、一半機會變成 0，期望值仍是原座標。預測時關閉這種隨機遮罩，直接使用完整的 h。比較兩次訓練時，除了模型大小，也要記下 dropout 比率與隨機種子。</p><p>這裡算的是本講義明定的 dropout 實作規則；原範例使用的比率是 0.5。</p><p class=\"source-note\"><a href=\"https://avisingh599.github.io/deeplearning/visual-qa/\">連結範例的隱藏層與 dropout 設定</a></p>",
+      "source_refs": [
+        {
+          "source": "vqa2015-avi-blog",
+          "pages": []
+        }
+      ]
+    },
+    {
+      "id": "implementation-tail-batch",
+      "title": "最後一批有幾題，就用幾題的平均 loss",
+      "html": "<p>Avi 的原程式用 <code>grouper</code> 把資料排成固定大小的批次。最後不滿一批時，問題、答案與影像 ID 各用當次排列的最後一筆補滿。例如 5 道題、batch size=2，最後一批會出現第 5 題兩次。<code>utils.py</code> 的 <code>izip_longest</code> 與 <code>trainMLP.py</code> 的三個 <code>fillvalue</code> 一起完成這個動作。</p><p>本講義實作採用可變長度的最後一批。若有 5 道訓練題、batch size 設為 2，三批會是第 1–2 題、第 3–4 題、第 5 題，批次大小依序是 2、2、1。</p><p>每批的梯度除以該批實際題數。統計整個 epoch 的平均 loss 時，也用題數加權：例如三批平均 loss 分別為 0.4、0.6、1.0，整體平均就是 <code>(2×0.4 + 2×0.6 + 1×1.0)/5 = 0.6</code>。</p><p>直接平均三個批次均值會得到 2/3，因為它讓最後一題占了整體三分之一的權重。後面的 Notebook 會保留每批題數，讓這個計算看得見。</p><p class=\"source-note\">本講義新增的批次計算例，接原課第 43 頁的分批訓練流程。</p>",
+      "source_refs": [
+        {
+          "source": "vqa2015-lecture",
+          "pages": [
+            43
+          ]
+        },
+        {
+          "source": "vqa2015-avi-utils"
+        },
+        {
+          "source": "vqa2015-avi-trainmlp"
+        }
+      ]
+    },
+    {
+      "id": "implementation-candidate-order",
+      "title": "模型選的是向量，交出去的是該題的候選編號",
+      "html": "<p>假設第 1 題的候選順序是「紅、藍、綠、黃、白」，第 2 題卻是「白、綠、紅、藍、黃」。同樣預測「紅」，在兩題裡會對應到不同位置。</p><p>因此每題打完五個分數後，要在這一題的候選順序裡做 argmax，再依專題提供的標記格式輸出。五個答案向量可以共用詞向量模型；五個位置由當前題目的候選表決定。</p><p>在實作的小測試中，也放一對候選內容相同、順序不同的題目：重排候選會重排分數，最後選到的答案文字應保持相同。這能直接檢查打分與位置轉換是否接對。</p><p class=\"source-note\"><a href=\"sources/pdf/mlds2015-introduction-to-visual-quesiton-answering.pdf#page=15\">原課第 15 頁的五個候選</a>；專題第 11–12、16 頁說明候選、答案與提交格式。</p>",
+      "source_refs": [
+        {
+          "source": "vqa2015-lecture",
+          "pages": [
+            15
+          ]
+        },
+        {
+          "source": "vqa2015-final-project",
+          "pages": [
+            11,
+            12,
+            16
+          ]
+        }
+      ]
+    },
+    {
+      "id": "implementation-small-grid-training",
+      "title": "把兩張小圖變成真的訓練資料",
+      "html": "<p>前面的紅藍左右圖可以直接寫成輸入。每個位置用兩維表示顏色：紅是 <code>(1,0)</code>，藍是 <code>(0,1)</code>；把左、右兩格依序串起來，再接上「問左／問右」的兩維問題向量。</p><p>完整輸入有 6 維，答案是紅或藍兩類。小型 MLP 可以用非線性隱藏層學到「依問題選位置」的規則。Notebook 同時訓練只看問題、只看影像、先平均兩格再接問題，以及保留兩格順序的模型。</p><p>這四筆資料刻意把每張圖與每種問題都列齊，方便把輸入、機率、loss、梯度與更新後的逐題答案全部印出。改顏色向量、學習率、隱藏層大小或隨機種子，就能觀察哪些變動影響學習。</p><p class=\"source-note\">本講義新增的可重跑練習，沿原課第 26 頁的輸入消融設計。</p>",
+      "source_refs": [
+        {
+          "source": "vqa2015-lecture",
+          "pages": [
+            26
+          ]
+        }
+      ]
+    },
+    {
+      "id": "implementation-report-comparison",
+      "title": "實驗表先把比較條件排在同一列",
+      "html": "<p>一張有用的比較表，可以從以下欄位開始：資料與切分、影像表示、問題表示、答案介面、訓練題數、隱藏層、訓練輪數，以及評分規則。</p><p>例如 Avi 的驗證集比較使用訓練集訓練；其 test-dev 結果則把 train 與 val 合併訓練。Ren 的 COCO-QA 是依題目的單一答案算 accuracy；公開 VQA 用十位回答者的共識評分。把條件放回數字旁邊，就能看懂某個改進實際改了哪個部分。</p><p>專題報告還要求實驗與圖表比較。除了最終分數，可以放上前面的小型資料表、各類問題分數，以及同一題在不同輸入版本下的答案，讓讀者看到模型用了哪些資訊。</p><p class=\"source-note\"><a href=\"https://avisingh599.github.io/deeplearning/visual-qa/\">Avi 的訓練／評估切分</a>；專題第 31 頁的實驗與報告要求。</p>",
+      "source_refs": [
+        {
+          "source": "vqa2015-avi-blog",
+          "pages": []
+        },
+        {
+          "source": "vqa2015-ren-imageqa",
+          "pages": [
+            6,
+            7
+          ]
+        },
+        {
+          "source": "vqa2015-antol-vqa",
+          "pages": [
+            4,
+            7,
+            8
+          ]
+        },
+        {
+          "source": "vqa2015-final-project",
+          "pages": [
+            31
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,225 @@
+{
+  "record_id": "20261124-ml2026-pptx-supplements",
+  "status": "applied",
+  "source_reading": "sources/notes/20261124-ml2026-original-pptx-full-reading.json",
+  "new_sections": [
+    {
+      "lesson_id": "kv-cache",
+      "insert_after": "gemma-example",
+      "section": {
+        "id": "llama2-notes-example",
+        "title": "Llama 2 70B：把 8 個 KV heads 代回去算",
+        "html": "<p>原始 PPT 第 35 頁的講者備註又舉了 Llama 2 70B。照 <a href=\"https://github.com/meta-llama/llama-models/blob/main/models/sku_list.py\" target=\"_blank\" rel=\"noopener\">Meta 的 70B 設定</a>，模型有 80 層、64 個 query heads、<strong>8 個 KV heads</strong>，每個 head 的維度是 \\(8192/64=128\\)。每組 K/V 供 8 個 query heads 共用，cache 應按那 8 組 K/V 配置。</p><p>單一序列、每個元素 2 bytes，新增一個 token 所需的 KV 張量空間是</p><p>\\[\\begin{aligned}b_{\\text{token}}&=2\\times80\\times8\\times128\\times2\\\\&=327680\\text{ bytes}\\\\&=320\\text{ KiB}.\\end{aligned}\\]</p><table><thead><tr><th>保留的 token 數</th><th>KV 張量 bytes</th><th>換成 GiB</th></tr></thead><tbody><tr><td>1,000</td><td>327,680,000</td><td>約 0.3052</td></tr><tr><td>4,096</td><td>1,342,177,280</td><td>1.25</td></tr><tr><td>32,768</td><td>10,737,418,240</td><td>10</td></tr></tbody></table><p><a href=\"https://huggingface.co/meta-llama/Llama-2-70b-hf\" target=\"_blank\" rel=\"noopener\">原版模型的訓練長度是 4,096</a>；表中 32,768 是延伸上下文設定下的容量試算。這裡每一格都只計 K/V 張量，整體顯存預算還要加上權重與運算暫存。</p><p>備註中的「1,000 token 約 2.6 GB」把 64 個 query heads 全數代入，因此多算 \\(64/8=8\\) 倍。相同條件下的正確數字是 <strong>0.32768 GB</strong>，也就是表中的約 0.3052 GiB。讀架構設定時，先找 <code>n_kv_heads</code>，再確認每層的保留長度；這兩個數字直接決定 cache 的形狀。</p>"
+      },
+      "status": "applied",
+      "applied_at": "2026-11-24T04:46:12.288521+00:00"
+    },
+    {
+      "lesson_id": "position-encoding",
+      "insert_after": "relative-rotation",
+      "section": {
+        "id": "two-dimensional-rotation",
+        "title": "兩個維度一組，讓位置差直接變成角度差",
+        "html": "<p>原始 PPT 第 27 頁的備註問：RoPE 為什麼用二維旋轉？關鍵在於同一平面上的旋轉只需要一個角度。先轉 \\(b\\)，再反轉 \\(a\\)，兩步會合成角度 \\(b-a\\)：</p><p>\\[\\begin{aligned}R(a)^\\mathsf T R(b)&=R(-a)R(b)\\\\&=R(b-a).\\end{aligned}\\]</p><p>把向量切成互不重疊的二維小組，每組各用一個頻率，就能讓同組 query、key 的內積帶入位置差，同時保留原本長度。各組分開計算，再接回原向量，實作上只需要成對的乘加。</p><p>三維也能繞一條固定軸旋轉：沿那條軸的分量保持不動，垂直於軸的平面照二維規則轉。若每次改用不同旋轉軸，順序就會影響結果。以下都用右手定則、欄向量，矩陣從右往左作用。取 \\(v=(0,0,1)^\\mathsf T\\)：</p><p>\\[\\begin{gathered}R_x(\\pi/2)R_y(\\pi/2)v\\\\=(1,0,0)^\\mathsf T,\\\\[3pt]R_y(\\pi/2)R_x(\\pi/2)v\\\\=(0,-1,0)^\\mathsf T.\\end{gathered}\\]</p><p>第一條路先把 z 軸轉到 x 軸，之後繞 x 軸不再移動它；第二條路先把 z 軸轉到負 y 軸，之後繞 y 軸也不再移動它。兩條路停在不同位置。RoPE 採用固定的二維平面，讓同一組的旋轉一直沿著可相加的角度計算，前面的相對位置公式因此能直接成立。</p>"
+      },
+      "status": "applied",
+      "applied_at": "2026-11-24T04:46:12.288521+00:00"
+    },
+    {
+      "lesson_id": "position-encoding",
+      "insert_after": "cache-rotation",
+      "section": {
+        "id": "relative-bias-cache",
+        "title": "加上距離偏置後，舊 K/V 仍能接著用",
+        "html": "<p>ALiBi 把距離放在 attention 分數上。新 query 位於 \\(m\\) 時，對舊位置 \\(n\\) 的計算是</p><p>\\[a_{mn}=\\frac{q_m^\\mathsf T k_n}{\\sqrt{d_h}}-b_h(m-n).\\]</p><p>這一列需要新的 \\(q_m\\) 與距離；舊位置的 \\(k_n,v_n\\) 可以繼續從 cache 讀取。生成下一個 token 時，重新計算的是<strong>新 query 讀取全部可見 key 的這一列分數</strong>。</p><p>沿用前面的 ALiBi 算例，令每個內容分數都等於 1、\\(b=\\ln2\\)。query 在位置 2 時，三個 key 的權重是 \\(1:2:4\\)。現在新增位置 3 的 key；對新 query，四個距離變成 \\(3,2,1,0\\)：</p><p>\\[\\begin{aligned}\\exp(a_{3n})&\\propto(1/8,1/4,1/2,1),\\\\\\operatorname{softmax}(a_{3,:})&=(1,2,4,8)/15.\\end{aligned}\\]</p><p>前三個 K/V 沿用原資料，新的 query 與第四個 key 讓輸出改按這組權重加總。若 values 依序是 \\(10,20,30,40\\)，新輸出為 \\((10+40+120+320)/15=98/3\\)。PPT 第 25 頁備註提到相對距離每步都會改變；落到程式時，更新距離偏置與保留舊 K/V 正好可以同時進行。</p>"
+      },
+      "status": "applied",
+      "applied_at": "2026-11-24T04:46:12.288521+00:00"
+    },
+    {
+      "lesson_id": "long-context",
+      "insert_after": "evaluate",
+      "section": {
+        "id": "ruler-tasks",
+        "title": "RULER 把長文本拆成哪些實際工作",
+        "html": "<p>原始 PPT 的開場備註提到 <a href=\"https://arxiv.org/abs/2404.06654v3\" target=\"_blank\" rel=\"noopener\">RULER</a>。它把長度與題目難度分開調整：固定答案、改變干擾文字長度，或固定長度、增加要追蹤的線索。2024 年論文選出的 13 個測試設定，來自下面八種任務。</p><table><thead><tr><th>任務</th><th>模型要完成的工作</th><th>原論文設定數</th></tr></thead><tbody><tr><td>單一針 S-NIAH</td><td>找到指定 key 的一個值；改變背景與值的形式</td><td>3</td></tr><tr><td>多個 key MK-NIAH</td><td>在很多相似 key 裡，精確挑出指定那個</td><td>3</td></tr><tr><td>同 key 多值 MV-NIAH</td><td>收齊同一 key 在各處出現的所有值</td><td>1</td></tr><tr><td>多查詢 MQ-NIAH</td><td>一次回覆多個 key，各自取回正確值</td><td>1</td></tr><tr><td>變數追蹤 VT</td><td>沿著賦值鏈，列出所有指向指定值的變數</td><td>1</td></tr><tr><td>常見詞 CWE</td><td>找出比背景詞重複更多次的一組詞</td><td>1</td></tr><tr><td>高頻詞 FWE</td><td>從頻率分布中找出最常出現的三個詞</td><td>1</td></tr><tr><td>問答 QA</td><td>在混入干擾文件後，完成單跳或多跳問答</td><td>2</td></tr></tbody></table><p>這些工作可以用小例子先做一次。若分散在文章裡的敘述是 <code>A=7</code>、<code>B=A</code>、<code>C=B</code>，另有 <code>D=9</code>，問「哪些變數指向 7？」時要答 <strong>A、B、C</strong>。只找到最初的 A，後面兩次傳遞就漏掉了。聚合題則可以從 <code>red blue red green blue red</code> 開始：計數得到 red＝3、blue＝2、green＝1，再照頻率輸出。</p><figure><a href=\"assets/papers/ruler2024/page-18.webp\"><img src=\"assets/papers/ruler2024/page-18.webp\" alt=\"RULER 原論文附錄 B 的 13 個任務設定\" width=\"1224\" height=\"1584\" loading=\"lazy\"></a><figcaption>原論文 Table 5 把 13 個設定列在同一頁。VT 使用四次名稱綁定、共五個變數；CWE 的常見詞各出現 30 次，背景詞各 3 次。<a href=\"sources/papers/ml2026-ruler-2404.06654v3.pdf#page=18\">原論文第 18 頁</a></figcaption></figure><p>把這個安排搬到自己的文件，可以先挑最常遇到的工作。例如規格追蹤重視新舊版本與名稱傳遞，整理回饋重視跨段計數，查詢合約則重視正確段落及完整條件。先固定題目和評分，再逐步拉長輸入，較容易看出哪一種工作先開始失誤。</p>"
+      },
+      "status": "applied",
+      "applied_at": "2026-11-24T04:46:12.288521+00:00"
+    },
+    {
+      "lesson_id": "long-context",
+      "insert_after": "ruler-tasks",
+      "section": {
+        "id": "ruler-effective-length",
+        "title": "有效長度要連著題目與過關標準一起讀",
+        "html": "<p>RULER 原論文在 \\(4K,8K,16K,32K,64K,128K\\) 六種長度測試，每個任務、每個長度產生 500 題。Table 3 的一格分數，是該長度下 13 個任務正確率的平均；評分以輸出有沒有涵蓋目標答案為基礎。</p><p>作者以 Llama 2 7B 在 4K 長度的 <strong>85.6%</strong> 作為那次實驗的門檻，將超過門檻的最長受測長度列為 effective length。若測到 128K 仍通過，Table 3 標成 &gt;128K；若 4K 已未通過，則標成 &lt;4K。讀這欄時，一起看旁邊的測試長度與各欄分數，就能看出受測範圍及兩端的邊界標記。</p><p>用一組自訂數字練習：同一組題目在 4K、8K、16K、32K 得到 \\(96\\%,93\\%,88\\%,82\\%\\)。若工作要求至少 90%，最長過關的受測長度是 <strong>8K</strong>；要求至少 85%，則是 <strong>16K</strong>。換工作要求後，有效長度跟著改變，分數曲線本身沒有改。</p><p>實際比較時保留三項資訊：每種任務的分數、測試的長度、選定的過關線。要整理文件裡的全部事項，就另外統計遺漏幾項；要追蹤多步更新，就統計完成整條鏈的比例。如此能把「我需要多長」接回「在這個長度下，哪些工作完成了」。</p>"
+      },
+      "status": "applied",
+      "applied_at": "2026-11-24T04:46:12.288521+00:00"
+    },
+    {
+      "lesson_id": "contrastive-decoding",
+      "insert_after": "strength-and-temperature",
+      "section": {
+        "id": "guidance-connection",
+        "title": "把對比式改寫，就看見 classifier-free guidance 的方向",
+        "html": "<p>原始 PPT 第 1 頁備註把對比解碼連到 classifier-free guidance。先看本篇的加權對比式：有證據分支的 logits 記為 \\(z_+\\)，參考分支記為 \\(z_-\\)。把式子整理一下：</p><p>\\[\\begin{aligned}s&=(1+\\lambda)z_+-\\lambda z_-\\\\&=z_-+(1+\\lambda)(z_+-z_-).\\end{aligned}\\]</p><p>\\(z_+-z_-\\) 是兩個分支的差異方向；從參考分支出發，往這個方向走 \\(1+\\lambda\\) 倍。當 \\(\\lambda=0\\)，剛好走到 \\(z_+\\)；當 \\(\\lambda>0\\)，就再向前延伸。</p><p>取 \\(z_+=(2,1)\\)、\\(z_-=(1,2)\\)、\\(\\lambda=1\\)，差異方向是 \\((1,-1)\\)，所以 \\(s=(1,2)+2(1,-1)=(3,0)\\)。對這兩個候選做 softmax，第一個候選的機率由原來約 0.7311 增到約 0.9526。候選限制仍按前面的小節套用。</p><p><a href=\"https://arxiv.org/html/2207.12598v1#S3.SS2\" target=\"_blank\" rel=\"noopener\">Ho 與 Salimans 的 classifier-free guidance</a>在同一噪聲時間、同一帶噪輸入上，取得有條件與無條件的噪聲預測，再算</p><p>\\[\\tilde\\epsilon=\\epsilon_{\\rm uncond}+g(\\epsilon_{\\rm cond}-\\epsilon_{\\rm uncond}).\\]</p><p>它也沿著兩次預測的差異往前走，這個寫法的 \\(g\\) 對應上面的 \\(1+\\lambda\\)。兩條計算接到各自的下一步：語言模型把新 logits 轉成詞彙機率；擴散模型把新噪聲預測送入去噪更新。讀套件參數時，先看原式從哪一個分支起算，就能把 \\(g\\) 和 \\(\\lambda\\) 對齊。擴散模型的完整圖解可接著看<a href=\"#/lesson/generation-control\">生成控制篇</a>。</p>"
+      },
+      "status": "applied",
+      "applied_at": "2026-11-24T04:46:12.288521+00:00"
+    }
+  ],
+  "exercises": [
+    {
+      "lesson_id": "kv-cache",
+      "exercise": {
+        "question": "Llama 2 70B 有 80 層、8 個 KV heads、head 維度 128，單序列保留 4,096 個 token，每元素 2 bytes。KV 張量容量是多少？",
+        "options": [
+          "10 GiB",
+          "1.25 GiB",
+          "0.15625 GiB",
+          "80 GiB"
+        ],
+        "answer": 1,
+        "explanation": "2×80×8×128×4096×2＝1,342,177,280 bytes＝1.25 GiB；前面的 2 分別計 K 與 V，64 個 query heads 共用 8 組 K/V。"
+      },
+      "status": "applied"
+    },
+    {
+      "lesson_id": "position-encoding",
+      "exercise": {
+        "question": "固定右手定則、欄向量 v=(0,0,1)ᵀ。先繞 y 軸轉 π/2，再繞 x 軸轉 π/2，最後在哪裡？",
+        "options": [
+          "(0,−1,0)ᵀ",
+          "(0,0,1)ᵀ",
+          "(1,0,0)ᵀ",
+          "(−1,0,0)ᵀ"
+        ],
+        "answer": 2,
+        "explanation": "第一步 Ry(π/2)v=(1,0,0)ᵀ；它已在 x 軸上，再繞 x 軸旋轉仍在原位。交換兩步的順序才會得到 (0,−1,0)ᵀ。"
+      },
+      "status": "applied"
+    },
+    {
+      "lesson_id": "position-encoding",
+      "exercise": {
+        "question": "ALiBi 每加入一個新 query，相對距離也隨之改變。decode 時怎麼計算？",
+        "options": [
+          "刪除全部舊 KV cache",
+          "沿用舊 query 的 softmax 權重",
+          "只對最新 token 做 attention",
+          "讀取舊 K/V，為新 query 計算新的一列分數與距離偏置"
+        ],
+        "answer": 3,
+        "explanation": "距離偏置屬於新 query 對各個 key 的配對分數；舊位置的 K/V 在固定因果模型中仍保持相同。"
+      },
+      "status": "applied"
+    },
+    {
+      "lesson_id": "long-context",
+      "exercise": {
+        "question": "變數追蹤輸入含 A=7、B=A、D=9、C=B。問哪些變數指向 7，完整答案是什麼？",
+        "options": [
+          "A、B、C",
+          "只有 A",
+          "B、C、D",
+          "A、B、C、D"
+        ],
+        "answer": 0,
+        "explanation": "由 A=7，沿 B=A、C=B 可知 B、C 也指向 7；D 的值是 9。VT 要列出整條相關賦值鏈。"
+      },
+      "status": "applied"
+    },
+    {
+      "lesson_id": "long-context",
+      "exercise": {
+        "question": "某任務在 4K、8K、16K、32K 的正確率依序為 96%、93%、88%、82%。要求至少 90% 時，最長過關的受測長度是多少？",
+        "options": [
+          "4K",
+          "8K",
+          "16K",
+          "32K"
+        ],
+        "answer": 1,
+        "explanation": "4K 與 8K 過關；16K 的 88% 已低於 90%。因此這組測試的最長過關點是 8K。"
+      },
+      "status": "applied"
+    },
+    {
+      "lesson_id": "contrastive-decoding",
+      "exercise": {
+        "question": "對比式寫成 (1+λ)z₊−λz₋；另一套寫法是 z₋+g(z₊−z₋)。λ=2 時，g 應設多少？",
+        "options": [
+          "1/2",
+          "1",
+          "2",
+          "3"
+        ],
+        "answer": 3,
+        "explanation": "展開第二式得到 gz₊+(1−g)z₋，對照係數便有 g=1+λ=3。"
+      },
+      "status": "applied"
+    }
+  ],
+  "primary_sources": [
+    {
+      "lesson_ids": [
+        "kv-cache"
+      ],
+      "source": {
+        "id": "ml2026-llama2-70b-meta-config",
+        "title": "Meta：Llama 2 70B 架構設定",
+        "kind": "code",
+        "year": 2023,
+        "url": "https://github.com/meta-llama/llama-models/blob/main/models/sku_list.py",
+        "local_path": "sources/code/ml2026-llama-models-sku-list.py",
+        "read": "閱讀 llama2_70b 與 llama2_70b_chat 的架構區塊，核對 dim=8192、80 層、64 query heads 與 8 KV heads；本篇容量逐項重算。"
+      }
+    },
+    {
+      "lesson_ids": [
+        "kv-cache"
+      ],
+      "source": {
+        "id": "llama2-70b-official-model-card",
+        "title": "Meta：Llama 2 70B 官方模型卡",
+        "kind": "documentation",
+        "year": 2023,
+        "url": "https://huggingface.co/meta-llama/Llama-2-70b-hf",
+        "read": "閱讀 Model Details 與架構表，核對 70B 使用 GQA、原始訓練長度 4k。"
+      }
+    },
+    {
+      "lesson_ids": [
+        "long-context"
+      ],
+      "source": {
+        "id": "ruler-2024-primary",
+        "title": "RULER：原論文的任務與有效長度",
+        "kind": "paper",
+        "year": 2024,
+        "url": "https://arxiv.org/abs/2404.06654v3",
+        "pdf": "sources/papers/ml2026-ruler-2404.06654v3.pdf",
+        "read": "完整閱讀第 1–7 頁及第 18 頁附錄 B；核對四類任務、13 個設定、每長度每任務 500 題、六種受測長度、85.6% 的歷史門檻與 recall-based 評分。"
+      }
+    },
+    {
+      "lesson_ids": [
+        "contrastive-decoding"
+      ],
+      "source": {
+        "id": "classifier-free-guidance-primary",
+        "title": "Classifier-Free Diffusion Guidance",
+        "kind": "paper",
+        "year": 2022,
+        "url": "https://arxiv.org/html/2207.12598v1",
+        "read": "閱讀第 3.2 節、Algorithm 1/2 與式 (6)，核對 conditional／unconditional 預測的線性組合，以及兩種 guidance 係數寫法。"
+      }
+    }
+  ],
+  "applied_at": "2026-11-24T04:46:12.288521+00:00",
+  "independent_review": "sources/notes/20261124-ml2026-pptx-supplements-independent-review.json",
+  "review_fix": "RULER Table 3 >128K / <4K boundary labels added.",
+  "numerics": "sources/notes/20261124-ml2026-pptx-supplements-numerics.json"
+}

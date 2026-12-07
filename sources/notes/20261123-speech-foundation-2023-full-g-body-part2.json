@@ -1,0 +1,578 @@
+[
+  {
+    "id": "unit-bart-pretrain-by-repairing",
+    "title": "Unit BART：先練習修補一串聲音單元",
+    "html": "<p>把單元當成 pseudo-text 後，BART 的去噪重建也能搬過來。原課給一串 [20,11,7,32,25]，遮掉其中一段，encoder 讀到損壞版本，decoder 按順序預測完整原串。</p><p>這個階段使用未配對的英語、西班牙語聲音。每段先由 mHuBERT 轉成單元並去重，再隨機遮罩；重建目標就是該段原本的單元。先學聲音單元的序列規律，之後才用跨語言配對資料教翻譯。</p><figure><img src=\"assets/frames/HTAq-CPrU5s/frame-001040.webp\" alt=\"原始單元 [20,11,7,32,25] 同時作為建立損壞輸入與重建目標的起點。\" loading=\"lazy\"><figcaption>原始單元 [20,11,7,32,25] 同時作為建立損壞輸入與重建目標的起點。</figcaption></figure><figure><img src=\"assets/frames/HTAq-CPrU5s/frame-001080.webp\" alt=\"原片遮去第 2 與第 5 個位置，decoder 仍要還原完整序列。\" loading=\"lazy\"><figcaption>原片遮去第 2 與第 5 個位置，decoder 仍要還原完整序列。</figcaption></figure><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-75\">原課第 75, 76 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unitbart-interspeech-page-2\">unitbart-interspeech，第 2 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1000s\">原片 16:40</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1000
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 75
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 76
+      },
+      {
+        "source": "speech2023-unitbart-interspeech",
+        "page": 2
+      }
+    ],
+    "original_pages": [
+      75,
+      76
+    ],
+    "video_entry_seconds": 1000,
+    "example_groups": [
+      "G05"
+    ]
+  },
+  {
+    "id": "unit-bart-training-targets",
+    "title": "Teacher forcing：輸入前一個真值，預測下一個真值",
+    "html": "<p>G05 的 encoder 輸入是 [20,MASK,7,32,MASK]；decoder 的 teacher-forcing 輸入是 [BOS,20,11,7,32]，五個輸出目標是 [20,11,7,32,25]。因此損失覆蓋完整五格重建，遮罩位置只決定 encoder 哪些資訊看不到。</p><p>這個教學例把五個 decoder hidden vectors 與線性讀出頭完整給定，逐格算 logits、softmax、負 log 真值機率，再平均。平均 loss＝1.462732862，所有 10 個 W 元素、5 個 bias、5×2 個 hidden 座標的梯度與一次更新都保留在詳解。</p><div class=\"math\">\\[L_{\\rm rec}=-\\frac1T\\sum_t\\log p(u_t\\mid\\widetilde u,u_{&lt;t})\\]</div><p>正式 unit mBART 用 span masking：起點均勻抽，長度從 Poisson 分布抽，λ＝10，遮罩總比例 .3；英、西語單元混合訓練 500k updates，沒有使用句子排列噪音。單個 MASK 可以代表一段，因此正式損壞串與目標串的長度也可能不同。</p><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-76\">原課第 76 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unitbart-interspeech-page-2\">unitbart-interspeech，第 2 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unitbart-interspeech-page-3\">unitbart-interspeech，第 3 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1060s\">原片 17:40</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1060
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 76
+      },
+      {
+        "source": "speech2023-unitbart-interspeech",
+        "page": 2
+      },
+      {
+        "source": "speech2023-unitbart-interspeech",
+        "page": 3
+      }
+    ],
+    "original_pages": [
+      76
+    ],
+    "video_entry_seconds": 1060,
+    "example_groups": [
+      "G05"
+    ]
+  },
+  {
+    "id": "unit-bart-finetune-from-continuous-speech",
+    "title": "開始翻譯時，來源端換成連續語音表示",
+    "html": "<p>微調時，來源語音送進預訓練 wav2vec 2.0 encoder，經 length adaptor，再接預訓練 unit mBART decoder。目標是另一語言的單元串，最後用獨立訓練的 unit HiFi-GAN 轉成波形。</p><p>Adaptor 是 stride 2 的一維卷積，幫忙銜接聲音表示與 decoder 所熟悉的表徵，也縮短來源時間軸。原課另畫了一個來源也量化、整套 BART 做 unit-to-unit 的版本作比較；正式主要結果採 wav2vec 2.0 的連續來源表示。助教提出的直覺是量化會丟掉來源端資訊，這是課堂用來理解結果的解釋。</p><figure><img src=\"assets/frames/HTAq-CPrU5s/frame-001120.webp\" alt=\"正式微調接法：wav2vec 2.0 encoder 的連續表示接 unit BART decoder。\" loading=\"lazy\"><figcaption>正式微調接法：wav2vec 2.0 encoder 的連續表示接 unit BART decoder。</figcaption></figure><figure><img src=\"assets/papers/speech-foundation-2023-kaiwei/page-078.png\" alt=\"原課同時畫出來源也先量化的 unit-to-unit 接法，供比較資訊瓶頸。\" loading=\"lazy\"><figcaption>原課同時畫出來源也先量化的 unit-to-unit 接法，供比較資訊瓶頸。</figcaption></figure><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-77\">原課第 77, 78 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unitbart-interspeech-page-2\">unitbart-interspeech，第 2 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unitbart-interspeech-page-4\">unitbart-interspeech，第 4 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1100s\">原片 18:20</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1100
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 77
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 78
+      },
+      {
+        "source": "speech2023-unitbart-interspeech",
+        "page": 2
+      },
+      {
+        "source": "speech2023-unitbart-interspeech",
+        "page": 4
+      }
+    ],
+    "original_pages": [
+      77,
+      78
+    ],
+    "video_entry_seconds": 1100,
+    "example_groups": []
+  },
+  {
+    "id": "unit-bart-data-and-codebook",
+    "title": "模型各自從哪些資料學起？",
+    "html": "<p>這篇正式 Interspeech 2022 論文用 En/Es/Fr 的 VoxPopuli 未標記語音訓練 mHuBERT 與 k-means，建立 1,000 個單元；本次翻譯實驗使用其中英、西語。英語與西語 wav2vec 2.0 encoder 各自用相應未標記語音預訓練。</p><p>S2ST-syn 訓練集把既有語音翻譯資料的目標文字以 TTS 合成，來源英→西約 571 小時、西→英約 196 小時；S2ST-real 則用歐洲議會原語音與口譯語音配對。模型的單元預訓練直接使用聲音，這兩種微調資料的目標來源則分別是合成與真人口譯。</p><p>因此閱讀第 79 頁的 textless 標示，可以具體追到模型：翻譯 decoder 以單元作目標，預訓練從未標記聲音造題；採用 S2ST-syn 的表格時，目標語音上游仍使用 TTS。原典另外報 S2ST-real，讓這條訓練路徑也能單獨檢查。</p><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-76\">原課第 76, 77, 79 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unitbart-interspeech-page-2\">unitbart-interspeech，第 2 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unitbart-interspeech-page-3\">unitbart-interspeech，第 3 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1160s\">原片 19:20</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1160
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 76
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 77
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 79
+      },
+      {
+        "source": "speech2023-unitbart-interspeech",
+        "page": 2
+      },
+      {
+        "source": "speech2023-unitbart-interspeech",
+        "page": 3
+      }
+    ],
+    "original_pages": [
+      76,
+      77,
+      79
+    ],
+    "video_entry_seconds": 1160,
+    "example_groups": []
+  },
+  {
+    "id": "lna-which-parameters-change",
+    "title": "LNA-E、LNA-D、full：把真的會更新的參數列出來",
+    "html": "<p>已預訓練的 encoder 與 decoder 接起來後，可以全部微調，也可以選擇性更新。LNA 指 LayerNorm 與 Attention；原文比較四種設定，adaptor 在各種設定都完整更新。</p><p>下面沿課堂採用數表的正式 Interspeech 2022 版本。早期 arXiv v1 的 LNA-D 文字較窄；正式版明列 decoder 的 self-attention 與 encoder-attention 都更新。這個差異會改到實際訓練參數，所以表與定義一起選同一版本。</p><table><thead><tr><th>設定</th><th>語音 encoder</th><th>unit decoder</th></tr></thead><tbody><tr><td>LNA-E</td><td>LayerNorm＋self-attention</td><td>全部參數</td></tr><tr><td>LNA-D</td><td>全部參數</td><td>LayerNorm＋self-attention＋cross-attention</td></tr><tr><td>LNA-E,D</td><td>LNA 部分</td><td>LNA 部分</td></tr><tr><td>Full</td><td>全部參數</td><td>全部參數</td></tr></tbody></table><figure><img src=\"assets/papers/20261123-speech-foundation-2023-full-unitbart-interspeech/page-002.png\" alt=\"正式版 Figure 1 的陰影標出 LNA-D 微調模組；文字定義同時列在 §3.3。\" loading=\"lazy\"><figcaption>正式版 Figure 1 的陰影標出 LNA-D 微調模組；文字定義同時列在 §3.3。</figcaption></figure><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-79\">原課第 79 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unitbart-interspeech-page-2\">unitbart-interspeech，第 2 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1220s\">原片 20:20</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1220
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 79
+      },
+      {
+        "source": "speech2023-unitbart-interspeech",
+        "page": 2
+      }
+    ],
+    "original_pages": [
+      79
+    ],
+    "video_entry_seconds": 1220,
+    "example_groups": []
+  },
+  {
+    "id": "unit-bart-english-to-spanish-table",
+    "title": "原課完整結果之一：英語翻西班牙語",
+    "html": "<p>每格 BLEU 都是 dev/test；MOS 是各測試集合抽樣後合併人評，1–5 分並附 95% 信賴區間。所有 S2UT 使用 beam size 10。</p><p>LNA-D 在兩個 test 集是 32.5 與 30.8，S2T+TTS 是 32.6 與 30.1。這正是課堂「接近串接系統」的具體比較。三段 ASR+MT+TTS 在 Europarl-ST 是 28.8、在 MuST-C 是 34.2，資料領域不同時，各系統的相對表現也改變。</p><table><thead><tr><th>ID</th><th>方法</th><th>Europarl-ST dev/test</th><th>MuST-C dev/test</th><th>MOS</th></tr></thead><tbody><tr><td>1</td><td>S2T+TTS</td><td>33.0 / 32.6</td><td>30.3 / 30.1</td><td>3.80 ± .12</td></tr><tr><td>2</td><td>ASR+MT+TTS</td><td>28.9 / 28.8</td><td>36.4 / 34.2</td><td>—</td></tr><tr><td>3</td><td>S2UT，無 multitask</td><td>23.8 / 24.0</td><td>25.0 / 23.3</td><td>—</td></tr><tr><td>4</td><td>S2UT，有 multitask</td><td>25.5 / 25.8</td><td>26.3 / 24.3</td><td>3.97 ± .09</td></tr><tr><td>5</td><td>w2v2-L encoder</td><td>30.8 / 31.0</td><td>31.1 / 30.3</td><td>3.35 ± .15</td></tr><tr><td>6</td><td>w2v2-L+mBART，LNA-E</td><td>30.1 / 30.4</td><td>31.0 / 28.2</td><td>—</td></tr><tr><td>7</td><td>w2v2-L+mBART，LNA-D</td><td>32.2 / 32.5</td><td>32.6 / 30.8</td><td>4.06 ± .10</td></tr><tr><td>8</td><td>w2v2-L+mBART，LNA-E,D</td><td>30.6 / 31.0</td><td>31.3 / 29.3</td><td>—</td></tr><tr><td>9</td><td>w2v2-L+mBART，full</td><td>31.4 / 30.8</td><td>31.2 / 30.5</td><td>—</td></tr></tbody></table><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-79\">原課第 79 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unitbart-interspeech-page-4\">unitbart-interspeech，第 4 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1240s\">原片 20:40</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1240
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 79
+      },
+      {
+        "source": "speech2023-unitbart-interspeech",
+        "page": 4
+      }
+    ],
+    "original_pages": [
+      79
+    ],
+    "video_entry_seconds": 1240,
+    "example_groups": []
+  },
+  {
+    "id": "unit-bart-spanish-to-english-table",
+    "title": "原課完整結果之二：西班牙語翻英語",
+    "html": "<p>反方向的 LNA-D test BLEU 是 30.2、26.4、25.2，三個集合都高於 S2T+TTS 的 28.4、23.6、21.5。相較之下，ASR+MT+TTS 使用的大量文字資源帶來另一組更高分數。</p><p>同一張表還留下自然度差異：LNA-D 的西→英 MOS 是 2.81，低於 S2T+TTS 的 3.53。原文說這組沿用既有 unit vocoder、未再微調；助教進一步提出生成單元分布與 vocoder 訓練分布可能不匹配的解釋。這個口述假設與原文的固定 vocoder 設定在此分開列明。</p><table><thead><tr><th>ID</th><th>方法</th><th>CoVoST-2 dev/test</th><th>Europarl-ST dev/test</th><th>mTEDx dev/test</th><th>MOS</th></tr></thead><tbody><tr><td>1</td><td>S2T+TTS</td><td>25.9 / 28.4</td><td>26.9 / 23.6</td><td>25.3 / 21.5</td><td>3.53 ± .14</td></tr><tr><td>2</td><td>ASR+MT+TTS</td><td>37.3 / 33.8</td><td>33.3 / 29.1</td><td>29.3 / 32.4</td><td>—</td></tr><tr><td>3</td><td>S2UT，無 multitask</td><td>0.0 / 0.0</td><td>0.0 / 0.0</td><td>0.1 / 0.0</td><td>—</td></tr><tr><td>4</td><td>S2UT，有 multitask</td><td>20.6 / 22.7</td><td>20.4 / 18.0</td><td>20.2 / 16.9</td><td>3.26 ± .09</td></tr><tr><td>5</td><td>w2v2-L encoder</td><td>24.4 / 27.0</td><td>24.2 / 21.5</td><td>24.3 / 21.0</td><td>3.15 ± .14</td></tr><tr><td>6</td><td>w2v2-L+mBART，LNA-E</td><td>24.4 / 27.1</td><td>24.0 / 21.4</td><td>23.6 / 21.1</td><td>—</td></tr><tr><td>7</td><td>w2v2-L+mBART，LNA-D</td><td>27.3 / 30.2</td><td>29.0 / 26.4</td><td>29.6 / 25.2</td><td>2.81 ± .16</td></tr><tr><td>8</td><td>w2v2-L+mBART，LNA-E,D</td><td>26.8 / 29.6</td><td>27.6 / 25.2</td><td>24.7 / 22.3</td><td>—</td></tr><tr><td>9</td><td>w2v2-L+mBART，full</td><td>27.3 / 30.1</td><td>27.0 / 24.4</td><td>26.6 / 24.2</td><td>—</td></tr></tbody></table><figure><img src=\"assets/frames/HTAq-CPrU5s/frame-001240.webp\" alt=\"課堂第 79 頁圈出串接系統與預訓練 S2UT；九列資料均已轉成上方兩張文字表。\" loading=\"lazy\"><figcaption>課堂第 79 頁圈出串接系統與預訓練 S2UT；九列資料均已轉成上方兩張文字表。</figcaption></figure><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-79\">原課第 79 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unitbart-interspeech-page-3\">unitbart-interspeech，第 3 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unitbart-interspeech-page-4\">unitbart-interspeech，第 4 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1240s\">原片 20:40</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1240
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 79
+      },
+      {
+        "source": "speech2023-unitbart-interspeech",
+        "page": 3
+      },
+      {
+        "source": "speech2023-unitbart-interspeech",
+        "page": 4
+      }
+    ],
+    "original_pages": [
+      79
+    ],
+    "video_entry_seconds": 1240,
+    "example_groups": []
+  },
+  {
+    "id": "asr-bleu-and-human-listening",
+    "title": "BLEU 怎麼從聲音算出來？",
+    "html": "<p>評估時先用公開 ASR 模型把生成語音轉成文字，再用 SacreBLEU 與參考翻譯比較。參考文字會轉小寫、去標點、把數字改成讀法，並刪除括號中的非語言事件；標準化後空白的樣本不列入。</p><p>這條路同時經過翻譯、合成與辨識，因此原文另把 synthetic target 也送進相同評估流程。英→西 dev 的 synthetic-target BLEU 是 89.4/86.3，西→英是 81.3/85.8/88.4，提供這條評估鏈本身的參考。</p><p>MOS 直接聽聲音：每個系統從測試集合抽 200 段，每段 7 位評分者。內容翻對與聲音自然度因此能各自看見，前一節的 BLEU 上升、MOS 下降也就有了具體含義。</p><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-79\">原課第 79 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unitbart-interspeech-page-3\">unitbart-interspeech，第 3 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unitbart-interspeech-page-4\">unitbart-interspeech，第 4 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1280s\">原片 21:20</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1280
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 79
+      },
+      {
+        "source": "speech2023-unitbart-interspeech",
+        "page": 3
+      },
+      {
+        "source": "speech2023-unitbart-interspeech",
+        "page": 4
+      }
+    ],
+    "original_pages": [
+      79
+    ],
+    "video_entry_seconds": 1280,
+    "example_groups": []
+  },
+  {
+    "id": "unit-bart-data-ablation",
+    "title": "原典再往前一步：多少配對資料才開始有用？",
+    "html": "<p>正式論文把每個方向的配對資料縮成 10、30、50、100 小時。下表是跨各資料集平均後的 test BLEU。10 小時兩種方法都接近零；30 小時開始，預訓練加 LNA-D 帶來明顯差距，50 小時的預訓練模型也超過 100 小時的 multitask 基線。</p><p>使用真人口譯 S2ST-real，英→西 test 從 21.8 到 26.0，西→英從 18.8 到 23.8。再加入由文字翻譯與 T2U 產生的弱監督資料，正式版 Table 2 第 10 列的英→西 test 是 33.6/33.7，西→英是 33.5/28.6/29.1。這些是原典延伸，與課堂九列主表分開保留。</p><table><thead><tr><th>配對小時</th><th>En→Es multitask</th><th>En→Es 預訓練</th><th>Es→En multitask</th><th>Es→En 預訓練</th></tr></thead><tbody><tr><td>10</td><td>0.5</td><td>0.3</td><td>0.7</td><td>1.1</td></tr><tr><td>30</td><td>7.9</td><td>11.3</td><td>7.4</td><td>17.7</td></tr><tr><td>50</td><td>10.1</td><td>18.9</td><td>11.1</td><td>21.4</td></tr><tr><td>100</td><td>13.1</td><td>26.1</td><td>14.6</td><td>26.2</td></tr></tbody></table><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-79\">原課第 79 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unitbart-interspeech-page-4\">unitbart-interspeech，第 4 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1280s\">原片 21:20</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1280
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 79
+      },
+      {
+        "source": "speech2023-unitbart-interspeech",
+        "page": 4
+      }
+    ],
+    "original_pages": [
+      79
+    ],
+    "video_entry_seconds": 1280,
+    "example_groups": []
+  },
+  {
+    "id": "unity-four-modules",
+    "title": "UnitY：先形成文字，再沿隱藏狀態產生語音單元",
+    "html": "<p>UnitY 分成四個模組：speech encoder、first-pass text decoder、text-to-unit encoder、second-pass unit decoder。第一步翻譯成目標語言的 subword，第二步再生成對應的聲音單元。</p><p>兩步之間傳的是文字 decoder 投影到 logits 之前的連續 hidden states。Text-to-unit encoder 是雙向 Transformer，把整段文字步的隱層轉成 Z；unit decoder 只 attend 到 Z，再自回歸產生單元。最後的獨立 vocoder 預測單元長度並合成波形。</p><figure><img src=\"assets/frames/HTAq-CPrU5s/frame-001320.webp\" alt=\"四個模組依序相接，文字預測提供第一階段的輔助目標。\" loading=\"lazy\"><figcaption>四個模組依序相接，文字預測提供第一階段的輔助目標。</figcaption></figure><figure><img src=\"assets/papers/20261123-speech-foundation-2023-full-unity/page-003.png\" alt=\"原論文定義跨兩階段的連續狀態 Dtext 與 Z，以及兩個平均交叉熵。\" loading=\"lazy\"><figcaption>原論文定義跨兩階段的連續狀態 Dtext 與 Z，以及兩個平均交叉熵。</figcaption></figure><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-80\">原課第 80 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unity-page-2\">unity，第 2 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unity-page-3\">unity，第 3 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1300s\">原片 21:40</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1300
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 80
+      },
+      {
+        "source": "speech2023-unity",
+        "page": 2
+      },
+      {
+        "source": "speech2023-unity",
+        "page": 3
+      }
+    ],
+    "original_pages": [
+      80
+    ],
+    "video_entry_seconds": 1300,
+    "example_groups": [
+      "G06"
+    ]
+  },
+  {
+    "id": "unity-text-and-unit-loss",
+    "title": "文字 loss 與單元 loss，梯度會走到哪裡？",
+    "html": "<p>第一個 loss 檢查文字翻譯，第二個 loss 檢查單元序列；兩者加權相加。由於 unit decoder 讀到文字隱層的連續表示，單元 loss 會沿 T2U encoder 回到文字 decoder 的共享參數。</p><p>文字最後那個獨立 softmax 讀出矩陣只出現在文字分支，單元 loss 對它的梯度為零。共享文字隱層則在兩條路上，因此會收到兩種梯度。沿計算圖把節點與參數分開，原文討論兩階段互相影響時的語意就更精確。</p><div class=\"math\">\\[L=L_{\\rm unit}+\\lambda L_{\\rm text}\\]</div><p>原文另外用 R-Drop：同一筆輸入在不同 dropout mask 下得到兩份預測，除了一般交叉熵，也加兩個分布的 KL 一致性損失。它作用在文字與單元兩個 decoder，目的是降低訓練時隨機 dropout 對預測造成的差異。</p><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-80\">原課第 80, 81 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unity-page-3\">unity，第 3 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unity-page-9\">unity，第 9 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1340s\">原片 22:20</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1340
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 80
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 81
+      },
+      {
+        "source": "speech2023-unity",
+        "page": 3
+      },
+      {
+        "source": "speech2023-unity",
+        "page": 9
+      }
+    ],
+    "original_pages": [
+      80,
+      81
+    ],
+    "video_entry_seconds": 1340,
+    "example_groups": [
+      "G06"
+    ]
+  },
+  {
+    "id": "unity-small-shared-network",
+    "title": "兩個文字步、三個單元步，把共享梯度算完",
+    "html": "<p>G06 把 speech features X 經 H=tanh(XWₕ+bₕ)，得到兩個文字步；H 一路接文字分類頭，一路經 bridge，再以明列的 3×2 alignment 組成三個單元 context。Alignment 三列是 [1,0]、[.5,.5]、[0,1]，讓中間單元同時讀兩個文字步。</p><p>這個教學網路使用固定 alignment，完整列出了每個乘法。兩個平均損失分別是 text＝1.159425070、unit＝1.165183775；λ=.7，總損失＝1.976781323。</p><table><thead><tr><th>W_hidden 座標</th><th>文字分支梯度貢獻</th><th>單元分支梯度貢獻</th><th>加總</th></tr></thead><tbody><tr><td>[0,0]</td><td>-0.0417334079</td><td>0.0349489184</td><td>-0.00678448944</td></tr><tr><td>[0,1]</td><td>-0.0280853308</td><td>-0.12525922</td><td>-0.153344551</td></tr><tr><td>[1,0]</td><td>-0.0742034475</td><td>-0.0131607272</td><td>-0.0873641747</td></tr><tr><td>[1,1]</td><td>0.10856787</td><td>0.0418736147</td><td>0.150441484</td></tr></tbody></table><p>詳解從兩個 p−y 開始，先回到 context、bridge states，再把兩路 dH 相加並乘 1−H²，最後求 Wₕ、bₕ。七組參數的梯度與一次普通 GD 更新全部列出；獨立數值覆算也檢查了單元分支對 W_text 的零梯度。</p><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-80\">原課第 80, 81 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unity-page-3\">unity，第 3 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1360s\">原片 22:40</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1360
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 80
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 81
+      },
+      {
+        "source": "speech2023-unity",
+        "page": 3
+      }
+    ],
+    "original_pages": [
+      80,
+      81
+    ],
+    "video_entry_seconds": 1360,
+    "example_groups": [
+      "G06"
+    ]
+  },
+  {
+    "id": "unity-initialize-and-decode",
+    "title": "資料各餵哪一塊，推論又照什麼順序走？",
+    "html": "<p>未標記語音先訓練 speech encoder；未標記文字訓練 text mBART，拿它的 decoder 初始化第一階段。T2U encoder 與 unit decoder 隨機初始化，再用有來源聲音、目標文字與目標單元的資料聯合訓練。使用 text mBART 時，原文凍結文字 decoder 的 FFN 參數。</p><p>推論先做文字 beam search，選第一階段最好的文字假設，取對應的連續 states，再做單元搜尋。實驗常用第一階段 beam 10、第二階段 beam 1；文字序列較短，因此把較多容量與搜尋花在前段，單元階段保持較淺。</p><p>Fisher/CVSS-C 使用的文字 decoder、unit decoder、T2U encoder 深度為 4/2/2；多領域資料配 text mBART 時是 12/2/2。這些設定把「先決定翻譯內容，再生成聲音單元」落到具體計算分配。</p><figure><img src=\"assets/frames/HTAq-CPrU5s/frame-001400.webp\" alt=\"原片把 unlabeled text、unlabeled speech 與有標記／配對資料各自連到訓練流程。\" loading=\"lazy\"><figcaption>原片把 unlabeled text、unlabeled speech 與有標記／配對資料各自連到訓練流程。</figcaption></figure><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-81\">原課第 81 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unity-page-4\">unity，第 4 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unity-page-5\">unity，第 5 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1380s\">原片 23:00</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1380
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 81
+      },
+      {
+        "source": "speech2023-unity",
+        "page": 4
+      },
+      {
+        "source": "speech2023-unity",
+        "page": 5
+      }
+    ],
+    "original_pages": [
+      81
+    ],
+    "video_entry_seconds": 1380,
+    "example_groups": []
+  },
+  {
+    "id": "unity-results-and-speed",
+    "title": "UnitY 的改善，放回相同 encoder 條件看",
+    "html": "<p>Fisher Es→En 是 170 小時西班牙語電話對話，目標英語由單一聲線 TTS 產生。下表摘出原典同一批 Conformer 比較的完整 dev/dev2/test 三欄，原表其他歷史模型也保留在來源原頁。</p><p>無預訓練時，UnitY 的 test 51.4 高於單階 S2UT 的 47.4；有 wav2vec 2.0 encoder 時，55.9 高於 53.7。該表的 Translatotron2+ 預訓練版本是 58.6；同頁正文另印 58.3，這裡依 Table 1 讀值。UnitY 的另一個重點是較短的單元生成路徑與解碼效率，原文另外量到相對 S2UT 的 2.83 倍速度。</p><table><thead><tr><th>ID</th><th>方法</th><th>encoder</th><th>dev</th><th>dev2</th><th>test ASR-BLEU</th></tr></thead><tbody><tr><td>A6</td><td>S2TT→TTS</td><td>Conformer</td><td>47.8</td><td>48.9</td><td>48.3</td></tr><tr><td>A7</td><td>S2TT→TTS</td><td>預訓練 Conformer</td><td>51.0</td><td>52.2</td><td>52.1</td></tr><tr><td>A11</td><td>Translatotron</td><td>Conformer</td><td>43.9</td><td>44.4</td><td>43.8</td></tr><tr><td>A12</td><td>Translatotron</td><td>預訓練 Conformer</td><td>45.5</td><td>47.6</td><td>46.3</td></tr><tr><td>A15</td><td>Translatotron2+</td><td>Conformer</td><td>50.4</td><td>51.1</td><td>50.8</td></tr><tr><td>A16</td><td>Translatotron2+</td><td>預訓練 Conformer</td><td>58.4</td><td>59.5</td><td>58.6</td></tr><tr><td>A18</td><td>S2UT</td><td>Conformer</td><td>46.2</td><td>47.6</td><td>47.4</td></tr><tr><td>A19</td><td>S2UT</td><td>預訓練 Conformer</td><td>53.4</td><td>53.9</td><td>53.7</td></tr><tr><td>A20</td><td>UnitY</td><td>Conformer</td><td>50.5</td><td>51.6</td><td>51.4</td></tr><tr><td>A21</td><td>UnitY</td><td>預訓練 Conformer</td><td>55.1</td><td>56.5</td><td>55.9</td></tr></tbody></table><figure><img src=\"assets/papers/20261123-speech-foundation-2023-full-unity/page-006.png\" alt=\"Fisher 的完整原表含歷史基線與三個資料切分；上方文字表聚焦同批 Conformer 比較。\" loading=\"lazy\"><figcaption>Fisher 的完整原表含歷史基線與三個資料切分；上方文字表聚焦同批 Conformer 比較。</figcaption></figure><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-80\">原課第 80, 81 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unity-page-2\">unity，第 2 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unity-page-5\">unity，第 5 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#unity-page-6\">unity，第 6 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1400s\">原片 23:20</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1400
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 80
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 81
+      },
+      {
+        "source": "speech2023-unity",
+        "page": 2
+      },
+      {
+        "source": "speech2023-unity",
+        "page": 5
+      },
+      {
+        "source": "speech2023-unity",
+        "page": 6
+      }
+    ],
+    "original_pages": [
+      80,
+      81
+    ],
+    "video_entry_seconds": 1400,
+    "example_groups": []
+  },
+  {
+    "id": "hokkien-demo-and-writing-resources",
+    "title": "閩南語示範：把有限的配對資料變成可訓練流程",
+    "html": "<p>原課接著播放英語與閩南語雙向翻譯示範。這個研究的難點是大規模可用的配對語音與統一文字資源少；論文所用 TAT 資料已有臺羅與漢字轉寫，製作人工資料時也讓標註者使用兩種書寫方式。</p><p>英語→閩南語的 UnitY 第一階段預測華語文字，再產生閩南語單元；閩南語→英語則先預測英語文字，再產生英語單元。華語在這個系統同時協助製作資料、建立表示與提供輔助目標，兩個翻譯方向的文字角色各自明列。</p><figure><img src=\"assets/frames/HTAq-CPrU5s/frame-001520.webp\" alt=\"原課播放英語／閩南語翻譯示範，投影片註明輸出未保留來源說話者資訊。\" loading=\"lazy\"><figcaption>原課播放英語／閩南語翻譯示範，投影片註明輸出未保留來源說話者資訊。</figcaption></figure><figure><img src=\"assets/papers/20261123-speech-foundation-2023-full-hokkien/page-004.png\" alt=\"原論文 Figure 1 明列 En→Hok 的華語文字與 Hok→En 的英語文字第一階段。\" loading=\"lazy\"><figcaption>原論文 Figure 1 明列 En→Hok 的華語文字與 Hok→En 的英語文字第一階段。</figcaption></figure><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-82\">原課第 82, 83 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#hokkien-page-3\">hokkien，第 3 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#hokkien-page-4\">hokkien，第 4 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#hokkien-page-5\">hokkien，第 5 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1460s\">原片 24:20</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1460
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 82
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 83
+      },
+      {
+        "source": "speech2023-hokkien",
+        "page": 3
+      },
+      {
+        "source": "speech2023-hokkien",
+        "page": 4
+      },
+      {
+        "source": "speech2023-hokkien",
+        "page": 5
+      }
+    ],
+    "original_pages": [
+      82,
+      83
+    ],
+    "video_entry_seconds": 1460,
+    "example_groups": []
+  },
+  {
+    "id": "hokkien-build-paired-data",
+    "title": "三種資料怎麼來：人工、搜尋配對與弱監督",
+    "html": "<p>人工資料利用閩南語戲劇與華語字幕、TAT、以及英華 MuST-C。戲劇字幕可由華英雙語者翻成英文；TAT 請能直接理解閩南語與英語的標註者翻譯；MuST-C 的華語文字則先整理成臺羅／漢字腳本，再錄成閩南語。最後英→閩有 35 小時來源語音，閩→英有 61.4 小時。</p><p>弱監督擴充的英→閩路線是英語逐字稿→華語 MT→華語轉閩南語單元，使用約 1.5k 小時英語語音；閩→英則把約 8k 小時戲劇的華語字幕翻成英文，再轉成英語單元。</p><p>另一條搜尋配對路線把英語語音、英語文字、華語文字、閩南語語音映到共同空間，以 cosine 找可能對應的內容，取得 8.1k 小時閩語→英文文字配對，以及 197 小時英閩語音配對。這幾種資料在原典分開做實驗，讓資料增益能被看見。</p><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-83\">原課第 83 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#hokkien-page-4\">hokkien，第 4 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#hokkien-page-5\">hokkien，第 5 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#hokkien-page-6\">hokkien，第 6 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1500s\">原片 25:00</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1500
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 83
+      },
+      {
+        "source": "speech2023-hokkien",
+        "page": 4
+      },
+      {
+        "source": "speech2023-hokkien",
+        "page": 5
+      },
+      {
+        "source": "speech2023-hokkien",
+        "page": 6
+      }
+    ],
+    "original_pages": [
+      83
+    ],
+    "video_entry_seconds": 1500,
+    "example_groups": []
+  },
+  {
+    "id": "hokkien-units-normalizer-vocoder",
+    "title": "聲調與多講者變化，分別怎麼處理？",
+    "html": "<p>閩南語 HuBERT 用 10k 小時華語與 2k 小時閩南語預訓練，三輪各 400k steps，最後取第 12 層、K＝2,500 的群集。原文觀察加入華語資料有助單元保留聲調，並讓後續聲音生成更好。</p><p>目標語音還經過單元 normalizer：用其他人讀同內容的聲音作輸入，以參考講者 THF022 的單元為目標，拿 TAT 的 2 小時資料做 CTC 微調。這會把多講者的目標變異收斂到較一致的單元形式。</p><p>最後的 unit HiFi-GAN 用 36 小時乾淨閩南語、兩男兩女的資料訓練，並學每個去重單元的長度。課堂問到是否能保留原聲線時，這套接法的輸出聲音由目標單元與已訓練 vocoder 決定。</p><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-83\">原課第 83 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#hokkien-page-6\">hokkien，第 6 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1540s\">原片 25:40</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1540
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 83
+      },
+      {
+        "source": "speech2023-hokkien",
+        "page": 6
+      }
+    ],
+    "original_pages": [
+      83
+    ],
+    "video_entry_seconds": 1540,
+    "example_groups": []
+  },
+  {
+    "id": "hokkien-complete-results",
+    "title": "原典完整七列：配對規模與兩階解碼一起看",
+    "html": "<p>前六列都使用人工資料，弱監督欄指是否再加英→閩 1.5k 小時、閩→英 8k 小時。只用人工資料的單階 S2UT 在兩方向 test 都是 .1；加弱監督後變成 6.0/8.1。UnitY 加弱監督則到 7.3/12.5。</p><p>第 6 列相對第 4 列的提升是 1.3 與 4.4；相對第 2 列兩階串接則是 .7 與 2.0。原文後段把後一組閩→英差值也寫成 4.4，這裡直接以表內 12.5−10.5＝2.0 對齊比較列。</p><table><thead><tr><th>ID</th><th>模型</th><th>加弱監督</th><th>En→Hok dev</th><th>test</th><th>Hok→En dev</th><th>test</th></tr></thead><tbody><tr><td>1</td><td>三階串接</td><td>有</td><td>7.5</td><td>6.8</td><td>9.9</td><td>8.8</td></tr><tr><td>2</td><td>兩階串接</td><td>有</td><td>7.1</td><td>6.6</td><td>12.5</td><td>10.5</td></tr><tr><td>3</td><td>單階 S2UT</td><td>無</td><td>0.1</td><td>0.1</td><td>0.1</td><td>0.1</td></tr><tr><td>4</td><td>單階 S2UT</td><td>有</td><td>6.6</td><td>6.0</td><td>8.8</td><td>8.1</td></tr><tr><td>5</td><td>兩階 UnitY</td><td>無</td><td>0.9</td><td>0.4</td><td>4.2</td><td>3.8</td></tr><tr><td>6</td><td>兩階 UnitY</td><td>有</td><td>7.8</td><td>7.3</td><td>13.6</td><td>12.5</td></tr><tr><td>7</td><td>synthetic target</td><td>不適用</td><td>55.5</td><td>53.4</td><td>76.2</td><td>78.5</td></tr></tbody></table><p>英→閩的 ASR 先轉臺羅，再算音節層級 BLEU；閩→英算英語文字 BLEU。TAT-S2ST 測試有 686 對語句，兩方向分數各自在同方向內比較。synthetic target 用原參考內容經單元／vocoder 路線生成，提供合成與 ASR 這條評估鏈的參考。</p><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-83\">原課第 83 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#hokkien-page-5\">hokkien，第 5 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#hokkien-page-7\">hokkien，第 7 頁</a>；<a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#hokkien-page-8\">hokkien，第 8 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1540s\">原片 25:40</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1540
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 83
+      },
+      {
+        "source": "speech2023-hokkien",
+        "page": 5
+      },
+      {
+        "source": "speech2023-hokkien",
+        "page": 7
+      },
+      {
+        "source": "speech2023-hokkien",
+        "page": 8
+      }
+    ],
+    "original_pages": [
+      83
+    ],
+    "video_entry_seconds": 1540,
+    "example_groups": []
+  },
+  {
+    "id": "what-the-translation-demos-open-next",
+    "title": "翻譯已有內容，下一步要把聲音本身也一起接續",
+    "html": "<p>這一段的示範讓單元翻譯與文字輔助有了可聽的結果，也帶出聲線、自然度與生成內容的關係。助教談到生成單元和 vocoder 訓練分布的配合，並用動物語音作為課堂延伸想像；該段沒有相應模型實驗，問題就停在這個開放方向。</p><p>AudioLM 接下來把聲音分成兩種 token：一種偏向較長範圍的語意內容，一種保留細緻聲學特徵。這樣模型既能接續「說什麼」，也能延續「怎麼聽起來」。</p><p class=\"source-note\"><a href=\"assets/readers/20261123-speech-foundation-2023-full-sources.html#lecture-page-83\">原課第 83, 84, 85 頁</a>；<a href=\"https://www.youtube.com/watch?v=HTAq-CPrU5s&amp;t=1640s\">原片 27:20</a></p>",
+    "source_refs": [
+      {
+        "source": "speech2023-video-2",
+        "seconds": 1640
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 83
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 84
+      },
+      {
+        "source": "speech2023-lecture",
+        "page": 85
+      }
+    ],
+    "original_pages": [
+      83,
+      84,
+      85
+    ],
+    "video_entry_seconds": 1640,
+    "example_groups": []
+  }
+]

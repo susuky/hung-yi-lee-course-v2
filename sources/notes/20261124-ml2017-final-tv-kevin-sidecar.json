@@ -1,0 +1,717 @@
+{
+  "title": "2017 Fall TV conversations：Kevin 公開作業的配對、LSTM 與投票",
+  "author_agent": "materials_math_circuit",
+  "target_lesson_id": "ml2017-fall-final-tv",
+  "course_outline_id": "ml2017-fall-original-final-chatbot",
+  "source_repository": "https://github.com/kevinchang0115/ML2017FALL_FINAL",
+  "source_reading": "sources/notes/20261124-ml2017-fall-tv-math-peer-review.json",
+  "sections": [
+    {
+      "id": "kevin-three-scores",
+      "title": "Kevin 的三個判斷，最後合成一票",
+      "html": "\n<p>Kevin 的公開作業把「這句話接得好不好」做成三種分數。第一種直接累加詞與詞的相似程度；另外兩種先讓 LSTM 讀過句子，再比較兩邊的句向量。三個方法各自從六個選項挑一個，最後投票。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Kevin 的三個判斷，最後合成一票表格\"><table style=\"min-width:500px\"><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">一句對話與一個選項如何計分</th><th scope=\"col\">程式</th></tr></thead><tbody><tr><td>Similarity</td><td>所有詞對的 cosine 取絕對值，超過 0.11 就累加</td><td><code>sim.py</code></td></tr><tr><td>LSTM-Dot</td><td>兩個 50 維句向量的 cosine</td><td><code>train.py</code> 的 <code>lstm_dot</code></td></tr><tr><td>LSTM-DNN</td><td>兩個句向量串接後，經 Dense 與 sigmoid</td><td><code>train.py</code> 的 <code>lstm_dnn</code></td></tr></tbody></table></div>\n<p>先抓住一個共同接口：給定對話 \\(q\\) 與某個候選回應 \\(o\\)，輸出一個純量 \\(s(q,o)\\)。同一題把六個候選各跑一次，最高分的候選就是該方法的答案。訓練資料的正負配對、模型內的詞向量、最後六選一，是這個流程的三個接點。</p>\n<p><code>build.py</code> 負責分詞、訓練 Word2Vec 與存出配對；<code>train.py</code> 學兩個 LSTM 模型；<code>test.py</code> 對六個候選評分；<code>vote.py</code> 合併三份答案。接下來沿著這條資料流讀。</p>\n<p class=\"source-note\">原碼：<a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/README.md#L30-L64\">README.md 30–64 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/final.sh#L3-L7\">final.sh 3–7 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/final_train.sh#L3-L8\">final_train.sh 3–8 行</a>。</p>",
+      "source_refs": [
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/README.md",
+          "lines": [
+            30,
+            64
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/README.md#L30-L64",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/final.sh",
+          "lines": [
+            3,
+            7
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/final.sh#L3-L7",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/final_train.sh",
+          "lines": [
+            3,
+            8
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/final_train.sh#L3-L8",
+          "id": "ml2017-tv-kevin-code"
+        }
+      ]
+    },
+    {
+      "id": "kevin-positive-pairs",
+      "title": "先從相鄰兩行，造出「接得上的」訓練對",
+      "html": "\n<p>每個訓練檔的原始行依序記成 \\(u_1,u_2,\\ldots,u_L\\)。程式先把同一串行放進 <code>quest</code> 和 <code>opt</code>，再從前者刪最後一行、後者刪第一行。留下來的是</p>\n<p>\\[(u_1,u_2),(u_2,u_3),\\ldots,(u_{L-1},u_L).\\]</p>\n<p>例如三行「你吃飯了嗎」「還沒」「那一起去吧」，會產生兩筆正例：第一句配第二句、第二句配第三句。三行共用第二句，正是這種相鄰配對的樣子。每筆標籤設成 \\(y=1\\)。每個檔案各自做位移，因此上一檔最後一行不會接到下一檔第一行。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"先從相鄰兩行，造出「接得上的」訓練對表格\"><table style=\"min-width:500px\"><thead><tr><th scope=\"col\">原檔</th><th scope=\"col\">行數</th><th scope=\"col\">相鄰正例數</th></tr></thead><tbody><tr><td>1_train.txt</td><td>17,000</td><td>16,999</td></tr><tr><td>2_train.txt</td><td>24,000</td><td>23,999</td></tr><tr><td>3_train.txt</td><td>36,000</td><td>35,999</td></tr><tr><td>4_train.txt</td><td>600,000</td><td>599,999</td></tr><tr><td>5_train.txt</td><td>80,000</td><td>79,999</td></tr><tr><td>合計</td><td>757,000</td><td>756,995</td></tr></tbody></table></div>\n<p>這裡「正例」的來源就是檔案中的相鄰行。程式沒有另外辨識場景邊界。訓練時的 \\(q\\) 是單一原始行；測試時若題目提供兩輪對話，程式會把兩輪的 token 接成同一條序列再送入模型。</p>\n<p class=\"source-note\">原碼：<a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L63-L99\">build.py 63–99 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L45-L60\">build.py 45–60 行</a>。</p>",
+      "source_refs": [
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/build.py",
+          "lines": [
+            63,
+            99
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L63-L99",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/build.py",
+          "lines": [
+            45,
+            60
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L45-L60",
+          "id": "ml2017-tv-kevin-code"
+        }
+      ]
+    },
+    {
+      "id": "kevin-negative-pairs",
+      "title": "每個問題，另抽一個回應當負例",
+      "html": "\n<p>有了 756,995 組正例，程式對每個問題再做一次抽樣：從所有正例回應 <code>opts</code> 中，等機率抽一個位置，把那個回應配給目前的問題，標籤設成 \\(y=0\\)。<code>repeat=1</code>，所以負例也有 756,995 筆，合起來共 1,513,990 筆。</p>\n<pre><code>positive = (current_line, next_line, 1)\nnegative = (current_line, random_response, 0)</code></pre>\n<p>抽樣沒有排除原本的正確下一句，也沒有去掉重複回應。對一個固定問題，單就抽到它原本對應的那個位置，機率是 \\(1/756995\\)；若相同文字出現多次，抽到相同文字的機率會一起增加。這讓負例成為「隨機配到的回應」這種資料，而其中偶爾會有本來也能接上的句子。</p>\n<p>模型因此在學相鄰回應與隨機回應的差別。這一層的一個負回應，和稍後 Word2Vec 在詞層級使用的五個 negative samples，發生在不同的訓練步驟：前者訓練整句的配對分數，後者訓練詞向量。</p>\n<p class=\"source-note\">原碼：<a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L101-L117\">build.py 101–117 行</a> · <a href=\"https://github.com/piskvorky/gensim/blob/3.0.1/gensim/models/word2vec.py\">gensim-3.0.1-word2vec.py</a>。</p>",
+      "source_refs": [
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/build.py",
+          "lines": [
+            101,
+            117
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L101-L117",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/reference/gensim-3.0.1-word2vec.py",
+          "lines": null,
+          "url": "https://github.com/piskvorky/gensim/blob/3.0.1/gensim/models/word2vec.py",
+          "id": "ml2017-tv-gensim-reference"
+        }
+      ]
+    },
+    {
+      "id": "kevin-parser",
+      "title": "測試題如何攤成六組配對",
+      "html": "\n<p>原測試 CSV 有 <code>id</code>、<code>dialogue</code>、<code>options</code> 三欄。對話中的多輪發言與六個候選，以 tab 字元 <code>\\t</code> 分隔。<code>parseData</code> 逐段移除字面上的 <code>A:</code>、<code>B:</code>，接著用附帶的繁體字典進行 Jieba 分詞。</p>\n<p>對話若有兩輪，兩輪 token 會依序串接，不另插入說話者標籤或回合標記。程式接著走過六個選項，每次都把同一條問題序列追加一次，搭配目前的選項。於是第 1 題變成前六筆，第 2 題變成接下來六筆，依此類推。</p>\n<p>讀檔本身使用 <code>line.split(',')</code>，只收切成三段的實體行，最後刪掉第一筆表頭。這次保存的資料逐行核對，共 5,061 行含表頭，每行確實三欄；刪表頭後保留全部 5,060 題，每題恰有六個選項，ID 依序為 1 到 5,060。因此得到 \\(5060\\times6=30360\\) 筆待評分配對。</p>\n<p>原碼還有一段嘗試讀 <code>lines[3]</code> 當答案；但進入那段時 <code>len(lines)==3</code>，索引 3 會進入 <code>except</code>。這份檔案的三欄實際就是題目與候選；<code>make_test_data</code> 回傳的也只有兩份 token 序列。</p>\n<p>分詞函式略過空字串和單一空格，保留其他 token。原行尾的換行字元可能跟著進入序列；它在後面的字典查表會走未知詞分支。</p>\n<p class=\"source-note\">原碼：<a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L9-L60\">build.py 9–60 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/sim.py#L54-L76\">sim.py 54–76 行</a>。</p>",
+      "source_refs": [
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/build.py",
+          "lines": [
+            9,
+            60
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L9-L60",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/sim.py",
+          "lines": [
+            54,
+            76
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/sim.py#L54-L76",
+          "id": "ml2017-tv-kevin-code"
+        }
+      ]
+    },
+    {
+      "id": "kevin-word2vec",
+      "title": "50 維詞向量，先從整份訓練語料學起",
+      "html": "\n<p><code>build.py</code> 把分詞結果寫到 <code>data/trainSeg.txt</code>，再執行 <code>Word2Vec(sentences, size=50, min_count=1)</code>。50 是每個詞的向量長度；<code>min_count=1</code> 保留至少出現一次的詞。</p>\n<p>README 指定 Gensim 3.0.1。對照該版原始碼，其他採用的預設包括 CBOW（<code>sg=0</code>）、視窗 5、每次五個負樣本（<code>negative=5</code>）、關閉 hierarchical softmax（<code>hs=0</code>）、五輪訓練（<code>iter=5</code>），以及高頻詞抽樣參數 <code>sample=1e-3</code>。CBOW 用附近的詞來預測中心詞，學到的詞向量才會送到後面的句子模型。</p>\n<p>原碼將寫換行的動作放在逐詞迴圈內，所以輸出檔的換行非常密。但它使用 <code>Text8Corpus</code> 讀回：這個讀取器按空白分詞，把 token 串成長串，再以預設上限 10,000 個 token 分塊。它不把每個換行視為獨立句子邊界，詞向量的鄰近視窗因而可能跨過原始對話行。</p>\n<p>最後保存三份相關檔案：<code>model/word2vec.w2v</code> 給 Similarity 分支查詞；<code>model/weights.npy</code> 給兩個 LSTM 模型初始化；<code>model/dict</code> 把詞轉成對應的列號。</p>\n<p class=\"source-note\">原碼：<a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L70-L98\">build.py 70–98 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L114-L126\">build.py 114–126 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/README.md#L15-L28\">README.md 15–28 行</a> · <a href=\"https://github.com/piskvorky/gensim/blob/3.0.1/gensim/models/word2vec.py\">gensim-3.0.1-word2vec.py</a>。</p>",
+      "source_refs": [
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/build.py",
+          "lines": [
+            70,
+            98
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L70-L98",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/build.py",
+          "lines": [
+            114,
+            126
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L114-L126",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/README.md",
+          "lines": [
+            15,
+            28
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/README.md#L15-L28",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/reference/gensim-3.0.1-word2vec.py",
+          "lines": null,
+          "url": "https://github.com/piskvorky/gensim/blob/3.0.1/gensim/models/word2vec.py",
+          "id": "ml2017-tv-gensim-reference"
+        }
+      ]
+    },
+    {
+      "id": "kevin-index-zero",
+      "title": "第 0 列同時接住未知詞與補零",
+      "html": "\n<p>假設 Word2Vec 學到 \\(V\\) 個詞，它原本的矩陣是 \\(V\\times50\\)。程式在最前方加上一列零向量，得到 \\((V+1)\\times50\\) 的 <code>weights</code>；每個原詞索引也加 1。原本索引 0 的詞改用第 1 列，詞彙索引從 1 開始。</p>\n<p><code>word2idx</code> 查到詞就放字典中的索引；查不到就放 0。因此詞彙表以外的詞，以及未寫入 Word2Vec 語料的行尾換行 token，都會使用第 0 列。下一節的 padding 也用 0。</p>\n<p>這列的初始值是零，但後續 <code>Embedding(..., weights=[weights])</code> 會學習整張表。Keras 2.0.8 的 <code>trainable</code> 預設是 <code>True</code>，<code>mask_zero</code> 預設是 <code>False</code>。原模型沒有覆寫這兩個設定，所以索引 0 會照常送入 LSTM，該列也可收到梯度並改變數值。</p>\n<p>讀到這裡，可以直接想像實際輸入：三個補零後面接三個詞，LSTM 會走過六個時間步。前三步讀的是詞向量表第 0 列；訓練開始後，這個共用的 padding／未知詞向量也會一起調整。</p>\n<p class=\"source-note\">原碼：<a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L118-L119\">build.py 118–119 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L11-L21\">train.py 11–21 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L45-L50\">train.py 45–50 行</a> · <a href=\"https://github.com/keras-team/keras/blob/2.0.8/keras/layers/embeddings.py\">keras-2.0.8-embeddings.py</a> · <a href=\"https://github.com/keras-team/keras/blob/2.0.8/keras/engine/topology.py\">keras-2.0.8-topology.py 280–286 行</a>。</p>",
+      "source_refs": [
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/build.py",
+          "lines": [
+            118,
+            119
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L118-L119",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/train.py",
+          "lines": [
+            11,
+            21
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L11-L21",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/train.py",
+          "lines": [
+            45,
+            50
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L45-L50",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/reference/keras-2.0.8-embeddings.py",
+          "lines": null,
+          "url": "https://github.com/keras-team/keras/blob/2.0.8/keras/layers/embeddings.py",
+          "id": "ml2017-tv-keras-reference"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/reference/keras-2.0.8-topology.py",
+          "lines": [
+            280,
+            286
+          ],
+          "url": "https://github.com/keras-team/keras/blob/2.0.8/keras/engine/topology.py",
+          "id": "ml2017-tv-keras-reference"
+        }
+      ]
+    },
+    {
+      "id": "kevin-padding",
+      "title": "問題留最後 20 個詞，回應留最後 10 個詞",
+      "html": "\n<p>問題設定 <code>maxlen_q=20</code>，候選設定 <code>maxlen_o=10</code>。原碼只指定 <code>maxlen</code>，因此沿用 Keras 2.0.8 的 <code>padding='pre'</code> 與 <code>truncating='pre'</code>：短序列在左邊補 0，長序列從左邊刪掉，保留尾端。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"問題留最後 20 個詞，回應留最後 10 個詞表格\"><table style=\"min-width:500px\"><thead><tr><th scope=\"col\">輸入與長度</th><th scope=\"col\">轉換後</th></tr></thead><tbody><tr><td>問題只有 [11, 22, 33]，長度 20</td><td>前面 17 個 0，再接 [11, 22, 33]</td></tr><tr><td>問題索引依序 1 到 23，長度 20</td><td>[4, 5, …, 23]</td></tr><tr><td>候選索引依序 1 到 13，長度 10</td><td>[4, 5, …, 13]</td></tr></tbody></table></div>\n<p>這會把模型的注意範圍放在對話與候選的尾端。若兩輪問題合起來超過 20 個 token，較早的內容會先被刪掉。訓練與測試各自寫了相同的 20／10 設定，所以兩邊用相同的截斷方向與長度。</p>\n<p>上表直接抽出 Keras 2.0.8 的原 <code>pad_sequences</code> 函式執行，保留其歷史預設。這樣讀 <code>pre</code> 時，不必靠記憶猜它是保留開頭還是尾端。</p>\n<p class=\"source-note\">原碼：<a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L37-L43\">train.py 37–43 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/test.py#L36-L42\">test.py 36–42 行</a> · <a href=\"https://github.com/keras-team/keras/blob/2.0.8/keras/preprocessing/sequence.py\">keras-2.0.8-sequence.py</a>。</p>",
+      "source_refs": [
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/train.py",
+          "lines": [
+            37,
+            43
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L37-L43",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/test.py",
+          "lines": [
+            36,
+            42
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/test.py#L36-L42",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/reference/keras-2.0.8-sequence.py",
+          "lines": null,
+          "url": "https://github.com/keras-team/keras/blob/2.0.8/keras/preprocessing/sequence.py",
+          "id": "ml2017-tv-keras-reference"
+        }
+      ]
+    },
+    {
+      "id": "kevin-encoders",
+      "title": "詞向量共用，兩個 LSTM 各自學",
+      "html": "\n<p>在一個 LSTM 模型裡，程式只建立一個 <code>embedding</code> 物件，然後對問題和候選各呼叫一次。因此同一個詞在兩邊先查到同一列向量，兩邊的梯度也會更新同一張詞向量表。</p>\n<p>接下來卻是兩次獨立建立 <code>LSTM(50)</code>：一個讀問題，一個讀候選。可以寫成</p>\n<p>\\[\\begin{aligned}h_q&=\\operatorname{LSTM}_{\\theta_q}(E[q]),\\\\h_o&=\\operatorname{LSTM}_{\\theta_o}(E[o]).\\end{aligned}\\]</p>\n<p>\\(E\\) 共用，\\(\\theta_q\\) 與 \\(\\theta_o\\) 分開。這讓「前一句該留下哪些訊息」與「回應句該留下哪些訊息」能學成不同的處理方式。兩個輸出 \\(h_q,h_o\\) 都是 50 維。</p>\n<figure><img src=\"assets/labs/ml2017-final-tv/kevin-architecture.svg\" alt=\"問題與候選共用詞向量表，接到兩組獨立的50維LSTM，再進入cosine或Dense評分頭\"><figcaption>每次建立一個模型，都有一張共用詞向量表和兩組獨立 LSTM；Dot 與 DNN 是分別建立、分別訓練的兩個模型。</figcaption></figure>\n<p>Dot 模型與 DNN 模型各呼叫自己的建構函式，所以它們有各自的 Embedding 和 LSTM 參數；兩者都從同一份 Word2Vec 矩陣初始化。程式雖放了 Dropout 層，實際傳入 <code>rate=0</code>，本次設定下不會隨機丟掉單元。</p>\n<p class=\"source-note\">原碼：<a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L45-L72\">train.py 45–72 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L79-L86\">train.py 79–86 行</a>。</p>",
+      "source_refs": [
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/train.py",
+          "lines": [
+            45,
+            72
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L45-L72",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/train.py",
+          "lines": [
+            79,
+            86
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L79-L86",
+          "id": "ml2017-tv-kevin-code"
+        }
+      ]
+    },
+    {
+      "id": "kevin-dot",
+      "title": "Dot 分支比的是方向",
+      "html": "\n<p>Dot 分支用 <code>Dot(axes=1, normalize=True)</code>。對非零的句向量，分數是</p>\n<p>\\[s(q,o)=\\frac{h_q^\\mathsf{T}h_o}{\\lVert h_q\\rVert_2\\lVert h_o\\rVert_2}.\\]</p>\n<p>把 50 維縮成二維來算：若 \\(h_q=(3,4)\\)、\\(h_o=(4,3)\\)，內積是 \\(3\\times4+4\\times3=24\\)，兩個長度都是 5，分數為 \\(24/25=0.96\\)。換成 \\(h_o=(-3,-4)\\)，分數變成 \\(-1\\)；兩邊方向相反。</p>\n<p>分數範圍在 \\([-1,1]\\)。同一題的候選若分別得到 0.1、0.7、0.4、−0.2、0.5、0.3，這個分支會選索引 1，也就是第二個候選。訓練時究竟把負例往哪個方向推，要由後面那條損失函數決定。</p>\n<p class=\"source-note\">原碼：<a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L45-L56\">train.py 45–56 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/test.py#L49-L62\">test.py 49–62 行</a>。</p>",
+      "source_refs": [
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/train.py",
+          "lines": [
+            45,
+            56
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L45-L56",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/test.py",
+          "lines": [
+            49,
+            62
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/test.py#L49-L62",
+          "id": "ml2017-tv-kevin-code"
+        }
+      ]
+    },
+    {
+      "id": "kevin-dnn",
+      "title": "DNN 分支先把兩邊放在一起看",
+      "html": "\n<p>DNN 分支把兩個 50 維向量串接成 100 維，再經過一個 50 單元的 ReLU 層，最後用單一 sigmoid 輸出分數：</p>\n<p>\\[z=[h_q;h_o]\\in\\mathbb R^{100},\\qquad u=\\operatorname{ReLU}(Wz+b),\\]</p>\n<p>\\[s(q,o)=\\sigma(v^\\mathsf{T}u+c),\\qquad u\\in\\mathbb R^{50}.\\]</p>\n<p>串接保留了哪一半來自問題、哪一半來自候選，Dense 層可以學兩邊各維度如何一起影響配對。最後一層的輸出在 0 到 1 之間；若最後的 logit 是 0，分數就是 0.5。</p>\n<p>這個 sigmoid 一次處理一組配對。六個候選分開送入時，各自都可能得到 0.8 或 0.2，六個分數的總和沒有設成 1。選答案時只比較大小，因此使用 sigmoid 前的 logit 或後的分數會有相同排序。</p>\n<p class=\"source-note\">原碼：<a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L58-L72\">train.py 58–72 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/test.py#L49-L62\">test.py 49–62 行</a>。</p>",
+      "source_refs": [
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/train.py",
+          "lines": [
+            58,
+            72
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L58-L72",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/test.py",
+          "lines": [
+            49,
+            62
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/test.py#L49-L62",
+          "id": "ml2017-tv-kevin-code"
+        }
+      ]
+    },
+    {
+      "id": "kevin-loss",
+      "title": "名字叫 contrastive loss，先把兩個標籤代進去",
+      "html": "\n<p>原函式的名字是 <code>contrastive_loss</code>，但理解它最快的方法是代入 \\(y=0\\) 與 \\(y=1\\)。對一筆分數 \\(s\\)，程式計算</p>\n<p>\\[\\ell(y,s)=\\frac12(1-y)s^2+\\frac12y\\,[\\max(1-s,0)]^2.\\]</p>\n<p>若 \\(y=0\\)，只剩 \\(\\tfrac12s^2\\)，最低點在 \\(s=0\\)。若 \\(y=1\\)，在本模型的 \\(s\\le1\\) 範圍內，變成 \\(\\tfrac12(1-s)^2\\)，最低點在 \\(s=1\\)。最後 <code>K.mean</code> 對整個 batch 取平均。對 Dot 與 sigmoid 這兩種分數範圍，可以把它化成 \\(\\tfrac12\\operatorname{mean}(s-y)^2\\)。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"名字叫 contrastive loss，先把兩個標籤代進去表格\"><table style=\"min-width:500px\"><thead><tr><th scope=\"col\">分數 s</th><th scope=\"col\">負例 y=0</th><th scope=\"col\">正例 y=1</th></tr></thead><tbody><tr><td>−1</td><td>0.5</td><td>2</td></tr><tr><td>0</td><td>0</td><td>0.5</td></tr><tr><td>0.5</td><td>0.125</td><td>0.125</td></tr><tr><td>1</td><td>0.5</td><td>0</td></tr></tbody></table></div>\n<figure><img src=\"assets/labs/ml2017-final-tv/figure-03-loss.png\" alt=\"Kevin原損失的正例與負例曲線，正例最低在1，負例最低在0\"><figcaption>把原損失逐點代入後畫出的曲線。Dot 的負例分數從 −1 往 0 移動，損失會由 0.5 降到 0。</figcaption></figure>\n<p>對 Dot 分支來說，負例的理想方向是 cosine 接近 0，也就是兩個句向量接近垂直。正例則朝相同方向靠近。對 DNN 分支來說，負例的 sigmoid 分數朝 0 靠，正例朝 1 靠；程式仍使用上面這條平方損失。</p>\n<p>例如一個 batch 有兩筆：正例分數 0.5、負例分數 −1，平均損失是 \\((0.125+0.5)/2=0.3125\\)。若把第二筆改成 0，平均就降到 0.0625。這個小算例足以看出負例目標在 0。</p>\n<p class=\"source-note\">原碼：<a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L74-L85\">train.py 74–85 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/test.py#L10-L15\">test.py 10–15 行</a>。</p>",
+      "source_refs": [
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/train.py",
+          "lines": [
+            74,
+            85
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L74-L85",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/test.py",
+          "lines": [
+            10,
+            15
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/test.py#L10-L15",
+          "id": "ml2017-tv-kevin-code"
+        }
+      ]
+    },
+    {
+      "id": "kevin-validation",
+      "title": "驗證集取自打散後的配對列",
+      "html": "\n<p>程式先產生全部正負配對，接著用同一份隨機排列一起打散問題、回應和標籤，保持三者對齊。兩個模型都收到這份排列後的資料，<code>validation_split=0.1</code>。</p>\n<p>對照 Keras 2.0.8 的實作，它在每輪訓練內部打散資料之前，先把傳入陣列尾端的 10% 留作驗證。這次共有 1,513,990 列，所以訓練 1,362,591 列、驗證 151,399 列。全資料正負例各半；這個隨機切分沒有額外強制每邊恰好各半。</p>\n<p>同一個問題的正例與負例是在打散前各自放成一列，所以兩列可能分到不同側；相鄰配對也會共用其中一句。Word2Vec 更早已用五份完整訓練文字學過詞向量。這個驗證 loss 因而回答的是：在同一批語料衍生、保留未訓練配對列時，能否把相鄰回應和隨機回應的分數拉向各自標籤。</p>\n<p>如果要量跨劇或跨場景的能力，切分單位就要改成劇集或場景，然後在留出的完整題目上算六選一正確率。本份原程式監看的則是上述配對 loss，讀它的 <code>val_loss</code> 時以這個資料單位理解。</p>\n<p>兩個模型各用 Adam，batch size 為 16,384，最多 100 epochs。<code>EarlyStopping</code> 監看 <code>val_loss</code>、<code>patience=4</code>；<code>ModelCheckpoint</code> 只保存驗證 loss 更好的模型，分別寫成 <code>model/final_dot.h5</code> 與 <code>model/final_dnn.h5</code>。</p>\n<p class=\"source-note\">原碼：<a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L23-L26\">train.py 23–26 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L88-L114\">train.py 88–114 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L114-L131\">build.py 114–131 行</a> · <a href=\"https://github.com/keras-team/keras/blob/2.0.8/keras/engine/training.py\">keras-2.0.8-training.py 1549–1563 行</a>。</p>",
+      "source_refs": [
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/train.py",
+          "lines": [
+            23,
+            26
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L23-L26",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/train.py",
+          "lines": [
+            88,
+            114
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/train.py#L88-L114",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/build.py",
+          "lines": [
+            114,
+            131
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L114-L131",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/reference/keras-2.0.8-training.py",
+          "lines": [
+            1549,
+            1563
+          ],
+          "url": "https://github.com/keras-team/keras/blob/2.0.8/keras/engine/training.py",
+          "id": "ml2017-tv-keras-reference"
+        }
+      ]
+    },
+    {
+      "id": "kevin-sim",
+      "title": "Similarity 分支把負 cosine 也加成正分",
+      "html": "\n<p>Similarity 分支沒有 LSTM。它把問題的所有 token 放在一起，對每個候選遍歷所有「問題詞 × 候選詞」組合。若兩個詞都在 Word2Vec 詞彙表中，先算 cosine，再取絕對值；大於 0.11 才加到該選項總分：</p>\n<p>\\[S(q,o)=\\sum_{i=1}^{|q|}\\sum_{j=1}^{|o|}|\\cos(e_{q_i},e_{o_j})|\\,\\mathbf1\\{|\\cos(e_{q_i},e_{o_j})|>0.11\\}.\\]</p>\n<p>例如某個候選的四組有效詞對 cosine 為 −0.8、0.12、0.11、0.05。前兩組貢獻 0.8 與 0.12；後兩組不超過門檻，貢獻 0。總分為 \\(0.8+0.12=0.92\\)。特別留意 −0.8：原碼的 <code>abs</code> 會把它算成很大的一筆正分。</p>\n<p>程式雖累計 <code>count_sim_time</code>，回傳前沒有拿總分除以這個次數。因此它是總和；同一詞重複出現會重複累加，較長的候選也有更多詞對能貢獻分數。OOV 詞對在相似度查詢時進入例外分支並略過，與 LSTM 分支的索引 0 做法各走自己的路。</p>\n<p>六個總分算完後取最大值。完全平手時，<code>np.where(...)[0][0]</code> 取第一個索引，也就是候選順序較前面的那一個。</p>\n<p class=\"source-note\">原碼：<a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/sim.py#L21-L52\">sim.py 21–52 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/sim.py#L85-L103\">sim.py 85–103 行</a>。</p>",
+      "source_refs": [
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/sim.py",
+          "lines": [
+            21,
+            52
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/sim.py#L21-L52",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/sim.py",
+          "lines": [
+            85,
+            103
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/sim.py#L85-L103",
+          "id": "ml2017-tv-kevin-code"
+        }
+      ]
+    },
+    {
+      "id": "kevin-six-scores",
+      "title": "30,360 個分數，依序折回 5,060 題",
+      "html": "\n<p><code>test.py</code> 讀進 <code>testing_quests</code> 與 <code>testing_opts</code>，使用同一份字典、同樣的 20／10 長度，把每組問題與候選交給已存的模型。原先攤平的順序很重要：每六筆正好屬於同一題。</p>\n<pre><code>score = model.predict([quests, opts])\nscore = score.reshape((len(score) // 6, 6))</code></pre>\n<p>本份資料因此從 30,360 個配對分數，折成 \\(5060\\times6\\) 的矩陣。每列取最高分，答案用 0 到 5 表示。例如 \\([0.2,0.7,0.7,0.1,0.4,0.3]\\) 的答案是 1：第二與第三個候選同分，程式取第一個最高分位置。</p>\n<p>模型檔以命令列參數傳入。<code>test.py best_dot.h5</code> 會讀 <code>model/best_dot.h5</code>，寫出 <code>result/ans_best_dot.csv</code>。輸出欄名是 <code>id,ans</code>，ID 重新依列順序寫成 1 到 5,060；這與本份原 CSV 的 ID 順序相同。</p>\n<p>載入模型前，程式先把同名 <code>contrastive_loss</code> 登記到 Keras 的 custom objects。儲存模型記得這個損失的名字，載回時就能對應到原函式。</p>\n<p class=\"source-note\">原碼：<a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/test.py#L10-L62\">test.py 10–62 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L45-L60\">build.py 45–60 行</a>。</p>",
+      "source_refs": [
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/test.py",
+          "lines": [
+            10,
+            62
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/test.py#L10-L62",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/build.py",
+          "lines": [
+            45,
+            60
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/build.py#L45-L60",
+          "id": "ml2017-tv-kevin-code"
+        }
+      ]
+    },
+    {
+      "id": "kevin-vote",
+      "title": "三票分散時，第一份檔案決定結果",
+      "html": "\n<p><code>vote.py</code> 讀三份 CSV 的 <code>ans</code> 欄，按列湊成三個候選索引。某個索引獲得最多票且沒有平手時，就直接選它。</p>\n<p>若最高票數平手，程式依序走過輸入檔的答案，遇到第一個屬於最高票選項的答案就回傳。對三個模型而言，三票全不同時會採第一份檔案的答案。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"三票分散時，第一份檔案決定結果表格\"><table style=\"min-width:500px\"><thead><tr><th scope=\"col\">三份檔案依序投票</th><th scope=\"col\">輸出</th><th scope=\"col\">原因</th></tr></thead><tbody><tr><td>[2, 3, 3]</td><td>3</td><td>3 有兩票</td></tr><tr><td>[4, 1, 5]</td><td>4</td><td>各一票，先讀到 4</td></tr><tr><td>[1, 5, 4]</td><td>1</td><td>交換檔案順序後，先讀到 1</td></tr><tr><td>[0, 0, 2]</td><td>0</td><td>0 有兩票</td></tr></tbody></table></div>\n<p>兩個原 shell 都把 Similarity 的 CSV 放第一個，接著 Dot，再來 DNN。因此它們三票全不同時，會沿用 Similarity 的答案。這個順序是這份 ensemble 的一部分。</p>\n<p>程式預先配置 5,060 列，再把三份 <code>ans</code> 按原列順序放入；它沒有依 <code>id</code> 做 join。原流程的三份結果都由相同測試順序產生，最後輸出 <code>result/vote.csv</code>。</p>\n<p class=\"source-note\">原碼：<a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/vote.py#L6-L38\">vote.py 6–38 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/final.sh#L7-L7\">final.sh 7–7 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/final_train.sh#L8-L8\">final_train.sh 8–8 行</a>。</p>",
+      "source_refs": [
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/vote.py",
+          "lines": [
+            6,
+            38
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/vote.py#L6-L38",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/final.sh",
+          "lines": [
+            7,
+            7
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/final.sh#L7-L7",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/final_train.sh",
+          "lines": [
+            8,
+            8
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/final_train.sh#L8-L8",
+          "id": "ml2017-tv-kevin-code"
+        }
+      ]
+    },
+    {
+      "id": "kevin-run",
+      "title": "把原命令和產物一一接起來",
+      "html": "\n<p>原 README 的環境是 Python 3.5、NumPy 1.12、pandas 0.20、Gensim 3.0.1、TensorFlow 1.2.1、Keras 2.0.8，以及倉庫附的繁體 Jieba。上面的預設行為按這些歷史版本閱讀。這些命令都以 Kevin 倉庫根目錄為工作目錄，輸入包括 <code>data/1_train.txt</code> 到 <code>5_train.txt</code>、<code>testing_data.csv</code> 與 <code>jieba_dict/dict.txt.big</code>。</p>\n<p>使用倉庫的兩個已訓練 LSTM 模型，原命令是 <code>bash final.sh</code>，等同依序執行：</p>\n<pre><code>python3 build.py\npython3 sim.py\npython3 test.py best_dot.h5\npython3 test.py best_dnn.h5\npython3 vote.py ans_sim.csv ans_best_dot.csv ans_best_dnn.csv</code></pre>\n<p>重新訓練兩個 LSTM 模型，原命令是 <code>bash final_train.sh</code>：</p>\n<pre><code>python3 build.py\npython3 sim.py\npython3 train.py\npython3 test.py final_dot.h5\npython3 test.py final_dnn.h5\npython3 vote.py ans_sim.csv ans_final_dot.csv ans_final_dnn.csv</code></pre>\n<p>兩條路徑都從 <code>build.py</code> 開始，所以都會重建分詞、配對、詞彙索引和 Word2Vec 產物。<code>final.sh</code> 在這之後讀既有 <code>best_*.h5</code>；<code>final_train.sh</code> 則用剛建好的索引訓練 <code>final_*.h5</code>。使用既有 H5 時，要讓目前字典的詞與列號對應到該模型訓練時使用的那張表，模型才會把每個詞送到原本學到的 Embedding 列。</p>\n<p>這份講義的 <a href=\"notebooks/ml2017-final-tv-examples.ipynb\">可執行 Notebook</a> 已把原損失、投票和訓練配對數量逐步算出來，也載入另一份公開作業的 Word2Vec 模型重播完整 5,060 題。讀完這一節，可以對照原碼分辨：哪個步驟在訓練詞向量、哪個步驟在學整句配對、哪個步驟只是在把候選排出先後。</p>\n<p class=\"source-note\">原碼：<a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/README.md#L15-L64\">README.md 15–64 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/final.sh#L1-L7\">final.sh 1–7 行</a> · <a href=\"https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/final_train.sh#L1-L8\">final_train.sh 1–8 行</a>。</p>",
+      "source_refs": [
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/README.md",
+          "lines": [
+            15,
+            64
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/README.md#L15-L64",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/final.sh",
+          "lines": [
+            1,
+            7
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/final.sh#L1-L7",
+          "id": "ml2017-tv-kevin-code"
+        },
+        {
+          "path": "sources/code/ml2017-fall-final-tv/kevin/final_train.sh",
+          "lines": [
+            1,
+            8
+          ],
+          "url": "https://github.com/kevinchang0115/ML2017FALL_FINAL/blob/master/final_train.sh#L1-L8",
+          "id": "ml2017-tv-kevin-code"
+        }
+      ]
+    }
+  ],
+  "exercises": [
+    {
+      "section_id": "kevin-positive-pairs",
+      "question": "同一個訓練檔只有依序的 u1、u2、u3 三行，原配對程式產生哪些正例？",
+      "options": [
+        "(u1,u2) 與 (u2,u3)",
+        "(u1,u3) 這一筆",
+        "三行的全部六種有向配對",
+        "(u1,u2) 與 (u3,u1)"
+      ],
+      "answer": 0,
+      "explanation": "quest 刪尾、opt 刪頭後逐列對齊，所以 L 行產生 L−1 組相鄰正例。",
+      "option_explanations": [
+        "正確。兩個位移一格的序列正好對齊。",
+        "原程式每次位移一行，不會跳過 u2。",
+        "原程式沒有枚舉所有組合。",
+        "程式沒有把檔尾接回檔頭。"
+      ]
+    },
+    {
+      "section_id": "kevin-negative-pairs",
+      "question": "原 build.py 為每個問題抽一個負回應時，哪個描述符合程式？",
+      "options": [
+        "先排除正確回應，再從其餘位置抽",
+        "從全部回應位置抽一次，可能抽回原正例",
+        "固定抽下一個問題的回應",
+        "一次固定抽五個完整回應"
+      ],
+      "answer": 1,
+      "explanation": "repeat=1，而且 randint 的範圍是整個 opts，沒有排除原配對。",
+      "option_explanations": [
+        "原碼沒有做這個排除。",
+        "正確。重複回應文字也保留在抽樣池內。",
+        "程式使用隨機索引。",
+        "詞層級 Word2Vec 的預設 negative=5 發生在另一個步驟。"
+      ]
+    },
+    {
+      "section_id": "kevin-index-zero",
+      "question": "Kevin 的第 0 列 Embedding 在原模型裡如何運作？",
+      "options": [
+        "永遠為零，而且 LSTM 自動跳過",
+        "只有未知詞使用，padding 使用另一個索引",
+        "初值為零，由 padding 與未知詞共用，會送入 LSTM 並可訓練",
+        "每次出現都重新抽一個亂數向量"
+      ],
+      "answer": 2,
+      "explanation": "weights 前加一列零，未知詞與 pad_sequences 都用索引 0；原 Embedding 使用 trainable=True、mask_zero=False。",
+      "option_explanations": [
+        "原碼沒有凍結該列，也沒有開啟 mask_zero。",
+        "兩者在這份程式都使用 0。",
+        "正確。初值、訓練性與 masking 是三個要分開讀的設定。",
+        "原程式沒有逐次抽亂數的 OOV 分支。"
+      ]
+    },
+    {
+      "section_id": "kevin-padding",
+      "question": "候選 token 索引為 1 到 13，原 maxlen_o=10 會留下什麼？",
+      "options": [
+        "1 到 10",
+        "4 到 13",
+        "前面三個 0，再接 1 到 7",
+        "全部 13 個"
+      ],
+      "answer": 1,
+      "explanation": "歷史 pad_sequences 預設 truncating=pre，刪掉開頭三個 token，保留最後十個。",
+      "option_explanations": [
+        "這是 truncating=post 才會有的結果。",
+        "正確。pre truncation 從前面刪。",
+        "padding 用於不足長度，這裡原序列已過長。",
+        "maxlen 明確限制成 10。"
+      ]
+    },
+    {
+      "section_id": "kevin-encoders",
+      "question": "在單一 LSTM-Dot 模型裡，問題和候選共用哪些參數？",
+      "options": [
+        "共用 Embedding，兩個 LSTM 各有自己的參數",
+        "共用兩個 LSTM，Embedding 各自一份",
+        "Embedding 與 LSTM 全部共用",
+        "兩邊完全沒有共用參數"
+      ],
+      "answer": 0,
+      "explanation": "原碼只建立一個 embedding 物件，但 LSTM(50) 建立了兩次。",
+      "option_explanations": [
+        "正確。同一個詞先查同一張表，再由不同 LSTM 處理。",
+        "程式的建立順序正好相反。",
+        "兩次 LSTM 建構產生兩組循環參數。",
+        "Embedding 物件被兩邊共同呼叫。"
+      ]
+    },
+    {
+      "section_id": "kevin-loss",
+      "question": "一筆負例 y=0，在 Dot 分數 s=−1 時，原 loss 是多少？把 s 改成 0 後又是多少？",
+      "options": [
+        "原為 0，改後為 0.5",
+        "原為 0.5，改後為 0",
+        "原為 2，改後為 0.5",
+        "兩者都是 0"
+      ],
+      "answer": 1,
+      "explanation": "負例代入後只有 0.5s²，所以 −1 給 0.5，0 給 0。",
+      "option_explanations": [
+        "這把負例的最低點讀反了。",
+        "正確。負例的目標分數在 0。",
+        "這兩個數值是正例 y=1 的結果。",
+        "平方項在 s=−1 時仍為 0.5。"
+      ]
+    },
+    {
+      "section_id": "kevin-validation",
+      "question": "原 validation_split=0.1 最直接評估哪個任務？",
+      "options": [
+        "未見過劇集的六選一正確率",
+        "打散後保留配對列的正負標籤損失",
+        "測試題 5,060 個正確答案的準確率",
+        "Word2Vec 的每詞預測準確率"
+      ],
+      "answer": 1,
+      "explanation": "驗證資料取自完整配對陣列的保留列，監看的是 contrastive_loss；同一語句仍可能出現在訓練配對中。",
+      "option_explanations": [
+        "原切分單位是列，沒有按劇集分組。",
+        "正確。要按它的配對單位理解 val_loss。",
+        "此 fit 沒有讀入測試正確答案。",
+        "Word2Vec 已在更早的 build 階段完成。"
+      ]
+    },
+    {
+      "section_id": "kevin-sim",
+      "question": "Similarity 遇到四個 cosine：−0.8、0.12、0.11、0.05，原碼加總多少？",
+      "options": [
+        "−0.68",
+        "0.23",
+        "0.92",
+        "0.98"
+      ],
+      "answer": 2,
+      "explanation": "先取絕對值，再只保留嚴格大於 0.11 的項，所以 0.8+0.12=0.92。",
+      "option_explanations": [
+        "原碼先取 abs，因此 −0.8 會變成 0.8。",
+        "0.11 不通過嚴格大於門檻，而且 −0.8 也有貢獻。",
+        "正確。門檻相等時不計入。",
+        "0.11 與 0.05 都不會加進去。"
+      ]
+    },
+    {
+      "section_id": "kevin-six-scores",
+      "question": "六個候選分數為 [0.2,0.7,0.7,0.1,0.4,0.3]，test.py 寫出的 ans 是什麼？",
+      "options": [
+        "1",
+        "2",
+        "3",
+        "隨機選 1 或 2"
+      ],
+      "answer": 0,
+      "explanation": "答案從 0 編號；np.where 找出索引 [1,2]，再取第一個，所以 ans=1。",
+      "option_explanations": [
+        "正確，是第二個候選。",
+        "索引 2 雖同為最高，原碼選較前的索引 1。",
+        "候選索引與候選序數要區分；這裡 ans 使用 0 起算。",
+        "原碼的平手分支沒有隨機抽樣。"
+      ]
+    },
+    {
+      "section_id": "kevin-vote",
+      "question": "原 shell 依序傳入 Similarity、Dot、DNN。三者答案為 [4,1,5]，vote.csv 寫什麼？",
+      "options": [
+        "1，因為數字最小",
+        "4，因為平手時先遇到第一份檔案的答案",
+        "5，因為最後一個模型優先",
+        "三個答案的平均"
+      ],
+      "answer": 1,
+      "explanation": "三票各一票時，vote 按輸入檔順序回傳第一個最高票選項。",
+      "option_explanations": [
+        "M 雖按索引排序，後面迴圈先走 ans，仍採第一份檔案。",
+        "正確。原 shell 會在三票分散時採 Similarity。",
+        "程式從前向後走。",
+        "答案是類別索引，原程式沒有求平均。"
+      ]
+    }
+  ],
+  "figures": [
+    {
+      "src": "assets/labs/ml2017-final-tv/kevin-architecture.svg",
+      "kind": "原程式架構重畫",
+      "source": "sources/code/ml2017-fall-final-tv/kevin/train.py",
+      "lines": [
+        45,
+        72
+      ]
+    },
+    {
+      "src": "assets/labs/ml2017-final-tv/figure-03-loss.png",
+      "kind": "root 原損失實算圖",
+      "source": "sources/code/ml2017-fall-final-tv/kevin/train.py",
+      "lines": [
+        74,
+        77
+      ]
+    }
+  ],
+  "additional_source_metadata": [
+    {
+      "id": "ml2017-tv-keras-reference",
+      "title": "Keras 2.0.8 原始碼：padding、Embedding 與 validation split",
+      "url": "https://github.com/keras-team/keras/tree/2.0.8/keras",
+      "files": [
+        "sources/code/ml2017-fall-final-tv/reference/keras-2.0.8-sequence.py",
+        "sources/code/ml2017-fall-final-tv/reference/keras-2.0.8-embeddings.py",
+        "sources/code/ml2017-fall-final-tv/reference/keras-2.0.8-topology.py",
+        "sources/code/ml2017-fall-final-tv/reference/keras-2.0.8-training.py"
+      ]
+    },
+    {
+      "id": "ml2017-tv-gensim-reference",
+      "additional_url": "https://github.com/piskvorky/gensim/blob/3.0.1/gensim/models/word2vec.py",
+      "additional_file": "sources/code/ml2017-fall-final-tv/reference/gensim-3.0.1-word2vec.py"
+    }
+  ]
+}
