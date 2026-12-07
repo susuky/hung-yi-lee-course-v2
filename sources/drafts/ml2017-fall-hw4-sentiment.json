@@ -1,0 +1,916 @@
+{
+  "id": "ml2017-fall-hw4-sentiment",
+  "title": "同樣的詞、不同的句子：HW4 情緒分類與自我訓練",
+  "topic": "自然語言處理",
+  "summary": "沿2017原題與TA程式，從文字格式、詞表、LSTM一路做到自我訓練及20萬筆測試CSV；附五模型實際對照、逐步算例與完整Notebook。",
+  "level": "中階",
+  "minutes": 210,
+  "prerequisites": [
+    "rnn",
+    "word-embedding-2016"
+  ],
+  "routes": [
+    "train-small-model",
+    "language"
+  ],
+  "status": "author_complete",
+  "updated": "2026-11-21",
+  "keywords": [
+    "ML2017 Fall",
+    "HW4",
+    "sentiment",
+    "LSTM",
+    "BoW",
+    "self-training",
+    "Keras 2.0.8"
+  ],
+  "sources": [
+    {
+      "id": "ml2017-fall-hw4-page",
+      "title": "ML2017 Fall HW4 官方頁的2017保存版",
+      "url": "https://github.com/ntumlta/2017fall-ml-hw4/blob/96e86aa34ecada71777983dec4aabde94e6afb3f/index.html",
+      "kind": "assignment",
+      "year": 2017,
+      "read": "2017年12月2日官方repo保存版全文，並與現行2018改版對照。"
+    },
+    {
+      "id": "ml2017-fall-hw4-slides",
+      "title": "HW4 Text Sentiment Classification 官稿",
+      "url": "https://docs.google.com/presentation/d/1HnyZowEamy8N4cUT0gY4aoRZuBTluIuoe8uYQdFxhI0/edit",
+      "kind": "slides",
+      "year": 2017,
+      "pdf": "sources/pdf/ml2017-fall-hw4-slides.pdf",
+      "pptx": "sources/pptx/ml2017-fall-hw4-slides.pptx",
+      "read": "25頁全部文字、原頁圖、PPTX附註與超連結。"
+    },
+    {
+      "id": "ml2017-fall-hw4-rnn-tutorial",
+      "title": "TA 官方 RNN_model.html",
+      "url": "https://github.com/ntumlta/2017fall-ml-hw4/blob/96e86aa34ecada71777983dec4aabde94e6afb3f/RNN_model.html",
+      "kind": "code",
+      "year": 2017,
+      "read": "16個程式區塊與說明全文，逐步追讀DataManager、模型、main、train、semi與兩個TODO。"
+    },
+    {
+      "id": "ml2017-fall-hw4-report",
+      "title": "HW4 Report Template",
+      "url": "https://docs.google.com/document/d/1Ahpkpocd-WepZoKLG35N4W9tGXAJMUOy3BqUuxVYG7I/edit",
+      "kind": "assignment",
+      "year": 2017,
+      "pdf": "sources/pdf/ml2017-fall-hw4-report.pdf",
+      "read": "1頁全文與原圖。"
+    },
+    {
+      "id": "hw4-keras208",
+      "title": "Keras 2.0.8 原始碼",
+      "url": "https://github.com/keras-team/keras/tree/2.0.8/keras",
+      "kind": "code",
+      "year": 2017,
+      "read": "Tokenizer與pad_sequences全文；Embedding、LSTM/GRU建構與step、hard_sigmoid、L1L2、Adam、EarlyStopping與ModelCheckpoint相關完整定義。"
+    },
+    {
+      "id": "hw4-2017-labeled-archive",
+      "title": "2017學生repo保存的原始有標籤資料",
+      "url": "https://github.com/jimlinntu/ML2017FALL/tree/master/hw4/data",
+      "kind": "data",
+      "year": 2017,
+      "read": "160000/40000兩份DataFrame檔以literal opcode抽出索引、標籤、原句，合併原200000列；另讀建立檔案的原程式。"
+    },
+    {
+      "id": "hw4-2017-test-archive",
+      "title": "2017學生repo保存的 testing_data.txt",
+      "url": "https://github.com/loichan-tw/ML2017FALL/blob/master/hw4/data/testing_data.txt",
+      "kind": "data",
+      "year": 2017,
+      "read": "完整200000筆，與後續官方保存檔逐列對照。"
+    },
+    {
+      "id": "hw4-unlabeled-retained",
+      "title": "後續官方課程保留的無標籤資料",
+      "url": "https://drive.google.com/file/d/1x1rJOX_ETqnOZjdMAbEE2pqIjRNa8xcc/view",
+      "kind": "data",
+      "year": 2020,
+      "read": "1178614句，與2017投影片顯示的10行原句逐一比對；本篇抽取20000句進行自我訓練。"
+    }
+  ],
+  "related": [
+    "rnn",
+    "word-embedding-2016"
+  ],
+  "pending_related": [],
+  "sections": [
+    {
+      "id": "reading-map",
+      "title": "先看這兩句，模型會給一樣的分數嗎？",
+      "html": "<p>「today is a good day, but it is hot」和「today is hot, but it is a good day」用了完全相同的一袋詞，轉折落點卻不同。這正是原 Report 要你親自測的例子：先讓模型讀完句子，再看它給正面情緒多少機率。</p><figure><a href=\"assets/slides/ml2017-fall-hw4-slides/page-005.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/ml2017-fall-hw4-slides/page-005.webp\" alt=\"四個詞依序通過共享 LSTM，最後接 DNN 與情緒機率。\" width=\"1600\" height=\"900\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原題把 i like you . 畫成四步，最後得到正面機率 0.95，再和標籤 1 計算誤差。句子長度決定展開幾步，每步使用同一組 LSTM 參數。</figcaption></figure><p>本篇先把這條路完整算過，再讀 TA 的 Keras 2.0.8 程式，最後比較實際訓練的 RNN、詞袋模型與自我訓練。想直接動手，可跳到 <a href=\"#/lesson/ml2017-fall-hw4-sentiment?section=lab-design\" data-scroll=\"lab-design\">五模型實驗</a>；想跟著原碼走，從 <a href=\"#/lesson/ml2017-fall-hw4-sentiment?section=ta-file-map\" data-scroll=\"ta-file-map\">TA 程式資料流</a> 開始；<a href=\"#/lesson/ml2017-fall-hw4-sentiment?section=worked-01\" data-scroll=\"worked-01\">手算題</a> 則逐題附完整步驟。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=5\">HW4 官稿第 5、22 頁</a></p>"
+    },
+    {
+      "id": "data-files",
+      "title": "三個檔案，分別提供什麼訊息？",
+      "html": "<p>這份作業判斷 Twitter 句子的正負情緒：1 是正面，0 是負面。有標籤檔用來學「句子與答案」的關係；無標籤檔提供更多語言用法，也能交給已訓練的模型產生暫時答案；官方測試檔只給題目 ID 與句子。</p><figure><a href=\"assets/slides/ml2017-fall-hw4-slides/page-006.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/ml2017-fall-hw4-slides/page-006.webp\" alt=\"原題列出20萬有標籤句、約120萬無標籤句與20萬測試句。\" width=\"1600\" height=\"900\" loading=\"lazy\" decoding=\"async\"></a><figcaption>官稿把無標籤數量約記為 1,200,000；本篇保留檔實際有 1,178,614 行。官方測試的 public/private 各占 100,000 筆。</figcaption></figure><div class=\"table-wrap\"><table><thead><tr><th>檔案</th><th>實際筆數</th><th>一列內容</th></tr></thead><tbody><tr><td>training_label.txt</td><td>200,000</td><td>標籤、分隔符、句子</td></tr><tr><td>training_nolabel.txt</td><td>1,178,614</td><td>句子</td></tr><tr><td>testing_data.txt</td><td>200,000＋標頭</td><td>ID、句子</td></tr></tbody></table></div><p>本篇另外從有標籤資料留出 4,000 筆教學測試集，供你直接算準確率。後文「heldout／保留測試集」都指這 4,000 筆；「官方 test」指原題的 200,000 筆。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=6\">HW4 官稿第 6 頁</a></p>"
+    },
+    {
+      "id": "read-delimiters",
+      "title": "讀檔時，保留句子裡原有的逗號",
+      "html": "<figure><a href=\"assets/slides/ml2017-fall-hw4-slides/page-013.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/ml2017-fall-hw4-slides/page-013.webp\" alt=\"有標籤資料以 0 或 1 開頭，接 +++$+++ 與完整句子。\" width=\"1600\" height=\"900\" loading=\"lazy\" decoding=\"async\"></a><figcaption>圖中的六句是原檔第 37–42 行，例如 i feel icky , i need a hug 的標籤為 0，感謝 color selectors 的句子標為 1。</figcaption></figure><p>先切開檔案的結構，再處理語言。訓練行只在第一個 <code> +++$+++ </code> 分隔；測試行只在第一個逗號分隔。如此 <code>17,i love this, really!</code> 會留下 ID 17 和完整的 <code>i love this, really!</code>。</p><pre><code>label, _, text = line.rstrip(&#x27;\\n&#x27;).partition(&#x27; +++$+++ &#x27;)\nexample_id, _, text = test_line.rstrip(&#x27;\\n&#x27;).partition(&#x27;,&#x27;)</code></pre><p>原 TA 的訓練 reader 用 <code>split</code>；本篇可執行介面用 <code>partition</code>，並附「句子本身也含分隔符」的例子讓你看第一次切割的效果。後續輸出會保留原 ID 與順序。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=13\">HW4 官稿第 13、16 頁</a></p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">format_example</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "unlabeled-text",
+      "title": "沒有標籤的句子，怎麼參與學習？",
+      "html": "<figure><a href=\"assets/slides/ml2017-fall-hw4-slides/page-014.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/ml2017-fall-hw4-slides/page-014.webp\" alt=\"無標籤檔只列句子，畫面左邊是編輯器行號。\" width=\"1600\" height=\"900\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左邊 7–16 是行號；句子「1 more day !」中的 1 則是文字本身。這十行已和本篇使用的保留資料逐句對照。</figcaption></figure><p>有兩條路。第一條是先學詞向量：詞和周圍詞常一起出現，就能提供一個訓練訊號。第二條是本作業的 self-training：先用真標籤訓練分類器，再挑它最有把握的無標籤句，暫時配上預測標籤，加入下一輪訓練。後面會逐步追出「挑哪些句子、怎麼組 loss、每輪用哪個模型」三件事。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=10\">HW4 官稿第 10、12、14 頁</a></p>"
+    },
+    {
+      "id": "words-to-id",
+      "title": "詞表是字典，也是模型輸入的座標表",
+      "html": "<figure><a href=\"assets/slides/ml2017-fall-hw4-slides/page-007.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/ml2017-fall-hw4-slides/page-007.webp\" alt=\"I have a pen 和 I have an apple 共用 I、have 的詞索引。\" width=\"1600\" height=\"900\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原圖依出現次序編號：I、have、a、pen、an、apple 對應 1–6。同一個詞在不同句子仍查同一列。</figcaption></figure><p>Keras 2.0.8 的 Tokenizer 先計詞頻，再依頻率由高到低編號；同頻時沿用首次出現順序。0 留給 padding。兩句例子中 I、have 各出現兩次，其餘各一次，因此得到和原圖相同的 1–6。</p><p>編號本身只負責尋址。接下來會用這個 ID 到 embedding 表查向量，模型真正調整的是那列向量。訓練與預測要載入同一張詞表，才會把同一個詞送到同一列。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=7\">HW4 官稿第 7 頁</a></p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">vocabulary_padding</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "tokenizer-defaults",
+      "title": "標點留不留下，會改變模型真正看見的句子",
+      "html": "<p>原 Report 特別要求比較有無標點。先拿 <code>I can’t wait!!!</code> 想一下：連續三個驚嘆號可以變成三步，也可以在前處理時消失。下表用 ASCII apostrophe 的實際算例，列出三種輸入。</p><div class=\"table-wrap\"><table><thead><tr><th>方式</th><th>I can&apos;t wait!!! It&apos;s good, really. 的 tokens</th></tr></thead><tbody><tr><td>Keras 2.0.8 預設</td><td>i can&#x27;t wait it&#x27;s good really</td></tr><tr><td>本篇保留標點</td><td>i | can&#x27;t | wait | ! | ! | ! | it&#x27;s | good | , | really | .</td></tr><tr><td>本篇移除標點</td><td>i | can&#x27;t | wait | it&#x27;s | good | really</td></tr></tbody></table></div><p>舊 Tokenizer 會轉小寫，預設過濾多數 ASCII 標點，但保留 apostrophe。若原句已寫成 <code>can &apos; t</code>，空白仍會讓它成為三個 token。本篇用同一個明寫的 regex 分詞，再決定保留所有 token，或移除完全不含字母與數字的標點 token；兩版共用同一詞表與初始權重。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=22\">HW4 官稿第 22 頁</a></p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">tokenizer_example</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "vocabulary-cap",
+      "title": "num_words=5，實際可用的詞索引是哪幾個？",
+      "html": "<p>Keras 2.0.8 會記下完整 word_index，但轉成序列時只留下 <code>index &lt; num_words</code> 的項目。設定 5，可用的是 1、2、3、4。未見過的詞也直接略過。</p><div class=\"table-wrap\"><table><thead><tr><th>輸入</th><th>num_words=5</th><th>num_words=7</th></tr></thead><tbody><tr><td>An orange and a pen.</td><td>[3, 4]</td><td>[5, 3, 4]</td></tr></tbody></table></div><p>這裡 an 的 ID 是 5，所以在第一欄被門檻移除；orange、and 未在兩句訓練語料出現，兩欄都略過。這個原版流程沒有另外插入 UNK。若修改成保留未知詞，詞表、padding 與模型載入也要一起採用新的約定。</p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA Tokenizer 與轉序列流程</a></p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">vocabulary_padding</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "pre-padding",
+      "title": "長句截前面，短句補前面：把預設值實際排出來",
+      "html": "<p>TA 設 <code>max_length=40</code>，呼叫 pad_sequences 時沿用 pre padding 與 pre truncation。把長度縮成 4，就能一眼看到保留的是哪一段。</p><div class=\"table-wrap\"><table><thead><tr><th>原序列</th><th>原預設 pre/pre</th><th>另設 post/post</th></tr></thead><tbody><tr><td>[1, 2]</td><td>[0, 0, 1, 2]</td><td>[1, 2, 0, 0]</td></tr><tr><td>[1, 2, 3, 4, 5, 6]</td><td>[3, 4, 5, 6]</td><td>[1, 2, 3, 4]</td></tr><tr><td>[]</td><td>[0, 0, 0, 0]</td><td>[0, 0, 0, 0]</td></tr></tbody></table></div><p>六個詞會保留最後四個；兩個詞會在前面補兩個 0。這對情緒句很有感：轉折後的文字若在句尾，pre truncation 會優先留下它。實際讀到幾個詞，要看分詞、詞表過濾、截斷三步做完之後的序列。</p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">vocabulary_padding</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "padding-is-a-step",
+      "title": "padding 進了 RNN，也會走一步",
+      "html": "<p>TA 的 Embedding 沿用 <code>mask_zero=False</code>。所以 0 也會查到一列可訓練向量，再經過循環更新。下面刻意用一個小 RNN，讓你看到 padding 放在前後的差別。</p><div class=\"math\">\\[h_t=\\tanh(0.4e_t+0.7h_{t-1}+0.1)\\]</div><p>取 h₀=0，詞向量表 E=[0.2, 0.7, −0.4]，真正的兩個詞是 [1,2]。</p><div class=\"table-wrap\"><table><thead><tr><th>輸入／處理方式</th><th>最後的 h</th></tr></thead><tbody><tr><td>[1,2]</td><td>0.191501</td></tr><tr><td>[0,0,1,2]，每步都算</td><td>0.299857</td></tr><tr><td>[1,2,0,0]，每步都算</td><td>0.373843</td></tr><tr><td>兩種補法，遇0保持前一狀態</td><td>0.191501</td></tr></tbody></table></div><p>若採 mask，更新可以寫成 mₜh̃ₜ+(1−mₜ)hₜ₋₁；padding 的 mₜ=0，就把前一狀態帶過去。本篇實訓保留原 TA 的「0 有 embedding、每步都算」設定，並把這項寫進 config。</p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">padding_mask</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p><figure><a href=\"assets/labs/hw4-2017fall/02-padding.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/labs/hw4-2017fall/02-padding.png\" alt=\"前後padding及mask對最後hidden state的影響。\" width=\"1042\" height=\"594\" loading=\"lazy\" decoding=\"async\"></a><figcaption>有mask的兩種補法最後都回到0.191501。圖中 real only 與 post masked 的前兩步重合，之後 post masked 保持同一值。</figcaption></figure>"
+    },
+    {
+      "id": "onehot-memory",
+      "title": "480 GB 是怎麼算出來的？",
+      "html": "<figure><a href=\"assets/slides/ml2017-fall-hw4-slides/page-009.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/ml2017-fall-hw4-slides/page-009.webp\" alt=\"原稿以20萬句、每句30詞、2萬詞彙估計one-hot儲存量為480GB。\" width=\"1600\" height=\"900\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這頁的例題長度是 30；TA 程式預設長度是 40。算記憶體時先決定是哪個設定。</figcaption></figure><div class=\"math\">\\[\\begin{aligned}N&amp;=200000,\\quad T=30\\\\V&amp;=20000\\\\NTV\\cdot4&amp;=480000000000\\ \\text{bytes}\\end{aligned}\\]</div><p>這是 float32 的密集 one-hot 陣列，按十進位是 480 GB。改存 int32 詞索引，只要 200000×30×4=24 MB。再加一張 20000×128 的 float32 embedding 表，是 10.24 MB。</p><p>查表後若把全部句子的 128 維向量一次展開，仍會有 3.072 GB；mini-batch 讓你一次只物化當批資料。節省來自「存 ID、需要時查表、分批計算」三個實際步驟。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=9\">HW4 官稿第 9 頁</a></p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">memory_parameters</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "embedding-lookup",
+      "title": "用索引查向量，和 one-hot 乘矩陣得到同一列",
+      "html": "<figure><a href=\"assets/slides/ml2017-fall-hw4-slides/page-008.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/ml2017-fall-hw4-slides/page-008.webp\" alt=\"原稿把 tree、flower、orange，dog、rabbit、cat，run、jump 畫成向量群。\" width=\"1600\" height=\"900\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這張圖用相近的向量示意語意關係。實際向量由訓練目標調整，本篇先讓情緒分類 loss 更新它。</figcaption></figure><p>讓 E 的每一列是一個詞向量，形狀 V×d；one-hot uᵢ 的第 i 格是 1。</p><div class=\"math\">\\[e_i=E^\\top u_i=E[i,:]^\\top\\]</div><p>本篇四列、兩維的小表為 [[0.0, 0.0], [0.2, -0.1], [-0.3, 0.4], [0.5, 0.6]]。輸入 [1,2,1] 時，第 1 列被查兩次，因此三個位置得到 [0.2,−0.1]、[−0.3,0.4]、[0.2,−0.1]。位置不同，查到的參數仍相同。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=8\">HW4 官稿第 8 頁</a></p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">embedding_gradient</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "embedding-gradient",
+      "title": "同一個詞出現兩次，兩筆梯度一起更新那一列",
+      "html": "<p>先用平方誤差做一個能手算的查表練習：三個位置的目標向量分別是 [0.1,0.2]、[0,0.1]、[−0.1,0.3]，loss 取各位置誤差平方和的一半。</p><div class=\"math\">\\[\\begin{aligned}L&amp;=\\frac12\\sum_t\\|E[i_t]-y_t\\|^2\\\\\\nabla_{E[1]}L&amp;=[0.1,-0.3]+[0.3,-0.4]\\\\&amp;=[0.4,-0.7]\\end{aligned}\\]</div><p>第 1 列用學習率 0.1 更新後，從 [0.2,−0.1] 變成 [0.16,−0.03]；第 2 列變成 [−0.27,0.37]。沒查到的第 0、3 列維持原值。整組 loss 從 0.265 降到 0.1894。實際 RNN 的上游梯度更長，但「把所有使用位置加回同一列」完全相同。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">embedding_gradient</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "joint-or-pretrained",
+      "title": "詞向量可以先學，也可以跟情緒分類一起學",
+      "html": "<figure><a href=\"assets/slides/ml2017-fall-hw4-slides/page-010.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/ml2017-fall-hw4-slides/page-010.webp\" alt=\"原稿列出Word2vec、CBOW、Skip-gram與joint training兩條詞向量路線。\" width=\"1600\" height=\"900\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原作業允許用提供的語料預先訓練詞向量，也展示把 embedding 接入分類器一起訓練。</figcaption></figure><p>先訓練時，周圍詞提供學習訊號，無標籤句也能用；接入分類器後，還可以繼續依情緒答案調整。共同訓練則直接從句子的分類誤差，沿 LSTM 回到每個詞向量。原作業的資料規則要求 embedding 也由提供的資料建立。</p><p>本篇五模型比較採共同訓練，讓資料流保持清楚；想走預訓練，可接 <a href=\"#/lesson/word-embedding-2016\">詞向量講義</a> 的 CBOW／skip-gram 算例，再把學好的表放進 Embedding。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=3\">HW4 官稿第 3、10 頁</a></p>"
+    },
+    {
+      "id": "sentence-score",
+      "title": "讓順序真的進入計算：三個詞先算一次",
+      "html": "<p>把 LSTM 暫時縮成一個 tanh RNN。詞向量 good=0.8、but=0、hot=−0.6；每步帶著前一步狀態讀下一個詞。</p><div class=\"math\">\\[\\begin{aligned}h_0&amp;=0\\\\h_t&amp;=\\tanh(e_t+0.7h_{t-1}+0.1)\\\\z&amp;=1.2h_3-0.1\\\\p&amp;=\\sigma(z)\\end{aligned}\\]</div><div class=\"table-wrap\"><table><thead><tr><th>詞序</th><th>h₁</th><th>h₂</th><th>h₃</th><th>正面機率</th></tr></thead><tbody><tr><td>good → but → hot</td><td>0.716298</td><td>0.538051</td><td>-0.122742</td><td>0.438490</td></tr><tr><td>hot → but → good</td><td>-0.462117</td><td>-0.219834</td><td>0.632826</td><td>0.659124</td></tr></tbody></table></div><p>第一句最後讀到 hot，得到 0.438490；第二句最後讀到 good，得到 0.659124。這是固定參數的自製小算例。後面會把原 Report 的兩個完整句子送進真正訓練好的模型，直接讀出它們的機率。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">rnn_bptt</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p><figure><a href=\"assets/labs/hw4-2017fall/01-rnn-order.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/labs/hw4-2017fall/01-rnn-order.png\" alt=\"兩種三詞順序的hidden state隨時間變化。\" width=\"1061\" height=\"594\" loading=\"lazy\" decoding=\"async\"></a><figcaption>起點同為0，參數相同；good與hot交換位置後，整條狀態路徑跟著改變。</figcaption></figure>"
+    },
+    {
+      "id": "rnn-backprop",
+      "title": "最後才給答案，前面的詞怎麼收到梯度？",
+      "html": "<p>輸出 logit 的 BCE 導數是 p−y。從最後狀態往回，每經過一次 tanh 就乘 1−h²，每跨一步循環就乘共享的 wₕ。令 δₜ 是 loss 對該步 tanh 輸入的導數：</p><div class=\"math\">\\[\\begin{aligned}\\delta_T&amp;=(p-y)w_o(1-h_T^2)\\\\\\delta_t&amp;=w_h\\delta_{t+1}(1-h_t^2)\\\\\\frac{\\partial L}{\\partial w_h}&amp;=\\sum_{t=1}^T\\delta_t h_{t-1}\\end{aligned}\\]</div><p>第一句的目標設為 0，三步對 wₕ 的貢獻依序為 0、0.184631、0.278851，相加得到 0.463482。共享參數會收下三個使用位置的貢獻。詞向量也沿同一路徑收到誤差；good 若在一句中出現兩次，兩個位置仍回到同一列。</p><p>把三句 good–but–hot、hot–but–good、good–but–good 的目標設為 0、1、1，取平均 BCE，全部八個參數用學習率 0.1 更新一次，loss 由 0.442493 變成 0.430488。程式保留每一步的局部量與完整梯度，可逐項對照。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">rnn_bptt</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "lstm-cell",
+      "title": "LSTM 把「寫入、保留、送出」分開算",
+      "html": "<p>原 TA 用 LSTM。它在 hidden state h 之外保留 cell state c，讓每個維度可以調整舊記憶留下多少、新內容寫進多少。把 xₜ 理解為當下的詞向量：</p><div class=\"math\">\\[\\begin{aligned}i_t&amp;=g(W_ix_t+U_ih_{t-1}+b_i)\\\\f_t&amp;=g(W_fx_t+U_fh_{t-1}+b_f)\\\\\\tilde c_t&amp;=\\tanh(W_cx_t+U_ch_{t-1}+b_c)\\\\o_t&amp;=g(W_ox_t+U_oh_{t-1}+b_o)\\end{aligned}\\]</div><div class=\"math\">\\[\\begin{aligned}c_t&amp;=f_t\\odot c_{t-1}+i_t\\odot\\tilde c_t\\\\h_t&amp;=o_t\\odot\\tanh(c_t)\\end{aligned}\\]</div><p>例如 f 接近 1、新寫入很小時，c 可以把原內容帶很久；遇到轉折詞，網路則可調整接下來的寫入。TA 的 <code>return_sequences=False</code> 把最後的 512 維 h 送到 Dense 層，一句話產生一個情緒分數。</p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA LSTM 模型與Keras 2.0.8 step定義</a></p>"
+    },
+    {
+      "id": "hard-sigmoid",
+      "title": "讀2017原碼時，gate 的 g 要用 hard sigmoid",
+      "html": "<p>Keras 2.0.8 的 LSTM／GRU 預設循環 gate 用下面這條分段線；候選內容與送出的 cell 仍用 tanh。</p><div class=\"math\">\\[g(a)=\\min(1,\\max(0,0.2a+0.5))\\]</div><p>第一步給 x=0.8、h₀=c₀=0，四個線性輸入依 i、f、候選、o 順序為 0.32、0.84、0.48、0.34。因此 i=0.564、f=0.668、候選=0.446244、o=0.568，算出 c=0.251681、h=0.140011。</p><p>若換成標準 sigmoid，同一組權重的 h 會是 0.147748。本篇小算例把兩版並列；後面實訓採 PyTorch LSTM 的 sigmoid gate，config 直接記下這個版本。原 Keras LSTM 另把 forget gate 的初始 bias 設為 1；這也已放進手算的 b_f。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">lstm_gates</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p><figure><a href=\"assets/labs/hw4-2017fall/03-gates.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/labs/hw4-2017fall/03-gates.png\" alt=\"hard sigmoid與sigmoid在相同輸入上的曲線。\" width=\"926\" height=\"594\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原版hard sigmoid在−2.5以下為0、2.5以上為1；標準sigmoid平滑接近兩端。</figcaption></figure>"
+    },
+    {
+      "id": "ta-shapes",
+      "title": "原模型的每一層，輸入輸出長什麼樣？",
+      "html": "<div class=\"table-wrap\"><table><thead><tr><th>層</th><th>輸出形狀（batch=B）</th><th>原設定</th></tr></thead><tbody><tr><td>Input</td><td>B×40</td><td>詞索引</td></tr><tr><td>Embedding</td><td>B×40×128</td><td>20,000列；可訓練；mask_zero=False</td></tr><tr><td>LSTM</td><td>B×512</td><td>input dropout=0.3；recurrent_dropout=0</td></tr><tr><td>Dense</td><td>B×256</td><td>ReLU；kernel L2=0.1</td></tr><tr><td>Dropout</td><td>B×256</td><td>rate=0.3</td></tr><tr><td>Dense</td><td>B×1</td><td>sigmoid</td></tr></tbody></table></div><p>LSTM 裡的 dropout 作用在輸入連接；後面的 Dropout 作用在 256 維 Dense 輸出。推論時按框架的推論模式停用隨機丟棄。原碼也提供 GRU 選項；Keras 2.0.8 的 GRU 是 reset-before 版本，參數與現代常見的 reset-after 版本要依各自公式計算。</p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p>"
+    },
+    {
+      "id": "parameter-count",
+      "title": "四百萬個參數，最多花在哪裡？",
+      "html": "<p>Embedding 就占 20,000×128=2,560,000。LSTM 有四組 input kernel、recurrent kernel 和 bias，所以單一 bias 版本的參數量是：</p><div class=\"math\">\\[\\begin{aligned}n_{\\mathrm{LSTM}}&amp;=4h(d+h+1)\\\\&amp;=4(512)(128+512+1)\\\\&amp;=1312768\\end{aligned}\\]</div><div class=\"table-wrap\"><table><thead><tr><th>部分</th><th>參數數</th></tr></thead><tbody><tr><td>Embedding</td><td>2,560,000</td></tr><tr><td>LSTM</td><td>1,312,768</td></tr><tr><td>512→256 Dense</td><td>131,328</td></tr><tr><td>256→1 Dense</td><td>257</td></tr><tr><td>總數</td><td>4,004,353</td></tr></tbody></table></div><p>改成原版 GRU，三組 gate 的 recurrent 部分為 984,576，全模型為 3,676,161。PyTorch LSTM 分開保存 input 與 recurrent bias；同樣 hidden=512 時會再多 2,048 個 bias。算例檔把各個矩陣形狀也列出來。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">memory_parameters</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p>"
+    },
+    {
+      "id": "binary-loss",
+      "title": "機率0.95配正面標籤，這筆誤差是多少？",
+      "html": "<p>原圖最後的 0.95 是正面機率。標籤 y=1 時，binary cross-entropy 是 −log(0.95)=0.051293；若相同機率配到負面標籤，loss 就會是 −log(0.05)，推動模型往相反方向調整。</p><div class=\"math\">\\[\\begin{aligned}\\ell(z,y)&amp;=-y\\log p-(1-y)\\log(1-p)\\\\p&amp;=\\sigma(z)\\\\\\frac{\\partial \\ell}{\\partial z}&amp;=p-y\\end{aligned}\\]</div><p>對 batch 取平均，梯度也除以 batch 大小。程式從 logits 使用穩定的形式：</p><div class=\"math\">\\[\\ell(z,y)=\\max(z,0)-zy+\\log(1+e^{-|z|})\\]</div><p>例如 z=−1000、y=1 時仍直接得到 loss=1000。這讓你能保留極端錯誤的大小，並繼續反傳。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=5\">HW4 官稿第 5 頁</a></p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">bce_regularization</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "regularization",
+      "title": "L2 加在哪個矩陣，就更新哪個矩陣",
+      "html": "<p>原碼在 Dense256 的 kernel 上加 <code>l2(0.1)</code>。Keras 2.0.8 的定義是 λ∑W²，因此這一項的梯度是 2λW。它會加在分類 BCE 上，不會自動套到所有 embedding、bias 或 LSTM 參數。</p><div class=\"math\">\\[\\begin{aligned}L&amp;=\\frac1B\\sum_{b=1}^B\\ell_b+\\lambda\\|W\\|_F^2\\\\\\nabla_WL_{\\mathrm{reg}}&amp;=2\\lambda W\\end{aligned}\\]</div><p>小例的 W=[ [0.2,−0.3], [0.4,0.1] ]，λ=0.1，平方和 0.30，所以正則項 0.03。三筆平均 BCE=0.340178，加起來 0.370178。後面現代小模型改用 λ=0.0001，完整設定和原 TA 值並列，實測數字按各自設定解讀。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">bce_regularization</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p>"
+    },
+    {
+      "id": "adam-version",
+      "title": "Adam 的狀態要跟權重一起理解",
+      "html": "<p>Adam 為每個參數累積梯度的一階與二階移動平均。設 β₁=0.9、β₂=0.999，前一步狀態為 0：</p><div class=\"math\">\\[\\begin{aligned}m_t&amp;=\\beta_1m_{t-1}+(1-\\beta_1)g_t\\\\v_t&amp;=\\beta_2v_{t-1}+(1-\\beta_2)g_t^2\\\\\\eta_t&amp;=\\eta\\frac{\\sqrt{1-\\beta_2^t}}{1-\\beta_1^t}\\\\\\theta_t&amp;=\\theta_{t-1}-\\eta_t\\frac{m_t}{\\sqrt{v_t}+\\epsilon}\\end{aligned}\\]</div><p>上式按 Keras 2.0.8 的 ε 位置寫。第一步 g=0.2、η=0.001、ε=10⁻⁸，扣掉約 0.0009999984。若把 ε 放在 bias-corrected √v̂ 的分母，對一般梯度很接近，對 10⁻⁹ 的小梯度則會明顯不同；算例保留兩版。</p><p>載回較早的 weights 時，若繼續沿用較晚的 m、v 和步數，接下來就是「較早權重＋較晚動量」的更新。本篇延長訓練把 weights、Adam state 和 step 一起載回，兩組對照採同一規則。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">adam</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA Adam與save_weights_only流程</a></p>"
+    },
+    {
+      "id": "bow-counts",
+      "title": "詞袋模型先回答「每個詞出現幾次」",
+      "html": "<figure><a href=\"assets/slides/ml2017-fall-hw4-slides/page-011.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/ml2017-fall-hw4-slides/page-011.webp\" alt=\"原稿用John、Mary與movies兩句話，展示固定詞彙表的詞頻向量。\" width=\"1600\" height=\"900\" loading=\"lazy\" decoding=\"async\"></a><figcaption>兩句話都投影到同一個十維表；movies 在第一句出現兩次，第二句沒有，所以對應格為 2 與 0。</figcaption></figure><div class=\"table-wrap\"><table><thead><tr><th>詞</th><th>john</th><th>likes</th><th>to</th><th>watch</th><th>movies</th><th>also</th><th>football</th><th>games</th><th>mary</th><th>too</th></tr></thead><tbody><tr><td>第一句</td><td>1</td><td>2</td><td>1</td><td>1</td><td>2</td><td>0</td><td>0</td><td>0</td><td>1</td><td>1</td></tr><tr><td>第二句</td><td>1</td><td>1</td><td>1</td><td>1</td><td>0</td><td>1</td><td>1</td><td>1</td><td>0</td><td>0</td></tr></tbody></table></div><p>把這個向量送入 Dense 網路就能分類。原 TA 的 <code>to_bow</code> 雖然印出「tfidf」，真正呼叫的是 <code>texts_to_matrix(..., mode=\"count\")</code>，所以這裡讀作出現次數。當程式文字與計算參數不一致，沿實際傳入的 mode 追結果最直接。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=11\">HW4 官稿第 11 頁</a></p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p>"
+    },
+    {
+      "id": "bow-same-input",
+      "title": "原Report兩句話，在詞袋座標裡完全重合",
+      "html": "<p>這兩句都有 today、is、a、good、day、逗號、but、it、hot，其中 is 各兩次，其餘各一次。把位置資訊拿掉後，得到同一個計數向量。</p><div class=\"table-wrap\"><table><thead><tr><th>固定詞順序</th><th>,</th><th>a</th><th>but</th><th>day</th><th>good</th><th>hot</th><th>is</th><th>it</th><th>today</th></tr></thead><tbody><tr><td>第一句</td><td>1</td><td>1</td><td>1</td><td>1</td><td>1</td><td>1</td><td>2</td><td>1</td><td>1</td></tr><tr><td>第二句</td><td>1</td><td>1</td><td>1</td><td>1</td><td>1</td><td>1</td><td>2</td><td>1</td><td>1</td></tr></tbody></table></div><p>對固定權重、以推論模式執行的詞袋分類器，相同輸入就得到相同輸出。手算的線性頭給兩句同樣 0.684602；本篇真正訓練的 Dense 詞袋模型則給同樣 0.607683。RNN 保留 token 的順序，因此有機會學到不同分數。</p><p>要讓詞袋路線也看見局部順序，可以把連續詞組做成額外特徵，例如 good day、is hot；本篇原對照保持 unigram count，讓你清楚看到這次輸入裡保存了哪些資訊。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=11\">HW4 官稿第 11、22 頁</a></p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">bow_order</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "ta-file-map",
+      "title": "把TA程式讀成一條能跟得上的資料流",
+      "html": "<p>官方 HTML 有 16 個程式區塊。DataManager 負責讀檔、詞表、序列化、切分與挑 pseudo labels；simpleRNN 負責模型；main 依 train、semi、test 進入三條路。</p><div class=\"table-wrap\"><table><thead><tr><th>步驟</th><th>原程式實際做什麼</th></tr></thead><tbody><tr><td>讀資料</td><td>train只加有標籤；semi加有標籤與無標籤</td></tr><tr><td>詞表</td><td>有load_model就讀token.pk；否則對DataManager中所有資料fit</td></tr><tr><td>輸入</td><td>用同一tokenizer轉ID，再pad到max_length</td></tr><tr><td>模型</td><td>建構新網路，若指定load_model就載入model.h5權重</td></tr><tr><td>train</td><td>切前10%驗證，fit最多20epochs，保存val_acc最佳</td></tr><tr><td>semi</td><td>整池預測→挑高信心→與原訓練集拼接→fit2epochs，重複10輪</td></tr><tr><td>test</td><td>讀測試檔與輸出預測兩處留給學生完成</td></tr></tbody></table></div><p>tokenizer 是在 split_data 之前 fit；原 train 路徑因此用到整份有標籤文字的詞頻，再把前段留下驗證。若 semi 沒載既有 tokenizer，它還會把當時加入的無標籤文字一起計詞頻。本篇現代實驗改成先切資料、再只從訓練文字建詞表，這項設定在後面的實驗表明列。</p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p>"
+    },
+    {
+      "id": "ta-validation",
+      "title": "原驗證集就是最前面的10%",
+      "html": "<p>split_data 先算 val_size=int(N×ratio)，回傳 X[val_size:] 作訓練，X[:val_size] 作驗證。預設 ratio=0.1；若讀完整 200,000 筆，就是前 20,000 筆驗證、後 180,000 筆訓練。這一步沒有先 shuffle。</p><pre><code>val_size = int(len(X) * 0.1)\ntrain_X, train_y = X[val_size:], y[val_size:]\nvalid_X, valid_y = X[:val_size], y[:val_size]</code></pre><p>model.fit 之後的預設 shuffle 會打亂訓練批次順序，驗證集成員仍是前面留下的那一段。想比較兩種分詞或模型，先把 split 索引保存，再讓各模型共用它，觀察到的差別就比較容易追到模型設定。</p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p>"
+    },
+    {
+      "id": "ta-cli-details",
+      "title": "幾個改旗標時會碰到的原碼細節",
+      "html": "<div class=\"table-wrap\"><table><thead><tr><th>原碼位置</th><th>實際效果／改法</th></tr></thead><tbody><tr><td>--learning_rate</td><td>parser接收了值，但模型寫Adam()；要讓旗標生效，須傳入Adam(lr=args.learning_rate)。預設兩者都是0.001。</td></tr><tr><td>--batch_size</td><td>原parser的type=float；明確傳值會得到浮點數。實作改為int。</td></tr><tr><td>--loss_function</td><td>預設binary_crossentropy配Dense(1,sigmoid)與0/1標籤。</td></tr><tr><td>categorical分支</td><td>main未呼叫to_category，輸出仍是一維；若採兩類categorical流程，要一起改兩維輸出與兩類標籤。</td></tr><tr><td>utils.util</td><td>DataManager放在utils/util.py，和原import路徑一致。</td></tr><tr><td>GPU session</td><td>原TF1.3用session限制GPU記憶體比例0.3；本篇CPU實驗由config指定threads。</td></tr></tbody></table></div><p>原環境列 Python 3.5 以上、TensorFlow 1.3、Keras 2.0.8，也允許當時的 PyTorch 與 gensim／GloVe 路線。讀原碼時保留版本，再用本篇已執行的現代腳本逐步重做相同任務。</p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=3\">HW4 官稿第 3 頁</a></p>"
+    },
+    {
+      "id": "early-stopping",
+      "title": "patience=3，在這個版本實際何時停止？",
+      "html": "<p>Keras 2.0.8 的 EarlyStopping 在沒有改善時先檢查 wait 是否已達 patience，再增加 wait。用下面一串驗證準確率跟一次，就能看出停止點。</p><div class=\"table-wrap\"><table><thead><tr><th>epoch</th><th>val_acc</th><th>本輪後wait</th><th>是否停止</th></tr></thead><tbody><tr><td>1</td><td>0.7</td><td>0</td><td>否</td></tr><tr><td>2</td><td>0.73</td><td>0</td><td>否</td></tr><tr><td>3</td><td>0.73</td><td>1</td><td>否</td></tr><tr><td>4</td><td>0.72</td><td>2</td><td>否</td></tr><tr><td>5</td><td>0.71</td><td>3</td><td>否</td></tr><tr><td>6</td><td>0.7</td><td>4</td><td>是</td></tr></tbody></table></div><p>第 2 輪的 0.73 是最佳；第 3 輪平手也算沒有嚴格改善。第 6 輪進來時 wait 已是 3，於是停止。假定第 7 輪的 0.74 原本可能出現，這次流程也不會跑到它。這個停止點依 2.0.8 的原始碼計算。</p><p>ModelCheckpoint 同樣採嚴格改善才存，並且只存 weights。最終拿來預測的是所選最佳權重，和最後完成的 epoch 可以不同。</p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">callbacks</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "self-training-loop",
+      "title": "把模型的判斷再放回訓練集",
+      "html": "<figure><a href=\"assets/slides/ml2017-fall-hw4-slides/page-012.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/ml2017-fall-hw4-slides/page-012.webp\" alt=\"原稿以未標記句子和高信心預測示意self-training。\" width=\"1600\" height=\"900\" loading=\"lazy\" decoding=\"async\"></a><figcaption>投影片用正面機率大於 0.8 作概念例子；TA 預設 threshold=0.1，實際挑 p&lt;0.1 或 p&gt;0.9 的兩端。</figcaption></figure><p>原 TA 先載入已訓練的模型，再走十輪。每輪用當下模型預測整個無標籤池，挑出兩端機率的句子，將 p&gt;0.5 寫成標籤 1，其餘為 0。把本輪 pseudo data 接在原 X、Y 前面，訓練兩個 epochs，再載回目前保存的最佳權重。</p><pre><code>for round_id in range(10):\n    p = model.predict(all_unlabeled, batch_size=1024)\n    selected = (p &lt; 0.1) | (p &gt; 0.9)\n    pseudo_y = (p[selected] &gt; 0.5).astype(&#x27;int32&#x27;)\n    round_X = concatenate([all_unlabeled[selected], original_X])\n    round_y = concatenate([pseudo_y, original_y])\n    model.fit(round_X, round_y, epochs=2, ...)\n    model.load_weights(best_path)</code></pre><p>每輪重新挑整池、重新配標籤，並與同一份原始 X、Y 拼接；下一輪使用新的 pseudo 集合。某一句這輪被選到，下輪可能移出，也可能換標籤。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=12\">HW4 官稿第 12 頁</a></p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p>"
+    },
+    {
+      "id": "threshold-boundary",
+      "title": "p=0.9 恰好在邊界，原程式會選它嗎？",
+      "html": "<p>threshold=0.1 的比較是嚴格小於與大於，所以 0.1、0.9 都排除。把機率逐個列出，就能看見邊界影響。</p><div class=\"table-wrap\"><table><thead><tr><th>索引（從0數）</th><th>p</th><th>是否入選</th><th>pseudo標籤</th></tr></thead><tbody><tr><td>0</td><td>0.05</td><td>是</td><td>0</td></tr><tr><td>1</td><td>0.1</td><td>否</td><td>—</td></tr><tr><td>2</td><td>0.10001</td><td>否</td><td>—</td></tr><tr><td>3</td><td>0.5</td><td>否</td><td>—</td></tr><tr><td>4</td><td>0.89999</td><td>否</td><td>—</td></tr><tr><td>5</td><td>0.9</td><td>否</td><td>—</td></tr><tr><td>6</td><td>0.90001</td><td>是</td><td>1</td></tr><tr><td>7</td><td>0.98</td><td>是</td><td>1</td></tr></tbody></table></div><p>這組挑出 0、6、7 三筆，標籤為 0、1、1。算例另外設定了隱藏真值，三筆只有一筆正確；threshold=0.2 反而挑到七筆、五筆正確。這個自製例子讓你練習把「模型機率」和「對真標籤的命中率」分開量測；實驗段會在有真標籤的 heldout 集做同樣診斷。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">self_training_selection</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "pseudo-loss-weight",
+      "title": "拼接資料後，真標籤還占幾成loss？",
+      "html": "<p>若每筆 loss 都同權重、最後取整個集合平均，真資料與 pseudo data 各自占多少，直接由筆數決定。</p><div class=\"math\">\\[\\begin{aligned}L_{\\mathrm{concat}}&amp;=\\frac{N_r}{N_r+N_u}\\bar L_r\\\\&amp;\\quad+\\frac{N_u}{N_r+N_u}\\bar L_u\\end{aligned}\\]</div><p>小例有 2 筆真標籤、6 筆 pseudo，所以權重是 1/4 和 3/4，平均 loss=0.129724。若改為先各自取平均，再算 L̄_r+0.5L̄_u，得到 0.328074；真標籤梯度的比例也跟著變。</p><p>原 TA 使用直接拼接。本篇自我訓練也採這個方式，並保存每輪的入選數，讓你算出有效權重。要調整兩群影響力，可以另外明設 λ，再分別平均兩群 loss；這是下一個可改的實驗參數。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">pseudo_weighting</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p>"
+    },
+    {
+      "id": "semi-callback-state",
+      "title": "十次fit，哪些狀態會重設，哪些會留下？",
+      "html": "<p>原碼把 callbacks 建在十輪迴圈外。EarlyStopping 每次 fit 開始都重設自己的 best 和 wait；每次只跑兩個 epochs，因此 patience=3 在這段短 fit 裡不會觸發。ModelCheckpoint 的 best 則跨這十次 fit 保留。</p><p>第一次進 semi 時，新的 ModelCheckpoint.best 從 −∞ 開始，沒有先把載入的 supervised baseline 驗證分數放進比較。因此第一次 semi 儲存的 best 是這次 semi 訓練過程中見到的最佳值。後面各輪才延續這個門檻。</p><p>每輪結尾 load_weights 只回復網路權重，Adam 的動量與步數仍是本輪訓練後的狀態。後面現代教學實驗則把 baseline 納入候選，並把權重與 optimizer state 一起保存、一起回復；semi 和純監督延長對照都沿用同一條規則。</p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">callbacks</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "complete-testing",
+      "title": "把兩個TODO補成可執行的測試流程",
+      "html": "<p>TA 分別留了「讀測試資料」和「產生測試輸出」兩個 TODO。完整流程是：讀 id,text → 載入訓練時的 tokenizer／詞表 → 相同分詞與 padding → 載入指定 weights → 推論機率 → 以門檻寫 id,label。</p><figure><a href=\"assets/slides/ml2017-fall-hw4-slides/page-016.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/ml2017-fall-hw4-slides/page-016.webp\" alt=\"原稿要求CSV標頭為id,label，下方逐題列出0或1。\" width=\"1600\" height=\"900\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原題ID從0開始。程式保留輸入中的ID；本篇另外用17、2、400這組非連號例子檢查輸出順序。</figcaption></figure><pre><code>id,label\n17,1\n2,0\n400,1</code></pre><p>本篇以 p≥0.5 判正面。這是輸出判斷的平手機制；挑 pseudo label 的兩端嚴格門檻另行定義。完整 200,000 筆官方 test 已由保存的模型產生 CSV，後面的 Notebook 可以用小檔重新執行相同介面。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=16\">HW4 官稿第 16 頁</a></p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">accuracy_submission</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "original-data",
+      "title": "這次實驗，資料從哪裡來？",
+      "html": "<p>有標籤的 200,000 句從 2017 公開保存的兩份原始 DataFrame 記錄重建，依原索引合回完整順序；測試檔沿 2017 保存的 testing_data.txt。兩者又與後續官方保存檔逐列對照。無標籤檔採後續官方保留的 1,178,614 句，原2017投影片顯示的十行也逐句對上。</p><p>先讀全部有標籤資料，會看到 100,045 筆正面、99,955 筆負面；相同文字有重複，也有 133 組文字被配上兩種標籤。本篇抽樣前保留每段相同文字的首次出現，移除這133組互相衝突的文字，再以seed17切資料。完整原檔仍保留，原始索引也寫進每個split。</p><div class=\"table-wrap\"><table><thead><tr><th>教學用途</th><th>筆數</th><th>取法</th></tr></thead><tbody><tr><td>訓練</td><td>20,000</td><td>一致標籤的去重原句</td></tr><tr><td>驗證</td><td>4,000</td><td>與訓練文字互斥</td></tr><tr><td>保留測試</td><td>4,000</td><td>與前兩組文字互斥</td></tr><tr><td>無標籤池</td><td>20,000</td><td>排除所有有標籤原句及池內重複</td></tr></tbody></table></div><p>詞表只從這 20,000 筆訓練文字建立。<a href=\"sources/notes/20261121-ml2017fall-hw4-full-data-provenance.json\">資料來源記錄</a> 保存取得方式與版本；<a href=\"assets/labs/hw4-2017fall/training/raw-subsets.json\">抽樣原句</a> 可直接找回每一筆。</p><p class=\"source-note\">本篇實跑：<a href=\"assets/labs/hw4-2017fall/training/summary.json\">五模型結果</a>、<a href=\"assets/labs/hw4-2017fall/training/config.json\">設定</a>、<a href=\"assets/labs/hw4-2017fall/sentiment_lab.py\">完整訓練與推論程式</a>。</p>"
+    },
+    {
+      "id": "lab-design",
+      "title": "五組實驗，各自回答一個問題",
+      "html": "<div class=\"table-wrap\"><table><thead><tr><th>模型</th><th>輸入／更新</th><th>比較目的</th></tr></thead><tbody><tr><td>RNN keep</td><td>保留標點，6epochs</td><td>基礎情緒分類</td></tr><tr><td>RNN drop</td><td>移除標點，同初始化與六份batch順序</td><td>標點的影響</td></tr><tr><td>BoW</td><td>相同詞表的完整句子count，6epochs</td><td>詞頻已能解決多少</td></tr><tr><td>RNN semi</td><td>從keep最佳模型接600次更新，加入pseudo</td><td>無標籤資料的影響</td></tr><tr><td>RNN control</td><td>從相同模型接600次更新，只用真標籤</td><td>額外訓練時間的對照</td></tr></tbody></table></div><p>RNN 是 6,000×32 embedding → hidden48 LSTM → Dense32 ReLU →一維logit，共209,345個參數；BoW是6000維count → Dense32 ReLU →logit，共192,065個參數。兩者用Adam 0.001、batch128、Dense kernel L2=0.0001、gradient clipping=5，沒有dropout。</p><p>RNN保留pre padding／pre truncation到40步，PAD可訓練且沒有mask；gate採PyTorch sigmoid。BoW使用整句已知詞的count，因此沒有40詞截斷。這是一組明確縮小的現代教學實驗，原TA的20,000詞、128維embedding、512隱狀態等設定留在前面的原碼表。</p><p class=\"source-note\">本篇實跑：<a href=\"assets/labs/hw4-2017fall/training/summary.json\">五模型結果</a>、<a href=\"assets/labs/hw4-2017fall/training/config.json\">設定</a>、<a href=\"assets/labs/hw4-2017fall/sentiment_lab.py\">完整訓練與推論程式</a>。</p>"
+    },
+    {
+      "id": "lab-learning",
+      "title": "先看學習曲線，再讀最佳模型",
+      "html": "<figure><a href=\"assets/labs/hw4-2017fall/04-base-learning.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/labs/hw4-2017fall/04-base-learning.png\" alt=\"三個基礎模型的訓練與驗證準確率，以及驗證BCE。\" width=\"1480\" height=\"580\" loading=\"lazy\" decoding=\"async\"></a><figcaption>虛線是訓練準確率，實線是驗證準確率；step 0 是初始化，其餘各點用該步更新後的權重重新推論。三個基礎模型各跑942次更新。</figcaption></figure><p>BoW在第2個epoch、step314得到最高驗證準確率；後面訓練準確率仍提高，驗證表現已沒有跟上。RNN keep到第6個epoch仍有改善，最佳點是step942；RNN drop則停留在step785。</p><p>實作每次都用嚴格較高的validation accuracy替換best，平手保留先前模型。所有run都保存initial、step1、best和last；選模完成後，再用best評估保留測試集。</p><p class=\"source-note\">本篇實跑：<a href=\"assets/labs/hw4-2017fall/training/summary.json\">五模型結果</a>、<a href=\"assets/labs/hw4-2017fall/training/config.json\">設定</a>、<a href=\"assets/labs/hw4-2017fall/sentiment_lab.py\">完整訓練與推論程式</a>。</p>"
+    },
+    {
+      "id": "lab-results",
+      "title": "這次詞袋模型的整體分數最高",
+      "html": "<div class=\"table-wrap\"><table><thead><tr><th>模型</th><th>最佳step</th><th>訓練acc</th><th>驗證acc</th><th>保留測試acc</th><th>測試BCE</th></tr></thead><tbody><tr><td>rnn-keep</td><td>942</td><td>81.975%</td><td>74.775%</td><td>74.025%</td><td>0.546946</td></tr><tr><td>rnn-drop</td><td>785</td><td>80.910%</td><td>74.400%</td><td>72.750%</td><td>0.556122</td></tr><tr><td>bow</td><td>314</td><td>82.330%</td><td>76.950%</td><td>75.800%</td><td>0.510674</td></tr><tr><td>rnn-semi</td><td>550</td><td>85.225%</td><td>75.400%</td><td>73.450%</td><td>0.613749</td></tr><tr><td>rnn-control</td><td>400</td><td>85.470%</td><td>75.675%</td><td>73.400%</td><td>0.581095</td></tr></tbody></table></div><figure><a href=\"assets/labs/hw4-2017fall/05-model-results.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/labs/hw4-2017fall/05-model-results.png\" alt=\"五個validation選出的模型在三個資料split的準確率與heldout BCE。\" width=\"1478\" height=\"581\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖每組都使用該模型自己的validation最佳checkpoint；右圖BCE越低越好。semi／control的step指從基礎RNN後額外執行的更新數。</figcaption></figure><p>BoW在這4,000筆保留測試答對3,032筆，75.8%；RNN keep答對2,961筆，74.025%。因此這次資料與設定下，詞頻已提供很強的分類訊號。接著看原Report的兩句順序例子，會看到另一種差異：整體分數較高的BoW，仍把同一袋詞送到完全相同的位置。</p><p class=\"source-note\">本篇實跑：<a href=\"assets/labs/hw4-2017fall/training/summary.json\">五模型結果</a>、<a href=\"assets/labs/hw4-2017fall/training/config.json\">設定</a>、<a href=\"assets/labs/hw4-2017fall/sentiment_lab.py\">完整訓練與推論程式</a>。</p>"
+    },
+    {
+      "id": "lab-report-sentences",
+      "title": "把原Report兩個完整句子送進五個模型",
+      "html": "<p>第一句是 <em>today is a good day, but it is hot</em>；第二句是 <em>today is hot, but it is a good day</em>。下列都是模型實際輸出的正面機率。</p><div class=\"table-wrap\"><table><thead><tr><th>模型</th><th>第一句</th><th>第二句</th></tr></thead><tbody><tr><td>rnn-keep</td><td>0.408834</td><td>0.717461</td></tr><tr><td>rnn-drop</td><td>0.422554</td><td>0.781378</td></tr><tr><td>bow</td><td>0.607683</td><td>0.607683</td></tr><tr><td>rnn-semi</td><td>0.440369</td><td>0.741927</td></tr><tr><td>rnn-control</td><td>0.357775</td><td>0.574864</td></tr></tbody></table></div><figure><a href=\"assets/labs/hw4-2017fall/06-report-queries.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/labs/hw4-2017fall/06-report-queries.png\" alt=\"相同詞袋的兩個原Report句子在五模型下的正面機率。\" width=\"1042\" height=\"563\" loading=\"lazy\" decoding=\"async\"></a><figcaption>橫線是0.5決策門檻。BoW兩根柱完全相同；四個RNN版本都把第二句的正面機率設得較高。</figcaption></figure><p>RNN keep給第一句0.408834、第二句0.717461，兩句跨過不同側的門檻。這個例子可以沿hidden state的逐步更新理解：最後狀態受前後順序影響。BoW兩句皆0.607683，因為count向量完全一樣。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=22\">HW4 官稿第 22 頁</a></p><p class=\"source-note\">本篇實跑：<a href=\"assets/labs/hw4-2017fall/training/summary.json\">五模型結果</a>、<a href=\"assets/labs/hw4-2017fall/training/config.json\">設定</a>、<a href=\"assets/labs/hw4-2017fall/sentiment_lab.py\">完整訓練與推論程式</a>。</p>"
+    },
+    {
+      "id": "lab-punctuation",
+      "title": "問號與驚嘆號留下來後，模型用了它們嗎？",
+      "html": "<p>兩個RNN共用相同詞表、初始權重與每個epoch的訓練列順序，只在encode時決定是否保留標點。保留標點的heldout accuracy為74.025%；移除標點為72.75%。在這個配對實驗，保留標點版多答對51筆。</p><figure><a href=\"assets/labs/hw4-2017fall/07-punctuation.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/labs/hw4-2017fall/07-punctuation.png\" alt=\"保留與移除標點的RNN對this is good三種標點版本輸出機率。\" width=\"1180\" height=\"580\" loading=\"lazy\" decoding=\"async\"></a><figcaption>移除標點的模型把三句都編成同一個序列，三次輸出同為0.853975；保留版依!、?或沒有標點，分別給0.958597、0.898177、0.920122。</figcaption></figure><p>資料處理後也有少數空序列：keep的heldout有8筆，drop有13筆。這些輸入全是padding，模型仍會依PAD向量與bias算出分數。<a href=\"assets/labs/hw4-2017fall/training/data-report.json\">資料統計</a> 同時列出各split的空序列與截斷數，方便你在修改tokenizer時一起看。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=22\">HW4 官稿第 22 頁</a></p><p class=\"source-note\">本篇實跑：<a href=\"assets/labs/hw4-2017fall/training/summary.json\">五模型結果</a>、<a href=\"assets/labs/hw4-2017fall/training/config.json\">設定</a>、<a href=\"assets/labs/hw4-2017fall/sentiment_lab.py\">完整訓練與推論程式</a>。</p>"
+    },
+    {
+      "id": "lab-pseudo-rounds",
+      "title": "三輪pseudo labels，實際選進來多少句？",
+      "html": "<p>本篇以RNN keep最佳模型作起點，三輪都重新預測同一個20,000句池。每輪先載回該組目前的validation最佳checkpoint，包含Adam state，再挑p&lt;0.1或p&gt;0.9。每輪固定200次更新，batch128。</p><div class=\"table-wrap\"><table><thead><tr><th>輪次</th><th>teacher的額外step</th><th>負pseudo</th><th>正pseudo</th><th>本輪總數</th></tr></thead><tbody><tr><td>1</td><td>0</td><td>2164</td><td>3655</td><td>5819</td></tr><tr><td>2</td><td>150</td><td>3068</td><td>5986</td><td>9054</td></tr><tr><td>3</td><td>400</td><td>3947</td><td>6254</td><td>10201</td></tr></tbody></table></div><figure><a href=\"assets/labs/hw4-2017fall/08-pseudo-pool.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/labs/hw4-2017fall/08-pseudo-pool.png\" alt=\"三輪選入的pseudo labels數量與整池預測機率直方圖。\" width=\"1480\" height=\"580\" loading=\"lazy\" decoding=\"async\"></a><figcaption>入選數從5819增加到9054、10201；右圖每輪都包含完整20000句。虛線標出0.1與0.9門檻，兩端以嚴格比較選取。</figcaption></figure><p>每輪把真實20,000筆與本輪pseudo拼成新集合，隨機等機率抽batch。因此pseudo在集合中約占22.54%、31.16%、33.78%。標籤數量增加的同時，它們在平均loss裡的比重也增加。</p><p class=\"source-note\">本篇實跑：<a href=\"assets/labs/hw4-2017fall/training/summary.json\">五模型結果</a>、<a href=\"assets/labs/hw4-2017fall/training/config.json\">設定</a>、<a href=\"assets/labs/hw4-2017fall/sentiment_lab.py\">完整訓練與推論程式</a>。</p>"
+    },
+    {
+      "id": "lab-matched-control",
+      "title": "多跑600步本身會帶來什麼變化？",
+      "html": "<p>為了讀出pseudo資料的作用，另做一組只用原真標籤的延長訓練。兩組都從相同的RNN keep最佳權重及Adam state開始，採相同三輪×200次更新、同樣每50步評估，且每輪開始都回到各自validation最佳狀態。</p><figure><a href=\"assets/labs/hw4-2017fall/09-extension-learning.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/labs/hw4-2017fall/09-extension-learning.png\" alt=\"加入pseudo與純真標籤延長600步的validation accuracy和BCE曲線。\" width=\"1480\" height=\"580\" loading=\"lazy\" decoding=\"async\"></a><figcaption>額外step0就是基礎模型。兩條虛直線標出第1、2輪結束；下一輪按各自最佳checkpoint開始，故曲線反映的是這套回載規則。</figcaption></figure><p>semi最高驗證準確率75.4%，control為75.675%；保留測試則是73.45%與73.4%，相差兩筆。兩者都低於原基礎模型的74.025%。這次可直接寫進Report的結果是：額外訓練提高了所選validation accuracy，heldout沒有跟著提高；加入這批pseudo也沒有帶來明顯優勢。</p><p>完整trace、每輪抽樣索引、teacher checkpoint與pseudo機率都保留，能往下追是哪一批、哪個標籤參與更新。</p><p class=\"source-note\">本篇實跑：<a href=\"assets/labs/hw4-2017fall/training/summary.json\">五模型結果</a>、<a href=\"assets/labs/hw4-2017fall/training/config.json\">設定</a>、<a href=\"assets/labs/hw4-2017fall/sentiment_lab.py\">完整訓練與推論程式</a>。</p>"
+    },
+    {
+      "id": "lab-confidence",
+      "title": "機率越來越靠兩端，答對率有一起提高嗎？",
+      "html": "<p>在有真標籤的4,000筆heldout上，取同樣p&lt;0.1或p&gt;0.9條件，直接量測高信心預測的命中率。</p><div class=\"table-wrap\"><table><thead><tr><th>模型</th><th>高信心筆數</th><th>答對筆數</th><th>實際命中率</th><th>平均信心</th></tr></thead><tbody><tr><td>rnn-keep</td><td>1150</td><td>1024</td><td>89.04%</td><td>94.57%</td></tr><tr><td>rnn-drop</td><td>833</td><td>751</td><td>90.16%</td><td>94.04%</td></tr><tr><td>bow</td><td>652</td><td>602</td><td>92.33%</td><td>94.55%</td></tr><tr><td>rnn-semi</td><td>2053</td><td>1749</td><td>85.19%</td><td>96.36%</td></tr><tr><td>rnn-control</td><td>1758</td><td>1520</td><td>86.46%</td><td>95.59%</td></tr></tbody></table></div><figure><a href=\"assets/labs/hw4-2017fall/10-confidence.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/labs/hw4-2017fall/10-confidence.png\" alt=\"以heldout標籤核對模型信心，畫出各信心區間的平均機率與實際命中率。\" width=\"945\" height=\"594\" loading=\"lazy\" decoding=\"async\"></a><figcaption>灰線是信心與命中率相等。semi在每個區間的點都落在灰線下方，尤其高信心一端比基礎RNN更偏離。</figcaption></figure><p>基礎RNN有1,150筆高信心預測，答對1,024筆，89.04%；semi擴大到2,053筆，實際答對率降到85.19%，平均信心卻提高到96.36%。這個觀察和較高的heldout BCE相呼應：更新把部分錯誤答案也推得更有把握。</p><p>這裡用heldout真標籤作診斷，沒有把它們送回pseudo訓練。實際無標籤池只有模型給的機率，後續可改門檻、pseudo loss權重，再用validation選擇設定。</p><p class=\"source-note\">本篇實跑：<a href=\"assets/labs/hw4-2017fall/training/summary.json\">五模型結果</a>、<a href=\"assets/labs/hw4-2017fall/training/config.json\">設定</a>、<a href=\"assets/labs/hw4-2017fall/sentiment_lab.py\">完整訓練與推論程式</a>。</p>"
+    },
+    {
+      "id": "lab-errors",
+      "title": "看一個原句，讀出模型容易抓錯的線索",
+      "html": "<p>heldout原索引158325的句子是 <em>thank you so much sweetie for destroying my day !</em>，原標籤為0。RNN keep卻給正面機率0.986816，semi更提高到0.996225。原句的感謝語氣與後半句有反差。再查實際詞表，destroying 超出這次的6,000詞表而被略過；keep與semi收到的已知詞依序為 <code>thank you so much sweetie for my day !</code>，ID為[167,12,23,95,1382,14,9,38,3]，前面再補31個PAD。這個錯例先揭露的是關鍵詞在編碼階段消失，接著才是模型對剩下輸入給出的高信心分數。</p><p>另一句 <em>my german homework sucks</em> 在資料中標為1；RNN keep給0.014636、semi給0.000988。這筆可以看出原標籤本身也值得逐句檢視。此處保留來源標籤照算分數，讓你能同時看到模型輸出和實際資料內容。</p><figure><a href=\"assets/labs/hw4-2017fall/11-confusion.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/labs/hw4-2017fall/11-confusion.png\" alt=\"RNN keep、BoW與RNN semi在4000筆heldout的完整混淆矩陣。\" width=\"1480\" height=\"538\" loading=\"lazy\" decoding=\"async\"></a><figcaption>列是真標籤、欄是預測；左上和右下為答對。semi相較keep多答對105筆負面，卻少答對128筆正面，總答對數減少23筆。</figcaption></figure><p>錯例檔保留heldout列號、原200,000筆中的索引、原句、原標籤與機率。可從 <a href=\"assets/labs/hw4-2017fall/figure-data.json\">error_examples</a> 找到更多例子，再決定要檢查分詞、截斷、標籤或模型。</p><p class=\"source-note\">本篇實跑：<a href=\"assets/labs/hw4-2017fall/training/summary.json\">五模型結果</a>、<a href=\"assets/labs/hw4-2017fall/training/config.json\">設定</a>、<a href=\"assets/labs/hw4-2017fall/sentiment_lab.py\">完整訓練與推論程式</a>。</p>"
+    },
+    {
+      "id": "lab-order-diagnostic",
+      "title": "整句反過來，再看分數改了多少",
+      "html": "<p>另取heldout最前256筆，保存三種輸入：原句、token順序倒轉、移除標點。這裡量測機率與決策改變；倒轉後句意也跟著改變，因此讀的是輸入敏感度。</p><figure><a href=\"assets/labs/hw4-2017fall/12-order-diagnostic.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/labs/hw4-2017fall/12-order-diagnostic.png\" alt=\"五模型在256句倒序與移除標點後的平均機率差和標籤改變數。\" width=\"1475\" height=\"581\" loading=\"lazy\" decoding=\"async\"></a><figcaption>BoW倒序差為0；drop版移除標點差為0。RNN keep倒序的平均機率差為0.104205，32筆跨過0.5；單移除標點則有12筆跨過門檻。</figcaption></figure><p>這個結果可以接回模型輸入：BoW保存完整詞頻，所以倒序後完全相同；drop模型在原始分詞就移除了標點，後來再移一次仍是同一序列。RNN會沿順序逐步更新，換位置就會改變中間狀態與最終分數。</p><p class=\"source-note\">本篇實跑：<a href=\"assets/labs/hw4-2017fall/training/summary.json\">五模型結果</a>、<a href=\"assets/labs/hw4-2017fall/training/config.json\">設定</a>、<a href=\"assets/labs/hw4-2017fall/sentiment_lab.py\">完整訓練與推論程式</a>。</p>"
+    },
+    {
+      "id": "official-csv",
+      "title": "用保存的模型，完成官方20萬筆CSV",
+      "html": "<p>原作業要求採RNN，所以輸出模型先限定在四個RNN候選中，再比較validation accuracy。control的75.675%最高，選其額外step400 checkpoint。BoW的validation是76.95%，保留在比較表供Report討論。</p><p>這個模型已推完原200,000筆test，輸出92,845筆正面、107,155筆負面；寫檔保留每個原ID。這次CPU記錄的編碼、推論與輸出約4秒，使用的模型規模與環境列在config。</p><pre><code>python assets/labs/hw4-2017fall/hw4_cli.py test testing_data.txt answer.csv</code></pre><p><a href=\"assets/labs/hw4-2017fall/training/official-predictions.csv\">完整官方test預測CSV</a>、<a href=\"assets/labs/hw4-2017fall/training/official-predictions.json\">此次執行記錄</a>、<a href=\"assets/labs/hw4-2017fall/training/official-predictions.npz\">逐題logit與機率</a> 都保留。Notebook另造三筆含逗號、非連號ID的輸入，實際呼叫同一介面再讀回。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=3\">HW4 官稿第 3、16、19 頁</a></p><p class=\"source-note\">本篇實跑：<a href=\"assets/labs/hw4-2017fall/training/summary.json\">五模型結果</a>、<a href=\"assets/labs/hw4-2017fall/training/config.json\">設定</a>、<a href=\"assets/labs/hw4-2017fall/sentiment_lab.py\">完整訓練與推論程式</a>。</p>"
+    },
+    {
+      "id": "report-five-answers",
+      "title": "原Report五題，可以用這組結果怎麼回答？",
+      "html": "<figure><a href=\"assets/slides/ml2017-fall-hw4-slides/page-022.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/ml2017-fall-hw4-slides/page-022.webp\" alt=\"官稿列出RNN、BoW、兩句詞序、標點與半監督五個報告問題。\" width=\"1600\" height=\"900\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每題各1%。原Report建議三頁，保留題號，並逐題填寫合作者的學號與姓名。</figcaption></figure><div class=\"table-wrap\"><table><thead><tr><th>題號</th><th>本篇的具體答案</th></tr></thead><tbody><tr><td>1 RNN架構與訓練</td><td>Embedding6000×32、LSTM48、Dense32 ReLU、sigmoid機率；2萬訓練、4千驗證、4千heldout；6epochs。keep訓練81.975%、驗證74.775%、heldout74.025%。</td></tr><tr><td>2 BoW架構與訓練</td><td>同詞表的完整count→Dense32 ReLU→一維輸出；選epoch2。訓練82.33%、驗證76.95%、heldout75.8%。</td></tr><tr><td>3 兩句情緒分數</td><td>BoW皆0.607683；RNN keep依原題順序為0.408834與0.717461。count相同，RNN序列不同。</td></tr><tr><td>4 標點比較</td><td>共用初始化、詞表與batch順序，keep heldout74.025%、drop72.75%。另示範!、?與無標點三種輸入的機率。</td></tr><tr><td>5 半監督方法與效果</td><td>每輪整池重預測，嚴格p&lt;.1或p&gt;.9，三輪固定600步。semi heldout73.45%；原基礎74.025%；同600步純監督control73.4%。</td></tr></tbody></table></div><p>將實驗規模、選模準則與accuracy屬於哪個split一起寫，讀者就能重做比較。<a href=\"assets/downloads/hw4-2017fall-report-example.md\">五題完整回答範例</a> 另外整理成可編輯文字；<a href=\"sources/pdf/ml2017-fall-hw4-report.pdf\">原Report範本</a> 保留原題與欄位。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=22\">HW4 官稿第 22 頁</a></p>"
+    },
+    {
+      "id": "historical-deliverables",
+      "title": "2017原題的檔案介面",
+      "html": "<figure><a href=\"assets/slides/ml2017-fall-hw4-slides/page-018.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/ml2017-fall-hw4-slides/page-018.webp\" alt=\"原稿列出Report.pdf、兩個shell script、Python檔與模型參數。\" width=\"1600\" height=\"900\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原提交資料夾為ML2017fall/hw4；模型要能由script取得，下載至與script相同的位置。原提交repo不放dataset。</figcaption></figure><figure><a href=\"assets/slides/ml2017-fall-hw4-slides/page-019.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/slides/ml2017-fall-hw4-slides/page-019.webp\" alt=\"原稿規定訓練接收兩個資料檔路徑，測試接收資料與輸出CSV路徑。\" width=\"1600\" height=\"900\" loading=\"lazy\" decoding=\"async\"></a><figcaption>助教會更換輸入與輸出路徑；一般批改執行testing，從保存模型推論。</figcaption></figure><pre><code>bash hw4_train.sh &lt;training_label.txt路徑&gt; &lt;training_nolabel.txt路徑&gt;\nbash hw4_test.sh &lt;testing_data.txt路徑&gt; &lt;prediction.csv路徑&gt;</code></pre><p>完整包附上同樣兩參數介面的現代實作。<code>hw4_test.sh</code>使用包內selected.pt；<code>hw4_train.sh</code>會在submission-model資料夾重跑本篇五組設定，再由RNN候選的validation分數選出selected.pt。Windows可直接執行<code>python hw4_cli.py train ...</code>或<code>test ...</code>。</p><p>原題另要求只使用提供資料訓練，包括詞向量；測試執行限十分鐘，模型下載時間另計。原環境清單包括numpy、pandas0.20、TensorFlow1.3、Keras2.0.8、PyTorch0.2，以及gensim／GloVe；課堂禁止利用NLTK取得額外資料。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=3\">HW4 官稿第 3、18–19 頁</a></p>"
+    },
+    {
+      "id": "historical-kaggle",
+      "title": "2017的排名、配分與日期",
+      "html": "<div class=\"table-wrap\"><table><thead><tr><th>項目</th><th>原規定</th></tr></thead><tbody><tr><td>競賽方式</td><td>個人進行，隊名以學號開頭；旁聽同學使用其他開頭。</td></tr><tr><td>測試切分</td><td>public/private各一半；每日最多5次上傳，最後自行選2份結果以private accuracy計分。</td></tr><tr><td>四項門檻</td><td>public simple／strong、private simple／strong各0.8%。</td></tr><tr><td>早鳥</td><td>2017/11/30 23:59（GMT+8）前超過public simple，再得0.8%。</td></tr><tr><td>分享bonus</td><td>願意分享的前五名，原稿寫以public平均排名為準，由助教公布。</td></tr><tr><td>競賽截止</td><td>2017/12/7 23:59（GMT+8）。</td></tr><tr><td>Report與GitHub</td><td>2017/12/8 23:59（GMT+8），到時由助教clone。</td></tr></tbody></table></div><p>原題共三週，strong baseline在第二週結束公布。這份投影片列出門檻名稱，沒有列出實際baseline accuracy數字。Report五題每題1%，建議以三頁精簡交代設定、結果與原因。</p><p class=\"source-note\"><a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=15\">HW4 官稿第 15、17、20、22 頁</a></p>"
+    },
+    {
+      "id": "historical-schedule",
+      "title": "把原課表與手把手教學接起來",
+      "html": "<p>歷史課表的註解保存了2017/11/17發布HW4的記錄，連向這份官方作業頁；另一段註解保存2017/12/01上課時間的HW4手把手教學安排。這兩筆日期分別記錄作業發布與教學時段。</p><p>原稿的小老師制度要求在11/30以前通過simple baseline，並願意在12/1帶同學寫作業；人數多時優先考慮未當過小老師及public表現較高者，當次成績加1%。</p><p>原提交規則也保留在此：script錯誤列0分；格式修正後Kaggle分數乘0.7；GitHub遲交每一天乘0.7，不足一天按一天、最多兩天。遲交先上傳，再填相應表單，依填表時間計；模型總大小建議500MB以內。</p><p>原表單與聯絡入口：<a href=\"https://goo.gl/TzKypu\">CODE遲交</a>、<a href=\"https://goo.gl/9jVX9E\">REPORT遲交</a>、<a href=\"https://goo.gl/forms/vi8RbHKATZNkwHS42\">小老師登記</a>。作業問題在當時FB社團或TA信箱處理；<a href=\"http://slides.com/sunprinces/deck-16#/2\">原稿附的雲端檔案使用說明</a>也保留為歷史連結。</p><p class=\"source-note\"><a href=\"sources/html/20261115-twentyfourth-ml-introduction2017-legacy2017.html\">官方2017歷史課表保存頁</a>；<a href=\"sources/pdf/ml2017-fall-hw4-slides.pdf#page=21\">官稿第21、23–25頁</a>。</p>"
+    },
+    {
+      "id": "rerun",
+      "title": "從小算例到整份CSV，都能自己改一次",
+      "html": "<p>下載 <a href=\"assets/labs/hw4-2017fall-full.zip\">完整HW4講義與實作包</a>，解壓後開啟 <a href=\"notebooks/20261121-ml2017fall-hw4.ipynb\">Notebook</a>。包內保留程式、資料、模型、原稿與離線講義的相對位置；README列出安裝與執行方式。</p><p>Notebook先重算16組小例，再讀保存模型做真正推論。你可以改一個句子、pseudo門檻或輸出門檻，觀察當次token、機率、圖與CSV。若要重訓，另外執行明列的train指令；預設Run All使用保存權重。</p><pre><code>python assets/labs/hw4-2017fall/hw4_examples.py\npython assets/labs/hw4-2017fall/sentiment_lab.py prepare --data sources/datasets/ml2017-fall-hw4\npython assets/labs/hw4-2017fall/sentiment_lab.py train --model rnn-keep\npython assets/labs/hw4-2017fall/sentiment_lab.py extend --mode semi</code></pre><p>想比較自己修改的設定，先保存一份新的實驗資料夾，讓詞表、config、checkpoint與圖表跟著同一次run走。下面16題把重要計算拆開，讀完即可回到Notebook重現。</p><p class=\"source-note\">本篇實跑：<a href=\"assets/labs/hw4-2017fall/training/summary.json\">五模型結果</a>、<a href=\"assets/labs/hw4-2017fall/training/config.json\">設定</a>、<a href=\"assets/labs/hw4-2017fall/sentiment_lab.py\">完整訓練與推論程式</a>。</p>"
+    },
+    {
+      "id": "worked-01",
+      "title": "手算 1｜先把格式切對，再談情緒",
+      "html": "<p>題目：讀入 <code>1 +++$+++ a literal +++$+++ remains in this text</code>，以及 <code>17,i love this, really!</code>。各要留下什麼？</p><p>第一筆只切第一次分隔符，標籤是1，文字完整保留 <code>a literal +++$+++ remains in this text</code>。第二筆只切第一個逗號，ID是17，文字為<code>i love this, really!</code>。同理，ID 2、400不需要重編號；寫CSV時按輸入順序回填。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">format_example</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "worked-02",
+      "title": "手算 2｜詞頻、上限與未知詞一起走一次",
+      "html": "<p>題目：只用I have a pen.與I have an apple.建立舊版Tokenizer，num_words=5。An orange and a pen.會變成什麼？</p><p>先轉小寫、移除句點。i、have各兩次，排在1、2；a、pen、an、apple同為一次，沿首次出現順序排3、4、5、6。轉序列時只留ID&lt;5，an=5被移除；orange、and沒有索引。最後得到[3,4]。把num_words改7才會留下an，得到[5,3,4]。</p><p>再看can&apos;t和can &apos; t：預設filter保留apostrophe，前者是一個token，後者因已有空白成為三個。這一步先看原字串，接著才能解釋模型收到哪幾步。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">tokenizer_example／vocabulary_padding</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "worked-03",
+      "title": "手算 3｜把padding與mask的數字完整對起來",
+      "html": "<p>題目：真詞[1,2]，E=[0.2,0.7,−0.4]，hₜ=tanh(0.4eₜ+0.7hₜ₋₁+0.1)，h₀=0。前補兩個0之後會怎樣？</p><p>不補時，h₁=tanh(0.38)=0.362707，h₂=tanh(−0.16+0.7×0.362707+0.1)=0.191501。前補0後，先算出0.178081、0.295568，再讀兩個真詞得到0.527661、0.299857。</p><p>如果遇PAD時m=0，就直接帶過前一狀態，前兩步皆為0；後兩步又回到0.362707、0.191501。後補PAD的mask版本則在真詞讀完後一直保持0.191501。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">padding_mask</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "worked-04",
+      "title": "手算 4｜一口氣算記憶體與原模型參數",
+      "html": "<p>題目：20萬句、30步、2萬詞、float32；embedding128、LSTM512、Dense256。</p><p>密集one-hot：200000×30×20000×4=480000000000bytes，即480GB。int32索引：200000×30×4=24000000bytes，即24MB。embedding表：20000×128×4=10240000bytes。</p><p>LSTM四組各有128×512輸入權重、512×512循環權重與512個bias，總1,312,768；Dense為512×256+256=131,328；輸出256+1=257。再加embedding2,560,000，共4,004,353個參數。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">memory_parameters</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "worked-05",
+      "title": "手算 5｜重複查表的梯度要加在哪一列？",
+      "html": "<p>題目：輸入[1,2,1]，E₁=[0.2,−0.1]，E₂=[−0.3,0.4]，目標依序[0.1,0.2]、[0,0.1]、[−0.1,0.3]，loss取半平方和。</p><p>三位置誤差依序[0.1,−0.3]、[−0.3,0.3]、[0.3,−0.4]。第一、三位置都使用E₁，所以E₁梯度[0.4,−0.7]；E₂梯度[−0.3,0.3]。η=0.1後E₁=[0.16,−0.03]、E₂=[−0.27,0.37]。</p><div class=\"math\">\\[\\begin{aligned}L_{\\rm old}&amp;=\\tfrac12(0.10+0.18+0.25)\\\\&amp;=0.265\\\\L_{\\rm new}&amp;=0.1894\\end{aligned}\\]</div><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">embedding_gradient</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "worked-06",
+      "title": "手算 6｜相同詞頻為什麼一定得到相同分數？",
+      "html": "<p>題目：原Report兩句話，詞表按逗號、a、but、day、good、hot、is、it、today排列，count都是[1,1,1,1,1,1,2,1,1]。權重從−0.3到0.4分成九個等距值，bias=0.1。</p><p>九個權重相加為0.45；is比其他詞多出一次，再加它的權重0.225與bias0.1，得到z=0.775。σ(0.775)=0.6846015。兩句所有輸入座標都一樣，因此任何固定Dense分類器在推論時也會給同一輸出。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">bow_order</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "worked-07",
+      "title": "手算 7｜逐步算RNN，再把共享wₕ的梯度加起來",
+      "html": "<p>題目：good、but、hot向量0.8、0、−0.6；wₓ=1、wₕ=0.7、bₕ=0.1、wₒ=1.2、bₒ=−0.1，句子目標0。</p><p>h₁=tanh(0.9)=0.716298；h₂=tanh(0.7h₁+0.1)=0.538051；h₃=tanh(−0.6+0.7h₂+0.1)=−0.122742。z=−0.247291，p=0.438490，BCE=0.577127。</p><div class=\"table-wrap\"><table><thead><tr><th>時間</th><th>δₜ</th><th>δₜhₜ₋₁</th></tr></thead><tbody><tr><td>1</td><td>0.087854649</td><td>0.000000000</td></tr><tr><td>2</td><td>0.257757582</td><td>0.184631207</td></tr><tr><td>3</td><td>0.518261191</td><td>0.278850990</td></tr></tbody></table></div><p>三個wₕ使用位置加總0.463482197。若再把另兩句一起取平均，完整wₕ梯度變0.170445120；η=0.1後wₕ=0.682955488。其他七個參數也一起更新，整組平均loss從0.442493降到0.430488。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">rnn_bptt</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "worked-08",
+      "title": "手算 8｜沿原版hard sigmoid算兩步LSTM",
+      "html": "<p>題目：依i、f、候選、o順序，wₓ=[0.4,−0.2,0.6,0.3]，wₕ=[0.1,0.5,−0.4,0.2]，bias=[0,1,0,0.1]；輸入0.8、−0.6。</p><div class=\"table-wrap\"><table><thead><tr><th>步</th><th>i</th><th>f</th><th>候選</th><th>o</th><th>c</th><th>h</th></tr></thead><tbody><tr><td>1</td><td>0.564000</td><td>0.668000</td><td>0.446244</td><td>0.568000</td><td>0.251681</td><td>0.140011</td></tr><tr><td>2</td><td>0.454800</td><td>0.738001</td><td>-0.393559</td><td>0.489600</td><td>0.006750</td><td>0.003305</td></tr></tbody></table></div><p>第一步c₁=0.668×0+0.564×0.446244=0.251681。第二步先用h₁更新四個gate，然後c₂=0.738001×0.251681+0.454800×(−0.393559)=0.006750；送出h₂=0.489600×tanh(c₂)=0.003305。舊內容和新寫入在這一步幾乎互相抵消。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">lstm_gates</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "worked-09",
+      "title": "手算 9｜BCE平均，再加一次L2",
+      "html": "<p>題目：三筆p為0.95、σ(−0.8)、σ(0.2)，y為1、0、1；W=[[.2,−.3],[.4,.1]]，λ=.1。</p><p>三筆BCE依序0.0512933、0.3711007、0.5981389，取平均0.3401776。W平方和=.04+.09+.16+.01=.30，乘λ得到.03，總loss=.3701776。</p><p>三個logit梯度為(p−y)/3，即−0.0166667、0.1033418、−0.1500553。L2對W另加[[.04,−.06],[.08,.02]]。每個位置的縮放都由loss定義決定。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">bce_regularization</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "worked-10",
+      "title": "手算 10｜第一步Adam的bias correction",
+      "html": "<p>題目：θ=.3，g=.2，η=.001，β₁=.9、β₂=.999、ε=10⁻⁸，按Keras2.0.8式。</p><div class=\"math\">\\[\\begin{aligned}m_1&amp;=0.1(0.2)=0.02\\\\v_1&amp;=0.001(0.2^2)=0.00004\\\\\\eta_1&amp;=0.001\\frac{\\sqrt{0.001}}{0.1}\\\\\\Delta\\theta&amp;=\\eta_1\\frac{0.02}{\\sqrt{0.00004}+10^{-8}}\\\\&amp;\\approx0.000999998419\\end{aligned}\\]</div><p>所以θ₁=0.299000001581。第二步g=.1時，m₂=.028、v₂=.00004996，再扣.000932178320，得到.298067823261。小梯度10⁻⁹的兩版ε比較也保留在算例，可改ε觀察影響。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">adam</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "worked-11",
+      "title": "手算 11｜嚴格門檻的八筆候選",
+      "html": "<p>題目：p=[.05,.1,.10001,.5,.89999,.9,.90001,.98]，threshold=.1。</p><p>只留下p&lt;.1或p&gt;.9，所以選索引0、6、7；標籤以p&gt;.5得到[0,1,1]。.1與.9恰在邊界，未入選。.5留在中間區域。</p><p>再對照算例指定真值[1,0,0,1,1,1,0,1]：三筆只答對最後一筆，命中率1/3。將threshold改.2，選0、1、2、4、5、6、7，命中5/7。這裡的真值是題目給定，讓你練習量測篩選後的品質。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">self_training_selection</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "worked-12",
+      "title": "手算 12｜拼接與分組平均，loss權重怎麼動？",
+      "html": "<p>題目：真標籤的p=[.8,.3]、y=[1,0]；pseudo的p=[.95,.05,.92,.08,.91,.09]、y=[1,0,1,0,1,0]。先各自計算BCE，再比較拼接平均與分組平均。</p><div class=\"math\">\\[\\begin{aligned}\\bar L_r&amp;=0.2899092476\\\\\\bar L_u&amp;=0.0763285276\\\\L_{\\rm concat}&amp;=\\tfrac14\\bar L_r+\\tfrac34\\bar L_u\\\\&amp;=0.1297237076\\end{aligned}\\]</div><p>改用L̄_r+0.5L̄_u則為0.3280735114。以第一筆真標籤p=.8、y=1為例，拼接平均的logit梯度是−.2/8=−.025；分組平均是−.2/2=−.1。做模型比較時，loss加權方式要和入選數一起看。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">pseudo_weighting</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "worked-13",
+      "title": "手算 13｜兩種callback各記得什麼？",
+      "html": "<p>題目：val_acc=.70,.73,.73,.72,.71,.70,.74；Keras2.0.8 patience=3。再考慮每輪只fit兩個epochs的semi迴圈。</p><p>第2輪最佳.73；第3、4、5輪後wait依序1、2、3；第6輪開始處理未改善時先看見wait=3，於是停止，最佳權重仍第2輪。</p><p>semi每個fit會重設EarlyStopping，但外面建好的ModelCheckpoint.best跨fit保留。若第一輪兩個值.72,.74，第二輪.73,.735，第二輪都不覆寫.74。第一次semi的checkpoint門檻從−∞建立，並未預先放入載入baseline的validation分數。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">callbacks</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p><p class=\"source-note\"><a href=\"sources/code/ml2017-fall-hw4/RNN_model-2017.html\">TA 原始 RNN 程式全文</a></p>"
+    },
+    {
+      "id": "worked-14",
+      "title": "手算 14｜準確率、混淆矩陣與CSV",
+      "html": "<p>題目：p=[.1,.8,.4,.2,.9,.7,.3,.6,.5,.05]，真值y=[0,1,1,0,1,0,0,1,1,0]；採p≥.5為1。</p><p>預測是[0,1,0,0,1,1,0,1,1,0]，只有第3、6筆（從1數）錯，accuracy=8/10=.8。真負例中4筆判0、1筆判1；真正例中1筆判0、4筆判1，所以列真值、欄預測的矩陣為[[4,1],[1,4]]。</p><p>輸出例ID[17,2,400]搭p=[.8,.2,.5]，對應label[1,0,1]，CSV就是id,label標頭後依序17,1、2,0、400,1。0.5的平手規則已在這裡明訂。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">accuracy_submission</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "worked-15",
+      "title": "手算 15｜最後一輪與最佳一輪，分別是哪一個？",
+      "html": "<p>題目：四輪train accuracy=.63,.72,.81,.88，validation=.62,.70,.69,.68。</p><p>依validation最大值選第2輪，當時train=.72、validation=.70。第4輪的train=.88較高，但它的validation=.68。把第2輪權重載回，再對heldout推論，報告裡就能同時列清best與last。</p><p>詞表也沿相同分工：本例training只有good movie、good day、bad day，validation的rare、word是未見詞。用已保存training詞表轉它們，才會重現這個實驗定義。</p><p class=\"source-note\">本篇算例：<a href=\"assets/labs/hw4-2017fall/results.json\">selection_protocol</a>；<a href=\"assets/labs/hw4-2017fall/hw4_examples.py\">可執行程式</a>。</p>"
+    },
+    {
+      "id": "worked-16",
+      "title": "手算 16｜把五個實際模型的比較寫成一句精確結論",
+      "html": "<p>題目：BoW validation=.7695／heldout=.758；keep=.74775／.74025；drop=.744／.7275；semi=.754／.7345；control=.75675／.734。原題要求使用RNN，輸出哪個模型？</p><p>先限制RNN候選，再按validation最大值選control的step400；BoW保留在原Report比較。這次semi比keep少答對23筆heldout，control少25筆；semi與control只差2筆。</p><p>接著寫實際觀察：這組設定中BoW整體accuracy最高；RNN對相同詞頻的兩句順序例子給出不同分數；延長訓練提高所選validation accuracy，heldout略降；加入這批pseudo沒有帶來明顯改善。每一項都能對到原始機率、checkpoint與資料split。</p><p class=\"source-note\">本篇實跑：<a href=\"assets/labs/hw4-2017fall/training/summary.json\">五模型結果</a>、<a href=\"assets/labs/hw4-2017fall/training/config.json\">設定</a>、<a href=\"assets/labs/hw4-2017fall/sentiment_lab.py\">完整訓練與推論程式</a>。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "section": "data-files",
+      "question": "原作業的情緒標籤1表示什麼？",
+      "options": [
+        "負面",
+        "正面",
+        "未知情緒",
+        "模型信心100%"
+      ],
+      "answer": 1,
+      "explanation": "1是正面類別，0是負面；機率由模型另外輸出。"
+    },
+    {
+      "section": "unlabeled-text",
+      "question": "原無標籤檔中「1 more day !」開頭的1應如何讀？",
+      "options": [
+        "句子文字的一部分",
+        "正面標籤",
+        "題目ID",
+        "編輯器行號"
+      ],
+      "answer": 0,
+      "explanation": "無標籤檔每行只有句子；投影片左側另外顯示編輯器行號。"
+    },
+    {
+      "section": "read-delimiters",
+      "question": "讀入17,i love this, really!，在哪裡切開ID與文字？",
+      "options": [
+        "切開所有逗號並只留第二段",
+        "只切第一個逗號",
+        "刪除全部逗號",
+        "先把17改成連號0"
+      ],
+      "answer": 1,
+      "explanation": "第一個逗號隔開ID，後面的逗號屬於原句。"
+    },
+    {
+      "section": "words-to-id",
+      "question": "Keras2.0.8詞頻相同時，索引次序依什麼決定？",
+      "options": [
+        "首次出現順序",
+        "每次隨機排列",
+        "單字長度",
+        "字典序"
+      ],
+      "answer": 0,
+      "explanation": "詞頻由高到低，等頻沿首次出現順序；0保留給padding。"
+    },
+    {
+      "section": "vocabulary-cap",
+      "question": "num_words=5時，舊Tokenizer轉序列會留下哪些非零索引？",
+      "options": [
+        "1到5",
+        "0到5",
+        "只留下5",
+        "1到4"
+      ],
+      "answer": 3,
+      "explanation": "原程式的條件是index<num_words，因此5本身被排除。"
+    },
+    {
+      "section": "pre-padding",
+      "question": "[1,2,3,4,5,6]用maxlen4與原預設pre truncation會留下什麼？",
+      "options": [
+        "[1,2,3,4]",
+        "[0,0,1,2]",
+        "[3,4,5,6]",
+        "[1,3,5,6]"
+      ],
+      "answer": 2,
+      "explanation": "pre truncation移除前段，保留最後四個索引。"
+    },
+    {
+      "section": "padding-is-a-step",
+      "question": "原TA的mask_zero=False對padding有什麼效果？",
+      "options": [
+        "0自動保持前一hidden state",
+        "整句只要有0就略過",
+        "0永遠映成不可訓練零向量",
+        "0會查embedding並參與循環更新"
+      ],
+      "answer": 3,
+      "explanation": "原Embedding的0列可訓練，未啟用mask，因此padding也走RNN一步。"
+    },
+    {
+      "section": "onehot-memory",
+      "question": "200000×30×20000個float32值需要多少十進位記憶體？",
+      "options": [
+        "24MB",
+        "10.24MB",
+        "480MB",
+        "480GB"
+      ],
+      "answer": 3,
+      "explanation": "乘每值4bytes得到480000000000bytes。"
+    },
+    {
+      "section": "embedding-gradient",
+      "question": "詞索引1出現在兩個位置，該列的梯度如何取得？",
+      "options": [
+        "只取最後一次",
+        "把兩個位置的貢獻加起來",
+        "把兩列拆成不同參數",
+        "總是取較大的一筆"
+      ],
+      "answer": 1,
+      "explanation": "同一embedding列是共享參數，所有使用位置的鏈式導數相加。"
+    },
+    {
+      "section": "hard-sigmoid",
+      "question": "Keras2.0.8原LSTM gate在a=1時的hard sigmoid值是多少？",
+      "options": [
+        "約0.7311",
+        "1",
+        "0.7",
+        "0.2"
+      ],
+      "answer": 2,
+      "explanation": "hard sigmoid=clip(0.2a+0.5,0,1)，a=1得到0.7。"
+    },
+    {
+      "section": "parameter-count",
+      "question": "原LSTM512、輸入128、單一bias版本的參數量公式是？",
+      "options": [
+        "4×512×(128+512+1)",
+        "512×128",
+        "3×512×(128+512+1)",
+        "4×128×(512+1)"
+      ],
+      "answer": 0,
+      "explanation": "四組各包含input kernel、recurrent kernel及bias。"
+    },
+    {
+      "section": "ta-shapes",
+      "question": "原TA的dropout=0.3傳入LSTM，recurrent_dropout未指定，代表？",
+      "options": [
+        "輸入連接dropout0.3，循環連接dropout0",
+        "兩者都是0.3",
+        "只有輸出層dropout0.3",
+        "整個句子有30%機率被刪除"
+      ],
+      "answer": 0,
+      "explanation": "原版本兩個參數分開；Dense後另有一個Dropout(0.3)。"
+    },
+    {
+      "section": "binary-loss",
+      "question": "p=0.95、y=1的binary cross-entropy約為？",
+      "options": [
+        "0.95",
+        "0.051293",
+        "2.995732",
+        "0.9025"
+      ],
+      "answer": 1,
+      "explanation": "正面標籤的loss為−log(p)。"
+    },
+    {
+      "section": "regularization",
+      "question": "Keras2.0.8的λ∑W²對W的梯度是？",
+      "options": [
+        "λW",
+        "W²",
+        "2λ且與W無關",
+        "2λW"
+      ],
+      "answer": 3,
+      "explanation": "原定義沒有額外的1/2，因此微分得到2λW。"
+    },
+    {
+      "section": "adam-version",
+      "question": "要回復某個時點後沿原Adam軌跡繼續，需要保存什麼？",
+      "options": [
+        "只有權重名稱",
+        "權重、動量狀態與步數",
+        "只有validation分數",
+        "只有詞表大小"
+      ],
+      "answer": 1,
+      "explanation": "m、v與bias correction步數都會影響下一次更新。"
+    },
+    {
+      "section": "bow-counts",
+      "question": "TA的to_bow雖印出tfidf，實際使用哪個mode？",
+      "options": [
+        "count",
+        "tfidf",
+        "binary",
+        "freq"
+      ],
+      "answer": 0,
+      "explanation": "實際呼叫texts_to_matrix(...,mode=\"count\")，要按這個參數解讀輸入。"
+    },
+    {
+      "section": "bow-same-input",
+      "question": "原Report兩句詞序不同、詞頻相同，固定BoW模型推論結果如何？",
+      "options": [
+        "後半含good的一句必定較高",
+        "兩句必定相反類別",
+        "每次都隨機不同",
+        "機率完全相同"
+      ],
+      "answer": 3,
+      "explanation": "兩句的count向量完全相同，固定模型在推論模式得到相同輸出。"
+    },
+    {
+      "section": "ta-validation",
+      "question": "原TA split_data的預設validation是哪一段？",
+      "options": [
+        "有標籤資料最前10%",
+        "隨機10%",
+        "最後10%",
+        "無標籤資料前10%"
+      ],
+      "answer": 0,
+      "explanation": "程式先取X[:val_size]作驗證，這一步沒有先shuffle。"
+    },
+    {
+      "section": "ta-file-map",
+      "question": "原train路徑的tokenizer在何時fit？",
+      "options": [
+        "模型訓練完之後",
+        "只在官方test上",
+        "每個batch重新建立",
+        "整份有標籤文字轉序列之前，且在split之前"
+      ],
+      "answer": 3,
+      "explanation": "原DataManager先建立tokenizer及sequence，接著才split_data。"
+    },
+    {
+      "section": "ta-cli-details",
+      "question": "原碼改--learning_rate後沒有改變Adam設定，原因是？",
+      "options": [
+        "模型實際呼叫Adam()，未傳args.learning_rate",
+        "Adam不接受學習率",
+        "旗標只能填整數",
+        "LSTM會覆寫所有optimizer參數"
+      ],
+      "answer": 0,
+      "explanation": "要讓旗標生效，原版可傳Adam(lr=args.learning_rate)。"
+    },
+    {
+      "section": "ta-cli-details",
+      "question": "原--batch_size的type=float，現代介面應如何處理？",
+      "options": [
+        "把每個詞也轉float",
+        "改用整數型別",
+        "刪掉batch功能",
+        "把所有batch固定為1"
+      ],
+      "answer": 1,
+      "explanation": "batch大小是樣本數；原default128為整數，但明傳旗標會被解析成float。"
+    },
+    {
+      "section": "ta-cli-details",
+      "question": "把loss改categorical_crossentropy時，還需同步哪項？",
+      "options": [
+        "只改CSV標頭",
+        "改相容的兩類輸出及標籤",
+        "只增加epochs",
+        "保持Dense1與原0/1流程就已完整"
+      ],
+      "answer": 1,
+      "explanation": "原模型固定Dense(1,sigmoid)，main未呼叫to_category；兩類categorical流程要同時改輸出與標籤。"
+    },
+    {
+      "section": "early-stopping",
+      "question": "在本篇指定序列，Keras2.0.8 patience3何時停止？",
+      "options": [
+        "epoch6",
+        "epoch3",
+        "epoch5",
+        "epoch7"
+      ],
+      "answer": 0,
+      "explanation": "第3至5輪後wait達3；第6輪未改善時先檢查wait>=3而停止。"
+    },
+    {
+      "section": "self-training-loop",
+      "question": "原TA每輪pseudo data如何產生？",
+      "options": [
+        "永遠只用第一輪標籤",
+        "重預測整池，再與原X、Y拼接",
+        "把所有過去pseudo不斷累積",
+        "用validation真標籤替整池標註"
+      ],
+      "answer": 1,
+      "explanation": "每輪重新挑選和配標籤，原X、Y維持同一份。"
+    },
+    {
+      "section": "threshold-boundary",
+      "question": "threshold=.1時，p=.9是否入選？",
+      "options": [
+        "不入選，條件是嚴格大於.9",
+        "入選，所有邊界都算",
+        "只要原句短就入選",
+        "先改成.90001再入選"
+      ],
+      "answer": 0,
+      "explanation": "原比較是p<.1或p>.9。"
+    },
+    {
+      "section": "semi-callback-state",
+      "question": "第一次semi建立ModelCheckpoint時，best初值是？",
+      "options": [
+        "載入模型的最佳validation分數",
+        "0.9",
+        "−∞，未預納baseline驗證分數",
+        "上一輪test accuracy"
+      ],
+      "answer": 2,
+      "explanation": "新的callback先從−∞開始，再記錄semi fit內的最佳val_acc。"
+    },
+    {
+      "section": "semi-callback-state",
+      "question": "每輪只fit2epochs且EarlyStopping每次重設wait，patience3會怎樣？",
+      "options": [
+        "第二個epoch必停",
+        "跨10輪累積wait後才停",
+        "每輪開始直接停",
+        "在這段fit裡不會觸發"
+      ],
+      "answer": 3,
+      "explanation": "單次fit只有兩輪，從0開始的wait達不到該版本的觸發時機。"
+    },
+    {
+      "section": "pseudo-loss-weight",
+      "question": "2筆真標籤加6筆pseudo後取整體平均，pseudo有效權重是？",
+      "options": [
+        "1/4",
+        "1/2",
+        "6",
+        "3/4"
+      ],
+      "answer": 3,
+      "explanation": "每筆同權，pseudo占6/(2+6)。"
+    },
+    {
+      "section": "worked-15",
+      "question": "train一路提高，validation第二輪最高，應以哪輪作這個準則的best？",
+      "options": [
+        "最後一輪",
+        "訓練第一輪",
+        "把四輪權重相加",
+        "第二輪"
+      ],
+      "answer": 3,
+      "explanation": "best明定依validation accuracy選擇，last則記錄最後執行的狀態。"
+    },
+    {
+      "section": "original-data",
+      "question": "本篇現代實驗的詞表從哪裡fit？",
+      "options": [
+        "全部官方test",
+        "20,000筆訓練文字",
+        "train與heldout合併",
+        "每個模型各自重排同一詞表"
+      ],
+      "answer": 1,
+      "explanation": "先切split，再只用training文字建立共同6000列詞表。"
+    },
+    {
+      "section": "original-data",
+      "question": "後文4,000筆heldout是什麼？",
+      "options": [
+        "官方20萬test的一半",
+        "無標籤池中人工新增的答案",
+        "從原有標籤資料另留的教學測試集",
+        "用來更新Adam的訓練批次"
+      ],
+      "answer": 2,
+      "explanation": "它有保存真標籤，用於選模之後的評估；官方test另有20萬筆。"
+    },
+    {
+      "section": "lab-design",
+      "question": "keep/drop兩個RNN比較保留了哪些共同條件？",
+      "options": [
+        "只有模型名稱",
+        "只有訓練時間",
+        "詞表、初始權重與epoch batch順序",
+        "只有輸出CSV長度"
+      ],
+      "answer": 2,
+      "explanation": "本篇把這些條件固定，只在encode時移除標點token。"
+    },
+    {
+      "section": "lab-results",
+      "question": "本篇validation選出的五模型中，heldout accuracy最高是哪個？",
+      "options": [
+        "RNN semi，73.45%",
+        "RNN keep，74.025%",
+        "RNN control，73.4%",
+        "BoW，75.8%"
+      ],
+      "answer": 3,
+      "explanation": "實際count baseline在這次設定答對3032/4000。"
+    },
+    {
+      "section": "lab-report-sentences",
+      "question": "RNN keep對原Report兩句的正面機率依序約為？",
+      "options": [
+        ".6077與.6077",
+        ".95與.95",
+        ".4088與.7175",
+        ".7345與.7340"
+      ],
+      "answer": 2,
+      "explanation": "前者轉折到hot，後者轉折到good day；這是保存模型的實際輸出。"
+    },
+    {
+      "section": "lab-punctuation",
+      "question": "keep與drop的heldout正確數差51，精確意思是？",
+      "options": [
+        "兩模型只有51筆預測不同",
+        "drop多答對51筆",
+        "keep多答對51筆",
+        "資料只有51筆含標點"
+      ],
+      "answer": 2,
+      "explanation": "2961−2910=51；這是正確總數的差。"
+    },
+    {
+      "section": "lab-pseudo-rounds",
+      "question": "三輪pseudo選取的母池如何變動？",
+      "options": [
+        "每輪都是同一個20,000句池",
+        "每輪加入上一輪當作新母池",
+        "每輪母池減半",
+        "改用官方test真標籤"
+      ],
+      "answer": 0,
+      "explanation": "模型重預測同一池，選出的子集和標籤可變。"
+    },
+    {
+      "section": "lab-matched-control",
+      "question": "為何另外做600次純監督更新的control？",
+      "options": [
+        "把heldout送回訓練",
+        "讓control看到所有pseudo真值",
+        "比較pseudo資料和額外更新時間的作用",
+        "保證semi分數較高"
+      ],
+      "answer": 2,
+      "explanation": "兩組共用起點與更新／回載規則，control只用原真標籤。"
+    },
+    {
+      "section": "lab-confidence",
+      "question": "semi高信心筆數增加而實際命中率下降，哪組量測直接支持這點？",
+      "options": [
+        "只看訓練loss變小",
+        "只看輸出機率更靠近1",
+        "2053筆、85.19%，相較keep1150筆、89.04%",
+        "只看入選pseudo總數"
+      ],
+      "answer": 2,
+      "explanation": "在有真標籤的heldout按同樣嚴格門檻統計，能直接量測信心與命中率。"
+    },
+    {
+      "section": "official-csv",
+      "question": "為何正式CSV選control而非validation更高的BoW？",
+      "options": [
+        "control的heldout最高",
+        "BoW無法產生CSV",
+        "原題要求RNN，先限定RNN候選再選validation最高",
+        "用了官方test答案選模型"
+      ],
+      "answer": 2,
+      "explanation": "候選集合是四個RNN；control validation75.675%最高。"
+    },
+    {
+      "section": "historical-deliverables",
+      "question": "原測試script的兩個位置參數依序是？",
+      "options": [
+        "訓練標籤、訓練無標籤",
+        "測試資料路徑、預測CSV路徑",
+        "模型名稱、學號",
+        "Report、Kaggle網址"
+      ],
+      "answer": 1,
+      "explanation": "hw4_test.sh接收testing data與prediction file，從保存的模型推論。"
+    }
+  ],
+  "order": 54.2
+}

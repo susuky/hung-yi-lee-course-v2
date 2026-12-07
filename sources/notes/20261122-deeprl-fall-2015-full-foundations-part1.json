@@ -1,0 +1,309 @@
+{
+  "sections": [
+    {
+      "id": "what-the-agent-optimizes",
+      "title": "把行動接到未來的回報",
+      "html": "<p>強化學習的目標，是學會在每個狀態選擇行動，讓後續累積回報的期望變大。玩遊戲時，當下移動、攻擊或等待會改變接下來遇到的局面；最後的輸贏可能隔了許多步才出現。模型要把這段時間裡的選擇連起來。</p><p>原課先用三種回饋方式定位問題：監督式學習有輸入與標準答案；非監督式學習從資料分布找結構；強化學習則讓 agent 與環境互動，從行動後的 reward 改善策略。這一篇沿著 Markov process、MDP、動態規劃與取樣更新，走到 DQN。</p><figure><a href=\"assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-004.webp\"><img src=\"assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-004.webp\" alt=\"原稿將監督式、非監督式與強化學習列為三類，並以圖像呈現資料與回饋\" width=\"1296\" height=\"972\" loading=\"lazy\" decoding=\"async\"></a><figcaption>回饋的形式決定模型要學什麼：標籤、資料結構，或行動帶來的長期回報。 <a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=4\">原稿第4頁</a></figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=1\">原稿第1頁</a>、<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=2\">原稿第2頁</a>、<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=3\">原稿第3頁</a>、<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=4\">原稿第4頁</a>、<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=5\">原稿第5頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        }
+      ]
+    },
+    {
+      "id": "actions-change-future-data",
+      "title": "行動也會改變下一批資料",
+      "html": "<p>在固定資料集上分類時，我們通常把下一筆輸入視為既定資料。遊戲中的下一個畫面會受剛才的動作影響：技能射出後，角色位置、敵方反應與可用資源都可能改變。策略因此同時決定「怎麼做」與「接下來會看到什麼」。</p><figure><a href=\"sources/media/20261122-deeprl-fall-2015-full/introduction/image6.png\"><img src=\"sources/media/20261122-deeprl-fall-2015-full/introduction/image6.png\" alt=\"角色向右發射藍色技能，前方是一條道路\" width=\"308\" height=\"164\" loading=\"lazy\" decoding=\"async\"></a><figcaption>技能改變了場景，也改變下一步需要處理的局面。 <a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=6\">原稿第6頁原圖</a></figcaption></figure><p>圍棋把延遲回饋表現得更清楚。一手棋先改變棋盤，經過許多手之後才得到勝負。若以最終勝利為 reward，中間每手的學習訊號需要透過回報或價值函數傳回。原課也用蝴蝶、Wall Street 與地球波浪的漫畫，提示行動可能沿著一連串相依關係產生後果。</p><figure><a href=\"sources/media/20261122-deeprl-fall-2015-full/introduction/image7.jpeg\"><img src=\"sources/media/20261122-deeprl-fall-2015-full/introduction/image7.jpeg\" alt=\"木棋盤上黑白棋子形成多個相連棋形\" width=\"1024\" height=\"683\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每次落子先改變狀態，勝負則在較晚的時間出現。 <a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=6\">原稿第6頁原圖</a></figcaption></figure><figure><a href=\"sources/media/20261122-deeprl-fall-2015-full/introduction/image5.jpeg\"><img src=\"sources/media/20261122-deeprl-fall-2015-full/introduction/image5.jpeg\" alt=\"蝴蝶停在Wall St路牌旁，地球另一側捲起波浪\" width=\"400\" height=\"241\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原課用這張漫畫帶出行動與後續結果的連鎖關係。 <a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=6\">原稿第6頁原圖</a></figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=6\">原稿第6頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        }
+      ]
+    },
+    {
+      "id": "agent-observation-reward-action",
+      "title": "一次互動包含哪些量？",
+      "html": "<p>用 \\(S_t\\) 表示時間 \\(t\\) 的狀態，\\(A_t\\) 表示選出的動作。環境執行動作後回傳 \\(R_{t+1}\\)，並進入 \\(S_{t+1}\\)。Agent可以得到的畫面、感測器或其他訊息統稱 observation；當這些訊息足以描述未來轉移所需的條件時，就可直接用來表示state。</p><div class=\"math-block\">\\[S_t\\xrightarrow{A_t}(R_{t+1},S_{t+1})\\]</div><figure><a href=\"assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-007.webp\"><img src=\"assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-007.webp\" alt=\"Little Fighter 2畫面在左，observation與reward連向神經網路，網路選擇defense、attack或jump\" width=\"1296\" height=\"972\" loading=\"lazy\" decoding=\"async\"></a><figcaption>網路根據觀測選動作，再從環境接收下一次回饋。 <a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=7\">原稿第7頁</a></figcaption></figure><p>Little Fighter 2 的例子把畫面送進網路，輸出 defense、attack、jump 等動作。輸出可以是一組動作機率，也可以是每個動作的預估價值；後面的 DQN 採第二種做法。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=7\">原稿第7頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        }
+      ]
+    },
+    {
+      "id": "four-choices-in-rl",
+      "title": "先選定四組問題設定",
+      "html": "<p>PPTX 的第8張補充了四組設定。它們會影響資料怎麼收集、價值怎麼定義，以及更新時能用到哪些資訊。</p><div class=\"table-scroll\"><table><thead><tr><th>設定</th><th>要回答的問題</th><th>後面的例子</th></tr></thead><tbody><tr><td>Fully／partially observable</td><td>目前輸入是否包含預測未來所需的條件？</td><td>棋盤狀態、單張畫面、連續四張畫面</td></tr><tr><td>Learning／planning</td><td>轉移與reward需要由互動學得，還是已知模型可直接計算？</td><td>取樣Q-learning、已知MDP的Bellman backup</td></tr><tr><td>Exploration／exploitation</td><td>這一步要蒐集新資訊，還是選目前預估最好的動作？</td><td>ε-greedy</td></tr><tr><td>Prediction／control</td><td>評估給定策略，還是尋找更好的策略？</td><td>固定policy evaluation、policy improvement</td></tr></tbody></table></div><figure><a href=\"assets/slides/20261122-deeprl-fall-2015-full-introduction/page-008.webp\"><img src=\"assets/slides/20261122-deeprl-fall-2015-full-introduction/page-008.webp\" alt=\"原PPTX第8張列出可觀測性、學習與規劃、探索與利用、預測與控制\" width=\"1440\" height=\"1080\" loading=\"lazy\" decoding=\"async\"></a><figcaption>四組設定分別決定模型可用的資訊與要完成的工作。 <a href=\"sources/pdf/20261122-deeprl-fall-2015-full-introduction-rendered.pdf#page=8\">PPTX第8張</a></figcaption></figure>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        }
+      ]
+    },
+    {
+      "id": "same-observation-different-history",
+      "title": "同一個觀測，歷史可以導向不同動作",
+      "html": "<p>考慮一個明列的兩狀態小環境：隱藏狀態是 L 或 R，整段三次觀測中保持不變。先驗各為 \\(0.5\\)；L狀態有 \\(0.9\\) 機率發出 left signal，R狀態則有 \\(0.9\\) 機率發出 right signal。選對隱藏狀態得到1，選錯得到0。</p><div class=\"math-block\">\\[P(S\\mid o_{1:t})=\\frac{P(o_t\\mid S)P(S\\mid o_{1:t-1})}{\\sum_{s}P(o_t\\mid s)P(s\\mid o_{1:t-1})}\\]</div><div class=\"table-scroll\"><table><thead><tr><th>完整訊號序列</th><th>讀到第幾次</th><th>當次訊號</th><th>P(L｜歷史)</th><th>P(R｜歷史)</th></tr></thead><tbody><tr><td>LLR</td><td>1</td><td>left_signal</td><td>0.9</td><td>0.1</td></tr><tr><td>LLR</td><td>2</td><td>left_signal</td><td>0.987804878</td><td>0.012195122</td></tr><tr><td>LLR</td><td>3</td><td>right_signal</td><td>0.9</td><td>0.1</td></tr><tr><td>RRR</td><td>1</td><td>right_signal</td><td>0.1</td><td>0.9</td></tr><tr><td>RRR</td><td>2</td><td>right_signal</td><td>0.012195122</td><td>0.987804878</td></tr><tr><td>RRR</td><td>3</td><td>right_signal</td><td>0.00136986301</td><td>0.998630137</td></tr></tbody></table></div><p>LLR 和 RRR 的最後一個訊號都是 R。使用完整歷史，LLR 後仍以 \\(0.9\\) 機率相信隱藏狀態是 L；RRR 後則幾乎確定是 R。以belief作狀態時，兩種歷史就能選不同動作。DQN堆疊畫面也在增加時間資訊，例如讓網路從球的前後位置判斷速度。</p><p class=\"source-note\"><a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "markov-property",
+      "title": "Markov性：把過去需要的資訊收進狀態",
+      "html": "<p>Markov性要求：給定目前狀態後，下一步的條件分布可直接由目前狀態決定。對有動作的系統，還要給定目前動作。狀態的設計因此很重要；若球的位置相同、速度不同會導向不同下一張畫面，就應把速度或足以推測速度的歷史放進表示。</p><div class=\"math-block\">\\[\\begin{aligned}P(S_{t+1}\\mid S_0,\\ldots,S_t)&amp;=P(S_{t+1}\\mid S_t),\\\\P(S_{t+1},R_{t+1}\\mid\\text{history},A_t)&amp;=P(S_{t+1},R_{t+1}\\mid S_t,A_t).\\end{aligned}\\]</div><figure><a href=\"assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-009.webp\"><img src=\"assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-009.webp\" alt=\"七狀態學生Markov chain，箭頭標出Facebook、三堂課、Pub、Pass與Sleep之間的機率\" width=\"1296\" height=\"972\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這張圖已指定每個狀態的下一步分布，尚未讓agent選擇動作。 <a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=9\">原稿第9頁</a></figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=8\">原稿第8頁</a>、<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=9\">原稿第9頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        }
+      ]
+    },
+    {
+      "id": "seven-state-transition-matrix",
+      "title": "把七個狀態的箭頭變成轉移矩陣",
+      "html": "<p>固定順序 Facebook, Class1, Class2, Class3, Pub, Pass, Sleep。矩陣第 \\(i\\) 列、第 \\(j\\) 欄表示 \\(P(S_{t+1}=j\\mid S_t=i)\\)。例如 Facebook 有 \\(0.9\\) 機率繼續停留，\\(0.1\\) 機率回到 Class1；Pub 則分別以 \\(0.2,0.4,0.4\\) 回到三堂課。</p><div class=\"table-scroll\"><table><thead><tr><th>目前狀態</th><th>Facebook</th><th>Class1</th><th>Class2</th><th>Class3</th><th>Pub</th><th>Pass</th><th>Sleep</th></tr></thead><tbody><tr><td>Facebook</td><td>0.9</td><td>0.1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>Class1</td><td>0.5</td><td>0</td><td>0.5</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>Class2</td><td>0</td><td>0</td><td>0</td><td>0.8</td><td>0</td><td>0</td><td>0.2</td></tr><tr><td>Class3</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0.4</td><td>0.6</td><td>0</td></tr><tr><td>Pub</td><td>0</td><td>0.2</td><td>0.4</td><td>0.4</td><td>0</td><td>0</td><td>0</td></tr><tr><td>Pass</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>1</td></tr><tr><td>Sleep</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>1</td></tr></tbody></table></div><p>每列加總為1。Sleep的最後一列只通向自己；計算episode時，把第一次進入Sleep當作結束。這個吸收狀態使我們可以研究「多久會睡覺」以及「睡覺前累積多少回報」。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=9\">原稿第9頁</a>。</p><p class=\"source-note\"><a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "distribution-after-several-steps",
+      "title": "由Class1出發，兩步之後在哪裡？",
+      "html": "<p>令 \\(d_t\\) 是一個橫列機率向量。由 Class1 出發時，\\(d_0=(0,1,0,0,0,0,0)\\)，每走一步就右乘一次轉移矩陣。</p><div class=\"math-block\">\\[d_{t+1}=d_tP,\\qquad d_t=d_0P^t.\\]</div><p>第一步會落在Facebook或Class2，各占一半。第二步時，Facebook那一半分成 \\(0.45\\) 留在Facebook、\\(0.05\\) 去Class1；Class2那一半分成 \\(0.4\\) 去Class3、\\(0.1\\) 去Sleep。</p><div class=\"table-scroll\"><table><thead><tr><th>步數</th><th>Facebook</th><th>Class1</th><th>Class2</th><th>Class3</th><th>Pub</th><th>Pass</th><th>Sleep</th></tr></thead><tbody><tr><td>0</td><td>0</td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>1</td><td>0.5</td><td>0</td><td>0.5</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>2</td><td>0.45</td><td>0.05</td><td>0</td><td>0.4</td><td>0</td><td>0</td><td>0.1</td></tr><tr><td>3</td><td>0.43</td><td>0.045</td><td>0.025</td><td>0</td><td>0.16</td><td>0.24</td><td>0.1</td></tr><tr><td>4</td><td>0.4095</td><td>0.075</td><td>0.0865</td><td>0.084</td><td>0</td><td>0</td><td>0.345</td></tr><tr><td>5</td><td>0.40605</td><td>0.04095</td><td>0.0375</td><td>0.0692</td><td>0.0336</td><td>0.0504</td><td>0.3623</td></tr><tr><td>6</td><td>0.38592</td><td>0.047325</td><td>0.033915</td><td>0.04344</td><td>0.02768</td><td>0.04152</td><td>0.4202</td></tr><tr><td>7</td><td>0.3709905</td><td>0.044128</td><td>0.0347345</td><td>0.038204</td><td>0.017376</td><td>0.026064</td><td>0.468503</td></tr><tr><td>8</td><td>0.35595545</td><td>0.04057425</td><td>0.0290144</td><td>0.034738</td><td>0.0152816</td><td>0.0229224</td><td>0.5015139</td></tr><tr><td>9</td><td>0.34064703</td><td>0.038651865</td><td>0.026399765</td><td>0.02932416</td><td>0.0138952</td><td>0.0208428</td><td>0.53023918</td></tr><tr><td>10</td><td>0.32590826</td><td>0.036843743</td><td>0.0248840125</td><td>0.026677892</td><td>0.011729664</td><td>0.017594496</td><td>0.556361933</td></tr></tbody></table></div><p>表中Sleep的機率隨步數增加。它表示在該步以前已經到達Sleep的總機率，因為之後會一直留在吸收狀態。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=9\">原稿第9頁</a>。</p><p class=\"source-note\"><a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "expected-steps-to-sleep",
+      "title": "平均還要幾步才會到Sleep？",
+      "html": "<p>把Sleep以外六個狀態的轉移子矩陣記成 \\(Q\\)。令 \\(h_i\\) 是從狀態 \\(i\\) 到Sleep還需步數的期望。先走一步，再加上落到各個未結束狀態後的剩餘步數：</p><div class=\"math-block\">\\[\\begin{aligned}h&amp;=\\mathbf1+Qh,\\\\(I-Q)h&amp;=\\mathbf1,\\\\h&amp;=(I-Q)^{-1}\\mathbf1.\\end{aligned}\\]</div><div class=\"table-scroll\"><table><thead><tr><th>起點</th><th>到Sleep的期望步數</th></tr></thead><tbody><tr><td>Facebook</td><td>26.9506173</td></tr><tr><td>Class1</td><td>16.9506173</td></tr><tr><td>Class2</td><td>4.95061728</td></tr><tr><td>Class3</td><td>4.9382716</td></tr><tr><td>Pub</td><td>8.34567901</td></tr><tr><td>Pass</td><td>1</td></tr></tbody></table></div><p>Facebook的高自迴圈機率會把時間拉長。這裡的反矩陣 \\((I-Q)^{-1}\\) 也能解讀成吸收前對各狀態的預期造訪次數；完整6×6矩陣保存在算例輸出。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=9\">原稿第9頁</a>。</p><p class=\"source-note\"><a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "state-rewards-and-return",
+      "title": "替每次造訪加上回饋",
+      "html": "<p>原稿下一頁沿用七狀態轉移，加入state reward。這裡採「離開目前狀態時收到該狀態的reward」的記號：Facebook為−1，三堂課各−2，Pub為+1，Pass為+10，Sleep為0。</p><figure><a href=\"assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-010.webp\"><img src=\"assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-010.webp\" alt=\"原七狀態圖加上reward：Facebook負一、三堂課負二、Pub正一、Pass正十\" width=\"1296\" height=\"972\" loading=\"lazy\" decoding=\"async\"></a><figcaption>轉移機率決定接下來去哪裡，reward決定每一步累積多少價值。 <a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=10\">原稿第10頁</a></figcaption></figure><div class=\"table-scroll\"><table><thead><tr><th>狀態</th><th>reward</th></tr></thead><tbody><tr><td>Facebook</td><td>-1</td></tr><tr><td>Class1</td><td>-2</td></tr><tr><td>Class2</td><td>-2</td></tr><tr><td>Class3</td><td>-2</td></tr><tr><td>Pub</td><td>1</td></tr><tr><td>Pass</td><td>10</td></tr><tr><td>Sleep</td><td>0</td></tr></tbody></table></div><div class=\"math-block\">\\[G_t=R_{t+1}+\\gamma R_{t+2}+\\gamma^2R_{t+3}+\\cdots\\]</div><p>本講義先取 \\(\\gamma=0.9\\)。一個合法路徑是 Class1→Class2→Class3→Pass→Sleep，reward依序為−2、−2、−2、10，所以起點return是 \\(-2-0.9(2)-0.9^2(2)+0.9^3(10)=1.87\\)。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=10\">原稿第10頁</a>。</p><p class=\"source-note\"><a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "mrp-bellman-linear-system",
+      "title": "價值函數是所有未來路徑的平均",
+      "html": "<p>狀態價值 \\(V(s)=E[G_t\\mid S_t=s]\\) 把各種可能未來加權平均。先拆出第一個reward，剩下的return就是下一個狀態的價值：</p><div class=\"math-block\">\\[\\begin{aligned}V(s)&amp;=r(s)+\\gamma\\sum_{s'}P(s'\\mid s)V(s'),\\\\V&amp;=r+\\gamma PV,\\\\(I-\\gamma P)V&amp;=r.\\end{aligned}\\]</div><p>例如 \\(V(\\mathrm{Class3})=-2+0.9[0.6V(\\mathrm{Pass})+0.4V(\\mathrm{Pub})]\\)。Pass下一步到Sleep，因此 \\(V(\\mathrm{Pass})=10\\)；Pub可能回到Class3，所以其他未知值要一起求解。</p><div class=\"table-scroll\"><table><thead><tr><th>狀態</th><th>V，γ=.9</th></tr></thead><tbody><tr><td>Facebook</td><td>-7.63760843</td></tr><tr><td>Class1</td><td>-5.01272891</td></tr><tr><td>Class2</td><td>0.942655298</td></tr><tr><td>Class3</td><td>4.08702125</td></tr><tr><td>Pub</td><td>1.90839235</td></tr><tr><td>Pass</td><td>10</td></tr><tr><td>Sleep</td><td>0</td></tr></tbody></table></div><p>這份計算固定Sleep的價值為0，再解六個未結束狀態的線性方程。代回每一列，殘差都在浮點運算精度內。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=10\">原稿第10頁</a>。</p><p class=\"source-note\"><a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "discount-changes-the-question",
+      "title": "折扣係數改變了哪些遠期後果的份量？",
+      "html": "<p>用相同轉移與reward，把 \\(\\gamma\\) 從0.9改成1，就會對睡覺前每一步的reward給相同權重。Facebook的反覆停留會持續扣分，這段較長的未來在不折扣時影響更大。</p><div class=\"table-scroll\"><table><thead><tr><th>狀態</th><th>γ=.9</th><th>γ=1</th></tr></thead><tbody><tr><td>Facebook</td><td>-7.63760843</td><td>-22.5432099</td></tr><tr><td>Class1</td><td>-5.01272891</td><td>-12.5432099</td></tr><tr><td>Class2</td><td>0.942655298</td><td>1.45679012</td></tr><tr><td>Class3</td><td>4.08702125</td><td>4.32098765</td></tr><tr><td>Pub</td><td>1.90839235</td><td>0.802469136</td></tr><tr><td>Pass</td><td>10</td><td>10</td></tr><tr><td>Sleep</td><td>0</td><td>0</td></tr></tbody></table></div><p>在這個終會被吸收到Sleep的例子中，\\(\\gamma=1\\) 的期望回報仍可解出。後面的持續運作MDP採 \\(0\\leq\\gamma&lt;1\\)，讓無窮期折扣和具有有限值。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=10\">原稿第10頁</a>。</p><p class=\"source-note\"><a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "adding-actions-to-the-student",
+      "title": "讓agent選擇下一步",
+      "html": "<p>MDP把動作加進模型。同樣在Class2，agent可以直接Sleep得到0，也可以Study、付出−2後進入Class3。原稿在這一頁改成五個決策狀態：Facebook、Class1、Class2、Class3、Sleep。</p><figure><a href=\"assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-011.webp\"><img src=\"assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-011.webp\" alt=\"五狀態學生MDP，每條動作邊列出Facebook、Quit、Study、Sleep或Pub與reward\" width=\"1296\" height=\"972\" loading=\"lazy\" decoding=\"async\"></a><figcaption>Class3的Pub是一個動作，動作後才以0.2／0.4／0.4分流。 <a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=11\">原稿第11頁</a></figcaption></figure><p>在這個MDP中，Class3的Study直接以reward+10進入Sleep；選Pub則先得到+1，再隨機回到某堂課。要評估策略，必須同時使用這頁明列的動作、轉移與reward。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=11\">原稿第11頁</a>。</p><p class=\"source-note\"><a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "all-student-mdp-branches",
+      "title": "完整列出五狀態MDP的每一條支線",
+      "html": "<p>下表就是後面動態規劃、Q-learning與DQN實訓共用的環境。每次只在目前狀態的可用動作中選一個，再依該動作的分支機率決定下一個狀態。</p><div class=\"table-scroll\"><table><thead><tr><th>狀態</th><th>動作</th><th>機率</th><th>下一狀態</th><th>reward</th></tr></thead><tbody><tr><td>Facebook</td><td>Facebook</td><td>1</td><td>Facebook</td><td>-1</td></tr><tr><td>Facebook</td><td>Quit</td><td>1</td><td>Class1</td><td>0</td></tr><tr><td>Class1</td><td>Facebook</td><td>1</td><td>Facebook</td><td>-1</td></tr><tr><td>Class1</td><td>Study</td><td>1</td><td>Class2</td><td>-2</td></tr><tr><td>Class2</td><td>Sleep</td><td>1</td><td>Sleep</td><td>0</td></tr><tr><td>Class2</td><td>Study</td><td>1</td><td>Class3</td><td>-2</td></tr><tr><td>Class3</td><td>Study</td><td>1</td><td>Sleep</td><td>10</td></tr><tr><td>Class3</td><td>Pub</td><td>0.2</td><td>Class1</td><td>1</td></tr><tr><td>Class3</td><td>Pub</td><td>0.4</td><td>Class2</td><td>1</td></tr><tr><td>Class3</td><td>Pub</td><td>0.4</td><td>Class3</td><td>1</td></tr></tbody></table></div><p>對每個固定 \\((s,a)\\)，所有分支機率加總為1。Sleep是terminal，後續bootstrap值設為0。Class3選Pub時，三條支線都立即得到+1；差別在後面落到哪堂課。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=11\">原稿第11頁</a>。</p><p class=\"source-note\"><a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "mdp-five-ingredients",
+      "title": "用五個部分描述決策問題",
+      "html": "<p>有限MDP可寫成 \\((\\mathcal S,\\mathcal A,P,R,\\gamma)\\)。狀態集合列出目前可能的局面；動作集合列出能做的選擇；\\(P(s'\\mid s,a)\\) 描述行動後的隨機轉移；\\(R\\) 指定即時回饋；\\(\\gamma\\) 控制未來回報的權重。</p><figure><a href=\"assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-012.webp\"><img src=\"assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-012.webp\" alt=\"左側列出S、A、P、R與gamma，右側三狀態MDP的每個狀態各有a0及a1兩個動作\" width=\"1296\" height=\"972\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一動作可能通向多個下一狀態，reward也可只標在其中一條支線。 <a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=12\">原稿第12頁</a></figcaption></figure><p>策略 \\(\\pi(a\\mid s)\\) 是給定狀態後的動作分布。決定性的策略每個狀態只選一個動作；隨機策略則為數個動作分配機率。控制問題要找到讓期望return較高的策略。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=12\">原稿第12頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        }
+      ]
+    },
+    {
+      "id": "six-actions-three-states",
+      "title": "三狀態圖中的兩筆reward要放在哪條邊？",
+      "html": "<p>原稿右圖共有三個狀態、六個state-action組合。\\(+5\\) 放在 \\((S_1,a_0,S_0)\\)，那條分支機率為0.7；\\(-1\\) 放在最外側 \\((S_2,a_1,S_0)\\)，機率為0.3。其餘分支reward為0。</p><div class=\"table-scroll\"><table><thead><tr><th>目前狀態</th><th>動作</th><th>機率</th><th>下一狀態</th><th>reward</th></tr></thead><tbody><tr><td>S0</td><td>a0</td><td>0.5</td><td>S0</td><td>0</td></tr><tr><td>S0</td><td>a0</td><td>0.5</td><td>S2</td><td>0</td></tr><tr><td>S0</td><td>a1</td><td>1</td><td>S2</td><td>0</td></tr><tr><td>S1</td><td>a0</td><td>0.7</td><td>S0</td><td>5</td></tr><tr><td>S1</td><td>a0</td><td>0.1</td><td>S1</td><td>0</td></tr><tr><td>S1</td><td>a0</td><td>0.2</td><td>S2</td><td>0</td></tr><tr><td>S1</td><td>a1</td><td>0.95</td><td>S1</td><td>0</td></tr><tr><td>S1</td><td>a1</td><td>0.05</td><td>S2</td><td>0</td></tr><tr><td>S2</td><td>a0</td><td>0.4</td><td>S0</td><td>0</td></tr><tr><td>S2</td><td>a0</td><td>0.6</td><td>S2</td><td>0</td></tr><tr><td>S2</td><td>a1</td><td>0.3</td><td>S0</td><td>-1</td></tr><tr><td>S2</td><td>a1</td><td>0.3</td><td>S1</td><td>0</td></tr><tr><td>S2</td><td>a1</td><td>0.4</td><td>S2</td><td>0</td></tr></tbody></table></div><p>所以 \\(E[R\\mid S_1,a_0]=0.7(5)=3.5\\)，而 \\(E[R\\mid S_2,a_1]=0.3(-1)=-0.3\\)。\\((S_2,a_0)\\) 的兩條分支reward都為0。後面每個Bellman target都會由這份完整表計算。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=12\">原稿第12頁</a>。</p><p class=\"source-note\"><a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "policy-and-state-values",
+      "title": "先固定策略，再算它帶來的轉移",
+      "html": "<p>若三個狀態都以各一半機率選a0、a1，就能把動作平均進轉移矩陣。這一步將MDP接回前面的Markov reward process：</p><div class=\"math-block\">\\[\\begin{aligned}P^\\pi(s'\\mid s)&amp;=\\sum_a\\pi(a\\mid s)P(s'\\mid s,a),\\\\r^\\pi(s)&amp;=\\sum_a\\pi(a\\mid s)\\sum_{s'}P(s'\\mid s,a)R(s,a,s'),\\\\V^\\pi&amp;=r^\\pi+\\gamma P^\\pi V^\\pi.\\end{aligned}\\]</div><div class=\"table-scroll\"><table><thead><tr><th>目前狀態</th><th>Pπ到S0</th><th>Pπ到S1</th><th>Pπ到S2</th><th>平均reward</th><th>Vπ</th></tr></thead><tbody><tr><td>S0</td><td>0.25</td><td>0</td><td>0.75</td><td>0</td><td>1.46871213</td></tr><tr><td>S1</td><td>0.35</td><td>0.525</td><td>0.125</td><td>1.75</td><td>4.55422365</td></tr><tr><td>S2</td><td>0.35</td><td>0.15</td><td>0.5</td><td>-0.15</td><td>1.68629912</td></tr></tbody></table></div><p>這份 \\(V^\\pi\\) 回答「照目前策略繼續做，平均能得到多少」。下一步把各動作分開評分，就能問「這個狀態是否值得改選別的動作」。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=12\">原稿第12頁</a>、<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=13\">原稿第13頁</a>。</p><p class=\"source-note\"><a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    }
+  ],
+  "figures": [
+    {
+      "section": "what-the-agent-optimizes",
+      "src": "assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-004.webp",
+      "alt": "原稿將監督式、非監督式與強化學習列為三類，並以圖像呈現資料與回饋",
+      "caption": "回饋的形式決定模型要學什麼：標籤、資料結構，或行動帶來的長期回報。",
+      "source_url": "sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=4",
+      "width": 1296,
+      "height": 972,
+      "native_reviewed": true
+    },
+    {
+      "section": "actions-change-future-data",
+      "src": "sources/media/20261122-deeprl-fall-2015-full/introduction/image6.png",
+      "alt": "角色向右發射藍色技能，前方是一條道路",
+      "caption": "技能改變了場景，也改變下一步需要處理的局面。",
+      "source_url": "sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=6",
+      "width": 308,
+      "height": 164,
+      "native_reviewed": true
+    },
+    {
+      "section": "actions-change-future-data",
+      "src": "sources/media/20261122-deeprl-fall-2015-full/introduction/image7.jpeg",
+      "alt": "木棋盤上黑白棋子形成多個相連棋形",
+      "caption": "每次落子先改變狀態，勝負則在較晚的時間出現。",
+      "source_url": "sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=6",
+      "width": 1024,
+      "height": 683,
+      "native_reviewed": true
+    },
+    {
+      "section": "actions-change-future-data",
+      "src": "sources/media/20261122-deeprl-fall-2015-full/introduction/image5.jpeg",
+      "alt": "蝴蝶停在Wall St路牌旁，地球另一側捲起波浪",
+      "caption": "原課用這張漫畫帶出行動與後續結果的連鎖關係。",
+      "source_url": "sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=6",
+      "width": 400,
+      "height": 241,
+      "native_reviewed": true
+    },
+    {
+      "section": "agent-observation-reward-action",
+      "src": "assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-007.webp",
+      "alt": "Little Fighter 2畫面在左，observation與reward連向神經網路，網路選擇defense、attack或jump",
+      "caption": "網路根據觀測選動作，再從環境接收下一次回饋。",
+      "source_url": "sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=7",
+      "width": 1296,
+      "height": 972,
+      "native_reviewed": true
+    },
+    {
+      "section": "four-choices-in-rl",
+      "src": "assets/slides/20261122-deeprl-fall-2015-full-introduction/page-008.webp",
+      "alt": "原PPTX第8張列出可觀測性、學習與規劃、探索與利用、預測與控制",
+      "caption": "四組設定分別決定模型可用的資訊與要完成的工作。",
+      "source_url": "sources/pdf/20261122-deeprl-fall-2015-full-introduction-rendered.pdf#page=8",
+      "width": 1440,
+      "height": 1080,
+      "native_reviewed": true
+    },
+    {
+      "section": "markov-property",
+      "src": "assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-009.webp",
+      "alt": "七狀態學生Markov chain，箭頭標出Facebook、三堂課、Pub、Pass與Sleep之間的機率",
+      "caption": "這張圖已指定每個狀態的下一步分布，尚未讓agent選擇動作。",
+      "source_url": "sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=9",
+      "width": 1296,
+      "height": 972,
+      "native_reviewed": true
+    },
+    {
+      "section": "state-rewards-and-return",
+      "src": "assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-010.webp",
+      "alt": "原七狀態圖加上reward：Facebook負一、三堂課負二、Pub正一、Pass正十",
+      "caption": "轉移機率決定接下來去哪裡，reward決定每一步累積多少價值。",
+      "source_url": "sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=10",
+      "width": 1296,
+      "height": 972,
+      "native_reviewed": true
+    },
+    {
+      "section": "adding-actions-to-the-student",
+      "src": "assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-011.webp",
+      "alt": "五狀態學生MDP，每條動作邊列出Facebook、Quit、Study、Sleep或Pub與reward",
+      "caption": "Class3的Pub是一個動作，動作後才以0.2／0.4／0.4分流。",
+      "source_url": "sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=11",
+      "width": 1296,
+      "height": 972,
+      "native_reviewed": true
+    },
+    {
+      "section": "mdp-five-ingredients",
+      "src": "assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-012.webp",
+      "alt": "左側列出S、A、P、R與gamma，右側三狀態MDP的每個狀態各有a0及a1兩個動作",
+      "caption": "同一動作可能通向多個下一狀態，reward也可只標在其中一條支線。",
+      "source_url": "sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=12",
+      "width": 1296,
+      "height": 972,
+      "native_reviewed": true
+    }
+  ]
+}

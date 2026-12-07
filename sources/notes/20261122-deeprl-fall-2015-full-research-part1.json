@@ -1,0 +1,317 @@
+{
+  "sections": [
+    {
+      "id": "six-research-directions",
+      "title": "把 DQN 拆開，六個研究方向各改哪裡？",
+      "html": "<p>原課後半從一個已會用神經網路估值的 agent 出發，依序追問：怎樣蒐集更多互動、怎樣輸出連續動作、怎樣降低取最大值的偏差、怎樣把教師壓進較小模型、怎樣分開狀態與動作的價值，以及多個 agent 會形成什麼互動。這些問題分別對應 Gorila、DDPG、Double DQN、policy distillation、dueling network 與多代理 Pong。</p><div class=\"table-scroll\"><table><thead><tr><th>方向</th><th>修改的位置</th><th>本篇可重算的觀察量</th></tr></thead><tbody><tr><td>Gorila</td><td>互動、replay、學習與參數同步</td><td>延遲梯度套用前後的參數</td></tr><tr><td>Double DQN</td><td>下一狀態的動作選擇與評價</td><td>target、最大誤差的期望</td></tr><tr><td>Dueling</td><td>Q 的輸出結構</td><td>V、A、中心化與各輸出梯度</td></tr><tr><td>DDPG</td><td>策略直接輸出連續動作</td><td>critic 下降、actor 上升與回報</td></tr><tr><td>Distillation</td><td>教師輸出到學生目標</td><td>三種 loss、溫度及共享梯度</td></tr><tr><td>Multiagent／VIM</td><td>獎勵與探索目標</td><td>等待、合作、可達狀態與資訊量</td></tr></tbody></table></div><figure><a href=\"assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-024.webp\"><img src=\"assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-024.webp\" alt=\"原稿列出分散式學習、連續控制、Double Q、蒸餾、Dueling與多代理六篇論文\" width=\"1296\" height=\"972\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原課六篇研究的題目都接在同一條 DQN 訓練流程上；PPTX 備註另連到資訊最大化探索。 <a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=24\">原稿第24頁</a></figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=23\">原稿第23頁</a>、<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=24\">原稿第24頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        }
+      ]
+    },
+    {
+      "id": "gorila-four-parallel-parts",
+      "title": "Gorila：把互動、記憶、學習與參數拆成四部分",
+      "html": "<p>Actor 用目前的 Q network 與環境互動，把 \\((s,a,r,s')\\) 放入 replay；learner 從 replay 抽資料，以自己的 online／target network 算梯度，再把梯度送往 parameter server。Server 更新共享參數，actor 與 learner 隨後取得新版本。</p><figure><a href=\"sources/media/20261122-deeprl-fall-2015-full/introduction/image34.png\"><img src=\"sources/media/20261122-deeprl-fall-2015-full/introduction/image34.png\" alt=\"左下actor連到環境與replay，右上learner有online及target network，左上parameter server由多個shard組成\" width=\"718\" height=\"525\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原稿內嵌圖完整保留四部分與同步箭頭。原論文將 Gorila 展開為 General Reinforcement Learning Architecture；圖上的 GOogle 是投影片標題寫法。 <a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=25\">原稿第25頁內嵌圖</a></figcaption></figure><p>同一台機器也可以把 actor、local replay 和 learner 放在一個 bundle。此時大量互動分散在不同環境，參數仍透過 server 交換。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=25\">原稿第25頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/deeprl2015-gorila2015.pdf#page=3\">原論文第3頁</a>、<a href=\"sources/papers/deeprl2015-gorila2015.pdf#page=4\">原論文第4頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl2015-gorila2015"
+        }
+      ]
+    },
+    {
+      "id": "gorila-bundles-and-global-clock",
+      "title": "100 個 bundle，target 按 server 的時鐘更新",
+      "html": "<p>原實驗使用 100 個 actor／learner bundle，搭配 31 個 parameter shards。每個 bundle 的 local replay 可存一百萬個 frame；各地合計容量為一億個 frame。這個總量是分散式容量的加總。</p><div class=\"math-block\">\\[100\\times10^6=10^8\\]</div><p>Actor 每次行動取得 server 的參數；learner 的 target 副本依 server 累計更新數，每 60,000 次複製一次。因為不同 learner 都會送出梯度，這個時鐘要用 global updates 讀。</p><div class=\"table-scroll\"><table><thead><tr><th>server 累計更新數</th><th>是否複製 target</th></tr></thead><tbody><tr><td>59999</td><td>否</td></tr><tr><td>60000</td><td>是</td></tr><tr><td>60001</td><td>否</td></tr><tr><td>120000</td><td>是</td></tr></tbody></table></div><p>探索率由 1 降至 .1 的安排，也以最初一百萬次 global updates 表達。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=25\">原稿第25頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/deeprl2015-gorila2015.pdf#page=6\">原論文第6頁</a>、<a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl2015-gorila2015"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "two-workers-one-parameter",
+      "title": "兩個 worker 讀到同一個參數",
+      "html": "<p>用一個明列輸入的小例子觀察梯度時序。模型 \\(q_\\theta(x)=\\theta x\\)，每筆 loss 為 \\(\\frac12(\\theta x-y)^2\\)，起點 \\(\\theta=.5\\)、步幅 \\(\\eta=.1\\)。</p><div class=\"math-block\">\\[g(\\theta;x,y)=(\\theta x-y)x\\]</div><div class=\"table-scroll\"><table><thead><tr><th>worker</th><th>x</th><th>y</th><th>讀取 θ</th><th>q</th><th>梯度</th></tr></thead><tbody><tr><td>A</td><td>1</td><td>2</td><td>0.5</td><td>0.5</td><td>-1.5</td></tr><tr><td>B</td><td>2</td><td>-1</td><td>0.5</td><td>1</td><td>4</td></tr></tbody></table></div><p>A 希望把輸出 .5 拉向 2，因此梯度為 −1.5；B 的輸出為 1，目標為 −1，且輸入是 2，因此梯度為 4。若把兩梯度平均後做一次更新，</p><div class=\"math-block\">\\[\\begin{aligned}\\bar g&amp;=(-1.5+4)/2=1.25,\\\\\\theta_{\\rm new}&amp;=.5-.1(1.25)=.375.\\end{aligned}\\]</div><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=25\">原稿第25頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/deeprl2015-gorila2015.pdf#page=4\">原論文第4頁</a>、<a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl2015-gorila2015"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "stale-gradient-two-arrivals",
+      "title": "梯度抵達時，參數已經變了",
+      "html": "<p>現在讓 A 的梯度先抵達，把參數更新成 .65；B 仍送出在 .5 算好的梯度 4。第二次套用時，若重新計算，B 的梯度其實是 4.6。</p><div class=\"table-scroll\"><table><thead><tr><th>抵達者</th><th>套用前 θ</th><th>送來的梯度</th><th>當下重新計算</th><th>套用後 θ</th></tr></thead><tbody><tr><td>A</td><td>0.5</td><td>-1.5</td><td>-1.5</td><td>0.65</td></tr><tr><td>B</td><td>0.65</td><td>4</td><td>4.6</td><td>0.25</td></tr></tbody></table></div><div class=\"math-block\">\\[\\begin{aligned}\\theta_1&amp;=.5-.1(-1.5)=.65,\\\\\\theta_2&amp;=.65-.1(4)=.25,\\\\g_B(\\theta_1)&amp;=(2(.65)+1)2=4.6.\\end{aligned}\\]</div><p>這裡依序做了兩次更新；上一節是平均梯度的一次更新。延遲造成的局部差異可以直接在第二次比較：使用舊梯度得到 .25，重算梯度則得到 .19。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=25\">原稿第25頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/deeprl2015-gorila2015.pdf#page=4\">原論文第4頁</a>、<a href=\"sources/papers/deeprl2015-gorila2015.pdf#page=5\">原論文第5頁</a>、<a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl2015-gorila2015"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "gorila-stability-and-training-budget",
+      "title": "梯度的版本、異常 loss 與訓練預算",
+      "html": "<p>Gorila 為 learner 梯度保留參數版本資訊，拒收過舊的梯度；另以 loss 的移動統計辨識異常值，並採 AdaGrad 調整參數步幅。這些步驟處理的是多個環境同時推送更新時的時序與尺度。</p><p>每個遊戲最多訓練六天，使用五個初始設定，各次訓練定期評估並保留較佳 checkpoint，再彙整評估結果。文中的單 GPU DQN 對照約需十二至十四天。解讀速度時，要同時保留 100 個 bundle 的運算配置。</p><div class=\"math-block\">\\[\\begin{gathered}Q^*(s,a)=\\max_\\pi Q^\\pi(s,a),\\\\L=(y-Q_\\theta(s,a))^2,\\\\\\nabla_\\theta L=-2(y-Q_\\theta)\\nabla_\\theta Q_\\theta.\\end{gathered}\\]</div><p>原論文第 3 頁把最優「值」寫成 argmax，第 5 頁演算法的平方括號也有排印差異；這裡以上式計算。正的 \\((y-Q_\\theta)\\nabla Q_\\theta\\) 是梯度下降的更新方向。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=25\">原稿第25頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/deeprl2015-gorila2015.pdf#page=3\">原論文第3頁</a>、<a href=\"sources/papers/deeprl2015-gorila2015.pdf#page=5\">原論文第5頁</a>、<a href=\"sources/papers/deeprl2015-gorila2015.pdf#page=6\">原論文第6頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl2015-gorila2015"
+        }
+      ]
+    },
+    {
+      "id": "gorila-two-start-protocols",
+      "title": "31／49 與 41／49：起點如何改變評估",
+      "html": "<p>Null-op starts 從遊戲開頭先做隨機次數的空動作，原實驗每次最多五分鐘；Gorila 在 49 款中有 31 款高於 DQN。Human starts 則從人類軌跡中的 100 個位置接手，總長度上限包含前面的真人片段，只計接手後的得分；這組是 41／49。</p><div class=\"table-scroll\"><table><thead><tr><th>原評估</th><th>Gorila 高於 DQN 的遊戲數</th><th>時間與起點</th></tr></thead><tbody><tr><td>Null-op starts</td><td>31／49</td><td>30 episodes；每次最多5分鐘</td></tr><tr><td>Human starts</td><td>41／49</td><td>100個真人起點；總長最多30分鐘</td></tr></tbody></table></div><p>原文的「25 款達到 human level」使用 human-normalized score 至少 75% 的門檻。若逐列直接比較 Gorila 與人類的原始分數，達到人類分數的遊戲數為 19。完整原分數可展開查看。</p><details><summary>Human starts：49 個遊戲的原始分數</summary><div class=\"table-scroll\"><table><thead><tr><th>遊戲</th><th>Random</th><th>Human</th><th>DQN</th><th>Gorila</th></tr></thead><tbody><tr><td>Alien</td><td>128.3</td><td>6371.3</td><td>570.2</td><td>813.54</td></tr><tr><td>Amidar</td><td>11.8</td><td>1540.4</td><td>133.4</td><td>189.15</td></tr><tr><td>Assault</td><td>166.9</td><td>628.9</td><td>3332.3</td><td>1195.85</td></tr><tr><td>Asterix</td><td>164.5</td><td>7536</td><td>124.5</td><td>3324.7</td></tr><tr><td>Asteroids</td><td>877.1</td><td>36517.3</td><td>697.1</td><td>933.63</td></tr><tr><td>Atlantis</td><td>13463</td><td>26575</td><td>76108</td><td>629166.5</td></tr><tr><td>Bank Heist</td><td>21.7</td><td>644.5</td><td>176.3</td><td>399.42</td></tr><tr><td>Battle Zone</td><td>3560</td><td>33030</td><td>17560</td><td>19938</td></tr><tr><td>Beam Rider</td><td>254.6</td><td>14961</td><td>8672.4</td><td>3822.07</td></tr><tr><td>Bowling</td><td>35.2</td><td>146.5</td><td>41.2</td><td>53.95</td></tr><tr><td>Boxing</td><td>-1.5</td><td>9.6</td><td>25.8</td><td>74.2</td></tr><tr><td>Breakout</td><td>1.6</td><td>27.9</td><td>303.9</td><td>313.03</td></tr><tr><td>Centipede</td><td>1925.5</td><td>10321.9</td><td>3773.1</td><td>6296.87</td></tr><tr><td>Chopper Command</td><td>644</td><td>8930</td><td>3046</td><td>3191.75</td></tr><tr><td>Crazy Climber</td><td>9337</td><td>32667</td><td>50992</td><td>65451</td></tr><tr><td>Demon Attack</td><td>208.3</td><td>3442.8</td><td>12835.2</td><td>14880.13</td></tr><tr><td>Double Dunk</td><td>-16</td><td>-14.4</td><td>-21.6</td><td>-11.35</td></tr><tr><td>Enduro</td><td>-81.8</td><td>740.2</td><td>475.6</td><td>71.04</td></tr><tr><td>Fishing Derby</td><td>-77.1</td><td>5.1</td><td>-2.3</td><td>4.64</td></tr><tr><td>Freeway</td><td>0.2</td><td>25.6</td><td>25.8</td><td>10.16</td></tr><tr><td>Frostbite</td><td>66.4</td><td>4202.8</td><td>157.4</td><td>426.6</td></tr><tr><td>Gopher</td><td>250</td><td>2311</td><td>2731.8</td><td>4373.04</td></tr><tr><td>Gravitar</td><td>245.5</td><td>3116</td><td>216.5</td><td>538.37</td></tr><tr><td>Hero</td><td>1580.3</td><td>25839.4</td><td>12952.5</td><td>8963.36</td></tr><tr><td>Ice Hockey</td><td>-9.7</td><td>0.5</td><td>-3.8</td><td>-1.72</td></tr><tr><td>JamesBond</td><td>33.5</td><td>368.5</td><td>348.5</td><td>444</td></tr><tr><td>Kangaroo</td><td>100</td><td>2739</td><td>2696</td><td>1431</td></tr><tr><td>Krull</td><td>1151.9</td><td>2109.1</td><td>3864</td><td>6363.09</td></tr><tr><td>Kung Fu Master</td><td>304</td><td>20786.8</td><td>11875</td><td>20620</td></tr><tr><td>Montezuma Revenge</td><td>25</td><td>4182</td><td>50</td><td>84</td></tr><tr><td>Ms Pacman</td><td>197.8</td><td>15375</td><td>763.5</td><td>1263.05</td></tr><tr><td>Name This Game</td><td>1747.8</td><td>6796</td><td>5439.9</td><td>9238.5</td></tr><tr><td>Pong</td><td>-18</td><td>15.5</td><td>16.2</td><td>16.71</td></tr><tr><td>Private Eye</td><td>662.8</td><td>64169.1</td><td>298.2</td><td>2598.55</td></tr><tr><td>QBert</td><td>271.8</td><td>12085</td><td>4589.8</td><td>7089.83</td></tr><tr><td>RiverRaid</td><td>588.3</td><td>14382.2</td><td>4065.3</td><td>5310.27</td></tr><tr><td>Road Runner</td><td>200</td><td>6878</td><td>9264</td><td>43079.8</td></tr><tr><td>Robotank</td><td>2.4</td><td>8.9</td><td>58.5</td><td>61.78</td></tr><tr><td>Seaquest</td><td>215.5</td><td>40425.8</td><td>2793.9</td><td>10145.85</td></tr><tr><td>Space Invaders</td><td>182.6</td><td>1464.9</td><td>1449.7</td><td>1183.29</td></tr><tr><td>Star Gunner</td><td>697</td><td>9528</td><td>34081</td><td>14919.25</td></tr><tr><td>Tennis</td><td>-21.4</td><td>-6.7</td><td>-2.3</td><td>-0.69</td></tr><tr><td>Time Pilot</td><td>3273</td><td>5650</td><td>5640</td><td>8267.8</td></tr><tr><td>Tutankham</td><td>12.7</td><td>138.3</td><td>32.4</td><td>118.45</td></tr><tr><td>Up n Down</td><td>707.2</td><td>9896.1</td><td>3311.3</td><td>8747.67</td></tr><tr><td>Venture</td><td>18</td><td>1039</td><td>54</td><td>523.4</td></tr><tr><td>Video Pinball</td><td>20452</td><td>15641.1</td><td>20228.1</td><td>112093.37</td></tr><tr><td>Wizard of Wor</td><td>804</td><td>4556</td><td>246</td><td>10431</td></tr><tr><td>Zaxxon</td><td>475</td><td>8443</td><td>831</td><td>6159.4</td></tr></tbody></table></div></details><details><summary>Null-op starts：49 個遊戲的原始分數</summary><div class=\"table-scroll\"><table><thead><tr><th>遊戲</th><th>Random</th><th>Human</th><th>DQN</th><th>Gorila</th></tr></thead><tbody><tr><td>Alien</td><td>227.8</td><td>6875.4</td><td>3069.3</td><td>2620.53</td></tr><tr><td>Amidar</td><td>5.8</td><td>1675.8</td><td>739.5</td><td>1189.7</td></tr><tr><td>Assault</td><td>222.4</td><td>1496.4</td><td>3358.6</td><td>1450.41</td></tr><tr><td>Asterix</td><td>210</td><td>8503.3</td><td>6011.7</td><td>6433.33</td></tr><tr><td>Asteroids</td><td>719.1</td><td>13156.7</td><td>1629.3</td><td>1047.66</td></tr><tr><td>Atlantis</td><td>12850</td><td>29028.1</td><td>85950</td><td>100069.16</td></tr><tr><td>Bank Heist</td><td>14.2</td><td>734.4</td><td>429.7</td><td>609</td></tr><tr><td>Battle Zone</td><td>2360</td><td>37800</td><td>26300</td><td>25266.66</td></tr><tr><td>Beam Rider</td><td>363.9</td><td>5774.7</td><td>6845.9</td><td>3302.91</td></tr><tr><td>Bowling</td><td>23.1</td><td>154.8</td><td>42.4</td><td>54.01</td></tr><tr><td>Boxing</td><td>0.1</td><td>4.3</td><td>71.8</td><td>94.88</td></tr><tr><td>Breakout</td><td>1.7</td><td>31.8</td><td>401.2</td><td>402.2</td></tr><tr><td>Centipede</td><td>2090.9</td><td>11963.2</td><td>8309.4</td><td>8432.3</td></tr><tr><td>Chopper Command</td><td>811</td><td>9881.8</td><td>6686.7</td><td>4167.5</td></tr><tr><td>Crazy Climber</td><td>10780.5</td><td>35410.5</td><td>114103.3</td><td>85919.16</td></tr><tr><td>Demon Attack</td><td>152.1</td><td>3401.3</td><td>9711.2</td><td>13693.12</td></tr><tr><td>Double Dunk</td><td>-18.6</td><td>-15.5</td><td>-18.1</td><td>-10.62</td></tr><tr><td>Enduro</td><td>0</td><td>309.6</td><td>301.8</td><td>114.9</td></tr><tr><td>Fishing Derby</td><td>-91.7</td><td>5.5</td><td>-0.8</td><td>20.19</td></tr><tr><td>Freeway</td><td>0</td><td>29.6</td><td>30.3</td><td>11.69</td></tr><tr><td>Frostbite</td><td>65.2</td><td>4334.7</td><td>328.3</td><td>605.16</td></tr><tr><td>Gopher</td><td>257.6</td><td>2321</td><td>8520</td><td>5279</td></tr><tr><td>Gravitar</td><td>173</td><td>2672</td><td>306.7</td><td>1054.58</td></tr><tr><td>Hero</td><td>1027</td><td>25762.5</td><td>19950.3</td><td>14913.87</td></tr><tr><td>Ice Hockey</td><td>-11.2</td><td>0.9</td><td>-1.6</td><td>-0.61</td></tr><tr><td>JamesBond</td><td>29</td><td>406.7</td><td>576.7</td><td>605</td></tr><tr><td>Kangaroo</td><td>52</td><td>3035</td><td>6740</td><td>2549.16</td></tr><tr><td>Krull</td><td>1598</td><td>2394.6</td><td>3804.7</td><td>7882</td></tr><tr><td>Kung Fu Master</td><td>258.5</td><td>22736.2</td><td>23270</td><td>27543.33</td></tr><tr><td>Montezuma Revenge</td><td>0</td><td>4366.7</td><td>0</td><td>4.16</td></tr><tr><td>Ms Pacman</td><td>307.3</td><td>15693.4</td><td>2311</td><td>3233.5</td></tr><tr><td>Name This Game</td><td>2292.3</td><td>4076.2</td><td>7256.7</td><td>6182.16</td></tr><tr><td>Pong</td><td>-20.7</td><td>9.3</td><td>18.9</td><td>18.3</td></tr><tr><td>Private Eye</td><td>24.9</td><td>69571.3</td><td>1787.6</td><td>748.6</td></tr><tr><td>QBert</td><td>163.9</td><td>13455</td><td>10595.8</td><td>10815.55</td></tr><tr><td>RiverRaid</td><td>1338.5</td><td>13513.3</td><td>8315.7</td><td>8344.83</td></tr><tr><td>Road Runner</td><td>11.5</td><td>7845</td><td>18256.7</td><td>51007.99</td></tr><tr><td>Robotank</td><td>2.2</td><td>11.9</td><td>51.6</td><td>36.43</td></tr><tr><td>Seaquest</td><td>68.4</td><td>20181.8</td><td>5286</td><td>13169.06</td></tr><tr><td>Space Invaders</td><td>148</td><td>1652.3</td><td>1975.5</td><td>1883.41</td></tr><tr><td>Star Gunner</td><td>664</td><td>10250</td><td>57996.7</td><td>19144.99</td></tr><tr><td>Tennis</td><td>-23.8</td><td>-8.9</td><td>-1.6</td><td>10.87</td></tr><tr><td>Time Pilot</td><td>3568</td><td>5925</td><td>5946.7</td><td>10659.33</td></tr><tr><td>Tutankham</td><td>11.4</td><td>167.6</td><td>186.7</td><td>244.97</td></tr><tr><td>Up n Down</td><td>533.4</td><td>9082</td><td>8456.3</td><td>12561.58</td></tr><tr><td>Venture</td><td>0</td><td>1187.5</td><td>380</td><td>1245.33</td></tr><tr><td>Video Pinball</td><td>16256.9</td><td>17297.6</td><td>42684.1</td><td>157550.21</td></tr><tr><td>Wizard of Wor</td><td>563.5</td><td>4756.5</td><td>3393.3</td><td>13731.33</td></tr><tr><td>Zaxxon</td><td>32.5</td><td>9173.3</td><td>4976.7</td><td>7129.33</td></tr></tbody></table></div></details><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=25\">原稿第25頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/deeprl2015-gorila2015.pdf#page=6\">原論文第6頁</a>、<a href=\"sources/papers/deeprl2015-gorila2015.pdf#page=7\">原論文第7頁</a>、<a href=\"sources/papers/deeprl2015-gorila2015.pdf#page=11\">原論文第11頁</a>、<a href=\"sources/papers/deeprl2015-gorila2015.pdf#page=13\">原論文第13頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl2015-gorila2015"
+        }
+      ]
+    },
+    {
+      "id": "normalization-needs-the-denominator",
+      "title": "分數標準化先看分母",
+      "html": "<p>通常把 random 設為 0、人類設為 100，寫成</p><div class=\"math-block\">\\[100\\,\\frac{S_{\\rm agent}-S_{\\rm random}}{S_{\\rm human}-S_{\\rm random}}.\\]</div><p>但 Gorila 的 human-start Video Pinball 原表，random 為 20,452，人類為 15,641.1，分母為負。論文 Figure 3 因此略過此遊戲；其他表又有不同正規化慣例。比較這一列時，直接保留原始得分最清楚。Figure 4 對 DQN 低於 random 的遊戲另依圖說把 random 設為 0，零分母的 Montezuma 也不進圖。</p><p>可從原始分數重建任何指定的比例；整理平均值前，先決定分母、例外列和採用的起點協定。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=25\">原稿第25頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/deeprl2015-gorila2015.pdf#page=7\">原論文第7頁</a>、<a href=\"sources/papers/deeprl2015-gorila2015.pdf#page=11\">原論文第11頁</a>、<a href=\"sources/papers/deeprl2015-gorila2015.pdf#page=12\">原論文第12頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "deeprl2015-gorila2015"
+        }
+      ]
+    },
+    {
+      "id": "selection-and-evaluation",
+      "title": "Double DQN：選動作與評價使用兩組參數",
+      "html": "<p>DQN 的 target 先在 target network 上挑出最大動作，再把同一個最大值拿來評價。Double DQN 由 online network 挑動作，target network 評價那個動作。</p><div class=\"math-block\">\\[\\begin{aligned}a^*&amp;=\\arg\\max_a Q_\\theta(s^{\\prime},a),\\\\y_{\\rm Double}&amp;=r+\\gamma(1-d)Q_{\\theta^-}(s^{\\prime},a^*).\\end{aligned}\\]</div><p>這裡 \\(d=1\\) 表示該 transition 終止。原課下式把另一組參數寫作 \\(\\theta'\\)；在 Double DQN 裡，它就是定期複製的 \\(\\theta^-\\)。</p><figure><a href=\"assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-027.webp\"><img src=\"assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-027.webp\" alt=\"上方比較DQN與Double Q的target，下方並列兩張遊戲戰鬥畫面\" width=\"1296\" height=\"972\" loading=\"lazy\" decoding=\"async\"></a><figcaption>內層 argmax 決定動作索引，外層 Q 以另一組參數讀取該動作的值。 <a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=27\">原稿第27頁</a></figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=27\">原稿第27頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=2\">Double DQN 第2頁</a>、<a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=5\">Double DQN 第5頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "mlds2017-fall-1509-06461"
+        }
+      ]
+    },
+    {
+      "id": "double-target-three-actions",
+      "title": "同一筆資料，target 從 1.67 變成 1.22",
+      "html": "<div class=\"table-scroll\"><table><thead><tr><th>動作</th><th>Online Q</th><th>Target Q</th></tr></thead><tbody><tr><td>0</td><td>1.2</td><td>0.8</td></tr><tr><td>1</td><td>1.1</td><td>1.3</td></tr><tr><td>2</td><td>0.2</td><td>0.1</td></tr></tbody></table></div><p>這筆 transition 的 reward=.5、折扣=.9，下一狀態尚未終止。Online 選 action 0；target network 自己的最大值則出現在 action 1。</p><div class=\"math-block\">\\[\\begin{aligned}y_{\\rm DQN}&amp;=.5+.9(1.3)=1.67,\\\\y_{\\rm Double}&amp;=.5+.9(.8)=1.22.\\end{aligned}\\]</div><p>之後兩種方法都用各自的 target，與目前 \\(Q_\\theta(s,a)\\) 計算同一形式的 TD loss。差異發生在 target 的動作索引。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=27\">原稿第27頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=5\">Double DQN 第5頁</a>、<a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "mlds2017-fall-1509-06461"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "maximum-of-eight-error-worlds",
+      "title": "八種估值誤差：平均是零，最大值平均是 .75",
+      "html": "<p>設三個動作真值都為 0，每個估值誤差獨立取 −1 或 +1，機率各一半。八種組合等機率；同分選較前的動作。</p><div class=\"table-scroll\"><table><thead><tr><th>世界</th><th>三個誤差</th><th>選到動作</th><th>最大誤差</th></tr></thead><tbody><tr><td>0</td><td>[-1.0, -1.0, -1.0]</td><td>0</td><td>-1</td></tr><tr><td>1</td><td>[-1.0, -1.0, 1.0]</td><td>2</td><td>1</td></tr><tr><td>2</td><td>[-1.0, 1.0, -1.0]</td><td>1</td><td>1</td></tr><tr><td>3</td><td>[-1.0, 1.0, 1.0]</td><td>1</td><td>1</td></tr><tr><td>4</td><td>[1.0, -1.0, -1.0]</td><td>0</td><td>1</td></tr><tr><td>5</td><td>[1.0, -1.0, 1.0]</td><td>0</td><td>1</td></tr><tr><td>6</td><td>[1.0, 1.0, -1.0]</td><td>0</td><td>1</td></tr><tr><td>7</td><td>[1.0, 1.0, 1.0]</td><td>0</td><td>1</td></tr></tbody></table></div><div class=\"math-block\">\\[\\mathbb E[\\max_a\\epsilon_a]=\\frac{-1+7(1)}8=.75.\\]</div><p>每個動作各自的誤差期望都是 0。max 會優先挑到正誤差，讓用來更新的目標平均偏高。這個例子把選擇造成的偏差完整列了出來。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=27\">原稿第27頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=2\">Double DQN 第2頁</a>、<a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "mlds2017-fall-1509-06461"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "independent-second-estimator",
+      "title": "用另一個獨立估計器讀取已選動作",
+      "html": "<p>保留上一節選動作的八種世界，再讓第二估計器獨立產生八種誤差，共有 64 個等機率組合。對任何已選定的動作，第二估計器在該座標仍是一半 −1、一半 +1，所以期望為 0。</p><div class=\"math-block\">\\[\\begin{aligned}a^*&amp;=\\arg\\max_a\\epsilon_a,\\\\\\mathbb E[\\epsilon^{\\prime}_{a^*}\\mid\\epsilon]&amp;=0,\\\\\\mathbb E[\\epsilon^{\\prime}_{a^*}]&amp;=0.\\end{aligned}\\]</div><p>Notebook 列出全部 64 個組合。實際 Double DQN 的 online 與 target 來自同一段訓練歷史；本節的獨立條件，是為了把「改用另一組值評價」的作用單獨算清楚。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=27\">原稿第27頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=2\">Double DQN 第2頁</a>、<a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "mlds2017-fall-1509-06461"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "uniform-errors-more-actions",
+      "title": "動作變多，最大誤差如何增加？",
+      "html": "<p>再令每個動作誤差獨立服從 \\(U[-1,1]\\)。若 \\(M=\\max_a\\epsilon_a\\)、共有 m 個動作，</p><div class=\"math-block\">\\[\\begin{aligned}P(M\\le x)&amp;=\\left(\\frac{x+1}{2}\\right)^m,\\\\\\mathbb E[M]&amp;=\\frac{m-1}{m+1}.\\end{aligned}\\]</div><div class=\"table-scroll\"><table><thead><tr><th>動作數 m</th><th>最大誤差期望</th></tr></thead><tbody><tr><td>1</td><td>0</td></tr><tr><td>2</td><td>0.333333333</td></tr><tr><td>3</td><td>0.5</td></tr><tr><td>5</td><td>0.666666667</td></tr><tr><td>10</td><td>0.818181818</td></tr></tbody></table></div><p>m=1 時沒有挑選，期望為 0；m 增大時最大值愈常接近上端 1。這也說明增加動作候選會改變 target 的誤差分布。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=27\">原稿第27頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=8\">Double DQN 第8頁</a>、<a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "mlds2017-fall-1509-06461"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "deterministic-polynomial-overestimation",
+      "title": "沒有抽樣雜訊，函數近似仍會被 max 放大",
+      "html": "<p>原論文 Figure 2 把狀態設成 \\(s\\in[-6,6]\\)，每個狀態都有十個動作，而且十個動作的真值都等於同一個 \\(f(s)\\)。每個動作各擬合一條多項式；輸入資料是在整數位置取得的精確真值。兩個端點 −6、6 都保留，依動作編號省略一對相鄰整數，讓十條估計曲線使用不同資料。</p><div class=\"table-scroll\"><table><thead><tr><th>動作</th><th>省略的兩個採樣位置</th></tr></thead><tbody><tr><td>1</td><td>-5、-4</td></tr><tr><td>2</td><td>-4、-3</td></tr><tr><td>3</td><td>-3、-2</td></tr><tr><td>4</td><td>-2、-1</td></tr><tr><td>5</td><td>-1、0</td></tr><tr><td>6</td><td>0、1</td></tr><tr><td>7</td><td>1、2</td></tr><tr><td>8</td><td>2、3</td></tr><tr><td>9</td><td>3、4</td></tr><tr><td>10</td><td>4、5</td></tr></tbody></table></div><p>例如第一個動作省略 −5、−4，第二個省略 −4、−3，直到第十個省略 4、5。原圖左欄畫出一個動作的採樣點與近似，中央疊上十條曲線。黑色虛線在每個 s 都挑其中最高的一條，因此會優先保留向上彎起的近似誤差。</p><div class=\"math-block\">\\[\\begin{aligned}\\widehat a(s)&amp;=\\arg\\max_a\\widehat Q(s,a),\\\\\\widehat V_{\\max}(s)&amp;=\\widehat Q(s,\\widehat a(s)),\\\\\\widehat V_{\\rm Double}(s)&amp;=\\widehat Q^{\\prime}(s,\\widehat a(s)).\\end{aligned}\\]</div><p>第二估計器仍擬合同一個真值函數，但交換採樣集合：動作 1–5 使用動作 6–10 的採樣位置，動作 6–10 則使用動作 1–5 的採樣位置。它讀取第一組估計器選中的動作。右欄以橘色畫 max 的誤差，藍色畫 Double 的誤差。</p><figure><a href=\"assets/primary/deeprl2015-double-dqn/figure-002.webp\"><img src=\"assets/primary/deeprl2015-double-dqn/figure-002.webp\" alt=\"三列多項式例各有真值與單一近似、十動作曲線及最大值、max與Double誤差三欄；右側列出三組平均誤差\" width=\"1401\" height=\"584\" loading=\"lazy\" decoding=\"async\"></a><figcaption>上列用 sin(s) 與六階多項式，中列用 2exp(−s²) 與六階多項式，下列將同一個高斯形狀改以九階擬合。下列在未採樣位置的擺動被 max 選中，原圖平均高估達 3.35。 <a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=4\">Double DQN Figure 2</a></figcaption></figure><div class=\"table-scroll\"><table><thead><tr><th>真值 f(s)</th><th>多項式階數</th><th>max 平均誤差</th><th>Double 平均誤差</th></tr></thead><tbody><tr><td>\\(\\sin s\\)</td><td>6</td><td>+.61</td><td>−.02</td></tr><tr><td>\\(2e^{-s^2}\\)</td><td>6</td><td>+.47</td><td>+.02</td></tr><tr><td>\\(2e^{-s^2}\\)</td><td>9</td><td>+3.35</td><td>−.02</td></tr></tbody></table></div><p>這組實驗的資料與擬合程序是固定的。誤差來自有限採樣和函數近似，再由 max 偏向選取較高的估值。增加多項式階數後，圖中採樣間的擺動更大；Double 的第二組曲線則讓所選動作的評價較接近真值。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=27\">原稿第27頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=3\">Double DQN 第3頁</a>、<a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=4\">Double DQN 第4頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "mlds2017-fall-1509-06461"
+        }
+      ]
+    },
+    {
+      "id": "deterministic-overestimation-bound",
+      "title": "固定誤差也能推出正的下界",
+      "html": "<p>原論文還給了不依賴隨機抽樣的結論：m 個動作真值相同，誤差總和為 0，但均方誤差 \\(C&gt;0\\)，則最大誤差至少為</p><div class=\"math-block\">\\[\\begin{gathered}\\sum_{a=1}^m\\epsilon_a=0,\\qquad C=\\frac1m\\sum_{a=1}^m\\epsilon_a^2,\\\\ \\max_a\\epsilon_a\\ge\\sqrt{\\frac C{m-1}}.\\end{gathered}\\]</div><p>令 \\(M=\\max_a\\epsilon_a\\)，所有正誤差的和為 P。正誤差平方和至多 MP；負誤差的絕對值和也是 P，其平方和至多 \\(P^2\\)。又 \\(P\\le(m-1)M\\)，因此</p><div class=\"math-block\">\\[\\begin{aligned}mC&amp;\\le MP+P^2\\\\&amp;\\le m(m-1)M^2.\\end{aligned}\\]</div><p>固定例 \\((1,-.5,-.5)\\) 有 C=.5，下界=.5，實際最大誤差=1。下界取等號時，可用 \\(m-1\\) 個相同正誤差配一個負誤差。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=27\">原稿第27頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=2\">Double DQN 第2頁</a>、<a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=8\">Double DQN 第8頁</a>、<a href=\"assets/labs/deeprl_fall_2015/results.json\">完整輸入與逐步計算</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "mlds2017-fall-1509-06461"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    },
+    {
+      "id": "double-error-zero-construction",
+      "title": "第二估計器可以讓選中值恰好正確",
+      "html": "<p>取第一估計器的誤差為</p><div class=\"math-block\">\\[\\begin{aligned}\\epsilon_1&amp;=\\sqrt{(m-1)C},\\\\ \\epsilon_2=\\cdots=\\epsilon_m&amp;=-\\sqrt{\\frac C{m-1}}.\\end{aligned}\\]</div><p>它的誤差總和為 0、均方誤差為 C，選中的動作是 1。若第二估計器在動作 1 上的誤差恰為 0，Double 的讀值就等於真值。這給出其絕對誤差下界可以是 0 的構造。原論文第 8 頁印出的向量額外除以 \\(\\sqrt m\\)，均方誤差會變成 C/m；上式把尺度補回來。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=27\">原稿第27頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=8\">Double DQN 第8頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "mlds2017-fall-1509-06461"
+        }
+      ]
+    },
+    {
+      "id": "double-dqn-original-training-clock",
+      "title": "原論文的訓練步數與測試協定",
+      "html": "<p>Double DQN 的主要實驗保留 DQN 網路、replay 與 optimizer，只改 target。附錄以 5,000 萬 agent steps 訓練；每個 action 重複四個 raw frames，因此對應兩億個原始影格。每四個 agent steps 更新一次，target 每 10,000 agent steps 複製；選模時定期評估 checkpoint。</p><div class=\"table-scroll\"><table><thead><tr><th>設定</th><th>原值</th></tr></thead><tbody><tr><td>折扣</td><td>.99</td></tr><tr><td>Replay</td><td>1,000,000</td></tr><tr><td>Batch size</td><td>32</td></tr><tr><td>RMSProp learning rate</td><td>.00025</td></tr><tr><td>最初100萬步 ε</td><td>1→.1</td></tr><tr><td>基本測試 ε</td><td>.05</td></tr><tr><td>No-op測試</td><td>100 episodes，最多30個初始空動作，每次5分鐘</td></tr><tr><td>Human-start測試</td><td>100個人類起點，30分鐘總長，計接手後分數</td></tr></tbody></table></div><p>Tuned 版本另外改了四項設定，原摘要將它另列一欄。</p><div class=\"table-scroll\"><table><thead><tr><th>Tuned 設定</th><th>第6頁的寫法</th></tr></thead><tbody><tr><td>Target 複製間隔</td><td>10,000 → 30,000 frames</td></tr><tr><td>訓練 ε 的終點</td><td>.1 → .01</td></tr><tr><td>評估 ε</td><td>.001</td></tr><tr><td>輸出層 bias</td><td>所有 action values 共用一個 bias</td></tr></tbody></table></div><p>第 6 頁介紹 tuned 時把複製間隔稱為 frames，第 9 頁基本設定則寫 steps。上方基本設定沿附錄的 agent-step 定義：10,000 agent steps 約有 2,500 次 optimizer 更新；tuned 表保留第 6 頁的原單位。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=27\">原稿第27頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=5\">Double DQN 第5頁</a>、<a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=6\">Double DQN 第6頁</a>、<a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=9\">Double DQN 第9頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "mlds2017-fall-1509-06461"
+        }
+      ]
+    },
+    {
+      "id": "double-dqn-original-results",
+      "title": "原結果：平均、中位數與遊戲起點",
+      "html": "<div class=\"table-scroll\"><table><thead><tr><th>評估</th><th>模型</th><th>Mean %</th><th>Median %</th></tr></thead><tbody><tr><td>49款 No-op</td><td>DQN</td><td>241.1</td><td>93.5</td></tr><tr><td>49款 No-op</td><td>Double DQN</td><td>330.3</td><td>114.7</td></tr><tr><td>49款 Human starts</td><td>DQN</td><td>122</td><td>47.5</td></tr><tr><td>49款 Human starts</td><td>Double DQN</td><td>273.1</td><td>88.4</td></tr><tr><td>49款 Human starts</td><td>Tuned Double DQN</td><td>475.2</td><td>116.7</td></tr></tbody></table></div><p>表中百分比以原論文摘要表的數字呈現。逐遊戲原始得分中，Double DQN 在 no-op 的 49 款有 30 款高於 DQN、1 款同分；human starts 則有 41 款高於 DQN。因為少數遊戲的標準化比例很大，mean 與 median 一起看更容易判斷變化分布。</p><p>Human-start 的 Video Pinball 又出現負的人類減隨機分母。原 Table 6 實際採用其絕對值，讓 Double DQN 的這列成為 +2669.60%；若直接套原 Eq.5 的帶號分母，則是 −2669.60%。上方摘要沿原表口徑；原始分數為 random 20452、人類 15641.1、DQN 20228.1、Double DQN 148883.6、tuned 367823.7。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=27\">原稿第27頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=6\">Double DQN 第6頁</a>、<a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=12\">Double DQN 第12頁</a>、<a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=13\">Double DQN 第13頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "mlds2017-fall-1509-06461"
+        }
+      ]
+    },
+    {
+      "id": "read-estimates-with-returns",
+      "title": "把估值曲線與實際回報放在一起",
+      "html": "<p>Q 值上升可以來自策略改善，也可以來自 bootstrap target 的偏差。原論文 Figure 3 同時畫平均估值與實際遊戲分數：部分 DQN 曲線的估值暴增時，遊戲得分反而下降。這正是同時保存估值與環境回報的用途。</p><p>前篇學生 MDP 的十二組實訓沿用同一做法：每個 checkpoint 都保存 Q 誤差、Bellman residual 與 greedy policy 的精確價值。DQN 與 Double DQN 的終點都找到最佳四個動作，而 Q 誤差依 seed 與更新時點變動；讀者可以直接追到 replay batch，觀察兩種 target 如何逐步影響估值。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=27\">原稿第27頁</a>。</p><p class=\"source-note\"><a href=\"sources/papers/20261114-qlearning-double-dqn.pdf#page=4\">Double DQN 第4頁</a>、<a href=\"assets/labs/deeprl_fall_2015/training/results.json\">十二組學生MDP保存結果</a>。</p>",
+      "source_refs": [
+        {
+          "source": "mlds2015-introduction-to-deep-reinforcement-learning"
+        },
+        {
+          "source": "mlds2017-fall-1509-06461"
+        },
+        {
+          "source": "deeprl-fall-2015-lab"
+        }
+      ]
+    }
+  ],
+  "figures": [
+    {
+      "section": "six-research-directions",
+      "src": "assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-024.webp",
+      "alt": "原稿列出分散式學習、連續控制、Double Q、蒸餾、Dueling與多代理六篇論文",
+      "caption": "原課六篇研究的題目都接在同一條 DQN 訓練流程上；PPTX 備註另連到資訊最大化探索。",
+      "source_url": "sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=24",
+      "width": 1296,
+      "height": 972,
+      "native_reviewed": true
+    },
+    {
+      "section": "gorila-four-parallel-parts",
+      "src": "sources/media/20261122-deeprl-fall-2015-full/introduction/image34.png",
+      "alt": "左下actor連到環境與replay，右上learner有online及target network，左上parameter server由多個shard組成",
+      "caption": "原稿內嵌圖完整保留四部分與同步箭頭。原論文將 Gorila 展開為 General Reinforcement Learning Architecture；圖上的 GOogle 是投影片標題寫法。",
+      "source_url": "sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=25",
+      "width": 718,
+      "height": 525,
+      "native_reviewed": true
+    },
+    {
+      "section": "selection-and-evaluation",
+      "src": "assets/slides/mlds2015-introduction-to-deep-reinforcement-learning/page-027.webp",
+      "alt": "上方比較DQN與Double Q的target，下方並列兩張遊戲戰鬥畫面",
+      "caption": "內層 argmax 決定動作索引，外層 Q 以另一組參數讀取該動作的值。",
+      "source_url": "sources/pdf/mlds2015-introduction-to-deep-reinforcement-learning.pdf#page=27",
+      "width": 1296,
+      "height": 972,
+      "native_reviewed": true
+    },
+    {
+      "section": "deterministic-polynomial-overestimation",
+      "src": "assets/primary/deeprl2015-double-dqn/figure-002.webp",
+      "alt": "三列多項式例各有真值與單一近似、十動作曲線及最大值、max與Double誤差三欄；右側列出三組平均誤差",
+      "caption": "上列用 sin(s) 與六階多項式，中列用 2exp(−s²) 與六階多項式，下列將同一個高斯形狀改以九階擬合。下列在未採樣位置的擺動被 max 選中，原圖平均高估達 3.35。",
+      "source_url": "sources/papers/20261114-qlearning-double-dqn.pdf#page=4",
+      "width": 1401,
+      "height": 584,
+      "native_reviewed": true
+    }
+  ]
+}

@@ -1,0 +1,135 @@
+{
+  "sections": [
+    {
+      "id": "logistic-score-and-threshold",
+      "title": "57 個權重與一個 bias，怎麼決定 spam",
+      "html": "\n<p>令 \\(\\tilde x\\) 是完成轉換與標準化的郵件特徵。Logistic regression 先算線性分數，再用 sigmoid 換成機率：</p><div class=\"formula\">\\[\\begin{aligned}\nz&=w^\\top\\tilde x+b,\\\\\np&=\\sigma(z)=\\frac1{1+e^{-z}},\\\\\n\\hat y&=\\mathbf1[p\\ge0.5].\n\\end{aligned}\\]</div>\n<p>參數共 58 個：57 維 \\(w\\)，以及一個 \\(b\\)。因為 sigmoid 單調，門檻 0.5 等同 \\(z\\ge0\\)。分數剛好為零時，本實作判為 1，也就是 spam。</p>\n<p>模型檔還會儲存特徵轉換名稱、57 個平均與 57 個尺度。這些是 fitting 資料決定的前處理資訊；預測必須沿用同一組值。</p><p class=\"source-note\">原題：<a href=\"sources/pdf/ml2016-hw2.pdf#page=8\">第 8 頁</a>, <a href=\"sources/pdf/ml2016-hw2.pdf#page=11\">第 11 頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016-hw2"
+        },
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "bernoulli-to-bce",
+      "title": "從標籤的機率，得到交叉熵",
+      "html": "\n<p>一筆標籤 \\(y\\in\\{0,1\\}\\)，在模型下的機率可合寫成 \\(p^y(1-p)^{1-y}\\)。給資料較高機率，就是讓負對數較小：</p><div class=\"formula\">\\[\\begin{aligned}\n\\ell(z,y)&=-y\\log p\\\\\n&\\quad-(1-y)\\log(1-p)\\\\\n&=\\log(1+e^z)-yz.\n\\end{aligned}\\]</div>\n<p>當 \\(y=1\\)，提高 \\(p\\) 會降低損失；當 \\(y=0\\)，降低 \\(p\\) 會降低損失。訓練平均每筆資料的損失，因此 3,233 筆 fitting 列都各占相同權重。</p>\n<p>這裡使用自然對數。若兩個模型 accuracy 一樣，BCE 仍能分辨它們的機率分配：對錯誤答案給接近 1 的機率，會付出很大的負對數成本。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "stable-logit-loss",
+      "title": "分數到正負 1000，損失仍然能算",
+      "html": "\n<p>直接計算 \\(e^{1000}\\) 容易超出浮點範圍；若先算 sigmoid 再取 log，也可能遇到已四捨五入成 0 或 1 的機率。程式以穩定的 log-sum-exp 形式計算：</p>\n<pre><code>loss = np.logaddexp(0, z) - y * z</code></pre><div class=\"table-scroll\"><table><thead><tr><th>logit \\(z\\)</th><th>標籤 \\(y\\)</th><th>浮點 \\(p\\)</th><th>BCE</th><th>\\(p-y\\)</th></tr></thead><tbody><tr><td>−1000</td><td>1</td><td>0</td><td>1000</td><td>−1</td></tr><tr><td>0</td><td>0</td><td>0.5</td><td>0.693147</td><td>0.5</td></tr><tr><td>1000</td><td>0</td><td>1</td><td>1000</td><td>1</td></tr></tbody></table></div>\n<p>例如第一列把正例強烈判成負例，損失是 1000，梯度仍指向提高分數。Notebook 可以直接改這三個 logit，觀察機率顯示與損失的變化。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "logistic-gradient-chain",
+      "title": "為什麼梯度最後是 p−y",
+      "html": "\n<p>對單筆資料，把損失沿著 \\(p\\) 與 \\(z\\) 微分：</p><div class=\"formula\">\\[\\begin{aligned}\n\\frac{\\partial\\ell}{\\partial p}\n&=-\\frac yp+\\frac{1-y}{1-p},\\\\\n\\frac{\\partial p}{\\partial z}\n&=p(1-p),\\\\\n\\frac{\\partial\\ell}{\\partial z}\n&=p-y.\n\\end{aligned}\\]</div>\n<p>而 \\(\\partial z/\\partial w_j=\\tilde x_j\\)、\\(\\partial z/\\partial b=1\\)。把 \\(N\\) 筆資料的訊號平均，就得到：</p><div class=\"formula\">\\[\\begin{aligned}\n\\nabla_w J_{\\rm data}\n&=\\frac1N\\widetilde X^\\top(p-y),\\\\\n\\frac{\\partial J_{\\rm data}}{\\partial b}\n&=\\frac1N\\sum_i(p_i-y_i).\n\\end{aligned}\\]</div>\n<p>\\(\\widetilde X\\) 是 \\(N\\times57\\)，\\(p-y\\) 是 \\(N\\) 維欄向量，所以權重梯度正好是 57 維。程式一次矩陣乘法就把每筆郵件的貢獻相加。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "l2-and-unpenalized-bias",
+      "title": "L2 在這份程式裡採哪一個係數",
+      "html": "\n<p>本實作明確採平均 BCE 加上 \\(\\lambda\\|w\\|^2/2\\)，bias 不放入 L2：</p><div class=\"formula\">\\[\\begin{aligned}\nJ(w,b)&=\\frac1N\\sum_i\\ell(z_i,y_i)\\\\\n&\\quad+\\frac\\lambda2\\|w\\|^2,\\\\\n\\nabla_wJ&=\\frac1N\\widetilde X^\\top(p-y)\\\\\n&\\quad+\\lambda w,\\\\\n\\partial_bJ&=\\operatorname{mean}(p-y).\n\\end{aligned}\\]</div>\n<p>因此 \\(\\lambda\\) 不再額外除以 \\(N\\)。每一步先以同一組舊 \\(w,b\\) 計算所有樣本的梯度，再做 \\(w\\leftarrow w-\\eta\\nabla_wJ\\)、\\(b\\leftarrow b-\\eta\\partial_bJ\\)。</p>\n<p>標準化也決定 L2 懲罰的單位：一個權重控制「轉換後特徵增加一個 fitting 標準差」時的分數變化。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "four-row-logistic-forward",
+      "title": "四筆資料的前向計算",
+      "html": "\n<p>手算用兩個特徵，完整輸入與初始值如下：</p><div class=\"formula\">\\[\\begin{aligned}\nX&=\\begin{bmatrix}1&0\\\\0&2\\\\1&1\\\\-1&1\\end{bmatrix},\n&y&=\\begin{bmatrix}1\\\\0\\\\1\\\\0\\end{bmatrix},\\\\\nw&=\\begin{bmatrix}.2\\\\-.3\\end{bmatrix},\n&b&=.1.\n\\end{aligned}\\]</div>\n<p>令 \\(\\lambda=.05\\)，逐筆算 \\(z=Xw+b\\)、\\(p=\\sigma(z)\\) 與 BCE：</p><div class=\"table-scroll\"><table><thead><tr><th>列</th><th>z</th><th>p</th><th>p−y</th><th>BCE</th></tr></thead><tbody><tr><td>0</td><td>0.300000</td><td>0.574443</td><td>-0.425557</td><td>0.554355</td></tr><tr><td>1</td><td>-0.500000</td><td>0.377541</td><td>0.377541</td><td>0.474077</td></tr><tr><td>2</td><td>0.000000</td><td>0.500000</td><td>-0.500000</td><td>0.693147</td></tr><tr><td>3</td><td>-0.400000</td><td>0.401312</td><td>0.401312</td><td>0.513015</td></tr></tbody></table></div><p>平均資料損失為 0.5586486654；L2 項為 \\(0.05(0.2^2+0.3^2)/2=0.00325\\)，總目標是 0.5618986654。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "four-row-logistic-update",
+      "title": "把四筆訊號平均，再走一步",
+      "html": "\n<p>第一個權重的資料梯度是</p><div class=\"formula\">\\[\\begin{gathered}\ng_0^{\\rm data}\\\\\n\\approx\\frac{-.425557-.5-.401312}{4}\\\\\n\\approx-.331717.\n\\end{gathered}\\]</div>\n<p>加上 \\(\\lambda w_0=.01\\) 後，完整三個梯度與步幅 \\(\\eta=.2\\) 的結果為：</p><div class=\"table-scroll\"><table><thead><tr><th>參數</th><th>舊值</th><th>梯度</th><th>新值</th></tr></thead><tbody><tr><td>w₀</td><td>0.2</td><td>−0.321717456</td><td>0.264343491</td></tr><tr><td>w₁</td><td>−0.3</td><td>0.149098419</td><td>−0.329819684</td></tr><tr><td>b</td><td>0.1</td><td>−0.036676119</td><td>0.107335224</td></tr></tbody></table></div>\n<p>四筆新分數依序約為 0.371679、−0.552304、0.041859、−0.486828，總目標降至 0.5371251145。梯度顯示每個參數的局部變化方向；步幅決定沿這個方向移動多少。</p><figure><a href=\"assets/labs/ml2016fall-hw2/figures/02-logistic-update.png\"><img src=\"assets/labs/ml2016fall-hw2/figures/02-logistic-update.png\" alt=\"左圖比較四筆資料更新前後的預測機率與標籤，右圖列三個參數梯度\" width=\"1517\" height=\"572\" loading=\"lazy\"></a><figcaption>四筆資料一起決定同一次更新，總目標由 0.56190 降到 0.53713。 <a href=\"assets/labs/ml2016fall-hw2/results.json\">來源</a></figcaption></figure>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "logistic-hessian",
+      "title": "這個目標為什麼是凸的",
+      "html": "\n<p>把 bias 的一欄 1 接在設計矩陣後，得到 \\(A=[\\widetilde X,\\mathbf1]\\)。令 \\(R=\\operatorname{diag}(p_i(1-p_i))\\)，則：</p><div class=\"formula\">\\[\\begin{aligned}\nH&=\\frac1N A^\\top RA\\\\\n&\\quad+\\operatorname{diag}(\\lambda,\\ldots,\\lambda,0).\n\\end{aligned}\\]</div>\n<p>對任意向量 \\(v\\)，第一項的二次型等於 \\(\\sum_i p_i(1-p_i)(a_i^\\top v)^2/N\\)，每項都非負；當 \\(\\lambda\\ge0\\)，L2 的二次型也非負。所以固定特徵後，這個 logistic 目標是凸函數。</p>\n<p>四筆小例子的 Hessian，參數順序是 \\(w_0,w_1,b\\)：</p><div class=\"formula\">\\[\\begin{gathered}\nH\\approx\\\\\n\\begin{bmatrix}\n.233680&.002435&.063549\\\\\n.002435&.407569&.240067\\\\\n.063549&.240067&.242431\n\\end{bmatrix}.\n\\end{gathered}\\]</div>\n<p>凸性描述目標的形狀；本實驗仍用保存的每一步損失檢查固定步幅的實際走法。Notebook 同時保留 Hessian 與梯度，方便換初值後重算。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "first-update-on-real-data",
+      "title": "真正的 3,233 筆資料，第一步長什麼樣",
+      "html": "\n<p>實際訓練從 \\(w=0,b=0\\) 開始，因此每筆的 \\(p=0.5\\)。fitting 中有 1,249 個正例，bias 梯度就是：</p><div class=\"formula\">\\[\\begin{aligned}\n\\partial_bJ\n&=.5-\\frac{1249}{3233}\\\\\n&\\approx.1136715125,\\\\\nb^{(1)}&=0-.1(.1136715125)\\\\\n&\\approx-.0113671513.\n\\end{aligned}\\]</div>\n<p>初始 L2 梯度是零。選三個特徵看第一步的權重更新：</p><div class=\"table-scroll\"><table><thead><tr><th>特徵</th><th>第一步梯度</th><th>更新後權重</th></tr></thead><tbody><tr><td>word_freq_free</td><td>-0.198748857</td><td>0.019874886</td></tr><tr><td>char_freq_!</td><td>-0.233756650</td><td>0.023375665</td></tr><tr><td>capital_run_length_total</td><td>-0.220625830</td><td>0.022062583</td></tr></tbody></table></div>\n<p>完整 57 個梯度、每筆初始 logit、機率與誤差保存在 <code>trace.npz</code>。全部 1,500 個更新都保留舊參數、梯度與新參數，因此可以回到任何一步讀它如何改變。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "same-budget-training-curves",
+      "title": "固定 1,500 步，對照四條 logistic 曲線",
+      "html": "\n<p>四個候選都使用 full-batch gradient descent，\\(\\eta=.1\\)，共 1,500 步。圖左畫平均資料 BCE，圖右畫 validation accuracy；L2 penalty 另存，沒有加進左邊的曲線。</p><figure><a href=\"assets/labs/ml2016fall-hw2/figures/03-training-curves.png\"><img src=\"assets/labs/ml2016fall-hw2/figures/03-training-curves.png\" alt=\"左圖是四個 logistic 設定的 fitting BCE，右圖是同一驗證集 accuracy\" width=\"1667\" height=\"617\" loading=\"lazy\"></a><figcaption>固定切分與更新步數，可以直接比較前處理和 L2 設定。 <a href=\"assets/labs/ml2016fall-hw2/training/results.json\">來源</a></figcaption></figure>\n<p>這次以各設定的最後一步比較，沒有沿曲線另外挑 epoch。先固定更新預算，也讓「改特徵轉換」和「多訓練幾步」各自有清楚的比較條件。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "coefficient-units",
+      "title": "一個權重，對應哪一種變化",
+      "html": "\n<p>對選定的 log1p 模型，\\(\\tilde x_j=[\\log(1+x_j)-\\mu_j]/s_j\\)。若其他特徵不動，\\(\\tilde x_j\\) 增加 1，logit 就增加 \\(w_j\\)，勝算乘上 \\(e^{w_j}\\)。</p><div class=\"formula\">\\[\\begin{aligned}\nz&=\\sum_jw_j\\frac{T(x_j)-\\mu_j}{s_j}+b\\\\\n&=\\sum_j\\frac{w_j}{s_j}T(x_j)\\\\\n&\\quad+\\left(b-\\sum_j\\frac{w_j\\mu_j}{s_j}\\right).\n\\end{aligned}\\]</div>\n<p>括號內就是把標準化吸收到參數之後的新 bias。當 \\(T(x)=\\log(1+x)\\)，這個式子對 log1p 特徵線性；當 \\(T(x)=x\\)，就回到原始特徵的線性模型。</p>\n<p>小算例 \\(w=(.5,-.25,.1),b=.2,\\mu=(2,3,5),s=(2,1,1)\\)，換成未標準化座標後得到 \\(w'=(.25,-.25,.1),b'=-.05\\)。對 \\(x=(4,8,5)\\)，兩種寫法都給 \\(z=-.55\\)。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    }
+  ],
+  "figures": [
+    {
+      "path": "assets/labs/ml2016fall-hw2/figures/02-logistic-update.png",
+      "width": 1517,
+      "height": 572,
+      "alt": "左圖比較四筆資料更新前後的預測機率與標籤，右圖列三個參數梯度",
+      "caption": "四筆資料一起決定同一次更新，總目標由 0.56190 降到 0.53713。",
+      "source_url": "assets/labs/ml2016fall-hw2/results.json"
+    },
+    {
+      "path": "assets/labs/ml2016fall-hw2/figures/03-training-curves.png",
+      "width": 1667,
+      "height": 617,
+      "alt": "左圖是四個 logistic 設定的 fitting BCE，右圖是同一驗證集 accuracy",
+      "caption": "固定切分與更新步數，可以直接比較前處理和 L2 設定。",
+      "source_url": "assets/labs/ml2016fall-hw2/training/results.json"
+    }
+  ]
+}

@@ -1,0 +1,401 @@
+{
+  "status": "executed_fresh_from_portable",
+  "notebook": "notebooks/20261121-gibbstheory2015.ipynb",
+  "cells": 32,
+  "code_cells": 15,
+  "embedded_png": 6,
+  "errors": 0,
+  "execution_cwd": ".qa/20261121-gibbstheory2015-full-portable",
+  "cells_readback": [
+    {
+      "cell": 0,
+      "type": "markdown",
+      "source": "# Gibbs 抽樣：把平穩分布的證明跑一遍\n\n這本 Notebook 對應李宏毅 2015/05/29《A little bit of theory for Gibbs Sampling》。從三城市日記出發，接到兩位元的逐格抽樣、完整轉移矩陣與平穩分布加總，最後再看正機率模型的混合速度。\n\n原課的三城市表與 PPTX 計數會原樣保留。四格聯合分布、亂數與抽樣參數可以修改；所有顯示的新計算、圖表與軌跡都由下方參數產生。",
+      "outputs": []
+    },
+    {
+      "cell": 1,
+      "type": "markdown",
+      "source": "## 先準備程式與輸出位置\n\n把完整實作包解壓後，開啟 notebooks/20261121-gibbstheory2015.ipynb，依序執行即可。需要 NumPy、Matplotlib 與 Jupyter；程式會在目前工作目錄建立 gibbs-notebook-output，保存這次 Run All 的結果與完整抽樣軌跡。",
+      "outputs": []
+    },
+    {
+      "cell": 2,
+      "type": "code",
+      "source": "from pathlib import Path\nimport json, importlib.util, html\nimport numpy as np\nfrom IPython.display import display, HTML, Image\n\ndef locate_lab():\n    for base in [Path.cwd(), *Path.cwd().parents]:\n        for candidate in [base / \"assets/labs/gibbstheory2015\", base]:\n            if (candidate / \"gibbs_theory_examples.py\").is_file():\n                return candidate.resolve()\n    raise FileNotFoundError(\"請把 Notebook 與實作包中的 assets/labs/gibbstheory2015 放在同一份專案內。\")\n\nLAB = locate_lab()\nspec = importlib.util.spec_from_file_location(\"gibbs_theory_examples\", LAB / \"gibbs_theory_examples.py\")\nlab = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(lab)\nOUTPUT = Path.cwd() / \"gibbs-notebook-output\"\n\ndef table(heads, rows, title=\"\"):\n    text = \"<h4>\" + html.escape(title) + \"</h4>\" if title else \"\"\n    text += \"<table><thead><tr>\" + \"\".join(\"<th>\" + html.escape(str(h)) + \"</th>\" for h in heads) + \"</tr></thead><tbody>\"\n    for row in rows:\n        text += \"<tr>\" + \"\".join(\"<td>\" + html.escape(str(v)) + \"</td>\" for v in row) + \"</tr>\"\n    display(HTML(text + \"</tbody></table>\"))\n\ndef show_matrix(a, labels, title, corner_label=\"目前／下一步\"):\n    a = np.asarray(a)\n    table([corner_label] + labels, [[labels[i]] + [f\"{v:.6f}\" for v in row] for i, row in enumerate(a)], title)\n\ndef show_figure(name):\n    display(Image(filename=str(OUTPUT / \"figures\" / name)))\n\nprint(\"程式位置：\", LAB)\nprint(\"本次輸出：\", OUTPUT)",
+      "outputs": [
+        {
+          "type": "stream",
+          "text": "程式位置： D:\\course-materials\\learn_cs\\李弘毅class\\.qa\\20261121-gibbstheory2015-full-portable\\assets\\labs\\gibbstheory2015\n本次輸出： D:\\course-materials\\learn_cs\\李弘毅class\\.qa\\20261121-gibbstheory2015-full-portable\\gibbs-notebook-output\n"
+        }
+      ]
+    },
+    {
+      "cell": 3,
+      "type": "markdown",
+      "source": "## 可修改參數\n\njoint 的列是第一個位元、欄是第二個位元，四個值都設為正數；程式會先把它們正規化。steps 是每條城市軌跡的轉移次數，也是每條 Gibbs 軌跡的完整 sweep 數。每個 Gibbs sweep 依序更新兩格。\n\nslow_eps 請選三個介於 0 與 1/2 的值，用來改變兩個同色狀態之間的移動難度。seed_offset 一次平移全部抽樣 seed。",
+      "outputs": []
+    },
+    {
+      "cell": 4,
+      "type": "code",
+      "source": "steps = 10000\nseed_offset = 0\njoint = np.array([[0.4, 0.1], [0.2, 0.3]], dtype=float)\nslow_eps = (0.1, 0.01, 0.001)",
+      "outputs": []
+    },
+    {
+      "cell": 5,
+      "type": "code",
+      "source": "result = lab.evaluate(OUTPUT, steps=steps, joint=joint, slow_eps=slow_eps, seed_offset=seed_offset)\nfigure_names = lab.make_figures(result, OUTPUT / \"figures\")\ngroups = result[\"groups\"]\nprint(\"本次設定：\", result[\"config\"])\nprint(\"城市轉移與 Gibbs 座標更新合計：\", result[\"simulation_total_updates\"])\nprint(\"六張圖：\", figure_names)",
+      "outputs": [
+        {
+          "type": "stream",
+          "text": "本次設定： {'steps': 10000, 'joint': [[0.4, 0.1], [0.2, 0.3]], 'slow_eps': [0.1, 0.01, 0.001], 'seed_offset': 0}\n城市轉移與 Gibbs 座標更新合計： 190000\n六張圖： ['01-city-laws.png', '02-city-frequencies.png', '03-gibbs-kernels.png', '04-proof-regrouping.png', '05-conditions-and-speed.png', '06-saved-trajectories.png']\n"
+        }
+      ]
+    },
+    {
+      "cell": 6,
+      "type": "markdown",
+      "source": "## 1．城市規則、明天的分布與平穩式\n\n把轉移矩陣寫成 $K$，列代表目前城市，欄代表下一天城市。分布用列向量，更新便是 $\\mu_{t+1}=\\mu_tK$。\n\n原課的平穩分布是 $(0.6,0.2,0.2)$。先看流入每座城市的所有質量，再看它們是否重新加成同一個分布。",
+      "outputs": []
+    },
+    {
+      "cell": 7,
+      "type": "code",
+      "source": "city = groups[\"city\"]\nshow_matrix(city[\"transition_rows_current_columns_next\"], city[\"states\"], \"原課三城市轉移表\")\nshow_matrix(city[\"stationary_incoming_terms\"], city[\"states\"], \"每格是 π(出發地) × K(出發地,目的地)\")\nprint(\"平穩分布：\", city[\"stationary\"])\nprint(\"再轉移一次：\", city[\"stationary_next\"])\nprint(\"從 A 出發第 0、1、2 天：\")\nprint(np.array(city[\"laws\"][\"0\"])[:3])\nprint(\"日記 A→B→C→A→A 的條件機率：\", city[\"diary_conditional_probability\"])\nprint(\"K² 最小元素：\", city[\"two_step_minimum\"])\nprint(\"K² 可抽出的共同均勻矩陣權重：\", city[\"positive_two_step_mixture_weight\"])",
+      "outputs": [
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<h4>原課三城市轉移表</h4><table><thead><tr><th>目前／下一步</th><th>A</th><th>B</th><th>C</th></tr></thead><tbody><tr><td>A</td><td>0.666667</td><td>0.166667</td><td>0.166667</td></tr><tr><td>B</td><td>0.500000</td><td>0.000000</td><td>0.500000</td></tr><tr><td>C</td><td>0.500000</td><td>0.500000</td><td>0.000000</td></tr></tbody></table>"
+        },
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<h4>每格是 π(出發地) × K(出發地,目的地)</h4><table><thead><tr><th>目前／下一步</th><th>A</th><th>B</th><th>C</th></tr></thead><tbody><tr><td>A</td><td>0.400000</td><td>0.100000</td><td>0.100000</td></tr><tr><td>B</td><td>0.100000</td><td>0.000000</td><td>0.100000</td></tr><tr><td>C</td><td>0.100000</td><td>0.100000</td><td>0.000000</td></tr></tbody></table>"
+        },
+        {
+          "type": "stream",
+          "text": "平穩分布： [0.6, 0.2, 0.2]\n再轉移一次： [0.6, 0.2, 0.2]\n從 A 出發第 0、1、2 天：\n[[1.         0.         0.        ]\n [0.66666667 0.16666667 0.16666667]\n [0.61111111 0.19444444 0.19444444]]\n日記 A→B→C→A→A 的條件機率： 0.027777777777777776\nK² 最小元素： 0.08333333333333333\nK² 可抽出的共同均勻矩陣權重： 0.25\n"
+        }
+      ]
+    },
+    {
+      "cell": 8,
+      "type": "markdown",
+      "source": "左圖精確計算每一天住 A 的機率；右圖計算完整分布到平穩分布的 TV 距離。從 B、C 起跑的曲線因對稱重合。\n\n這些是矩陣運算的結果。下一格則用一條實際抽樣軌跡，統計累積頻率。",
+      "outputs": []
+    },
+    {
+      "cell": 9,
+      "type": "code",
+      "source": "show_figure(\"01-city-laws.png\")\ntable([\"原 notes 起點\", \"A\", \"B\", \"C\"], [\n    [city[\"states\"][i], *row] for i, row in enumerate(city[\"classroom_note_counts\"])\n], \"PPTX 第 4 頁的原始計數\")\ntable([\"本次起點\", \"seed\", \"A\", \"B\", \"C\", \"TV\"], [\n    [city[\"states\"][run[\"initial\"]], run[\"seed\"], *run[\"counts\"], f'{run[\"tv\"]:.6f}']\n    for run in city[\"sample_runs\"]\n], f\"本次實際抽樣：每條 {steps:,} 次轉移\")\nshow_figure(\"02-city-frequencies.png\")",
+      "outputs": [
+        {
+          "type": "display_data",
+          "image/png": ".qa/20261121-gibbstheory2015-full-notebook-images/output-01.png",
+          "text/plain": "<IPython.core.display.Image object>"
+        },
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<h4>PPTX 第 4 頁的原始計數</h4><table><thead><tr><th>原 notes 起點</th><th>A</th><th>B</th><th>C</th></tr></thead><tbody><tr><td>A</td><td>5915</td><td>2025</td><td>2060</td></tr><tr><td>B</td><td>6016</td><td>2002</td><td>1982</td></tr><tr><td>C</td><td>5946</td><td>2016</td><td>2038</td></tr></tbody></table>"
+        },
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<h4>本次實際抽樣：每條 10,000 次轉移</h4><table><thead><tr><th>本次起點</th><th>seed</th><th>A</th><th>B</th><th>C</th><th>TV</th></tr></thead><tbody><tr><td>A</td><td>17</td><td>6118</td><td>1945</td><td>1937</td><td>0.011800</td></tr><tr><td>B</td><td>29</td><td>6070</td><td>1964</td><td>1966</td><td>0.007000</td></tr><tr><td>C</td><td>41</td><td>5977</td><td>2025</td><td>1998</td><td>0.002500</td></tr></tbody></table>"
+        },
+        {
+          "type": "display_data",
+          "image/png": ".qa/20261121-gibbstheory2015-full-notebook-images/output-02.png",
+          "text/plain": "<IPython.core.display.Image object>"
+        }
+      ]
+    },
+    {
+      "cell": 10,
+      "type": "markdown",
+      "source": "## 2．看一條日記的前八次決定\n\n城市抽樣按 A、B、C 的累積機率分區間，使用左閉右開區間。例如在 A 時，$u<2/3$ 去 A，$2/3\\le u<5/6$ 去 B，其餘去 C。這份實作每次轉移後記錄狀態，初始位置不算入樣本數。",
+      "outputs": []
+    },
+    {
+      "cell": 11,
+      "type": "code",
+      "source": "run = city[\"sample_runs\"][0]\ntable([\"步\", \"出發\", \"u\", \"抵達\"], [\n    [x[\"step\"], city[\"states\"][x[\"before\"]], f'{x[\"u\"]:.8f}', city[\"states\"][x[\"after\"]]]\n    for x in run[\"first_eight\"]\n], \"從 A 起跑的前八步\")\nsaved = np.load(OUTPUT / run[\"path\"])\nprint(\"保存的亂數數量：\", saved[\"uniforms\"].shape)\nprint(\"保存的狀態數量：\", saved[\"samples\"].shape)\nprint(\"前八個狀態：\", [city[\"states\"][i] for i in saved[\"samples\"][:8]])",
+      "outputs": [
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<h4>從 A 起跑的前八步</h4><table><thead><tr><th>步</th><th>出發</th><th>u</th><th>抵達</th></tr></thead><tbody><tr><td>1</td><td>A</td><td>0.84507479</td><td>C</td></tr><tr><td>2</td><td>C</td><td>0.16097309</td><td>A</td></tr><tr><td>3</td><td>A</td><td>0.55774455</td><td>A</td></tr><tr><td>4</td><td>A</td><td>0.36807994</td><td>A</td></tr><tr><td>5</td><td>A</td><td>0.21494196</td><td>A</td></tr><tr><td>6</td><td>A</td><td>0.38582404</td><td>A</td></tr><tr><td>7</td><td>A</td><td>0.42816450</td><td>A</td></tr><tr><td>8</td><td>A</td><td>0.61134311</td><td>A</td></tr></tbody></table>"
+        },
+        {
+          "type": "stream",
+          "text": "保存的亂數數量： (10000,)\n保存的狀態數量： (10000,)\n前八個狀態： ['C', 'A', 'A', 'A', 'A', 'A', 'A', 'A']\n"
+        }
+      ]
+    },
+    {
+      "cell": 12,
+      "type": "markdown",
+      "source": "## 3．從四格聯合表算出條件機率\n\n對第一格，固定第二格後沿該欄正規化；對第二格，固定第一格後沿該列正規化。下面所有數值都讀取本次 joint，因此改表後會一起更新。\n\n固定亂數示範使用 $(0.25,0.65)$、$(0.7,0.1)$。每一步的規則是 $u<P(\\text{該格}=1)$ 時取 1，否則取 0。",
+      "outputs": []
+    },
+    {
+      "cell": 13,
+      "type": "code",
+      "source": "gibbs = groups[\"gibbs\"]\nshow_matrix(gibbs[\"joint\"], [\"0\", \"1\"], \"正規化後的目標 joint（列 z1、欄 z2）\", corner_label=\"z1／z2\")\ntable([\"條件\", \"P(該格=1)\"], [\n    [\"z1 | z2=0\", gibbs[\"p_z1_one_given_z2\"][0]],\n    [\"z1 | z2=1\", gibbs[\"p_z1_one_given_z2\"][1]],\n    [\"z2 | z1=0\", gibbs[\"p_z2_one_given_z1\"][0]],\n    [\"z2 | z1=1\", gibbs[\"p_z2_one_given_z1\"][1]]\n])\ntable([\"輪\", \"抽前\", \"亂數\", \"兩次 P(1)\", \"更新第一格後\", \"完整輸出\"], [\n    [x[\"sweep\"], x[\"before\"], x[\"u\"], [round(v,6) for v in x[\"p_one\"]], x[\"after_first\"], x[\"after_second\"]]\n    for x in gibbs[\"manual_two_sweeps\"]\n])",
+      "outputs": [
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<h4>正規化後的目標 joint（列 z1、欄 z2）</h4><table><thead><tr><th>z1／z2</th><th>0</th><th>1</th></tr></thead><tbody><tr><td>0</td><td>0.400000</td><td>0.100000</td></tr><tr><td>1</td><td>0.200000</td><td>0.300000</td></tr></tbody></table>"
+        },
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<table><thead><tr><th>條件</th><th>P(該格=1)</th></tr></thead><tbody><tr><td>z1 | z2=0</td><td>0.3333333333333333</td></tr><tr><td>z1 | z2=1</td><td>0.7499999999999999</td></tr><tr><td>z2 | z1=0</td><td>0.2</td></tr><tr><td>z2 | z1=1</td><td>0.6</td></tr></tbody></table>"
+        },
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<table><thead><tr><th>輪</th><th>抽前</th><th>亂數</th><th>兩次 P(1)</th><th>更新第一格後</th><th>完整輸出</th></tr></thead><tbody><tr><td>1</td><td>[0, 0]</td><td>[0.25, 0.65]</td><td>[0.333333, 0.6]</td><td>[1, 0]</td><td>[1, 0]</td></tr><tr><td>2</td><td>[1, 0]</td><td>[0.7, 0.1]</td><td>[0.333333, 0.2]</td><td>[0, 0]</td><td>[0, 1]</td></tr></tbody></table>"
+        }
+      ]
+    },
+    {
+      "cell": 14,
+      "type": "markdown",
+      "source": "## 4．兩個小步接成一整輪\n\n$K_1$ 只更新第一格，$K_2$ 只更新第二格。以列向量約定，整輪矩陣是 $K=K_1K_2$。這個順序對應原圖由藍色舊值逐步換成綠色新值的流程。",
+      "outputs": []
+    },
+    {
+      "cell": 15,
+      "type": "code",
+      "source": "labels = [\"00\", \"01\", \"10\", \"11\"]\nshow_matrix(gibbs[\"coordinate_one_kernel\"], labels, \"K1：只更新第一格\")\nshow_matrix(gibbs[\"coordinate_two_kernel\"], labels, \"K2：只更新第二格\")\nshow_matrix(gibbs[\"sweep_kernel\"], labels, \"K1 K2：完整 sweep\")\npi = np.array(gibbs[\"stationary\"])\ntable([\"運算\", \"結果\"], [\n    [\"π\", pi.tolist()],\n    [\"πK1\", gibbs[\"pi_after_first\"]],\n    [\"πK2\", gibbs[\"pi_after_second\"]],\n    [\"πK1K2\", gibbs[\"pi_after_sweep\"]]\n])\nprint(\"整輪最小轉移機率：\", gibbs[\"minimum_sweep_transition\"])",
+      "outputs": [
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<h4>K1：只更新第一格</h4><table><thead><tr><th>目前／下一步</th><th>00</th><th>01</th><th>10</th><th>11</th></tr></thead><tbody><tr><td>00</td><td>0.666667</td><td>0.000000</td><td>0.333333</td><td>0.000000</td></tr><tr><td>01</td><td>0.000000</td><td>0.250000</td><td>0.000000</td><td>0.750000</td></tr><tr><td>10</td><td>0.666667</td><td>0.000000</td><td>0.333333</td><td>0.000000</td></tr><tr><td>11</td><td>0.000000</td><td>0.250000</td><td>0.000000</td><td>0.750000</td></tr></tbody></table>"
+        },
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<h4>K2：只更新第二格</h4><table><thead><tr><th>目前／下一步</th><th>00</th><th>01</th><th>10</th><th>11</th></tr></thead><tbody><tr><td>00</td><td>0.800000</td><td>0.200000</td><td>0.000000</td><td>0.000000</td></tr><tr><td>01</td><td>0.800000</td><td>0.200000</td><td>0.000000</td><td>0.000000</td></tr><tr><td>10</td><td>0.000000</td><td>0.000000</td><td>0.400000</td><td>0.600000</td></tr><tr><td>11</td><td>0.000000</td><td>0.000000</td><td>0.400000</td><td>0.600000</td></tr></tbody></table>"
+        },
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<h4>K1 K2：完整 sweep</h4><table><thead><tr><th>目前／下一步</th><th>00</th><th>01</th><th>10</th><th>11</th></tr></thead><tbody><tr><td>00</td><td>0.533333</td><td>0.133333</td><td>0.133333</td><td>0.200000</td></tr><tr><td>01</td><td>0.200000</td><td>0.050000</td><td>0.300000</td><td>0.450000</td></tr><tr><td>10</td><td>0.533333</td><td>0.133333</td><td>0.133333</td><td>0.200000</td></tr><tr><td>11</td><td>0.200000</td><td>0.050000</td><td>0.300000</td><td>0.450000</td></tr></tbody></table>"
+        },
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<table><thead><tr><th>運算</th><th>結果</th></tr></thead><tbody><tr><td>π</td><td>[0.4, 0.1, 0.2, 0.3]</td></tr><tr><td>πK1</td><td>[0.4000000000000001, 0.10000000000000005, 0.2, 0.29999999999999993]</td></tr><tr><td>πK2</td><td>[0.4000000000000001, 0.10000000000000002, 0.2, 0.3]</td></tr><tr><td>πK1K2</td><td>[0.40000000000000013, 0.10000000000000003, 0.2, 0.29999999999999993]</td></tr></tbody></table>"
+        },
+        {
+          "type": "stream",
+          "text": "整輪最小轉移機率： 0.050000000000000024\n"
+        }
+      ]
+    },
+    {
+      "cell": 16,
+      "type": "markdown",
+      "source": "## 5．完整消去舊變數\n\n舊狀態為 $(a,b)$、新狀態為 $(c,d)$。固定目的地，把所有出發狀態加總：\n\n$$\nS=\\sum_b\\sum_a \\pi(a,b)P(c\\mid b)P(d\\mid c).\n$$\n\n先對 $a$ 加總得到第二格邊際 $\\pi_2(b)$，再乘條件機率還原 $\\pi(c,b)$；接著對 $b$ 加總得到 $\\pi_1(c)$：\n\n$$\n\\begin{aligned}\nS\n&=P(d\\mid c)\\sum_b P(c\\mid b)\\pi_2(b)\\\\\n&=P(d\\mid c)\\sum_b \\pi(c,b)\\\\\n&=P(d\\mid c)\\pi_1(c)\\\\\n&=\\pi(c,d).\n\\end{aligned}\n$$\n\n下面固定目的地為 11，展示四筆流入、按舊第二格合併後的兩筆，與最後的總和。",
+      "outputs": []
+    },
+    {
+      "cell": 17,
+      "type": "code",
+      "source": "proof = groups[\"proof\"]\ntable([\"舊狀態\", \"π(z)\", \"K(z,11)\", \"流入\"], [\n    [labels[i], pi[i], gibbs[\"sweep_kernel\"][i][3], proof[\"contributions_in_state_order\"][i]]\n    for i in range(4)\n])\nprint(\"按舊第二格 0、1 合併：\", proof[\"group_by_old_z2\"])\nprint(\"消去舊第一格後的新第一格=1與舊第二格聯合質量：\", proof[\"p_z1prime_one_old_z2\"])\nprint(\"新第一格為 1 的邊際：\", proof[\"p_z1prime_one\"])\nprint(\"最後一個條件機率：\", proof[\"final_p_z2prime_one_given_z1prime_one\"])\nprint(\"全部流入：\", proof[\"sum\"], \"；目標 P(11)：\", proof[\"target\"])\nshow_figure(\"04-proof-regrouping.png\")",
+      "outputs": [
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<table><thead><tr><th>舊狀態</th><th>π(z)</th><th>K(z,11)</th><th>流入</th></tr></thead><tbody><tr><td>00</td><td>0.4</td><td>0.19999999999999998</td><td>0.08</td></tr><tr><td>01</td><td>0.1</td><td>0.4499999999999999</td><td>0.04499999999999999</td></tr><tr><td>10</td><td>0.2</td><td>0.19999999999999998</td><td>0.04</td></tr><tr><td>11</td><td>0.3</td><td>0.4499999999999999</td><td>0.13499999999999995</td></tr></tbody></table>"
+        },
+        {
+          "type": "stream",
+          "text": "按舊第二格 0、1 合併： [0.12, 0.18]\n消去舊第一格後的新第一格=1與舊第二格聯合質量： [0.2, 0.3]\n新第一格為 1 的邊際： 0.5\n最後一個條件機率： 0.6\n全部流入： 0.29999999999999993 ；目標 P(11)： 0.3\n"
+        },
+        {
+          "type": "display_data",
+          "image/png": ".qa/20261121-gibbstheory2015-full-notebook-images/output-03.png",
+          "text/plain": "<IPython.core.display.Image object>"
+        }
+      ]
+    },
+    {
+      "cell": 18,
+      "type": "markdown",
+      "source": "這個消去順序可對每一個目的地重做。更一般地，只更新一格時，其他格子的邊際仍是 $\\pi(z_{-i})$，乘上新值的條件分布就重新得到完整聯合分布。把這個小步依序接起來，整輪也保留 $\\pi$。",
+      "outputs": []
+    },
+    {
+      "cell": 19,
+      "type": "code",
+      "source": "contributions = np.array(proof[\"all_destination_contributions\"])\nshow_matrix(contributions, labels, \"所有出發狀態對各目的地的流入\")\nprint(\"各欄加總：\", contributions.sum(axis=0))\nprint(\"目標分布：\", pi)\nprint(\"本次浮點最大差：\", np.max(np.abs(contributions.sum(axis=0) - pi)))",
+      "outputs": [
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<h4>所有出發狀態對各目的地的流入</h4><table><thead><tr><th>目前／下一步</th><th>00</th><th>01</th><th>10</th><th>11</th></tr></thead><tbody><tr><td>00</td><td>0.213333</td><td>0.053333</td><td>0.053333</td><td>0.080000</td></tr><tr><td>01</td><td>0.020000</td><td>0.005000</td><td>0.030000</td><td>0.045000</td></tr><tr><td>10</td><td>0.106667</td><td>0.026667</td><td>0.026667</td><td>0.040000</td></tr><tr><td>11</td><td>0.060000</td><td>0.015000</td><td>0.090000</td><td>0.135000</td></tr></tbody></table>"
+        },
+        {
+          "type": "stream",
+          "text": "各欄加總： [0.4 0.1 0.2 0.3]\n目標分布： [0.4 0.1 0.2 0.3]\n本次浮點最大差： 1.1102230246251565e-16\n"
+        }
+      ]
+    },
+    {
+      "cell": 20,
+      "type": "markdown",
+      "source": "## 6．三種操作，得到三種完整轉移\n\nSequential sweep 的第二格使用新第一格；全讀舊值的版本使用舊第一格；條件眾數版本則每次直接取最大機率值。先從同一個目標分布出發，看看走一輪後各自得到什麼。",
+      "outputs": []
+    },
+    {
+      "cell": 21,
+      "type": "code",
+      "source": "scan = groups[\"scan\"]\ntable([\"操作\", \"一輪後的分布\"], [\n    [\"逐格 Gibbs\", gibbs[\"pi_after_sweep\"]],\n    [\"全讀舊值\", scan[\"pi_after_parallel\"]],\n    [\"每格取眾數\", scan[\"pi_after_greedy\"]]\n])\nprint(\"全讀舊值的平穩分布：\", scan[\"parallel_stationary\"])\nprint(\"全讀舊值的平穩 TV：\", scan[\"parallel_stationary_tv\"])\nshow_figure(\"03-gibbs-kernels.png\")",
+      "outputs": [
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<table><thead><tr><th>操作</th><th>一輪後的分布</th></tr></thead><tbody><tr><td>逐格 Gibbs</td><td>[0.40000000000000013, 0.10000000000000003, 0.2, 0.29999999999999993]</td></tr><tr><td>全讀舊值</td><td>[0.31666666666666676, 0.18333333333333338, 0.2833333333333333, 0.21666666666666662]</td></tr><tr><td>每格取眾數</td><td>[0.6000000000000001, 0.0, 0.0, 0.4]</td></tr></tbody></table>"
+        },
+        {
+          "type": "stream",
+          "text": "全讀舊值的平穩分布： [0.29999999999999977, 0.20000000000000007, 0.29999999999999993, 0.19999999999999987]\n全讀舊值的平穩 TV： 0.20000000000000018\n"
+        },
+        {
+          "type": "display_data",
+          "image/png": ".qa/20261121-gibbstheory2015-full-notebook-images/output-04.png",
+          "text/plain": "<IPython.core.display.Image object>"
+        }
+      ]
+    },
+    {
+      "cell": 22,
+      "type": "markdown",
+      "source": "## 7．隨機選座標，也能保留同一個目標\n\n以固定機率 $1/2$ 選第一格或第二格，矩陣就是 $(K_1+K_2)/2$。每個小步都保留 $\\pi$，它們的固定機率混合也保留 $\\pi$。\n\n固定順序的完整 sweep 可以有方向性。下面列出 00→10 與 10→00 的平穩流量，並保留每個目的地的總流入結果。",
+      "outputs": []
+    },
+    {
+      "cell": 23,
+      "type": "code",
+      "source": "show_matrix(scan[\"random_scan_kernel\"], labels, \"Random scan：一步只更新一格\")\nprint(\"π Krandom：\", scan[\"random_scan_stationary_next\"])\nk = np.array(gibbs[\"sweep_kernel\"])\nprint(\"00→10 平穩流量：\", pi[0] * k[0,2])\nprint(\"10→00 平穩流量：\", pi[2] * k[2,0])\nprint(\"整輪每個目的地的總流入：\", pi @ k)",
+      "outputs": [
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<h4>Random scan：一步只更新一格</h4><table><thead><tr><th>目前／下一步</th><th>00</th><th>01</th><th>10</th><th>11</th></tr></thead><tbody><tr><td>00</td><td>0.733333</td><td>0.100000</td><td>0.166667</td><td>0.000000</td></tr><tr><td>01</td><td>0.400000</td><td>0.225000</td><td>0.000000</td><td>0.375000</td></tr><tr><td>10</td><td>0.333333</td><td>0.000000</td><td>0.366667</td><td>0.300000</td></tr><tr><td>11</td><td>0.000000</td><td>0.125000</td><td>0.200000</td><td>0.675000</td></tr></tbody></table>"
+        },
+        {
+          "type": "stream",
+          "text": "π Krandom： [0.4, 0.10000000000000003, 0.2, 0.29999999999999993]\n00→10 平穩流量： 0.05333333333333334\n10→00 平穩流量： 0.10666666666666669\n整輪每個目的地的總流入： [0.4 0.1 0.2 0.3]\n"
+        }
+      ]
+    },
+    {
+      "cell": 24,
+      "type": "markdown",
+      "source": "## 8．兩個很小的條件例子\n\n第一個只允許 00、11：單格更新留在原地，兩格 block 更新則直接抽兩個合法狀態。第二個是兩城每步必互換：逐步分布交替，累積偶數步的時間頻率各占一半。加入一半原地停留機率後，逐步分布在一步後就成為各一半。\n\n這些小例子對應原課的正機率前提，以及講者 notes 中的不可約／非週期提示。",
+      "outputs": []
+    },
+    {
+      "cell": 25,
+      "type": "code",
+      "source": "conditions = groups[\"conditions\"]\nshow_matrix(conditions[\"single_site_hard_kernel\"], [\"00\",\"11\"], \"零支撐例：單格更新\")\nshow_matrix(conditions[\"two_site_block_kernel\"], [\"00\",\"11\"], \"零支撐例：兩格一起更新\")\ntable([\"t\", \"必互換的第 t 步分布\"], [[t,row] for t,row in enumerate(conditions[\"periodic_laws\"])])\nprint(\"前八次轉移後的平均：\", conditions[\"periodic_time_average_first_8_post_updates\"])\nprint(\"允許停留的前四個分布：\", conditions[\"lazy_laws\"])",
+      "outputs": [
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<h4>零支撐例：單格更新</h4><table><thead><tr><th>目前／下一步</th><th>00</th><th>11</th></tr></thead><tbody><tr><td>00</td><td>1.000000</td><td>0.000000</td></tr><tr><td>11</td><td>0.000000</td><td>1.000000</td></tr></tbody></table>"
+        },
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<h4>零支撐例：兩格一起更新</h4><table><thead><tr><th>目前／下一步</th><th>00</th><th>11</th></tr></thead><tbody><tr><td>00</td><td>0.500000</td><td>0.500000</td></tr><tr><td>11</td><td>0.500000</td><td>0.500000</td></tr></tbody></table>"
+        },
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<table><thead><tr><th>t</th><th>必互換的第 t 步分布</th></tr></thead><tbody><tr><td>0</td><td>[1.0, 0.0]</td></tr><tr><td>1</td><td>[0.0, 1.0]</td></tr><tr><td>2</td><td>[1.0, 0.0]</td></tr><tr><td>3</td><td>[0.0, 1.0]</td></tr><tr><td>4</td><td>[1.0, 0.0]</td></tr><tr><td>5</td><td>[0.0, 1.0]</td></tr><tr><td>6</td><td>[1.0, 0.0]</td></tr><tr><td>7</td><td>[0.0, 1.0]</td></tr><tr><td>8</td><td>[1.0, 0.0]</td></tr></tbody></table>"
+        },
+        {
+          "type": "stream",
+          "text": "前八次轉移後的平均： [0.5, 0.5]\n允許停留的前四個分布： [[1.0, 0.0], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]]\n"
+        }
+      ]
+    },
+    {
+      "cell": 26,
+      "type": "markdown",
+      "source": "## 9．每條路都存在時，混合快慢還是可以差很多\n\n慢混合例子的 joint 是同色各 $(1-\\varepsilon)/2$、異色各 $\\varepsilon/2$。從 00 起跑，完整走完 $t\\ge1$ 輪後：\n\n$$d_t=\\frac12(1-2\\varepsilon)^{2t-1}.$$\n\n每次座標更新把 ±1 編碼的條件平均乘上 $\\rho=1-2\\varepsilon$。第 $t$ 輪的新第一格平均為 $-\\rho^{2t-1}$；完整 joint 與目標的 TV 等於第一格邊際的 TV，所以得到上式。\n\n下表同時列出矩陣運算與閉式公式。距離極小時，矩陣結果會受到浮點捨入影響；公式讓我們繼續讀到理論速度。閉式欄也使用浮點數，極小值顯示 0 時是數值下溢；在這裡的正 epsilon 與有限輪數下，公式所代表的距離仍為正。",
+      "outputs": []
+    },
+    {
+      "cell": 27,
+      "type": "code",
+      "source": "table([\"epsilon\", \"輪數\", \"矩陣 TV\", \"閉式 TV\"], [\n    [item[\"epsilon\"], point[\"sweeps\"], f'{point[\"tv\"]:.8g}', f'{point[\"closed_form_tv\"]:.8g}']\n    for item in groups[\"slow_mixing\"] for point in item[\"exact_from_00\"]\n])\nshow_figure(\"05-conditions-and-speed.png\")",
+      "outputs": [
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<table><thead><tr><th>epsilon</th><th>輪數</th><th>矩陣 TV</th><th>閉式 TV</th></tr></thead><tbody><tr><td>0.1</td><td>0</td><td>0.55</td><td>0.55</td></tr><tr><td>0.1</td><td>1</td><td>0.4</td><td>0.4</td></tr><tr><td>0.1</td><td>2</td><td>0.256</td><td>0.256</td></tr><tr><td>0.1</td><td>10</td><td>0.0072057594</td><td>0.0072057594</td></tr><tr><td>0.1</td><td>100</td><td>2.7651492e-15</td><td>2.5934472e-20</td></tr><tr><td>0.1</td><td>1000</td><td>2.7491898e-14</td><td>9.4591911e-195</td></tr><tr><td>0.1</td><td>10000</td><td>2.7464142e-13</td><td>0</td></tr><tr><td>0.01</td><td>0</td><td>0.505</td><td>0.505</td></tr><tr><td>0.01</td><td>1</td><td>0.49</td><td>0.49</td></tr><tr><td>0.01</td><td>2</td><td>0.470596</td><td>0.470596</td></tr><tr><td>0.01</td><td>10</td><td>0.34061631</td><td>0.34061631</td></tr><tr><td>0.01</td><td>100</td><td>0.0089734421</td><td>0.0089734421</td></tr><tr><td>0.01</td><td>1000</td><td>2.5650055e-14</td><td>1.4450914e-18</td></tr><tr><td>0.01</td><td>10000</td><td>2.5610633e-13</td><td>1.6953438e-176</td></tr><tr><td>0.001</td><td>0</td><td>0.5005</td><td>0.5005</td></tr><tr><td>0.001</td><td>1</td><td>0.499</td><td>0.499</td></tr><tr><td>0.001</td><td>2</td><td>0.497006</td><td>0.497006</td></tr><tr><td>0.001</td><td>10</td><td>0.48133815</td><td>0.48133815</td></tr><tr><td>0.001</td><td>100</td><td>0.3356972</td><td>0.3356972</td></tr><tr><td>0.001</td><td>1000</td><td>0.0091394916</td><td>0.0091394916</td></tr><tr><td>0.001</td><td>10000</td><td>1.4650141e-13</td><td>2.0448677e-18</td></tr></tbody></table>"
+        },
+        {
+          "type": "display_data",
+          "image/png": ".qa/20261121-gibbstheory2015-full-notebook-images/output-05.png",
+          "text/plain": "<IPython.core.display.Image object>"
+        }
+      ]
+    },
+    {
+      "cell": 28,
+      "type": "markdown",
+      "source": "## 10．讀取真正保存的抽樣決策\n\n每條 Gibbs 軌跡保存 uniforms、p_one、intermediate、samples 與 initial。intermediate 每列兩欄，依序是更新第一格後與更新第二格後的完整狀態 ID。\n\n本例位元抽樣採 $u<P(1)$ 的規則。城市表使用從 A 起算的 CDF 分區間；兩種程式各自保留明確的亂數對應。",
+      "outputs": []
+    },
+    {
+      "cell": 29,
+      "type": "code",
+      "source": "all_gibbs_runs = groups[\"gibbs\"][\"sample_runs\"] + [\n    run for item in groups[\"slow_mixing\"] for run in item[\"sample_runs\"]\n]\ntable([\"名稱\", \"起點\", \"seed\", \"00\", \"01\", \"10\", \"11\", \"TV\"], [\n    [run[\"name\"], labels[run[\"initial\"]], run[\"seed\"], *run[\"counts\"], f'{run[\"tv\"]:.6f}']\n    for run in all_gibbs_runs\n], f\"每條 {steps:,} 個完整 sweep\")\nrun = groups[\"gibbs\"][\"sample_runs\"][0]\nsaved = np.load(OUTPUT / run[\"path\"])\ntable([\"輪\", \"u1,u2\", \"P1,P2\", \"第一格後\", \"完整輸出\"], [\n    [i+1, np.round(saved[\"uniforms\"][i],6), np.round(saved[\"p_one\"][i],6),\n     labels[saved[\"intermediate\"][i,0]], labels[saved[\"samples\"][i]]]\n    for i in range(min(8,len(saved[\"samples\"])))\n])\nprint(\"本條軌跡的欄位與形狀：\", {k:saved[k].shape for k in saved.files})\nshow_figure(\"06-saved-trajectories.png\")",
+      "outputs": [
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<h4>每條 10,000 個完整 sweep</h4><table><thead><tr><th>名稱</th><th>起點</th><th>seed</th><th>00</th><th>01</th><th>10</th><th>11</th><th>TV</th></tr></thead><tbody><tr><td>gibbs-start-0</td><td>00</td><td>53</td><td>3936</td><td>970</td><td>1987</td><td>3107</td><td>0.010700</td></tr><tr><td>gibbs-start-3</td><td>11</td><td>67</td><td>3986</td><td>1001</td><td>1949</td><td>3064</td><td>0.006500</td></tr><tr><td>slow-0-start-0</td><td>00</td><td>71</td><td>4640</td><td>453</td><td>508</td><td>4399</td><td>0.014800</td></tr><tr><td>slow-0-start-3</td><td>11</td><td>83</td><td>4471</td><td>501</td><td>524</td><td>4504</td><td>0.002900</td></tr><tr><td>slow-1-start-0</td><td>00</td><td>171</td><td>4788</td><td>51</td><td>47</td><td>5114</td><td>0.016500</td></tr><tr><td>slow-1-start-3</td><td>11</td><td>183</td><td>4822</td><td>46</td><td>54</td><td>5078</td><td>0.013200</td></tr><tr><td>slow-2-start-0</td><td>00</td><td>271</td><td>4711</td><td>7</td><td>8</td><td>5274</td><td>0.028400</td></tr><tr><td>slow-2-start-3</td><td>11</td><td>283</td><td>5292</td><td>4</td><td>1</td><td>4703</td><td>0.029700</td></tr></tbody></table>"
+        },
+        {
+          "type": "display_data",
+          "text/plain": "<IPython.core.display.HTML object>",
+          "text/html": "<table><thead><tr><th>輪</th><th>u1,u2</th><th>P1,P2</th><th>第一格後</th><th>完整輸出</th></tr></thead><tbody><tr><td>1</td><td>[0.011127 0.718911]</td><td>[0.333333 0.6     ]</td><td>10</td><td>10</td></tr><tr><td>2</td><td>[0.331127 0.933089]</td><td>[0.333333 0.6     ]</td><td>10</td><td>10</td></tr><tr><td>3</td><td>[0.104825 0.666437]</td><td>[0.333333 0.6     ]</td><td>10</td><td>10</td></tr><tr><td>4</td><td>[0.819254 0.691567]</td><td>[0.333333 0.2     ]</td><td>00</td><td>00</td></tr><tr><td>5</td><td>[0.998295 0.768791]</td><td>[0.333333 0.2     ]</td><td>00</td><td>00</td></tr><tr><td>6</td><td>[0.291827 0.301316]</td><td>[0.333333 0.6     ]</td><td>10</td><td>11</td></tr><tr><td>7</td><td>[0.599844 0.629515]</td><td>[0.75 0.6 ]</td><td>11</td><td>10</td></tr><tr><td>8</td><td>[0.182131 0.780598]</td><td>[0.333333 0.6     ]</td><td>10</td><td>10</td></tr></tbody></table>"
+        },
+        {
+          "type": "stream",
+          "text": "本條軌跡的欄位與形狀： {'uniforms': (10000, 2), 'p_one': (10000, 2), 'intermediate': (10000, 2), 'samples': (10000,), 'initial': ()}\n"
+        },
+        {
+          "type": "display_data",
+          "image/png": ".qa/20261121-gibbstheory2015-full-notebook-images/output-06.png",
+          "text/plain": "<IPython.core.display.Image object>"
+        }
+      ]
+    },
+    {
+      "cell": 30,
+      "type": "markdown",
+      "source": "## 自己換一組參數\n\n可以把參數格改成 steps=3000、seed_offset=1000、joint=[[0.25,0.15],[0.1,0.5]]、slow_eps=(0.2,0.04,0.005)，再從頭執行。\n\n觀察三個地方：固定亂數的兩輪輸出是否改變、流入 11 的總和是否跟新 joint 的右下角相同、慢混合軌跡與圖的 epsilon／seed／輪數標示是否同步更新。原課三城市表與老師 notes 的計數會保留為來源對照。\n\n接著可用六題詳解自行推回：城市日記乘積、三個平穩機率、兩輪固定亂數、先消去舊第一格、零支撐 block，以及慢混合的 $2t-1$ 次方。",
+      "outputs": []
+    },
+    {
+      "cell": 31,
+      "type": "markdown",
+      "source": "## 原始來源與完整講義\n\n- [2015 春季官方課表](https://speech.ee.ntu.edu.tw/~tlkagk/courses_MLSD15.html)\n- [Gibbs Sampling 官稿 PDF](../sources/pdf/gibbstheory2015.pdf)\n- [PowerPoint 與講者 notes](../sources/pptx/gibbstheory2015.pptx)\n- [完整來源閱讀紀錄](../sources/notes/20261121-gibbstheory2015-full-source-reading.json)\n- [原片逐段索引與完整講義資料](../sources/drafts/gibbs-sampling-theory-2015.json)\n\n原片 15:36；官稿 11 頁。城市規則與三組一萬天計數來自原課，兩位元數值、各種更新比較與新 seed 軌跡是本篇可重算的教學實驗。Notebook 的每組輸出都從本次參數產生，完整結果保存在 gibbs-notebook-output/results.json。",
+      "outputs": []
+    }
+  ]
+}

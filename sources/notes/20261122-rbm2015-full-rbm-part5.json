@@ -1,0 +1,196 @@
+{
+  "sections": [
+    {
+      "id": "mnist-experiment-data",
+      "title": "把原課的無標記學習跑在 MNIST 上",
+      "html": "\n<p>本講義以原始 MNIST IDX 檔案做一次小型完整實驗。從原 60,000 筆 training images，按數字分層抽出 3,000 筆 fitting 與 1,000 筆 validation；原 10,000 筆 test 保留作最後分類評估。每張圖的原始 ID 都保存在 <code>data.npz</code>。</p>\n<table><thead><tr><th>集合</th><th>每類筆數</th><th>總筆數</th><th>用途</th></tr></thead><tbody><tr><td>fitting</td><td>300</td><td>3,000</td><td>RBM 使用全部影像</td></tr><tr><td>其中有標記子集</td><td>50</td><td>500</td><td>後續分類器使用這批標籤</td></tr><tr><td>其餘 fitting</td><td>250</td><td>2,500</td><td>以影像參與 RBM</td></tr><tr><td>validation</td><td>100</td><td>1,000</td><td>追蹤重建、選分類 checkpoint</td></tr><tr><td>test</td><td>沿原資料分布</td><td>10,000</td><td>分類 checkpoint 選定後評估</td></tr></tbody></table>\n<p>分層取樣使用原數字標籤來固定各類數量；進入 RBM 的訓練迴圈時，資料只含像素。後續分類的六組條件共用同一批 500 筆標籤，讓表示學習與微調的效果有一致比較基準。</p>\n<p class=\"source-note\">實算：<a href=\"assets/labs/rbm2015/training/data-summary.json\">原始資料、分層切分與樣本數</a>。</p>",
+      "source_refs": [
+        {
+          "source": "rbm2015-mnist-lab"
+        }
+      ]
+    },
+    {
+      "id": "gray-to-fixed-binary",
+      "title": "灰階值如何變成 Bernoulli 訓練資料",
+      "html": "\n<p>先把 uint8 像素除以 255，得到 \\(g_j\\in[0,1]\\)。RBM 使用一次固定的 Bernoulli 取樣：</p>\n<div class=\"math-block\">\\[\\begin{gathered}v_j=\\mathbf1[u_j&lt;g_j],\\\\u_j\\sim U[0,1).\\end{gathered}\\]</div>\n<p>例如灰階 .8 的像素有 .8 機率成為 1，灰階 .2 的像素有 .2 機率成為 1。這份二元影像在 10 個 RBM epochs 內維持不變。分類器與重建圖則以原灰階除以 255 作輸入。</p>\n<figure><a href=\"assets/labs/rbm2015/figures/mnist-gray-binary.png\"><img src=\"assets/labs/rbm2015/figures/mnist-gray-binary.png\" alt=\"上下兩排分別展示數字0到9的原灰階與固定Bernoulli影像，每欄保留原始ID\" width=\"2329\" height=\"565\" loading=\"lazy\" decoding=\"async\"></a><figcaption>上排灰階、下排本次固定二元樣本；每類取 fitting 儲存順序的第一筆。 <a href=\"assets/labs/rbm2015/training/results.json\">本次實訓結果</a></figcaption></figure><p class=\"source-note\">實算：<a href=\"assets/labs/rbm2015/training/data.npz\">灰階原圖、二元影像與原始 ID</a>。</p>",
+      "source_refs": [
+        {
+          "source": "rbm2015-mnist-lab"
+        }
+      ]
+    },
+    {
+      "id": "mnist-shared-initialization",
+      "title": "用每個像素的平均，設定初始 visible bias",
+      "html": "\n<p>兩個方法共用初始參數：\\(W_{ij}\\sim\\mathcal N(0,.01^2)\\)、\\(b=0\\)，visible bias 依 fitting 二元影像的像素平均初始化：</p>\n<div class=\"math-block\">\\[\\begin{aligned}\n\\bar v_j&=\\frac1{3000}\\sum_r v_j^r,\\\\\n\\tilde v_j&=\\operatorname{clip}(\\bar v_j,10^{-4},1-10^{-4}),\\\\\nc_j&=\\log\\frac{\\tilde v_j}{1-\\tilde v_j}.\n\\end{aligned}\\]</div>\n<p>當跨層權重很小，visible 的基線機率便接近各像素自己的平均。邊角長期為黑色的像素，初始 \\(c_j\\) 約為 −9.210240；常出現筆畫的中央位置則有較高基線。</p>\n<p>這個 \\(784\\leftrightarrow64\\) RBM 共有 \\(64\\times784+64+784=51,024\\) 個參數。初始 64 張權重圖如下；色階與訓練後、分類微調後的圖共用，因此小幅隨機權重呈現接近白色的淡色紋理。</p>\n<figure><a href=\"assets/labs/rbm2015/figures/mnist-features-initial.png\"><img src=\"assets/labs/rbm2015/figures/mnist-features-initial.png\" alt=\"8乘8格呈現初始64個hidden權重，每格標h0到h63並使用共同對稱色階\" width=\"1664\" height=\"1760\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一格對應同一 hidden，後面可直接逐格追蹤權重的改變。 <a href=\"assets/labs/rbm2015/training/results.json\">本次實訓結果</a></figcaption></figure><p class=\"source-note\">實算：<a href=\"assets/labs/rbm2015/training/shared-rbm-initial.pt\">兩方法共用的初始參數</a>。</p>",
+      "source_refs": [
+        {
+          "source": "rbm2015-mnist-lab"
+        }
+      ]
+    },
+    {
+      "id": "mnist-cd-pcd-configuration",
+      "title": "300 次更新，只改鏈從哪裡開始",
+      "html": "\n<p>兩方法都訓練 10 epochs、batch 100，每個 epoch 30 次更新，合計各 300 次。使用同一組資料排列與抽樣種子；每次先抽 hidden，再抽 visible，最後以 hidden 條件平均計算負相。</p>\n<table><thead><tr><th>設定</th><th>CD-1</th><th>PCD</th></tr></thead><tbody><tr><td>每批鏈起點</td><td>當批 100 筆資料</td><td>上次保存的 100 個粒子</td></tr><tr><td>第一次起點</td><td>第一批資料</td><td>與 CD-1 相同的第一批資料</td></tr><tr><td>每次 Gibbs 長度</td><td>一次 hidden→visible</td><td>一次 hidden→visible</td></tr><tr><td>正相</td><td>當批資料的 hidden 條件平均</td><td>相同</td></tr><tr><td>步幅</td><td>由 .05 線性降至 .005</td><td>相同</td></tr><tr><td>weight decay</td><td>10⁻⁴，只加在 W</td><td>相同</td></tr></tbody></table>\n<p>第 \\(t=0,\\ldots,299\\) 次更新的步幅是 \\(\\eta_t=.05+(.005-.05)t/299\\)。若在 Notebook 修改資料量，最後不足一個 batch 時，平均會除以該批實際筆數；PCD 也只更新本批用到的粒子。</p>\n<p class=\"source-note\">實算：<a href=\"assets/labs/rbm2015/training/config.json\">完整預設設定</a>。</p><p class=\"source-note\">實算：<a href=\"assets/labs/rbm2015/training/batch-orders.npz\">資料排列與各步抽樣種子</a>。</p>",
+      "source_refs": [
+        {
+          "source": "rbm2015-mnist-lab"
+        }
+      ]
+    },
+    {
+      "id": "mnist-update-and-decay",
+      "title": "從共現差到實際套用的權重更新",
+      "html": "\n<p>對一批 \\(B\\) 筆資料，先計算 \\(q_r^+=p(h=1\\mid v_r^0)\\)，再由負相粒子得到 \\(q_r^-=p(h=1\\mid v_r^1)\\)。實作使用：</p>\n<div class=\"math-block\">\\[\\begin{gathered}g_W=\\frac1B\\sum_r q_r^+(v_r^0)^\\top\\\\{}-\\frac1B\\sum_r q_r^-(v_r^1)^\\top,\\\\g_b=\\frac1B\\sum_r(q_r^+-q_r^-),\\\\g_c=\\frac1B\\sum_r(v_r^0-v_r^1),\\\\W\\leftarrow W+\\eta_t(g_W-10^{-4}W).\\end{gathered}\\]</div>\n<p>兩組 bias 分別加上 \\(\\eta_tg_b,\\eta_tg_c\\)，沒有 weight decay。這裡沿原課採上升方向；對權重平方懲罰取負梯度，便出現 \\(-10^{-4}W\\)。</p>\n<p>保存的首步裡，\\(W_{0,0}\\) 的正相與負相都為零，資料梯度也是零；weight decay 仍讓它從 .0144947413 變成 .0144946687。這個背景像素的例子能直接看出「資料方向」與「套用方向」的差異。</p>\n<p class=\"source-note\">實算：<a href=\"assets/labs/rbm2015/training/CD1/first-update.npz\">首步機率、正負相、原始及套用梯度</a>。</p>",
+      "source_refs": [
+        {
+          "source": "rbm2015-mnist-lab"
+        }
+      ]
+    },
+    {
+      "id": "mnist-binary-negative-particles",
+      "title": "負相粒子：前六次更新真的抽到了什麼",
+      "html": "\n<p>下圖取兩方法前六次更新、各前四個 negative visible 粒子。每格是保存的 0/1 狀態，第一次兩側完全一致；之後 CD-1 以新 batch 為起點，PCD 延續上一輪狀態。</p>\n<figure><a href=\"assets/labs/rbm2015/figures/mnist-first-samples.png\"><img src=\"assets/labs/rbm2015/figures/mnist-first-samples.png\" alt=\"六列更新依序顯示CD1及PCD各四個實際二元negative粒子，第一列兩方法相同\" width=\"1933\" height=\"1485\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這些格子來自實際抽樣陣列；各步亂數種子與二元狀態均已保存；首步另保存完整機率與均勻亂數。 <a href=\"assets/labs/rbm2015/training/results.json\">本次實訓結果</a></figcaption></figure>\n<p>訓練剛開始時，圖上多是中央區域的散點。要追蹤一條 PCD 鏈，沿同一欄往下看；要追 CD-1 的資料來源，則搭配當步 batch 索引。Notebook 也可讀出每個更新的粒子平均亮度與權重 norm。</p>\n<p class=\"source-note\">實算：<a href=\"assets/labs/rbm2015/training/PCD/sampled-chain.npz\">完整 PCD 二元軌跡與 offsets</a>。</p>",
+      "source_refs": [
+        {
+          "source": "rbm2015-mnist-lab"
+        }
+      ]
+    },
+    {
+      "id": "mnist-reconstruction-metrics",
+      "title": "重建 BCE 與 MSE：先寫出分母",
+      "html": "\n<p>固定灰階 validation 影像 \\(g\\)，做一次確定性的條件平均往返：</p>\n<div class=\"math-block\">\\[\\begin{gathered}\\bar h=\\sigma(Wg+b),\\\\\\hat g=\\sigma(W^\\top\\bar h+c).\\end{gathered}\\]</div>\n<p>每張圖的 BCE 先加總全部 784 個像素，再跨圖片平均；MSE 先除以每張圖的像素數：</p>\n<div class=\"math-block\">\\[\\begin{aligned}&{\\rm BCE}(g,\\hat g)\\\\&=-\\sum_{j=1}^{784}g_j\\log\\hat g_j\\\\&\\quad-\\sum_{j=1}^{784}(1-g_j)\\log(1-\\hat g_j),\\\\&{\\rm MSE}(g,\\hat g)\\\\&=\\frac1{784}\\sum_{j=1}^{784}(g_j-\\hat g_j)^2.\\end{aligned}\\]</div>\n<p>這兩個量回答重建後的灰階值與原圖有多接近。程式用 softplus 形式計算 BCE，以穩定處理很大或很小的 logits。</p>\n<p class=\"source-note\">實算：<a href=\"assets/labs/rbm2015/training/CD1/history.json\">逐 epoch 重建診斷</a>。</p>",
+      "source_refs": [
+        {
+          "source": "rbm2015-mnist-lab"
+        }
+      ]
+    },
+    {
+      "id": "one-bit-pseudo-likelihood",
+      "title": "不用 Z 的條件機率診斷",
+      "html": "\n<p>令 \\(F(v)=\\sum_h e^{S(v,h)}\\)，\\(v^{\\lnot j}\\) 表示只翻轉第 \\(j\\) 個 bit 的影像。保持其餘位元固定時，原位元值的條件機率為：</p>\n<div class=\"math-block\">\\[\\begin{gathered}p(v_j\\mid v_{-j})\\\\=\\frac{F(v)}{F(v)+F(v^{\\lnot j})}\\\\=\\sigma\\!\\left(\\log F(v)-\\log F(v^{\\lnot j})\\right).\\end{gathered}\\]</div>\n<p>本次每張 validation 二元圖各固定抽一個翻轉位置 \\(j_r\\)，計算 \\(784\\log p(v^r_{j_r}\\mid v^r_{-j_r})\\)，再跨圖平均。若翻轉位置均勻抽樣，這是每張圖 784 個 log conditional 加總的估計。逐 epoch 沿用相同位置，方便追蹤變化。</p>\n<p>圖上的標籤是 one-bit pseudo-log-likelihood estimate。它來自局部條件機率；前面 64 態小模型的 log-likelihood 則由完整枚舉與 \\(Z\\) 算出。</p>\n<p class=\"source-note\">實算：<a href=\"assets/labs/rbm2015/training/data.npz\">保存的 validation 二元圖與翻轉位置</a>。</p>",
+      "source_refs": [
+        {
+          "source": "rbm2015-mnist-lab"
+        }
+      ]
+    },
+    {
+      "id": "mnist-rbm-results",
+      "title": "十個 epoch：兩條訓練曲線的實際數字",
+      "html": "\n<p>以下均在同一批 1,000 張 validation 影像上計算：</p>\n<table><thead><tr><th>狀態</th><th>BCE／圖</th><th>MSE／像素</th><th>一位元 pseudo-log-likelihood</th></tr></thead><tbody><tr><td>共同初始</td><td>208.128281</td><td>.068075955</td><td>−222.315292</td></tr><tr><td>CD-1，第10輪</td><td>172.136795</td><td>.051402122</td><td>−186.740921</td></tr><tr><td>PCD，第10輪</td><td>171.998901</td><td>.051481709</td><td>−186.553711</td></tr></tbody></table><figure><a href=\"assets/labs/rbm2015/figures/mnist-rbm-history.png\"><img src=\"assets/labs/rbm2015/figures/mnist-rbm-history.png\" alt=\"四個子圖比較CD1與PCD的BCE、MSE、一位元pseudo-log-likelihood與hidden平均活動量\" width=\"1834\" height=\"1339\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一組 validation、同樣 10 epochs；每個量的單位與分母依前兩節定義。 <a href=\"assets/labs/rbm2015/training/results.json\">本次實訓結果</a></figcaption></figure>\n<p>本次兩方法走得很接近。PCD 的 BCE 與 pseudo-log-likelihood 稍好，CD-1 的 MSE 稍低；後面再把這兩份表示接到同樣的分類器，觀察 500 筆標籤下的結果。</p>\n<p class=\"source-note\">實算：<a href=\"assets/labs/rbm2015/training/results.json\">本次實訓結果</a>。</p>",
+      "source_refs": [
+        {
+          "source": "rbm2015-mnist-lab"
+        }
+      ]
+    },
+    {
+      "id": "mnist-learned-weight-banks",
+      "title": "同一個 hidden，從隨機紋理長出空間結構",
+      "html": "\n<p>這兩張圖依 h0 到 h63 的相同順序顯示全部權重，並沿用初始化圖的共同對稱色階。紅色表示正權重、藍色表示負權重。圖上可看到中央區域逐漸形成方向性與相反加權的區塊，例如 h3 在中央形成直向正權重，左側有負權重。</p>\n<figure><a href=\"assets/labs/rbm2015/figures/mnist-features-cd1.png\"><img src=\"assets/labs/rbm2015/figures/mnist-features-cd1.png\" alt=\"CD1訓練後64列權重排成28乘28圖，紅藍區塊呈現筆畫位置與方向\" width=\"1664\" height=\"1760\" loading=\"lazy\" decoding=\"async\"></a><figcaption>CD-1 第 10 個 epoch 的全部 64 個 hidden 權重。 <a href=\"assets/labs/rbm2015/training/results.json\">本次實訓結果</a></figcaption></figure><figure><a href=\"assets/labs/rbm2015/figures/mnist-features-pcd.png\"><img src=\"assets/labs/rbm2015/figures/mnist-features-pcd.png\" alt=\"PCD訓練後64列權重按相同單元順序展示，色階與CD1及初始化相同\" width=\"1664\" height=\"1760\" loading=\"lazy\" decoding=\"async\"></a><figcaption>PCD 第 10 個 epoch；逐格與上一張對照。 <a href=\"assets/labs/rbm2015/training/results.json\">本次實訓結果</a></figcaption></figure>\n<p>這些權重顯示單元如何對輸入做加權；實際活動量還要加 hidden bias 並通過 sigmoid。若要知道某個單元對哪張圖反應強，可在 Notebook 計算該列與影像的內積，再看對應的條件機率。</p>\n<p class=\"source-note\">實算：<a href=\"assets/labs/rbm2015/training/PCD/last.pt\">PCD 最後權重與 bias</a>。</p>",
+      "source_refs": [
+        {
+          "source": "rbm2015-mnist-lab"
+        }
+      ]
+    },
+    {
+      "id": "mnist-mean-reconstruction",
+      "title": "平均重建會保留哪些形狀？",
+      "html": "\n<p>下圖依 validation 的儲存順序，為 0 到 9 各取第一筆。初始模型的重建都接近共同平均形狀；訓練後，0、1、3 等輪廓開始隨輸入改變。</p>\n<figure><a href=\"assets/labs/rbm2015/figures/mnist-reconstruction.png\"><img src=\"assets/labs/rbm2015/figures/mnist-reconstruction.png\" alt=\"四排為validation原圖、初始平均重建、CD1平均重建、PCD平均重建，各欄保留數字與原始ID\" width=\"2329\" height=\"1030\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每格是 hidden 條件平均再經 visible sigmoid 的灰階輸出，所有圖片共用 0 到 1 色階。 <a href=\"assets/labs/rbm2015/training/results.json\">本次實訓結果</a></figcaption></figure>\n<p>幾個具體變形也能直接指出：4（ID 47884）與 7（ID 24500）的重建較像 9；6（ID 36866）的長尾與環狀結構被收成較像 0 的形狀。這些例子可與重建誤差一起讀，也能接到下一篇的分類混淆表。</p>\n<p class=\"source-note\">實算：<a href=\"assets/labs/rbm2015/training/data.npz\">原圖與 validation ID</a>。</p>",
+      "source_refs": [
+        {
+          "source": "rbm2015-mnist-lab"
+        }
+      ]
+    },
+    {
+      "id": "mnist-training-records",
+      "title": "從結果回到每一步，以及下一個比較",
+      "html": "\n<p>本次保存 CD-1、PCD 的初始、第一步、每個 epoch 與最後權重；另外保留 300 次更新的資料索引、亂數種子、二元 hidden／visible 狀態、每步步幅與梯度 norm。首步檔案完整列出正相、負相、原始梯度、weight decay 後方向與更新後參數。</p>\n<p>原執行記錄以 CPU、4 個執行緒完成這套小型實驗：兩個 RBM 及六個分類條件，包含資料準備與保存，共約 8.55 秒。Notebook 修改 hidden 數、資料量或 epochs 後，會產生該輪自己的時間與結果。</p>\n<p>接著閱讀<a href=\"#/lesson/deep-belief-pretraining-2015?section=three-ways-to-go-deeper\">深層模型與預訓練</a>：先看原課如何把 RBM 疊成多層，再比較固定特徵與分類微調，最後把訓練目標換成自動編碼器的重建。</p>\n<p class=\"source-note\">實算：<a href=\"assets/labs/rbm2015/training/results.json\">本次實訓結果</a>。</p><p><a href=\"notebooks/20261122-rbm2015-training.ipynb\">開啟實訓 Notebook</a></p>",
+      "source_refs": [
+        {
+          "source": "rbm2015-mnist-lab"
+        }
+      ]
+    }
+  ],
+  "figures": [
+    {
+      "section": "gray-to-fixed-binary",
+      "src": "assets/labs/rbm2015/figures/mnist-gray-binary.png",
+      "alt": "上下兩排分別展示數字0到9的原灰階與固定Bernoulli影像，每欄保留原始ID",
+      "caption": "上排灰階、下排本次固定二元樣本；每類取 fitting 儲存順序的第一筆。",
+      "source_url": "assets/labs/rbm2015/training/results.json",
+      "width": 2329,
+      "height": 565,
+      "native_reviewed": true
+    },
+    {
+      "section": "mnist-shared-initialization",
+      "src": "assets/labs/rbm2015/figures/mnist-features-initial.png",
+      "alt": "8乘8格呈現初始64個hidden權重，每格標h0到h63並使用共同對稱色階",
+      "caption": "同一格對應同一 hidden，後面可直接逐格追蹤權重的改變。",
+      "source_url": "assets/labs/rbm2015/training/results.json",
+      "width": 1664,
+      "height": 1760,
+      "native_reviewed": true
+    },
+    {
+      "section": "mnist-binary-negative-particles",
+      "src": "assets/labs/rbm2015/figures/mnist-first-samples.png",
+      "alt": "六列更新依序顯示CD1及PCD各四個實際二元negative粒子，第一列兩方法相同",
+      "caption": "這些格子來自實際抽樣陣列；各步亂數種子與二元狀態均已保存；首步另保存完整機率與均勻亂數。",
+      "source_url": "assets/labs/rbm2015/training/results.json",
+      "width": 1933,
+      "height": 1485,
+      "native_reviewed": true
+    },
+    {
+      "section": "mnist-rbm-results",
+      "src": "assets/labs/rbm2015/figures/mnist-rbm-history.png",
+      "alt": "四個子圖比較CD1與PCD的BCE、MSE、一位元pseudo-log-likelihood與hidden平均活動量",
+      "caption": "同一組 validation、同樣 10 epochs；每個量的單位與分母依前兩節定義。",
+      "source_url": "assets/labs/rbm2015/training/results.json",
+      "width": 1834,
+      "height": 1339,
+      "native_reviewed": true
+    },
+    {
+      "section": "mnist-learned-weight-banks",
+      "src": "assets/labs/rbm2015/figures/mnist-features-cd1.png",
+      "alt": "CD1訓練後64列權重排成28乘28圖，紅藍區塊呈現筆畫位置與方向",
+      "caption": "CD-1 第 10 個 epoch 的全部 64 個 hidden 權重。",
+      "source_url": "assets/labs/rbm2015/training/results.json",
+      "width": 1664,
+      "height": 1760,
+      "native_reviewed": true
+    },
+    {
+      "section": "mnist-learned-weight-banks",
+      "src": "assets/labs/rbm2015/figures/mnist-features-pcd.png",
+      "alt": "PCD訓練後64列權重按相同單元順序展示，色階與CD1及初始化相同",
+      "caption": "PCD 第 10 個 epoch；逐格與上一張對照。",
+      "source_url": "assets/labs/rbm2015/training/results.json",
+      "width": 1664,
+      "height": 1760,
+      "native_reviewed": true
+    },
+    {
+      "section": "mnist-mean-reconstruction",
+      "src": "assets/labs/rbm2015/figures/mnist-reconstruction.png",
+      "alt": "四排為validation原圖、初始平均重建、CD1平均重建、PCD平均重建，各欄保留數字與原始ID",
+      "caption": "每格是 hidden 條件平均再經 visible sigmoid 的灰階輸出，所有圖片共用 0 到 1 色階。",
+      "source_url": "assets/labs/rbm2015/training/results.json",
+      "width": 2329,
+      "height": 1030,
+      "native_reviewed": true
+    }
+  ]
+}

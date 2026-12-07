@@ -1,0 +1,178 @@
+[
+  {
+    "id": "course-route",
+    "title": "跑同一個 CNN，時間怎麼差這麼多？",
+    "html": "\n<p>你已經選好網路，也知道每一層要算什麼。現在拿一批圖片來跑，卻發現多數時間都卡在卷積。這堂課處理的正是這一段：把網路裡反覆出現的運算，交給擅長處理它的函式庫。</p>\n<p>這是 MLDS2015 在 2015 年 5 月 15 日的〈Introduction of cuDNN〉。官方這一列提供 29 頁 PDF。前段講 GPU 與函式庫，中段把卷積改寫成矩陣乘法，後段介紹 cuDNN v2、當年的框架和 DIGITS 工作流程。</p>\n<p>我們沿著原稿看，碰到「把這個矩陣乘起來」就真的乘一次；碰到「多用記憶體可以比較快」就把位元組與完整時間一起算。最後接上 2026 年執行環境的小型 CNN：從輸入、卷積、池化走到 loss、每個梯度與一次參數更新。原課圖、2014 年原典與本講義新增算例都在各段來源連結裡。</p>\n<figure><a href=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-001.webp\"><img src=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-001.webp\" width=\"1440\" height=\"810\" loading=\"lazy\" alt=\"原稿第 1 頁。原課封面。從基本運算往下看，就能知道 cuDNN 接手哪一段工作。\"></a><figcaption><a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=1\">原稿第 1 頁</a>。原課封面。從基本運算往下看，就能知道 cuDNN 接手哪一段工作。</figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=1\">原稿第 1 頁</a>、<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=11\">原稿第 11 頁</a>、<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=23\">原稿第 23 頁</a>、<a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses_MLSD15.html\">2015 官方課表</a>。</p>",
+    "source_refs": [
+      {
+        "source": "mlds2015-spring-cudnn-v2-ntu-pdf"
+      },
+      {
+        "source": "mlds2015-spring-course"
+      }
+    ]
+  },
+  {
+    "id": "where-time-goes",
+    "title": "程式只有一小段很慢，先動那一段",
+    "html": "\n<p>原稿第 2 頁把程式分成兩塊：CPU 繼續做循序、控制流程的工作，GPU 接下大量重複運算。圖上的「約 5% 程式碼占約 80% 執行時間」是這種工作分布的示意：程式碼寫得少，執行次數卻可能很多。</p>\n<p>在 CNN 裡，一個卷積核要滑過很多位置；換下一張圖、下一個輸出通道，又要重做一大批乘加。先找這種累積時間最多的地方，比單看函式有幾行更有用。第 13 頁以當時的 CNN 為背景，指出卷積約占 80–90% 執行時間。</p>\n<figure><a href=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-002.webp\"><img src=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-002.webp\" width=\"1440\" height=\"810\" loading=\"lazy\" alt=\"原稿第 2 頁。左邊保留一般 CPU 程式，右邊讓 GPU 處理計算密集函式。\"></a><figcaption><a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=2\">原稿第 2 頁</a>。左邊保留一般 CPU 程式，右邊讓 GPU 處理計算密集函式。</figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=2\">原稿第 2 頁</a>、<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=13\">原稿第 13 頁</a>。</p>",
+    "source_refs": [
+      {
+        "source": "mlds2015-spring-cudnn-v2-ntu-pdf"
+      }
+    ]
+  },
+  {
+    "id": "amdahl",
+    "title": "卷積快十倍，整個程式會快多少？",
+    "html": "\n<p>先用一個新增算例把差距算清楚。原程式跑 1,000 ms，其中比例 \\(p\\) 的時間可以加速，這一段變成原來的 \\(1/a\\)。其餘工作時間照舊：</p>\n<div class=\"formula\">\\[\\begin{aligned}\nT_{\\rm new}&amp;=1000\\left[(1-p)+\\frac{p}{a}\\right],\\\\\n\\text{speedup}&amp;=\\frac{1}{(1-p)+p/a}.\n\\end{aligned}\\]</div><div class=\"table-scroll\"><table><thead><tr><th>原本可加速時間</th><th>核心加速倍率</th><th>留下的 CPU 時間 ms</th><th>加速後核心 ms</th><th>總時間 ms</th><th>全程倍率</th></tr></thead><tbody><tr><td>0.8</td><td>1</td><td>200</td><td>800</td><td>1000</td><td>1</td></tr><tr><td>0.8</td><td>2</td><td>200</td><td>400</td><td>600</td><td>1.66666667</td></tr><tr><td>0.8</td><td>4</td><td>200</td><td>200</td><td>400</td><td>2.5</td></tr><tr><td>0.8</td><td>10</td><td>200</td><td>80</td><td>280</td><td>3.57142857</td></tr><tr><td>0.8</td><td>100</td><td>200</td><td>8</td><td>208</td><td>4.80769231</td></tr><tr><td>0.9</td><td>1</td><td>100</td><td>900</td><td>1000</td><td>1</td></tr><tr><td>0.9</td><td>2</td><td>100</td><td>450</td><td>550</td><td>1.81818182</td></tr><tr><td>0.9</td><td>4</td><td>100</td><td>225</td><td>325</td><td>3.07692308</td></tr><tr><td>0.9</td><td>10</td><td>100</td><td>90</td><td>190</td><td>5.26315789</td></tr><tr><td>0.9</td><td>100</td><td>100</td><td>9</td><td>109</td><td>9.17431193</td></tr></tbody></table></div>\n<p>取 \\(p=0.8,a=10\\)：原本的 800 ms 縮成 80 ms，加上留下的 200 ms，共 280 ms，全程快約 3.57 倍。核心時間繼續壓低，全程倍率會接近 5；若原本 90% 時間可加速，上限則接近 10。</p>\n<p>資料搬移也放進同一張帳：若這一輪多花 50 ms 搬資料，總時間變成 330 ms，倍率約 3.03。實務上要看的就是整批資料從開始到完成用了多久。</p>\n<figure><a href=\"assets/labs/cudnn2015/figures/amdahl.png\"><img src=\"assets/labs/cudnn2015/figures/amdahl.png\" width=\"1276\" height=\"688\" loading=\"lazy\" alt=\"本講義算例。加速比例 80% 與 90% 分別留下不同的固定時間；虛線是各自的極限。\"></a><figcaption>本講義算例。加速比例 80% 與 90% 分別留下不同的固定時間；虛線是各自的極限。</figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=2\">原稿第 2 頁</a>、<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=13\">原稿第 13 頁</a>、<a href=\"assets/labs/cudnn2015/results.json\">本講義算例 amdahl</a>。</p>",
+    "source_refs": [
+      {
+        "source": "mlds2015-spring-cudnn-v2-ntu-pdf"
+      },
+      {
+        "source": "cudnn2015-lab"
+      }
+    ]
+  },
+  {
+    "id": "three-gpu-entry-points",
+    "title": "三種入口：先用函式庫，也可以自己寫運算",
+    "html": "\n<p>第 3 頁列三種 GPU 程式入口。它們把不同程度的工作交給程式設計者：</p>\n<div class=\"table-scroll\"><table><thead><tr><th>原稿入口</th><th>你寫什麼</th><th>誰安排 GPU 運算</th></tr></thead><tbody><tr><td>Libraries</td><td>呼叫已經做好的矩陣、訊號、深度學習函式</td><td>函式庫作者</td></tr><tr><td>OpenACC directives</td><td>在原程式標出可平行執行的區域與資料需求</td><td>編譯器依指示轉換</td></tr><tr><td>Programming languages</td><td>直接用支援 GPU 的語言／CUDA 寫核心</td><td>你控制核心中的執行與資料安排</td></tr></tbody></table></div><p>本堂課選第一條：框架呼叫 cuDNN，再讓 cuDNN 根據運算的形狀和硬體安排工作。你仍然決定網路、資料與訓練方式。</p><figure><a href=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-003.webp\"><img src=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-003.webp\" width=\"1440\" height=\"810\" loading=\"lazy\" alt=\"原稿第 3 頁。原稿的三條入口。選哪一條，取決於你想重用哪些運算，以及要控制到多細。\"></a><figcaption><a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=3\">原稿第 3 頁</a>。原稿的三條入口。選哪一條，取決於你想重用哪些運算，以及要控制到多細。</figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=3\">原稿第 3 頁</a>。</p>",
+    "source_refs": [
+      {
+        "source": "mlds2015-spring-cudnn-v2-ntu-pdf"
+      }
+    ]
+  },
+  {
+    "id": "blas-and-frameworks",
+    "title": "同一個介面，下方可以換實作",
+    "html": "\n<p>先看原稿的 BLAS 類比。上層程式說「我要做矩陣乘法」，下層可以接 CPU 的 BLAS，也可以接 GPU 的 cuBLAS／NVBLAS。共同介面讓使用者表達運算，實作再配合處理器調整。</p>\n<p>cuDNN 在深度學習裡扮演相似角色。第 5 頁由上往下是應用、Caffe／Torch／Kaldi／Theano 等框架、cuDNN、GPU。框架保有網路結構、資料流程和參數；cuDNN 接收張量與運算描述，完成卷積、池化等基本工作。</p>\n<figure><a href=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-004.webp\"><img src=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-004.webp\" width=\"1440\" height=\"810\" loading=\"lazy\" alt=\"原稿第 4 頁。HPC 圖用 BLAS 連接上層程式與不同處理器；圖中列出 Intel、IBM Power，以及 Fermi、Kepler、Maxwell。\"></a><figcaption><a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=4\">原稿第 4 頁</a>。HPC 圖用 BLAS 連接上層程式與不同處理器；圖中列出 Intel、IBM Power，以及 Fermi、Kepler、Maxwell。</figcaption></figure><figure><a href=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-005.webp\"><img src=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-005.webp\" width=\"1440\" height=\"810\" loading=\"lazy\" alt=\"原稿第 5 頁。2015 年原圖的框架與 GPU 層。底部硬體名稱依原圖寫成 Tesla、TX-1、Titan。\"></a><figcaption><a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=5\">原稿第 5 頁</a>。2015 年原圖的框架與 GPU 層。底部硬體名稱依原圖寫成 Tesla、TX-1、Titan。</figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=4\">原稿第 4 頁</a>、<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=5\">原稿第 5 頁</a>、<a href=\"sources/papers/cudnn2015-chetlur2014.pdf#page=2\">原典第 2 頁</a>、<a href=\"sources/papers/cudnn2015-chetlur2014.pdf#page=7\">原典第 7 頁</a>。</p>",
+    "source_refs": [
+      {
+        "source": "mlds2015-spring-cudnn-v2-ntu-pdf"
+      },
+      {
+        "source": "cudnn2015-chetlur2014"
+      }
+    ]
+  },
+  {
+    "id": "imagenet-2015",
+    "title": "當年為什麼需要這種函式庫？看這幾年的影像辨識",
+    "html": "\n<p>第 6 頁拿 ILSVRC 說明資料規模：120 萬張訓練圖片、1,000 個類別。第 7 頁把 2010–2014 年的錯誤率與使用 GPU 的參賽項目放在同一張歷史圖裡。</p>\n<div class=\"table-scroll\"><table><thead><tr><th>年份</th><th>原圖錯誤率 %</th><th>原圖 GPU entries</th></tr></thead><tbody><tr><td>2010</td><td>28</td><td>圖未列</td></tr><tr><td>2011</td><td>26</td><td>圖未列</td></tr><tr><td>2012</td><td>16</td><td>4</td></tr><tr><td>2013</td><td>12</td><td>60</td></tr><tr><td>2014</td><td>7</td><td>110</td></tr></tbody></table></div>\n<p>這張圖想交代當時的轉變：大型神經網路正在大量使用 GPU，而框架又各有卷積實作。把共同運算做好一次，許多框架就能一起使用。</p>\n<figure><a href=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-006.webp\"><img src=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-006.webp\" width=\"1440\" height=\"810\" loading=\"lazy\" alt=\"原稿第 6 頁。大資料集讓同一套乘加運算重複非常多次。\"></a><figcaption><a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=6\">原稿第 6 頁</a>。大資料集讓同一套乘加運算重複非常多次。</figcaption></figure><figure><a href=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-007.webp\"><img src=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-007.webp\" width=\"1440\" height=\"810\" loading=\"lazy\" alt=\"原稿第 7 頁。2015 投影片回顧 2010–2014。數字照原圖保留，年份也一起讀。\"></a><figcaption><a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=7\">原稿第 7 頁</a>。2015 投影片回顧 2010–2014。數字照原圖保留，年份也一起讀。</figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=6\">原稿第 6 頁</a>、<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=7\">原稿第 7 頁</a>。</p>",
+    "source_refs": [
+      {
+        "source": "mlds2015-spring-cudnn-v2-ntu-pdf"
+      }
+    ]
+  },
+  {
+    "id": "features-and-applications",
+    "title": "從圖片到特徵圖，再走向不同任務",
+    "html": "\n<p>第 8 頁的網路示意，讓多個 filter 從輸入產生一疊特徵圖，再交給後面的層。每張特徵圖可想成「這個 filter 在每個位置看到了多少反應」。越往後，下一層會把前一層的多個通道一起拿來運算。</p>\n<p>第 9 頁把用途分散到影像分類、偵測與定位、臉部辨識、語音與自然語言、醫學影像、地震成像、推薦。任務看起來差很多，底下卻會反覆用到相似的矩陣與張量運算。</p>\n<p>第 10 頁再列三個當時的研究例：IDSIA 的乳癌影像有絲分裂細胞辨識、Johannes Kepler University 的藥物毒性預測、University of Toronto 的基因突變研究。這裡介紹的是深度學習的應用範圍，後面的數值算例則集中在卷積本身。</p>\n<figure><a href=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-008.webp\"><img src=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-008.webp\" width=\"1440\" height=\"810\" loading=\"lazy\" alt=\"原稿第 8 頁。一層產生的多張特徵圖，成為下一層的多個輸入通道。\"></a><figcaption><a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=8\">原稿第 8 頁</a>。一層產生的多張特徵圖，成為下一層的多個輸入通道。</figcaption></figure><figure><a href=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-010.webp\"><img src=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-010.webp\" width=\"1440\" height=\"810\" loading=\"lazy\" alt=\"原稿第 10 頁。原課以三項研究說明同一類運算可以服務不同資料。\"></a><figcaption><a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=10\">原稿第 10 頁</a>。原課以三項研究說明同一類運算可以服務不同資料。</figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=8\">原稿第 8 頁</a>、<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=9\">原稿第 9 頁</a>、<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=10\">原稿第 10 頁</a>。</p>",
+    "source_refs": [
+      {
+        "source": "mlds2015-spring-cudnn-v2-ntu-pdf"
+      }
+    ]
+  },
+  {
+    "id": "primitive-contract",
+    "title": "cuDNN 接手一層時，會拿到什麼？",
+    "html": "\n<p>例如你要算一層卷積，呼叫端已經準備好輸入、filter 與輸出空間。函式庫還需要知道：張量每個維度多大、記憶體怎麼走、邊界怎麼補、filter 每次移幾格。這些資訊形成 descriptor。</p>\n<p>2014 年原典的設計是 host 端 C API，搭配 handle 與各種 descriptor；資料緩衝區由呼叫端管理。這讓框架能保留自己的資料配置，同時重用 cuDNN 的基本運算。</p>\n<p>第 12–13 頁的基本分工可以這樣看：</p>\n<div class=\"table-scroll\"><table><thead><tr><th>運算</th><th>輸入如何變成輸出</th><th>後文會真的算什麼</th></tr></thead><tbody><tr><td>Convolution</td><td>每個 filter 在多個通道與空間位置做乘加</td><td>展開矩陣、GEMM、輸入與權重梯度</td></tr><tr><td>Pooling</td><td>把一個小區域整理成一個值</td><td>最大值／平均值、重疊視窗的反傳</td></tr><tr><td>Pointwise activation</td><td>逐元素套用函數</td><td>ReLU、sigmoid、tanh 的值與導數</td></tr><tr><td>Softmax</td><td>把一組分數轉成總和為 1 的機率</td><td>穩定計算、正規化範圍與梯度</td></tr></tbody></table></div><figure><a href=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-012.webp\"><img src=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-012.webp\" width=\"1440\" height=\"810\" loading=\"lazy\" alt=\"原稿第 12 頁。原稿強調基本運算、layout 彈性，以及時間與記憶體的選擇。\"></a><figcaption><a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=12\">原稿第 12 頁</a>。原稿強調基本運算、layout 彈性，以及時間與記憶體的選擇。</figcaption></figure><figure><a href=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-013.webp\"><img src=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-013.webp\" width=\"1440\" height=\"810\" loading=\"lazy\" alt=\"原稿第 13 頁。卷積、池化與逐點 activation，是這段課程的三個主要積木。\"></a><figcaption><a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=13\">原稿第 13 頁</a>。卷積、池化與逐點 activation，是這段課程的三個主要積木。</figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=12\">原稿第 12 頁</a>、<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=13\">原稿第 13 頁</a>、<a href=\"sources/papers/cudnn2015-chetlur2014.pdf#page=2\">原典第 2 頁</a>、<a href=\"sources/papers/cudnn2015-chetlur2014.pdf#page=3\">原典第 3 頁</a>。</p>",
+    "source_refs": [
+      {
+        "source": "mlds2015-spring-cudnn-v2-ntu-pdf"
+      },
+      {
+        "source": "cudnn2015-chetlur2014"
+      }
+    ]
+  },
+  {
+    "id": "eleven-parameters",
+    "title": "先把 11 個參數放到同一張圖裡",
+    "html": "\n<p>第 14 頁的重點是：說「做一個卷積」還不夠，形狀組合很多。這裡用原課的 2D、未膨脹、一般卷積設定，輸入寫成 \\(X_{n,c,h,w}\\)，filter 寫成 \\(F_{k,c,r,s}\\)。所有索引從 0 開始。</p>\n<div class=\"table-scroll\"><table><thead><tr><th>參數</th><th>意思</th><th>會影響哪件事</th></tr></thead><tbody><tr><td>N</td><td>一次幾筆輸入（batch）</td><td>一批共有多少輸出位置</td></tr><tr><td>C</td><td>每筆輸入的通道數</td><td>一個輸出要加總幾個通道</td></tr><tr><td>H, W</td><td>輸入的高、寬</td><td>filter 可以滑過的範圍</td></tr><tr><td>K</td><td>filter 個數／輸出通道數</td><td>最後產生幾張特徵圖</td></tr><tr><td>R, S</td><td>每個 filter 的高、寬</td><td>一個視窗要讀幾個空間位置</td></tr><tr><td>pad_h, pad_w</td><td>上下、左右各補幾格</td><td>邊界視窗怎麼處理</td></tr><tr><td>u, v</td><td>垂直、水平 stride</td><td>相鄰輸出從輸入移幾格</td></tr></tbody></table></div><p>合計 \\(1+1+2+1+2+2+2=11\\) 個數。資料 layout 另外決定同一個座標在記憶體的哪個位置。原課在同一頁提醒：演算法要面對的是這整個組合。</p><figure><a href=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-014.webp\"><img src=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-014.webp\" width=\"1440\" height=\"810\" loading=\"lazy\" alt=\"原稿第 14 頁。用輸入、filter、padding 和 stride 描述一次卷積；K 個 filter 各自跨過 C 個輸入通道。\"></a><figcaption><a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=14\">原稿第 14 頁</a>。用輸入、filter、padding 和 stride 描述一次卷積；K 個 filter 各自跨過 C 個輸入通道。</figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=14\">原稿第 14 頁</a>。</p>",
+    "source_refs": [
+      {
+        "source": "mlds2015-spring-cudnn-v2-ntu-pdf"
+      }
+    ]
+  },
+  {
+    "id": "output-shape",
+    "title": "輸出高、寬：最後一個完整視窗放在哪裡？",
+    "html": "\n<p>沿高度方向，先加上上下 padding，再扣掉 filter 高度。剩下可移動的距離除以 stride，取整數，再加上起點那一個視窗：</p>\n<div class=\"formula\">\\[\\begin{aligned}\nP&amp;=\\left\\lfloor\\frac{H+2\\,pad_h-R}{u}\\right\\rfloor+1,\\\\\nQ&amp;=\\left\\lfloor\\frac{W+2\\,pad_w-S}{v}\\right\\rfloor+1.\n\\end{aligned}\\]</div>\n<p>因此輸出形狀是 \\(N\\times K\\times P\\times Q\\)。原稿第 15 頁的 \\(6\\times6\\) 輸入、\\(3\\times3\\) filter、stride 1、padding 0，會得到 \\(4\\times4\\)。右下角視窗的左上角是輸入座標 \\((3,3)\\)，剛好碰到最右下邊界。</p>\n<p>這裡每個 filter 都橫跨全部 C 個輸入通道，所以每個輸出需要 \\(CRS\\) 個乘積再相加。若把一次乘法與一次加法各算一個 FLOP，常用的工作量估算是：</p>\n<div class=\"formula\">\\[\\text{FLOPs}\\approx 2NKPQCRS.\\]</div>\n<p>這是乘加工作量的慣用估算。用精確「幾次加法」計數時，一個 \\(CRS\\) 項的和需要 \\(CRS-1\\) 次加法，bias 另外加。</p>\n<p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=14\">原稿第 14 頁</a>、<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=15\">原稿第 15 頁</a>、<a href=\"sources/papers/cudnn2015-chetlur2014.pdf#page=3\">原典第 3 頁</a>、<a href=\"assets/labs/cudnn2015/results.json\">本講義算例 workspace</a>。</p>",
+    "source_refs": [
+      {
+        "source": "mlds2015-spring-cudnn-v2-ntu-pdf"
+      },
+      {
+        "source": "cudnn2015-chetlur2014"
+      },
+      {
+        "source": "cudnn2015-lab"
+      }
+    ]
+  },
+  {
+    "id": "cross-correlation",
+    "title": "原稿的 filter 直接對齊視窗，先照這個方向算",
+    "html": "\n<p>原稿第 15 頁把 \\(F_1\\) 對齊 \\(I_1\\)，\\(F_2\\) 對齊 \\(I_2\\)，一路到 \\(F_9\\) 對齊 \\(I_{15}\\)：filter 的排列方向保持原樣。把這種運算寫清楚，就是 cross-correlation。</p>\n<div class=\"formula\">\\[\\begin{aligned}\ni&amp;=pu+r-pad_h,\\\\\nj&amp;=qv+s-pad_w,\\\\\nY_{n,k,p,q}\n&amp;=b_k+\\sum_{c,r,s}F_{k,c,r,s}\\,X_{n,c,i,j}.\n\\end{aligned}\\]</div>\n<p>加總範圍為 C 個通道、R 個 filter 列與 S 個 filter 欄；落在輸入範圍外的 X 視為 0。式子裡的 \\(p,q\\) 是輸出座標，\\(r,s\\) 是 filter 裡的位置；將兩者合起來，才知道這次要讀哪一格輸入。</p>\n<p>PyTorch 2.15 的 Conv2d 也採這個方向，所以下面的可執行算例可以直接對照。2014 年 cuDNN 原典另外使用會翻轉 filter 的數學卷積定義，我們在矩陣展開後用同一份資料把兩個方向都算一次。</p>\n<p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=15\">原稿第 15 頁</a>、<a href=\"sources/papers/cudnn2015-chetlur2014.pdf#page=3\">原典第 3 頁</a>、<a href=\"sources/papers/cudnn2015-chetlur2014.pdf#page=4\">原典第 4 頁</a>、<a href=\"https://docs.pytorch.org/docs/2.15/generated/torch.nn.Conv2d.html\">PyTorch 2.15 Conv2d 定義</a>。</p>",
+    "source_refs": [
+      {
+        "source": "mlds2015-spring-cudnn-v2-ntu-pdf"
+      },
+      {
+        "source": "cudnn2015-chetlur2014"
+      },
+      {
+        "source": "cudnn2015-torch-conv"
+      }
+    ]
+  },
+  {
+    "id": "gemv-first-patch",
+    "title": "第一格：九個位置相乘，得到 474",
+    "html": "\n<p>原圖只有符號，現在給它一組完整數字：輸入由 1 排到 36，filter 由 1 排到 9。這裡只有一張單通道圖與一個 filter，先省略 n、k 索引。取左上角 \\(3\\times3\\) 視窗：</p>\n<div class=\"table-scroll\"><table><thead><tr><th>欄 0</th><th>欄 1</th><th>欄 2</th><th>欄 3</th><th>欄 4</th><th>欄 5</th></tr></thead><tbody><tr><td>1</td><td>2</td><td>3</td><td>4</td><td>5</td><td>6</td></tr><tr><td>7</td><td>8</td><td>9</td><td>10</td><td>11</td><td>12</td></tr><tr><td>13</td><td>14</td><td>15</td><td>16</td><td>17</td><td>18</td></tr><tr><td>19</td><td>20</td><td>21</td><td>22</td><td>23</td><td>24</td></tr><tr><td>25</td><td>26</td><td>27</td><td>28</td><td>29</td><td>30</td></tr><tr><td>31</td><td>32</td><td>33</td><td>34</td><td>35</td><td>36</td></tr></tbody></table></div><div class=\"table-scroll\"><table><thead><tr><th>欄 0</th><th>欄 1</th><th>欄 2</th></tr></thead><tbody><tr><td>1</td><td>2</td><td>3</td></tr><tr><td>4</td><td>5</td><td>6</td></tr><tr><td>7</td><td>8</td><td>9</td></tr></tbody></table></div><div class=\"formula\">\\[\\begin{aligned}\nY_{0,0}\n&amp;=1(1)+2(2)+3(3)\\\\\n&amp;\\quad+7(4)+8(5)+9(6)\\\\\n&amp;\\quad+13(7)+14(8)+15(9)\\\\\n&amp;=474.\n\\end{aligned}\\]</div>\n<p>把視窗拉成長度 9 的列向量，把 filter 拉成長度 9 的行向量，這一格就是向量內積。下一格只把視窗向右移 1；filter 用同一組數字。</p>\n<figure><a href=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-015.webp\"><img src=\"assets/slides/mlds2015-spring-cudnn-v2-ntu/page-015.webp\" width=\"1440\" height=\"810\" loading=\"lazy\" alt=\"原稿第 15 頁。上方是滑動視窗，下方把每個視窗排成矩陣的一列，再乘同一個 filter 向量。\"></a><figcaption><a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=15\">原稿第 15 頁</a>。上方是滑動視窗，下方把每個視窗排成矩陣的一列，再乘同一個 filter 向量。</figcaption></figure><figure><a href=\"assets/labs/cudnn2015/figures/gemv-patch.png\"><img src=\"assets/labs/cudnn2015/figures/gemv-patch.png\" width=\"1891\" height=\"674\" loading=\"lazy\" alt=\"本講義完整數值。左圖橘框是第一個視窗；右圖列出全部 16 格輸出。\"></a><figcaption>本講義完整數值。左圖橘框是第一個視窗；右圖列出全部 16 格輸出。</figcaption></figure><p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=15\">原稿第 15 頁</a>、<a href=\"assets/labs/cudnn2015/results.json\">本講義算例 gemv6x6</a>。</p>",
+    "source_refs": [
+      {
+        "source": "mlds2015-spring-cudnn-v2-ntu-pdf"
+      },
+      {
+        "source": "cudnn2015-lab"
+      }
+    ]
+  },
+  {
+    "id": "gemv-all-patches",
+    "title": "16 個視窗一起排好，就成了 GEMV",
+    "html": "\n<p>一共有 16 個輸出位置，每個位置讀 9 個值。按「先往右，再往下」的順序，把 16 個視窗排成 \\(16\\times9\\) 矩陣；乘 \\(9\\times1\\) 的 filter，得到 \\(16\\times1\\) 輸出。GEMV 就是一般矩陣乘向量。</p>\n<div class=\"table-scroll\"><table><thead><tr><th>輸出 p</th><th>輸出 q</th><th>這一列的 9 個輸入</th><th>乘上 [1,2,…,9] 後的和</th></tr></thead><tbody><tr><td>0</td><td>0</td><td>[1, 2, 3, 7, 8, 9, 13, 14, 15]</td><td>474</td></tr><tr><td>0</td><td>1</td><td>[2, 3, 4, 8, 9, 10, 14, 15, 16]</td><td>519</td></tr><tr><td>0</td><td>2</td><td>[3, 4, 5, 9, 10, 11, 15, 16, 17]</td><td>564</td></tr><tr><td>0</td><td>3</td><td>[4, 5, 6, 10, 11, 12, 16, 17, 18]</td><td>609</td></tr><tr><td>1</td><td>0</td><td>[7, 8, 9, 13, 14, 15, 19, 20, 21]</td><td>744</td></tr><tr><td>1</td><td>1</td><td>[8, 9, 10, 14, 15, 16, 20, 21, 22]</td><td>789</td></tr><tr><td>1</td><td>2</td><td>[9, 10, 11, 15, 16, 17, 21, 22, 23]</td><td>834</td></tr><tr><td>1</td><td>3</td><td>[10, 11, 12, 16, 17, 18, 22, 23, 24]</td><td>879</td></tr><tr><td>2</td><td>0</td><td>[13, 14, 15, 19, 20, 21, 25, 26, 27]</td><td>1014</td></tr><tr><td>2</td><td>1</td><td>[14, 15, 16, 20, 21, 22, 26, 27, 28]</td><td>1059</td></tr><tr><td>2</td><td>2</td><td>[15, 16, 17, 21, 22, 23, 27, 28, 29]</td><td>1104</td></tr><tr><td>2</td><td>3</td><td>[16, 17, 18, 22, 23, 24, 28, 29, 30]</td><td>1149</td></tr><tr><td>3</td><td>0</td><td>[19, 20, 21, 25, 26, 27, 31, 32, 33]</td><td>1284</td></tr><tr><td>3</td><td>1</td><td>[20, 21, 22, 26, 27, 28, 32, 33, 34]</td><td>1329</td></tr><tr><td>3</td><td>2</td><td>[21, 22, 23, 27, 28, 29, 33, 34, 35]</td><td>1374</td></tr><tr><td>3</td><td>3</td><td>[22, 23, 24, 28, 29, 30, 34, 35, 36]</td><td>1419</td></tr></tbody></table></div>\n<p>把這 16 個數依同一順序放回 \\(4\\times4\\)，就是上一段右圖。原稿第 15 頁已畫出最前面三列；這裡把後面 13 列也補齊，能一路對到右下角。</p>\n<p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=15\">原稿第 15 頁</a>、<a href=\"assets/labs/cudnn2015/results.json\">本講義算例 gemv6x6</a>。</p>",
+    "source_refs": [
+      {
+        "source": "mlds2015-spring-cudnn-v2-ntu-pdf"
+      },
+      {
+        "source": "cudnn2015-lab"
+      }
+    ]
+  },
+  {
+    "id": "patch-reuse",
+    "title": "同一格輸入，被多少個視窗重複拿走？",
+    "html": "\n<p>看輸入 8：它同時出現在不只一個視窗裡。把每個視窗都存成一列之後，這些相同數字會出現在展開矩陣的不同位置。</p>\n<p>在這個 \\(6\\times6\\)、\\(3\\times3\\)、stride 1、無 padding 算例中，原輸入有 36 個值，全部視窗共有 \\(16\\times9=144\\) 個值。float32 下分別是 144 bytes 與 576 bytes。邊角只進入一個視窗，中間區域最多進入九個。</p>\n<figure><a href=\"assets/labs/cudnn2015/figures/overlap-gradients.png\"><img src=\"assets/labs/cudnn2015/figures/overlap-gradients.png\" width=\"1387\" height=\"646\" loading=\"lazy\" alt=\"左圖是每格輸入出現在幾個視窗裡；右圖先預告反向傳播：同一格輸入收到的多條路徑會加總。\"></a><figcaption>左圖是每格輸入出現在幾個視窗裡；右圖先預告反向傳播：同一格輸入收到的多條路徑會加總。</figcaption></figure>\n<p>這個重複使用有兩個後果：往前算，展開矩陣會多占記憶體；往回算，所有使用過這一格的位置，都要把自己的梯度加回來。後面的 workspace 與 col2im 都從這件事長出來。</p>\n<p class=\"source-note\">來源：<a href=\"sources/pdf/mlds2015-spring-cudnn-v2-ntu.pdf#page=15\">原稿第 15 頁</a>、<a href=\"sources/papers/cudnn2015-chetlur2014.pdf#page=4\">原典第 4 頁</a>、<a href=\"sources/papers/cudnn2015-chetlur2014.pdf#page=5\">原典第 5 頁</a>、<a href=\"assets/labs/cudnn2015/results.json\">本講義算例 gemv6x6</a>。</p>",
+    "source_refs": [
+      {
+        "source": "mlds2015-spring-cudnn-v2-ntu-pdf"
+      },
+      {
+        "source": "cudnn2015-chetlur2014"
+      },
+      {
+        "source": "cudnn2015-lab"
+      }
+    ]
+  }
+]

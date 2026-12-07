@@ -1,0 +1,135 @@
+{
+  "status": "CONFIRMED_BY_STATIC_REVIEW",
+  "reviewer": "/root/capsule_advanced",
+  "scope": "Historical pacman-course TensorFlow graph wiring; no old TensorFlow execution",
+  "code_root": "sources/code/videogen2017/pacman-course/Code",
+  "findings": [
+    {
+      "id": "generator-adversarial-gradient-disconnected",
+      "evidence": [
+        {
+          "file": "g_model.py",
+          "lines": "157–161",
+          "meaning": "D scores are newly created float placeholders [None,1]."
+        },
+        {
+          "file": "g_model.py",
+          "lines": "187–196",
+          "meaning": "Optimizer minimizes combined_loss(scale_preds_train, scale_gts_train, d_scale_preds). No D tensor is wired to generated frames."
+        },
+        {
+          "file": "g_model.py",
+          "lines": "259–271",
+          "meaning": "G is evaluated to external arrays, those arrays are fed into D, D is evaluated to external arrays, and the scores are fed into the G-loss placeholders."
+        },
+        {
+          "file": "loss_functions.py",
+          "lines": "24–28,102–118",
+          "meaning": "The adversarial loss depends on score placeholders and all-one labels; the only reference to generated tensors inside the label path is tf.shape for batch size."
+        }
+      ],
+      "conclusion": "During the G optimizer run, fed scores are constants with respect to generator weights. No differentiable D(G(x)) path contributes to G; the G gradient comes from the pixel and GDL branches. The displayed adversarial loss can change between iterations without supplying an adversarial G gradient.",
+      "gradient_statement": "d L_adv / d theta_G contributes zero; a disconnected tf.gradients query may return None. The shape-derived label size does not restore a differentiable path.",
+      "correct_route": "Keep fake=G(history) as a tensor and calculate D(history,fake) in the same differentiable graph. Freeze D parameter updates while retaining derivatives with respect to fake."
+    },
+    {
+      "id": "constants-not-passed",
+      "evidence": [
+        {
+          "file": "g_model.py",
+          "lines": "189–191",
+          "meaning": "Only three positional arguments are passed."
+        },
+        {
+          "file": "loss_functions.py",
+          "lines": "7,26–28",
+          "meaning": "Function defaults are lam_adv=1, lam_lp=1, lam_gdl=1, l_num=2, alpha=2."
+        },
+        {
+          "file": "constants.py",
+          "lines": "151–160",
+          "meaning": "Constants declare L_NUM=2, ALPHA_NUM=1, LAM_ADV=.05, LAM_LP=1, LAM_GDL=1."
+        }
+      ],
+      "effective_values": {
+        "lam_adv": 1,
+        "lam_lp": 1,
+        "lam_gdl": 1,
+        "l_num": 2,
+        "alpha": 2
+      },
+      "conclusion": "The configured adversarial weight .05 and GDL alpha 1 are not used by this G combined_loss call. Actual G updates use the pixel L2 and alpha-2 GDL branches; the adv weight affects reported loss only because its G gradient is disconnected."
+    },
+    {
+      "id": "single-frame-unconditional-discriminator",
+      "evidence": [
+        {
+          "file": "avg_runner.py",
+          "lines": "34–38",
+          "meaning": "D constructor receives SCALE_CONV_FMS_D."
+        },
+        {
+          "file": "constants.py",
+          "lines": "192–195",
+          "meaning": "Every scale begins with three input channels."
+        },
+        {
+          "file": "d_scale_model.py",
+          "lines": "54–56",
+          "meaning": "Input placeholder takes conv_layer_fms[0] channels."
+        },
+        {
+          "file": "d_model.py",
+          "lines": "127–140",
+          "meaning": "Real target RGB frames and generated RGB frames are concatenated on default batch axis, not with temporal history."
+        },
+        {
+          "file": "g_model.py",
+          "lines": "264–267",
+          "meaning": "Only each generated RGB frame is fed to D during G scoring."
+        }
+      ],
+      "conclusion": "This D judges one RGB frame per sample. The history conditions G but is absent from D.",
+      "paper_comparison": {
+        "source": "sources/text/20261121-videogen2017-mathieu2016.json",
+        "pages": [
+          3,
+          4
+        ],
+        "equations": [
+          3,
+          5
+        ],
+        "meaning": "Original D is fed (X,Y) or (X,G(X)); real history is preserved so D can use temporal compatibility."
+      }
+    },
+    {
+      "id": "additional-numerical-conventions",
+      "evidence": [
+        {
+          "file": "loss_functions.py",
+          "lines": "33–45",
+          "meaning": "Binary cross entropy uses imported base-10 log."
+        },
+        {
+          "file": "tfutils.py",
+          "lines": "47–58",
+          "meaning": "log10 is implemented via natural-log ratio."
+        },
+        {
+          "file": "d_scale_model.py",
+          "lines": "143–145",
+          "meaning": "Sigmoid scores are clipped into [.1,.9]."
+        },
+        {
+          "file": "loss_functions.py",
+          "lines": "61–64,96–99,113–118",
+          "meaning": "Spatial/batch losses are summed within scales and averaged across scales."
+        }
+      ],
+      "conclusion": "For exact historical-loss comparisons, preserve these base/clip/reduction conventions. A corrected modern demonstration should state its own conventions explicitly."
+    }
+  ],
+  "historical_demo_interpretation": "Existing GIFs can be described as outputs of this historical code snapshot, with the visible motion and detail analyzed directly; do not attribute their appearance to a successfully propagated adversarial generator gradient.",
+  "updated_utc": "2026-11-21T00:28:44.376675+00:00"
+}

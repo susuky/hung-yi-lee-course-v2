@@ -1,0 +1,555 @@
+{
+  "id": "gan-attention-scaling-ta-2020",
+  "title": "SAGAN 與 BigGAN：讓遠處細節接得起來，再把生成器放大",
+  "topic": "影像生成",
+  "summary": "從 QKV、spectral normalization 與 TTUR，看懂 SAGAN 的曲線與 attention map；再拆開 BigGAN 的 Shared、Skip-z、truncation、Ortho 與崩潰前兆。",
+  "level": "進階",
+  "minutes": 115,
+  "prerequisites": [
+    "gan",
+    "cnn"
+  ],
+  "routes": [
+    "generation",
+    "train-small-model"
+  ],
+  "sources": [
+    {
+      "id": "hTNE8iFXEMU",
+      "title": "2020 TA 補充課：SAGAN、BigGAN、SinGAN、GauGAN、GANILLA、NICE-GAN（吳宗翰；教材與陳延昊共同準備）",
+      "url": "https://www.youtube.com/watch?v=hTNE8iFXEMU",
+      "year": 2020,
+      "kind": "video",
+      "read": "完整00:00–66:16.510；OpenAI Audio API gpt-transcribe 12段全文與結尾均讀完；200張原片候選幀逐張檢視。本篇整理開場至 BigGAN，約 00:00–27:20。"
+    },
+    {
+      "id": "ml2020-more-gan-ta",
+      "title": "2020 More about GAN 官方投影片",
+      "url": "https://docs.google.com/presentation/d/1ij3aOHl4Jf5zKwL6NewXCZvC5kVsiU-pMHFBNXsqyYA/edit?usp=sharing",
+      "year": 2020,
+      "kind": "slides",
+      "pdf": "sources/pdf/ml2020-more-gan-ta.pdf",
+      "read": "完整85頁PDF文字與15張contact sheets、85張PPTX slide XML與85份speaker notes（41份非空）全部閱讀。本篇對應第1–26頁。"
+    },
+    {
+      "id": "sagan-2019",
+      "title": "Self-Attention Generative Adversarial Networks",
+      "url": "https://proceedings.mlr.press/v97/zhang19d/zhang19d.pdf",
+      "year": 2019,
+      "kind": "paper",
+      "pdf": "sources/pdf/transformer-sagan-1805.08318.pdf",
+      "read": "第1–7頁完整正文，公式1–4、訓練設定、attention解析度比較與結果；第3頁公式另重讀。"
+    },
+    {
+      "id": "biggan-2019",
+      "title": "Large Scale GAN Training for High Fidelity Natural Image Synthesis",
+      "url": "https://arxiv.org/abs/1809.11096",
+      "year": 2019,
+      "kind": "paper",
+      "pdf": "sources/papers/moregan2020-biggan.pdf",
+      "read": "第1–8頁完整正文，Shared/skip-z、truncation、modified orthogonal regularization、穩定性與主結果；以課堂引用Table1為主。"
+    },
+    {
+      "id": "torch215-spectral",
+      "title": "PyTorch 2.15：parametrizations.spectral_norm",
+      "url": "https://docs.pytorch.org/docs/2.15/generated/torch.nn.utils.parametrizations.spectral_norm.html",
+      "year": 2026,
+      "kind": "code",
+      "read": "API定義、power iteration、train/eval行為與範例；實際以PyTorch2.15.0 CPU執行。"
+    }
+  ],
+  "related": [
+    "gan-single-image-semantic-ta-2020",
+    "gan-illustration-reuse-ta-2020",
+    "ml2020-hw11-gan",
+    "gan-evaluation-conditional",
+    "gan-wasserstein",
+    "gan-evaluation-2017"
+  ],
+  "status": "ready",
+  "sections": [
+    {
+      "id": "why-six-models",
+      "title": "先看同一個問題：生成器缺的是什麼？",
+      "html": "<p>想畫出一隻鳥，紋理像羽毛還不夠：頭、身體與背景也要接得合理。SAGAN 讓相隔很遠的位置交換資訊；BigGAN 再把這套方法推到更多參數、更大的 batch，並研究生成品質與變化量怎麼取捨。</p><p>這是 2020 年 More about GAN 助教課的前篇。課堂後半還有四條不同路：SinGAN 從一張照片學它內部的規律；GauGAN 用語意圖指定場景；GANILLA 把照片轉成插畫；NICE-GAN 共用判別器的編碼部分。先抓住每個方法要解決的問題，後面的名字就有了位置。</p><figure><a href=\"assets/frames/hTNE8iFXEMU/frame-000200.webp\"><img src=\"assets/frames/hTNE8iFXEMU/frame-000200.webp\" alt=\"GAN 發展圖，左側列訓練方法，右側列影像架構與應用\" width=\"1728\" height=\"1080\" loading=\"lazy\" decoding=\"async\"></a><figcaption>圖左側沿著訓練穩定性整理方法，右側沿著影像架構與應用整理。紅線把 spectral normalization 接到 SAGAN 與 BigGAN；這張圖適合找方法之間的關聯。 <a href=\"https://www.youtube.com/watch?v=hTNE8iFXEMU&amp;t=200s\">原片 03:20</a>；投影片第 5 頁。</figcaption></figure>"
+    },
+    {
+      "id": "recap-training",
+      "title": "回到 G 與 D：兩個目標交替往前走",
+      "html": "<p>生成器 \\(G\\) 把噪聲 \\(z\\) 變成圖片；判別器 \\(D\\) 看真圖與假圖，學會給分。更新 D 時，假圖從 G 算出來後先切開梯度，讓 D 學辨認；更新 G 時，D 的回饋必須一路傳回 G，讓 G 知道圖片應往哪裡改。</p><p>兩邊持續改變，讓對手每一步看到的問題也跟著改變。原課的左側發展線就是在處理這件事：2016 年的 Improved GAN 提供一組訓練技巧；WGAN 改用 Wasserstein 距離的思路；WGAN-GP 在插值樣本上懲罰偏離 1 的輸入梯度長度；SNGAN 以每層的 spectral norm 控制放大倍率。想接回完整推導，可讀 <a href=\"#lesson/gan-wasserstein\">WGAN 講義</a>。</p><p>右側則從 DCGAN 的卷積架構出發，接到 CycleGAN 的循環一致性、逐步提高解析度的 PGGAN、影片轉換、StyleGAN，以及今天的六種方法。課堂圖把訓練方法與應用放在同一張地圖，方便回頭找需要的工具。</p>"
+    },
+    {
+      "id": "attention-problem",
+      "title": "鳥頭和鳥身隔得很遠，怎麼一起決定？",
+      "html": "<p>一個 \\(3\\times3\\) 卷積先看附近九個位置。堆很多層後，遠處的訊息能逐步傳過來；self-attention 則讓某個位置直接向整張特徵圖挑選要參考的地方。例如鳥身上的一小塊羽毛，可以直接參考遠處鳥頭的顏色與紋理。</p><p>把特徵圖的 \\(H\\times W\\) 個位置攤成長度 \\(L=HW\\) 的序列，每個位置是一個特徵向量。這與文字序列中「第十個字該參考第一個字，還是第二十個字」是相同的計算問題。SAGAN 把 attention 加進 G 與 D，讓產生圖片與判斷圖片都能使用這種長距離關係。</p>"
+    },
+    {
+      "id": "qkv-shapes",
+      "title": "把 Q、K、V 的方向算對",
+      "html": "<p>這裡採「每列是一個位置」的寫法。Query \\(Q\\) 表示目前位置想找什麼，Key \\(K\\) 表示各位置提供什麼線索，Value \\(V\\) 是最後要取回的內容。若 \\(Q,K\\in\\mathbb R^{L\\times d}\\)，位置對位置的分數就是：</p><p>\\[\\begin{aligned}S&=QK^\\top\\in\\mathbb R^{L\\times L},\\\\A_{ji}&=\\frac{\\exp(S_{ji})}{\\sum_{r=1}^{L}\\exp(S_{jr})}.\\end{aligned}\\]</p><p>第 \\(j\\) 列固定「正在生成的位置」，沿著所有來源位置 \\(i\\) 做 softmax，所以一列加起來等於 1。接著 \\(O=AV\\)，第 \\(j\\) 個輸出是各個 value 的加權和。</p><p>原投影片把 transpose 箭頭畫在 Query 一側；依圖上標的 \\(L\\times D\\)，要得到 \\(L\\times L\\)，此處將乘法明確寫成 \\(QK^\\top\\)。若改用「每欄是一個位置」的儲存方式，矩陣順序也要一起調整。</p><figure><a href=\"assets/frames/hTNE8iFXEMU/frame-000400.webp\"><img src=\"assets/frames/hTNE8iFXEMU/frame-000400.webp\" alt=\"Self-attention 的 Query、Key、Value 和 L 乘 L 權重矩陣\" width=\"1728\" height=\"1080\" loading=\"lazy\" decoding=\"async\"></a><figcaption>沿著一列看：它決定同一個輸出位置要向哪些來源位置取資訊。對照正文的矩陣尺寸，可以直接核算 softmax 前後與最後輸出的 shape。 <a href=\"https://www.youtube.com/watch?v=hTNE8iFXEMU&amp;t=400s\">原片 06:40</a>；投影片第 9 頁。</figcaption></figure>"
+    },
+    {
+      "id": "one-by-one",
+      "title": "1×1 卷積做的是通道轉換",
+      "html": "<p>圖像裡的 Q、K、V 由 \\(1\\times1\\) 卷積產生：在每個空間位置，把原有通道做一次學到的線性組合。位置數 \\(L\\) 維持相同，特徵維度可以改變。SAGAN 論文把用來算 attention 的中間通道縮成原通道的 \\(1/8\\)，最後再投影回原通道數。</p><p>交換遠處資訊的是 \\(A\\) 對所有位置的加權；\\(1\\times1\\) 卷積負責準備與整理要交換的特徵。原論文的 attention 分數使用內積後的 softmax，沒有額外的 \\(1/\\sqrt d\\) 因子。</p><figure><a href=\"assets/frames/hTNE8iFXEMU/frame-000520.webp\"><img src=\"assets/frames/hTNE8iFXEMU/frame-000520.webp\" alt=\"SAGAN 在 QKV 與 attention 輸出使用 1 乘 1 卷積\" width=\"1728\" height=\"1080\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左側的投影準備 query、key、value，右側的投影把加權結果接回原本的特徵通道。 <a href=\"https://www.youtube.com/watch?v=hTNE8iFXEMU&amp;t=520s\">原片 08:40</a>；投影片第 10 頁。</figcaption></figure>"
+    },
+    {
+      "id": "attention-numbers",
+      "title": "用三個位置，真的算出一列 attention",
+      "html": "<p>讓 \\(Q=K=\\begin{bmatrix}1&0\\\\0&1\\\\1&1\\end{bmatrix}\\)，而 \\(V=\\begin{bmatrix}1&-1\\\\3&2\\\\5&4\\end{bmatrix}\\)。第一個 query 與三個 key 的內積是 \\([1,0,1]\\)，softmax 得到約 \\([0.422319,0.155362,0.422319]\\)。第一個輸出因此是：</p><p>\\[\\begin{aligned}&0.422319[1,-1]\\\\&\\quad+0.155362[3,2]\\\\&\\quad+0.422319[5,4]\\\\&\\approx[3,\\;1.577681].\\end{aligned}\\]</p><p>第三個 query 的分數是 \\([1,1,2]\\)，比較偏向第三個位置，但其他兩個位置仍有約 0.212 的權重。attention 讓參考比例連續變化，網路可以靠梯度慢慢調整這些比例。</p><figure><a href=\"assets/experiments/ml2020-moregan-mechanics/attention.png\"><img src=\"assets/experiments/ml2020-moregan-mechanics/attention.png\" alt=\"三個位置的內積矩陣、逐列 softmax 權重與 AV 結果\" width=\"1778\" height=\"562\" loading=\"lazy\" decoding=\"async\"></a><figcaption>中間圖每列的總和為 1；右圖第一列的 3.000 與 1.578 是正文逐項相乘後的結果。 本講義配套程式實際運算；完整數值見 <a href=\"experiments/output/ml2020-moregan-mechanics/results.json\">results.json</a>。</figcaption></figure>"
+    },
+    {
+      "id": "residual-gamma",
+      "title": "先保留原特徵，再學要加多少遠處資訊",
+      "html": "<p>SAGAN 把 attention 輸出 \\(O\\) 接成殘差：</p><p>\\[Y=X+\\gamma O,\\qquad \\gamma\\text{ 初始為 }0.\\]</p><p>剛開始 \\(Y=X\\)，原本的卷積路徑繼續工作；\\(\\gamma\\) 會學到遠處資訊應占多少。用前面的矩陣、示範損失 \\(L=\\sum Y_{ij}^2\\) 實算，\\(\\gamma=0\\) 時 query 投影的梯度為零，而 \\(\\partial L/\\partial\\gamma\\approx23.246620\\)。更新 gamma 之後，attention 分支便開始收到自己的梯度。</p><p>這個設計讓模型先沿著已有的局部線索學，再逐漸用上跨位置的關係。若手動把 gamma 改成 0.5，第一個位置會從 \\([1,0]\\) 變成約 \\([2.5,0.788841]\\)，可以直接看出新資訊加在哪裡。</p>"
+    },
+    {
+      "id": "spectral-meaning",
+      "title": "Spectral norm：這層最多能把向量放大幾倍？",
+      "html": "<p>對線性層的權重矩陣 \\(W\\)，spectral norm 是最大奇異值：</p><p>\\[\\begin{aligned}\\sigma(W)&=\\max_{h\\ne0}\\frac{\\|Wh\\|_2}{\\|h\\|_2},\\\\W_{\\mathrm{SN}}&=\\frac{W}{\\sigma(W)}.\\end{aligned}\\]</p><p>先想 \\(W=\\operatorname{diag}(3,1)\\)：第一個方向會放大 3 倍，第二個方向放大 1 倍。除以最大的 3 後，兩個方向的倍率是 1 與 \\(1/3\\)。這樣可以控制單層最強的放大方向，減少參數與梯度在對抗訓練中一路膨脹。</p><p>原本 SNGAN 主要把 SN 用在 D；SAGAN 的實驗把它加到 G 與 D，結果更好。接著還會搭配兩邊不同的學習率，觀察完整訓練曲線。</p><figure><a href=\"assets/frames/hTNE8iFXEMU/frame-000620.webp\"><img src=\"assets/frames/hTNE8iFXEMU/frame-000620.webp\" alt=\"Spectral normalization 的最大奇異值定義與 PyTorch 呼叫\" width=\"1728\" height=\"1080\" loading=\"lazy\" decoding=\"async\"></a><figcaption>分母是整個權重矩陣的最大奇異值。原片用 Linear 展示包裝方式；正文下面提供目前的 parametrizations 寫法。 <a href=\"https://www.youtube.com/watch?v=hTNE8iFXEMU&amp;t=620s\">原片 10:20</a>；投影片第 13 頁。</figcaption></figure>"
+    },
+    {
+      "id": "spectral-code",
+      "title": "Power iteration 與一個能跑的 PyTorch 層",
+      "html": "<p>每一步完整做 SVD 成本較高。SN 用 power iteration 追蹤最大奇異值的方向，交替做 \\(u\\leftarrow Wv/\\|Wv\\|\\)、\\(v\\leftarrow W^\\top u/\\|W^\\top u\\|\\)，再估計 \\(\\sigma\\approx u^\\top Wv\\)。方向沿用上一輪，通常只需少量迭代。</p><p>跟做程式的 \\(W=\\begin{bmatrix}1&2\\\\3&4\\end{bmatrix}\\) 最大奇異值為 5.464985704。從固定向量開始做一次 power iteration 得 5.464619746，五次後已非常接近精確值。以 PyTorch 的 SN 包裝這一層並完成方向更新後，正規化權重的最大奇異值實測為 1。</p><pre aria-label=\"PyTorch spectral normalization\"><code>from torch import nn\nfrom torch.nn.utils.parametrizations import spectral_norm\n\nlayer = spectral_norm(nn.Linear(20, 40))\noutput = layer(features)</code></pre><p>這是 PyTorch 2.15 文件提供的 parametrizations 介面。預設每次更新方向做一次 power iteration；訓練模式下讀取正規化權重會更新方向，eval 模式使用已保存的方向。實作與數值都在配套程式的 <code>spectral_and_ttur()</code>。</p>"
+    },
+    {
+      "id": "ttur",
+      "title": "TTUR：給判別器與生成器各自的步長",
+      "html": "<p>SAGAN 使用 G 的學習率 \\(10^{-4}\\)，D 的學習率 \\(4\\times10^{-4}\\)。兩個 optimizer 分開設定，使兩邊可以用不同速度適應對手。這就是 two-timescale update rule 在這篇實驗裡的做法。</p><p>用最簡單的 SGD 看數字：兩個參數都從 1 開始，梯度同樣是 2，G 更新後是 \\(1-0.0001\\times2=0.9998\\)，D 是 \\(1-0.0004\\times2=0.9992\\)。真正的 SAGAN 使用 Adam，參數的實際位移還會受到動量與平方梯度估計影響。</p><figure><a href=\"assets/frames/hTNE8iFXEMU/frame-000700.webp\"><img src=\"assets/frames/hTNE8iFXEMU/frame-000700.webp\" alt=\"TTUR 投影片列出判別器與生成器的不同 learning rate\" width=\"1728\" height=\"1080\" loading=\"lazy\" decoding=\"async\"></a><figcaption>D 的設定值是 0.0004，G 是 0.0001。比較的是 optimizer 的學習率；下一節另外列出每輪的更新次數。 <a href=\"https://www.youtube.com/watch?v=hTNE8iFXEMU&amp;t=700s\">原片 11:40</a>；投影片第 15 頁。</figcaption></figure>"
+    },
+    {
+      "id": "update-count",
+      "title": "把學習率與更新次數分開列，程式才會對",
+      "html": "<p>SAGAN 的這組設定是一次 D step、一次 G step。BigGAN 延續不同學習率的做法，但把兩邊學習率都減半，並採兩次 D step 配一次 G step。重現時把這兩個設定分別寫清楚：</p><table><caption>兩篇論文的訓練設定</caption><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">G 學習率</th><th scope=\"col\">D 學習率</th><th scope=\"col\">D:G 更新次數</th></tr></thead><tbody><tr><th scope=\"row\">SAGAN</th><td>0.0001</td><td>0.0004</td><td>1:1</td></tr><tr><th scope=\"row\">BigGAN</th><td>0.00005</td><td>0.0002</td><td>2:1</td></tr></tbody></table><p>SAGAN 使用 hinge adversarial loss。把 D 的輸出當作分數，D 最小化 \\(\\mathbb E[\\max(0,1-D(x))]+\\mathbb E[\\max(0,1+D(G(z)))]\\)，G 最小化 \\(-\\mathbb E[D(G(z))]\\)。真圖要推到正側，假圖要推到負側；G 則努力把自己的圖推到 D 認為好的那一側。</p>"
+    },
+    {
+      "id": "is",
+      "title": "IS：每張很明確，整批也要有不同類別",
+      "html": "<p>Inception Score 先用預訓練分類器得到每張圖的類別機率 \\(p(y\\mid x)\\)，再算整批圖片平均後的 \\(p(y)\\)：</p><p>\\[\\mathrm{IS}=\\exp\\left(\\mathbb E_x\\,D_{\\mathrm{KL}}\\big(p(y\\mid x)\\,\\|\\,p(y)\\big)\\right).\\]</p><p>單張分布集中，表示分類器能辨認它；整批分布分散，表示產生了不同類別。兩類的例子裡，一半圖片是 \\([0.99,0.01]\\)、另一半是 \\([0.01,0.99]\\)，IS 約 1.891。若每張都輸出第一類，IS 是 1；若每張都各猜一半，IS 也只有 1。</p><p>這個分數透過分類器機率衡量類別層次的多樣性。想觀察同一類狗有多少姿勢與構圖，還要直接檢查同類樣本；原片下一段的 truncation 對照正好能看這件事。</p>"
+    },
+    {
+      "id": "fid",
+      "title": "FID：比較真圖與生成圖的特徵分布",
+      "html": "<p>FID 把真圖與生成圖送進特徵抽取器，分別估計平均 \\(\\mu_r,\\mu_g\\) 與共變異數 \\(\\Sigma_r,\\Sigma_g\\)，再比較兩組統計量：</p><p>\\[\\begin{aligned}C&=(\\Sigma_r^{1/2}\\Sigma_g\\Sigma_r^{1/2})^{1/2},\\\\\\mathrm{FID}&=\\|\\mu_r-\\mu_g\\|_2^2\\\\&\\quad+\\operatorname{Tr}(\\Sigma_r+\\Sigma_g-2C).\\end{aligned}\\]</p><p>平均位置或分布形狀差得越多，FID 越大，所以表格裡是越低越好。一維時很好算：真圖特徵平均 0、變異數 1，生成圖平均 1、變異數 4，FID 就是 \\((0-1)^2+(1-2)^2=2\\)。其中第二項比較的是標準差。</p><p>SAGAN 論文以 Inception-v3 特徵、50,000 張生成圖評估。跨實驗對照時，採樣數、資料集與特徵抽取方式要對齊，才能把分數變化接回模型改動。</p>"
+    },
+    {
+      "id": "training-curves",
+      "title": "六張曲線怎麼看：先找軸，再看何時轉壞",
+      "html": "<p>原片上排是 FID，往下較好；下排是 IS，往上較好。三欄依序是只對 D 做 SN、G/D 都做 SN、G/D 都做 SN 再加 TTUR。</p><p>第一欄在這組一次 D、一次 G 的設定中劇烈震盪。第二欄先改善，後來 FID 回升、IS 下滑。第三欄把訓練拉長到一百萬次更新，曲線仍持續改善。橫軸範圍三欄不同：看右欄能走得多長，也要看每一欄發生變化的實際 iteration。</p><figure><a href=\"assets/frames/hTNE8iFXEMU/frame-000900.webp\"><img src=\"assets/frames/hTNE8iFXEMU/frame-000900.webp\" alt=\"三種 SAGAN 訓練設定的 FID 與 IS 曲線\" width=\"1728\" height=\"1080\" loading=\"lazy\" decoding=\"async\"></a><figcaption>上排 FID 與下排 IS 一起看，第二欄後段的轉折就很清楚；右欄的橫軸拉到 1000K。 <a href=\"https://www.youtube.com/watch?v=hTNE8iFXEMU&amp;t=900s\">原片 15:00</a>；投影片第 16 頁。</figcaption></figure>"
+    },
+    {
+      "id": "image-ablation",
+      "title": "把分數接回圖片：變好之後，還可能再退步",
+      "html": "<p>這張圖把不同 checkpoint 的樣本排在一起。只對 D 做 SN，10K 時的 FID 為 181.84；G/D 都做 SN，10K 時改善到 93.52，160K 時到 33.39，但 260K 時升到 72.41。加入 TTUR 的版本在 260K 為 34.62，繼續到 1M 時到 22.96。</p><p>值得追的是同一設定前後的變化：只挑 160K 的好圖會漏掉接下來的退步。實作 GAN 時固定一批噪聲、按間隔保存樣本，就能像這張圖一樣追同一種輸入在訓練過程中的改變。</p><figure><a href=\"assets/frames/hTNE8iFXEMU/frame-000960.webp\"><img src=\"assets/frames/hTNE8iFXEMU/frame-000960.webp\" alt=\"SAGAN ablation 的生成圖與 checkpoint FID\" width=\"1728\" height=\"1080\" loading=\"lazy\" decoding=\"async\"></a><figcaption>上排後兩組呈現 G/D SN 在 160K 進步、260K 退步；下排 TTUR 版本繼續訓練到 1M。圖中的樣本與分數要一起讀。 <a href=\"https://www.youtube.com/watch?v=hTNE8iFXEMU&amp;t=960s\">原片 16:00</a>；投影片第 17 頁。</figcaption></figure>"
+    },
+    {
+      "id": "bird-attention",
+      "title": "鳥的 attention：同一隻鳥，也會看不同地方",
+      "html": "<p>左圖有紅、綠、藍三個查詢點，右側三張圖分別顯示這些位置參考哪些地方。亮區是權重較大的來源位置。鳥身上的查詢點會參考相似的羽毛或身體區域；背景位置則可能去看遠處相似的背景。</p><p>這讓生成某個局部時，可以借到遠處的相同材質或語意線索。閱讀時先找彩色查詢點，再看亮區分布，才知道是哪個位置在「看」哪些位置。</p><figure><a href=\"assets/frames/hTNE8iFXEMU/frame-001040.webp\"><img src=\"assets/frames/hTNE8iFXEMU/frame-001040.webp\" alt=\"鳥圖上三個查詢點與各自的 attention map\" width=\"1728\" height=\"1080\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原圖的彩色點指定 query，後面三張熱區圖顯示它們取回資訊的來源；遠距離位置也能得到高權重。 <a href=\"https://www.youtube.com/watch?v=hTNE8iFXEMU&amp;t=1040s\">原片 17:20</a>；投影片第 18 頁。</figcaption></figure>"
+    },
+    {
+      "id": "person-attention",
+      "title": "兩個點離得近，也可能參考不同區域",
+      "html": "<p>人物範例更容易看出 attention 與固定局部視窗的差異。靠近臉、衣服或背景的查詢點，雖然在畫面上相鄰，仍可能把權重分給不同區域。這些權重由目前特徵學出，會隨圖片內容改變。</p><p>如果把 attention 放在非常粗的特徵圖，每個位置已混合大範圍內容；放在更細的中間層，模型能用較清楚的物件部分建立關係。論文接著用不同解析度的 ablation 檢查這件事。</p><figure><a href=\"assets/frames/hTNE8iFXEMU/frame-001120.webp\"><img src=\"assets/frames/hTNE8iFXEMU/frame-001120.webp\" alt=\"人物圖上三個相鄰查詢點的不同 attention map\" width=\"1728\" height=\"1080\" loading=\"lazy\" decoding=\"async\"></a><figcaption>看亮區沿著人物輪廓、衣服與背景分開，能理解同一張圖裡不同 query 有各自的參考對象。 <a href=\"https://www.youtube.com/watch?v=hTNE8iFXEMU&amp;t=1120s\">原片 18:40</a>；投影片第 19 頁。</figcaption></figure>"
+    },
+    {
+      "id": "attention-resolution",
+      "title": "Attention 放在哪一層？用 ablation 回答",
+      "html": "<p>SAGAN 在 ImageNet 128×128 的實驗比較 attention 所在的特徵解析度。沒有 attention 的對照組 FID 22.96、IS 42.87；放在 32×32 時 FID 18.28、IS 51.43；放在 64×64 時 FID 18.65、IS 52.52。這組實驗中，較細的中間特徵帶來明顯改善。</p><p>論文也加入參數量相近的額外 residual block 作比較，讓增加容量與增加 attention 的影響分開觀察。實作時，\\(L=HW\\) 的完整 attention map 需要 \\(L^2\\) 個分數：32×32 是約 105 萬個，64×64 是約 1678 萬個。空間邊長翻倍，這部分的元素數會變成 16 倍。</p>"
+    },
+    {
+      "id": "biggan-scale",
+      "title": "BigGAN：先把有效的方法放大",
+      "html": "<p>BigGAN 以 SAGAN 的 attention、SN 與條件式生成為基礎，把 batch 從 256 提高到 2048，增加通道寬度與參數量。較大的模型與更多同時參與梯度估計的樣本，讓 ImageNet 這種包含大量類別的資料可以生成更細緻的圖片。</p><p>但單純放大也讓訓練更容易在某個時間點崩掉。這篇除了看高品質結果，還要看三個架構／正則化改動，以及 inference 時控制樣本分布的 truncation trick。</p><figure><a href=\"assets/frames/hTNE8iFXEMU/frame-001240.webp\"><img src=\"assets/frames/hTNE8iFXEMU/frame-001240.webp\" alt=\"BigGAN 概述：基於 SAGAN 與 SN、增加參數與 batch、使用 truncation\" width=\"1728\" height=\"1080\" loading=\"lazy\" decoding=\"async\"></a><figcaption>投影片列出的是一整組設計：放大訓練、調整生成器條件輸入、控制採樣與觀察穩定性。 <a href=\"https://www.youtube.com/watch?v=hTNE8iFXEMU&amp;t=1240s\">原片 20:40</a>；投影片第 22 頁。</figcaption></figure>"
+    },
+    {
+      "id": "shared-embedding",
+      "title": "Shared：各層先共用「這是哪一類」的表示",
+      "html": "<p>條件式生成器需要知道要畫哪一類。BigGAN 讓不同層共用一張 class embedding table，再由每層自己的線性投影產生 conditional batch normalization 所需的縮放與位移。</p><p>假設有 1000 類、embedding 寬度 128、6 個區塊各放一張表，光這些表就有 \\(1000\\times128\\times6=768000\\) 個參數。改成共用一張表後是 128000；每層通往 affine 參數的投影仍各自保留。這個小計算能看出 Shared 那一欄究竟省在哪裡。</p><p>論文的具體架構中，共用 embedding 也讓每步訓練更快。接下來的 ablation 表會顯示，加入 Shared 後參數從 173.5M 減到 160.6M，FID 同時下降。</p>"
+    },
+    {
+      "id": "skip-z",
+      "title": "Skip-z：不同深度都拿得到噪聲",
+      "html": "<p>一般生成器把 \\(z\\) 放在最前面，後續各層從前一層的特徵接收它的影響。BigGAN 的 skip-z 把噪聲向量拆成幾塊，分別送到生成器不同深度的區塊，並與類別 embedding 一起用於條件式正規化。</p><p>可以把 \\(z=(z_0,z_1,\\ldots,z_k)\\) 想成分配給不同階段的控制訊號：\\(z_0\\) 產生初始特徵，其餘片段直接送到後續區塊。梯度也能透過較短的路徑影響各段噪聲所控制的內容。BigGAN-deep 的版本則把完整 z 送到多個區塊。</p><p>程式上要找的是「噪聲在哪些層被 concat 或投影」，而下一節 truncation 要找的是「噪聲如何抽樣」。兩項設定可同時出現在同一個生成器裡。</p>"
+    },
+    {
+      "id": "truncation-images",
+      "title": "同一隻狗，threshold 越小，變化越少",
+      "html": "<p>BigGAN 訓練時從標準常態分布抽噪聲。生成時，若某個座標的絕對值超過 threshold \\(\\tau\\)，就重抽那個座標，直到落在 \\([-\\tau,\\tau]\\)。生成器的參數保持固定。</p><p>原片把 threshold 2、1、0.5、0.04 的結果排在一起。往右看，狗的姿勢與構圖越來越集中。這提供一個 inference 時可調的旋鈕：想多看不同樣貌，就放寬採樣；想集中在較典型的輸出，就縮小範圍。</p><figure><a href=\"assets/frames/hTNE8iFXEMU/frame-001320.webp\"><img src=\"assets/frames/hTNE8iFXEMU/frame-001320.webp\" alt=\"BigGAN 以四種 truncation threshold 生成狗的圖片\" width=\"1728\" height=\"1080\" loading=\"lazy\" decoding=\"async\"></a><figcaption>四組的 threshold 依序為 2、1、0.5、0.04；最右側另放了出現不自然色彩與紋理的失敗例。這些現象一起促使作者研究生成器對 truncation 的適應性。 <a href=\"https://www.youtube.com/watch?v=hTNE8iFXEMU&amp;t=1320s\">原片 22:00</a>；投影片第 23 頁。</figcaption></figure>"
+    },
+    {
+      "id": "truncation-code",
+      "title": "重抽座標，分布會怎麼變？",
+      "html": "<p>跟做程式每個 threshold 都抽出 20,000 個有效座標。以 \\(\\tau=1\\) 為例，標準常態約有 68.27% 的抽樣會被接受；實測接受率為 68.21%，變異數約 0.28895。當 \\(\\tau=0.04\\)，接受率降到約 3.18%，變異數縮到約 0.000535。</p><pre aria-label=\"Truncated normal rejection sampling\"><code>z = rng.standard_normal(size)\nbad = abs(z) &gt; threshold\nwhile bad.any():\n    z[bad] = rng.standard_normal(bad.sum())\n    bad = abs(z) &gt; threshold</code></pre><p>直接 <code>clip</code> 會把超標的值堆在兩端。例子裡 \\(\\tau=1\\) 的 clamp 有約 31.88% 座標剛好在 -1 或 1；重抽版本沒有這種邊界堆積。要重現論文的操作，就保留上面的重抽流程。</p><figure><a href=\"assets/experiments/ml2020-moregan-mechanics/truncation.png\"><img src=\"assets/experiments/ml2020-moregan-mechanics/truncation.png\" alt=\"四種 threshold 下實抽 20000 個座標的分布與理論密度\" width=\"1618\" height=\"1058\" loading=\"lazy\" decoding=\"async\"></a><figcaption>紅線是截斷常態理論密度，藍柱是實際抽樣。四張圖各自使用自己的橫軸範圍；threshold 變小時，整體分布擠進更窄的區間。 本講義配套程式實際運算；完整數值見 <a href=\"experiments/output/ml2020-moregan-mechanics/results.json\">results.json</a>。</figcaption></figure>"
+    },
+    {
+      "id": "truncation-tradeoff",
+      "title": "要品質還是變化量？看同類樣本，也看 FID",
+      "html": "<p>縮小 threshold 往往提高分類器對生成圖的信心，IS 因而可能上升；同時，生成樣本會集中在較窄的一部分，犧牲姿勢與構圖的變化。FID 也會受到分布覆蓋範圍影響，threshold 壓得過小時可能變差。</p><p>原圖右側的色彩失敗顯示，生成器對這種分布改變的反應也需要觀察。BigGAN 因此在訓練時加入修改版 orthogonal regularization，讓較多模型能在縮小噪聲範圍時保持合理輸出。</p><p>實作時固定類別，分別保存四個 threshold 的同數量樣本，再比較構圖變化、失敗比例與一致設定下的 FID。這樣能選到符合自己需求的採樣範圍。</p>"
+    },
+    {
+      "id": "orthogonal-penalty",
+      "title": "Ortho：把不同權重方向的內積壓小",
+      "html": "<p>BigGAN 使用的修改版正則化是：</p><p>\\[\\begin{aligned}R_\\beta(W)&=\\beta\\left\\|W^\\top W\\odot(\\mathbf1-I)\\right\\|_F^2,\\\\\\beta&=10^{-4}.\\end{aligned}\\]</p><p>\\(W^\\top W\\) 的非對角元素，是不同欄向量的內積。把這些內積壓小，讓不同方向少一點互相糾纏；對角線被遮掉，因此每個向量的長度可以自己調整。</p><p>以 \\(W=\\operatorname{diag}(2,3)\\) 為例，兩欄互相垂直，這個 penalty 是 0。若改用完整的 \\(\\|W^\\top W-I\\|_F^2\\)，還會要求長度接近 1，值變成 \\((4-1)^2+(9-1)^2=73\\)。若 \\(W=\\begin{bmatrix}1&1\\\\0&1\\end{bmatrix}\\)，兩個非對角元素都是 1，修改版 penalty 在乘 beta 前是 2。</p><p>原論文在多次訓練中觀察到，加入這個正則化後，適合做 truncation 的模型比例提高。這個結果支持作者採用它，實際的 threshold 仍透過樣本與評估分數選擇。</p>"
+    },
+    {
+      "id": "biggan-ablation",
+      "title": "把每一列改動，接回參數量、分數與崩潰時間",
+      "html": "<p>表格前四列先只放大 batch：256、512、1024、2048。FID 從 18.65 降到 12.39，IS 從 52.52 升到 76.85。接著把通道從 64 增到 96，參數量升到 173.5M，FID 到 9.54。再依序加 Shared、Skip-z、Ortho，FID 走到 9.18、8.73、8.51。</p><p>「Itr × \\(10^3\\)」的單位是千次更新。1000 表示一百萬次；例如 165 表示約 165,000 次。作者保存崩潰前的 checkpoint，比較各設定能得到的樣本品質，所以分數改善與訓練能撐多久要一起看。</p><figure><a href=\"assets/frames/hTNE8iFXEMU/frame-001500.webp\"><img src=\"assets/frames/hTNE8iFXEMU/frame-001500.webp\" alt=\"BigGAN ablation 完整表，包含 batch、channels、參數量、三種改動、iteration、FID 與 IS\" width=\"1728\" height=\"1080\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先沿前四列看 batch，再看通道擴寬及 Shared、Skip-z、Ortho 的逐項加入；最後一列保留三項改動，把通道降回 64。分數與 Itr 欄一起保留了性能與穩定性的變化。 <a href=\"https://www.youtube.com/watch?v=hTNE8iFXEMU&amp;t=1500s\">原片 25:00</a>；投影片第 25 頁。</figcaption></figure><table><caption>原表九組設定與對應結果</caption><thead><tr><th scope=\"col\">設定</th><th scope=\"col\">參數量</th><th scope=\"col\">FID ↓</th><th scope=\"col\">IS ↑</th><th scope=\"col\">Itr（千次）</th></tr></thead><tbody><tr><th scope=\"row\">batch 256，ch 64</th><td>81.5M</td><td>18.65</td><td>52.52</td><td>1000</td></tr><tr><th scope=\"row\">batch 512，ch 64</th><td>81.5M</td><td>15.30</td><td>58.77 ± 1.18</td><td>1000</td></tr><tr><th scope=\"row\">batch 1024，ch 64</th><td>81.5M</td><td>14.88</td><td>63.03 ± 1.42</td><td>1000</td></tr><tr><th scope=\"row\">batch 2048，ch 64</th><td>81.5M</td><td>12.39</td><td>76.85 ± 3.83</td><td>732</td></tr><tr><th scope=\"row\">batch 2048，ch 96</th><td>173.5M</td><td>9.54 ± 0.62</td><td>92.98 ± 4.27</td><td>295 ± 18</td></tr><tr><th scope=\"row\">+ Shared</th><td>160.6M</td><td>9.18 ± 0.13</td><td>94.94 ± 1.32</td><td>185 ± 11</td></tr><tr><th scope=\"row\">+ Skip-z</th><td>158.3M</td><td>8.73 ± 0.45</td><td>98.76 ± 2.84</td><td>152 ± 7</td></tr><tr><th scope=\"row\">+ Ortho</th><td>158.3M</td><td>8.51 ± 0.32</td><td>99.31 ± 2.10</td><td>165 ± 13</td></tr><tr><th scope=\"row\">三者皆有，ch 降回 64</th><td>71.3M</td><td>10.48 ± 0.10</td><td>86.90 ± 0.61</td><td>371 ± 7</td></tr></tbody></table><p>這張表從第 5 列起，以 8 個不同的隨機初始化彙整結果；第 1–4 列另列。表中的 ± 數字依原論文保留。前四列固定 81.5M 參數、尚未加入 Shared／Skip-z／Ortho，因此能沿著這四列看 batch 放大的變化。來源：<a href=\"sources/papers/moregan2020-biggan.pdf#page=3\">BigGAN 論文第 3 頁 Table 1 與表註</a>。</p>"
+    },
+    {
+      "id": "singular-value-collapse",
+      "title": "崩潰前，哪個權重方向開始變大？",
+      "html": "<p>左圖是 G、右圖是 D。每條彩色曲線對應同一個模型中的一層，縱軸追蹤的是<strong>做 SN 之前的權重矩陣</strong>的最大奇異值。G 有少數曲線在崩潰前快速升高；D 的多條曲線呈現較多尖峰。</p><p>SN 每次 forward 使用除過最大奇異值的權重，原始參數本身仍能改變。保存原始權重的奇異值曲線，可以看到訓練內部哪一層開始出現異常增長。</p><p>圖中的顏色區分層的位置。BigGAN 論文也研究深度：直接把早期版本加深沒有帶來改善，後來使用不同 residual block 的 BigGAN-deep 則取得更好的結果。比較深度時，需要一起看區塊設計與訓練設定。</p><figure><a href=\"assets/frames/hTNE8iFXEMU/frame-001600.webp\"><img src=\"assets/frames/hTNE8iFXEMU/frame-001600.webp\" alt=\"生成器與判別器各層原始權重最大奇異值隨 iteration 的變化\" width=\"1728\" height=\"1080\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左側 G 有少數層的奇異值在 collapse 前明顯爬升；右側 D 有更多快速尖峰。曲線顏色對應層深度，箭頭標出崩潰區域。 <a href=\"https://www.youtube.com/watch?v=hTNE8iFXEMU&amp;t=1600s\">原片 26:40</a>；投影片第 26 頁。</figcaption></figure>"
+    },
+    {
+      "id": "run-the-mechanisms",
+      "title": "跟做：從權重矩陣一路改到採樣分布",
+      "html": "<p>下載 <a href=\"assets/downloads/ml2020-moregan-mechanics.zip\" download>More about GAN 跟做包</a>，解壓後開啟 <a href=\"experiments/ml2020_moregan_mechanics.ipynb\">Notebook</a>。這篇對應 第 1–5 組運算；依序執行會列出每一步的矩陣、數值與圖。</p><p>也可以在 Python 環境安裝 <code>torch numpy matplotlib</code>，執行 <code>python ml2020_moregan_mechanics.py</code>。Notebook 與 <a href=\"experiments/ml2020_moregan_mechanics.py\">Python 腳本</a>放在同一層即可。已執行環境為 Python 3.12.14、PyTorch 2.15.0 CPU、NumPy 2.5.4；13 格 code cell 全部跑完，內含 11 組機制運算與 6 張圖。</p><p>先重算三個位置的 attention，確認一列加總為 1，再把其中一個 key 放大，觀察哪一列權重變集中。接著看 SN 的最大奇異值如何變成 1，最後比較四個 truncation threshold 的分布與邊界比例。</p><p>做完後，回頭讀 BigGAN 表格的 Shared、Skip-z、Ortho 三欄：每一欄都應能對應到一個具體的參數共用方式、噪聲路徑或 loss。下一篇會把問題換成「手上只有一張圖」與「我想指定畫面裡每個區域是什麼」。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "每列存一個位置，Q、K 的 shape 都是 L×d。哪個乘法能得到位置對位置的 L×L 分數？",
+      "options": [
+        "QᵀK",
+        "QKᵀ",
+        "QK"
+      ],
+      "answer": 1,
+      "explanation": "QKᵀ 的 shape 是 (L×d)(d×L)=L×L；QᵀK 則比較特徵維度，得到 d×d。"
+    },
+    {
+      "question": "A 的第 j 列加總為 1。在 O=AV 中，這一列固定的是哪個角色？",
+      "options": [
+        "提供資訊的第 j 個 key",
+        "所有 value 的第 j 個通道",
+        "正在產生輸出的第 j 個 query"
+      ],
+      "answer": 2,
+      "explanation": "每列是一個目的位置，欄位枚舉它可取用的來源位置。"
+    },
+    {
+      "question": "QKᵀ 第一列為 [1,0,1]，softmax 後哪一組最合理？",
+      "options": [
+        "約 [0.422,0.155,0.422]",
+        "約 [0.5,0,0.5]",
+        "約 [0.333,0.333,0.333]"
+      ],
+      "answer": 0,
+      "explanation": "exp(1):exp(0):exp(1)=e:1:e；分數 0 經 softmax 後仍有正權重。"
+    },
+    {
+      "question": "用權重 [0.422319,0.155362,0.422319] 加權 value 第一通道 [1,3,5]，結果是多少？",
+      "options": [
+        "約 3",
+        "約 1.578",
+        "約 5"
+      ],
+      "answer": 0,
+      "explanation": "對稱的兩端權重加上中間值，結果為 0.422319×1+0.155362×3+0.422319×5≈3；1.578 是另一個通道。"
+    },
+    {
+      "question": "SAGAN 中 1×1 卷積最直接改變什麼？",
+      "options": [
+        "每個位置的通道表示",
+        "每個 query 可接觸的空間半徑固定成 1",
+        "每張圖的位置數必須減成原來的 1/8"
+      ],
+      "answer": 0,
+      "explanation": "1×1 卷積在同一位置混合通道；跨位置交換由 attention map 完成。論文的 1/8 指中間通道寬度。"
+    },
+    {
+      "question": "Y=X+gamma O，gamma 初始為 0。哪個結果符合跟做實驗？",
+      "options": [
+        "attention 投影與 gamma 的梯度都必為 0",
+        "輸出等於 X，但 gamma 可有非零梯度",
+        "輸出一開始等於 O"
+      ],
+      "answer": 1,
+      "explanation": "對 gamma 的導數仍含 O；本例 gamma 梯度約 23.24662，query 投影梯度則被初始 gamma 乘成零。"
+    },
+    {
+      "question": "W=diag(3,1) 做精確 SN 後，兩個主方向的放大倍率是？",
+      "options": [
+        "[1,1]",
+        "[3,1]",
+        "[1,1/3]"
+      ],
+      "answer": 2,
+      "explanation": "以最大奇異值 3 除整個矩陣，保留方向之間相對倍率。"
+    },
+    {
+      "question": "SN 的 power iteration 主要在估計哪一項？",
+      "options": [
+        "最大奇異值及其對應方向",
+        "權重元素的平均值",
+        "每個 batch 的特徵均值與變異數"
+      ],
+      "answer": 0,
+      "explanation": "交替乘 W 與 Wᵀ，會追蹤主奇異向量方向，再以 uᵀWv 估計最大奇異值。"
+    },
+    {
+      "question": "同樣參數 1、SGD 梯度 2，G lr=0.0001、D lr=0.0004。更新後是哪一組？",
+      "options": [
+        "G=0.9992，D=0.9998",
+        "G=0.9998，D=0.9992",
+        "G=0.9996，D=0.9996"
+      ],
+      "answer": 1,
+      "explanation": "依各自的學習率乘梯度，D 在此示範的位移較大。"
+    },
+    {
+      "question": "要照 SAGAN 論文的設定寫迴圈，D:G 的更新次數是哪個？",
+      "options": [
+        "4:1，因 D 學習率是四倍",
+        "2:1，因 BigGAN 也是這個比例",
+        "1:1，兩邊學習率各自設定"
+      ],
+      "answer": 2,
+      "explanation": "SAGAN 這組是一次 D step 配一次 G step；BigGAN 後來採用 2:1。"
+    },
+    {
+      "question": "SAGAN 的 hinge D loss 對真圖 D(x)=1.5 的項 max(0,1-D(x)) 是多少？",
+      "options": [
+        "0",
+        "0.5",
+        "2.5"
+      ],
+      "answer": 0,
+      "explanation": "真圖分數已超過正側 margin 1，這一項為 0。"
+    },
+    {
+      "question": "兩張圖的分類機率都是 [0.99,0.01]。它們的 IS 是？",
+      "options": [
+        "接近 2，因為每張都很確定",
+        "1，因為每張分布等於整批平均",
+        "接近 0，因為少了一個類別"
+      ],
+      "answer": 1,
+      "explanation": "p(y|x)=p(y)，每張 KL 都是 0，exp(0)=1。"
+    },
+    {
+      "question": "兩張圖分別是 [1,0] 與 [0,1]，IS 等於多少？",
+      "options": [
+        "1",
+        "0.5",
+        "2"
+      ],
+      "answer": 2,
+      "explanation": "整批平均 [0.5,0.5]；每張 KL=log2，取 exp 後為 2。"
+    },
+    {
+      "question": "真圖一維特徵均值 0、變異數 1；生成圖均值 1、變異數 4。FID 是？",
+      "options": [
+        "2",
+        "10",
+        "4"
+      ],
+      "answer": 0,
+      "explanation": "均值差平方是 1；標準差 1 與 2 的差平方再加 1。"
+    },
+    {
+      "question": "SN 用在 G/D 的版本，FID 在 160K 為 33.39、260K 為 72.41。應如何描述這段訓練？",
+      "options": [
+        "訓練越久，分數持續改善",
+        "160K 後生成分布的評估結果變差",
+        "260K 的數字較大，代表更接近真圖"
+      ],
+      "answer": 1,
+      "explanation": "FID 越低越好；固定 checkpoint 與樣本觀察能保留這個後期退步。"
+    },
+    {
+      "question": "32×32 的完整 attention map 改成 64×64，分數矩陣元素數變幾倍？",
+      "options": [
+        "2 倍",
+        "4 倍",
+        "16 倍"
+      ],
+      "answer": 2,
+      "explanation": "位置數 HW 變 4 倍，位置對位置矩陣的元素數再平方，變 16 倍。"
+    },
+    {
+      "question": "鳥圖上兩個很遠的位置有高 attention 權重，最直接表示什麼？",
+      "options": [
+        "查詢位置的輸出會較多取用該遠處位置的 value",
+        "兩個位置的像素顏色必須完全相同",
+        "生成器已把兩個位置移到相鄰"
+      ],
+      "answer": 0,
+      "explanation": "attention 改變資訊加權來源，空間座標仍維持原位。"
+    },
+    {
+      "question": "BigGAN 的 Shared 在共用什麼？",
+      "options": [
+        "所有卷積層的同一組 filter",
+        "不同層使用的類別 embedding table",
+        "G 與 D 的全部參數"
+      ],
+      "answer": 1,
+      "explanation": "class embedding table 共用；各層仍有自己的投影，產生該層 conditional BN 參數。"
+    },
+    {
+      "question": "1000 類、embedding 寬 128、6 個區塊各自一張表，改成共用表後，表的參數量是多少？",
+      "options": [
+        "768000",
+        "6000",
+        "128000"
+      ],
+      "answer": 2,
+      "explanation": "共用後只存一張 1000×128 的表。每層的 affine projection 另計。"
+    },
+    {
+      "question": "BigGAN 的 Skip-z 對應哪一個資料流？",
+      "options": [
+        "將噪聲分段直接送到不同深度的生成器區塊",
+        "把超過 threshold 的噪聲重抽",
+        "跨過判別器，直接更新生成器"
+      ],
+      "answer": 0,
+      "explanation": "Skip-z 描述噪聲如何進入各層；重抽噪聲是 truncation。"
+    },
+    {
+      "question": "用 threshold=1 做論文的 truncation，某座標抽到 1.4，下一步是？",
+      "options": [
+        "直接改成 1",
+        "重抽該座標，直到絕對值不超過 1",
+        "保留 1.4，但把生成器學習率縮小"
+      ],
+      "answer": 1,
+      "explanation": "推論時使用截斷常態抽樣；模型權重維持固定。"
+    },
+    {
+      "question": "用 clip 取代重抽，threshold=1 的樣本分布會有哪個明顯改變？",
+      "options": [
+        "所有值仍均勻分布在 -1 到 1",
+        "平均值一定變成 1",
+        "超標值堆到 -1 或 1 兩端"
+      ],
+      "answer": 2,
+      "explanation": "clamp 把常態尾端的機率質量壓到邊界；重抽則保留區間內的連續截斷常態密度。"
+    },
+    {
+      "question": "threshold 從 2 降到 0.04，跟做實驗的噪聲變異數如何改變？",
+      "options": [
+        "約 0.779 降到約 0.000535",
+        "約 0.779 升到約 31.8",
+        "維持 1，因為仍來自標準常態"
+      ],
+      "answer": 0,
+      "explanation": "接受的座標範圍急劇縮小，變異數也縮小。原始抽樣來自標準常態，篩選後是截斷分布。"
+    },
+    {
+      "question": "縮小 truncation threshold 後，如何檢查同一類圖片的變化量？",
+      "options": [
+        "只看分類器是否把所有圖都判成同一類",
+        "固定類別與樣本數，比較姿勢、構圖與分布評估",
+        "把每張圖挑到最好看後再平均比較"
+      ],
+      "answer": 1,
+      "explanation": "固定比較條件並保留整批樣本，才能看出輸出集中到哪些姿勢與構圖。"
+    },
+    {
+      "question": "W=diag(2,3)，BigGAN 去對角線的 Ortho penalty 在乘 beta 前是多少？",
+      "options": [
+        "73",
+        "13",
+        "0"
+      ],
+      "answer": 2,
+      "explanation": "WᵀW=diag(4,9)，非對角元素全為 0。完整正交正則化才會額外懲罰長度偏離 1。"
+    },
+    {
+      "question": "W=[[1,1],[0,1]]，WᵀW 的兩個非對角元素都是 1。去對角線後平方和是多少？",
+      "options": [
+        "2",
+        "1",
+        "3"
+      ],
+      "answer": 0,
+      "explanation": "兩個位置各貢獻 1²，合計 2；3 是把對角偏離單位矩陣也算進去的結果。"
+    },
+    {
+      "question": "BigGAN 表格 Itr×10³ 的 165，對應約多少次更新？",
+      "options": [
+        "165 次",
+        "165000 次",
+        "1650000 次"
+      ],
+      "answer": 1,
+      "explanation": "欄名明示乘 1000。讀穩定性時必須保留這個時間尺度。"
+    },
+    {
+      "question": "BigGAN 的 batch 由 256 提高到 2048，表格中的 FID 18.65→12.39 該怎麼讀？",
+      "options": [
+        "FID 變小，所以品質下降",
+        "參數量一定增加八倍",
+        "這組設定的特徵分布距離改善"
+      ],
+      "answer": 2,
+      "explanation": "這幾列的參數量維持 81.5M，改的是 batch；FID 越低代表此評估下的分布更接近。"
+    },
+    {
+      "question": "崩潰圖中的不同彩色曲線，分別對應什麼？",
+      "options": [
+        "同一模型的不同層",
+        "不同深度的獨立模型各一條",
+        "每一種 ImageNet 類別"
+      ],
+      "answer": 0,
+      "explanation": "圖追蹤同一 G 或 D 各層原始權重矩陣的最大奇異值。"
+    },
+    {
+      "question": "模型用了 SN，為什麼原始權重的最大奇異值曲線還能升高？",
+      "options": [
+        "SN 只改變輸入影像的像素範圍",
+        "forward 使用正規化權重，底下的原始參數仍會更新",
+        "最大奇異值只能在推論時量測"
+      ],
+      "answer": 1,
+      "explanation": "SN 以當下估計的 sigma 正規化運算用權重；原始參數不是固定矩陣。"
+    },
+    {
+      "question": "論文的 BigGAN-deep 改了 residual block 並加深後改善。這對設計下一次實驗有何幫助？",
+      "options": [
+        "深度越大，所有架構都必定更好",
+        "早期加深失敗的結論應套用到所有新區塊",
+        "把深度與區塊設計一起列入比較條件"
+      ],
+      "answer": 2,
+      "explanation": "不同區塊設計改變資訊與梯度路徑，應在清楚的架構條件下比較深度。"
+    },
+    {
+      "question": "BigGAN 把 G、D 學習率都減半，相對 SAGAN 的 D:G 學習率比是多少？",
+      "options": [
+        "仍為 4:1",
+        "變成 2:1",
+        "變成 8:1"
+      ],
+      "answer": 0,
+      "explanation": "0.0002/0.00005=4；更新次數則從 1:1 改成 2:1。"
+    },
+    {
+      "question": "想確認 attention 帶來的改善超過單純增加參數量，哪個對照最直接？",
+      "options": [
+        "把所有類別換成只剩一類",
+        "加入參數量相近的 residual block，再用相同評估比較",
+        "只挑 attention 版本最好看的三張圖片"
+      ],
+      "answer": 1,
+      "explanation": "容量相近的替代區塊讓「額外參數」與「跨位置機制」的影響更容易分辨。"
+    },
+    {
+      "question": "若一列 attention 有最大權重 0.576，其他兩個位置各約 0.212，輸出如何形成？",
+      "options": [
+        "直接複製最大權重位置，其他兩個丟掉",
+        "只保留最接近的空間鄰居",
+        "三個 value 都參與加權，最大者占比較高"
+      ],
+      "answer": 2,
+      "explanation": "softmax attention 在此使用連續權重；AV 將所有來源 value 按比例加總。"
+    }
+  ],
+  "updated": "2026-11-20"
+}

@@ -1,0 +1,47 @@
+[
+  {
+    "id": "lab-start",
+    "title": "打開實作包，先重算一次兩種未來",
+    "html": "<p><a href=\"downloads/gan-video-generation-2017-lab.zip\">下載完整實作包</a> · <a href=\"notebooks/20261121-gan-video-generation-2017.ipynb\">下載 Notebook</a></p><p>把實作包解壓到一個資料夾，在該資料夾安裝依賴並執行整份 Notebook：</p><pre><code>python -m pip install -r requirements.txt\npython run_notebook.py</code></pre><p>執行後可用 VS Code 或 Jupyter 開啟已完成的 <code>video-generation.ipynb</code>，逐格查看程式、數字和圖片。Notebook 會依序重算條件平均、L1、GDL、BCE 梯度、運動遮罩、pixel shuffle 與語音軌跡，再載入附上的五組模型，產生新的示範畫面與遞迴預測。模型權重、完整訓練曲線與所有數值都放在同一包裡。</p><p>想從頭訓練時，在解壓後的資料夾執行：</p><pre><code>python train.py --steps 3000 --seed 2017 --output results/my-reference</code></pre><p>原始參考結果位於 <code>results/reference</code>，MSE 起始的後續實驗位於 <code>results/warm-start</code>。Notebook 內有每項參數對應的觀察位置。</p>"
+  },
+  {
+    "id": "lab-data",
+    "title": "本次資料：四張過去，兩個等機率下一步",
+    "html": "<p>小實驗使用 16×16 灰階影像，背景 −1、方塊 +1，方塊大小 3×3。四張歷史中的方塊沿水平方向移動；下一步以各一半機率向左或向右兩格，橫向越界會繞回另一側。G 沒有收到下一次方向選擇。</p><p>每個條件都能列出兩張合法目標，因此評估時直接把兩種誤差各算一半：</p>\\[\n\\begin{aligned}\ne_L&=\\mathrm{MSE}(\\hat Y,Y_L),\\\\\ne_R&=\\mathrm{MSE}(\\hat Y,Y_R),\\\\\nE_{\\mathrm{both}}&=\\tfrac12(e_L+e_R).\n\\end{aligned}\n\\]<p>再另算到較接近候選的距離：</p>\\[\nE_{\\mathrm{nearest}}=\\min\\{e_L,e_R\\}.\n\\]<p>前者檢查對兩種可能未來的平均誤差；後者檢查這張輸出是否接近某一個合法未來。固定評估使用 seed 6712 的 160 組情境，圖中另外抽三個展示例。訓練與評估都來自這個明確定義的合成分布。</p><figure><img src=\"assets/labs/videogen2017/05-four-frame-input.png\" alt=\"一組實際生成的四幀輸入。每張圖的大小、像素值和移動規則都能在 make_batch 中直接修改。\" loading=\"lazy\"><figcaption>一組實際生成的四幀輸入。每張圖的大小、像素值和移動規則都能在 make_batch 中直接修改。</figcaption></figure>"
+  },
+  {
+    "id": "lab-three-models",
+    "title": "讓三組模型從相同權重與相同 minibatch 出發",
+    "html": "<p>G 使用 8×8、16×16 兩個尺度，每尺度兩個 16 通道隱藏卷積，輸出一個灰階通道。細尺度把粗圖上採樣，與四幀輸入串成五通道，再加 residual、套 \\(\\tanh\\)。每尺度的 D 也收到四幀加候選，共五通道。</p><table><thead><tr><th>組別</th><th>G 目標</th><th>更新次數</th></tr></thead><tbody><tr><td>MSE</td><td>像素平方誤差</td><td>3,000</td></tr><tr><td>L1+GDL</td><td>像素絕對差＋GDL</td><td>3,000</td></tr><tr><td>L1+GDL+adv</td><td>再加 0.05×對抗項</td><td>3,000</td></tr></tbody></table><p>三組共用 seed 2017 的初始 G 權重和每一步的 minibatch。Batch 32，Adam 學習率 \\(3\\times10^{-4}\\)，\\(\\beta=(0.5,0.999)\\)，CPU 兩個運算執行緒。像素 loss 在每個尺度先平均，再對尺度平均；GDL 在水平方向、垂直方向各平均後相加，最後對尺度平均。這裡 \\(\\alpha=1\\)。</p><p>實驗的 D loss 採 \\(\\tfrac12(\\mathrm{BCE}_{real}+\\mathrm{BCE}_{fake})\\)。這個額外的 1/2 會讓你在 Notebook 中看到的 D 數值，比前面寫成兩項總和的公式少一半。BCE 使用自然對數與 logits。</p>"
+  },
+  {
+    "id": "lab-black-background",
+    "title": "全黑也能拿到低 L1，直接把原因算出來",
+    "html": "<p>兩張候選的方塊互不重疊，各占九個像素。對任一可能出現方塊的位置，真實值有一半是 +1、一半是 −1；只要輸出落在 −1 到 +1，這個像素的期望 L1 都是 1。其餘背景像素輸出 −1 時，誤差為 0。</p><p>因此，全黑、選一個完整候選、或在兩個位置都畫半透明方塊，三者的逐像素平均 L1 都是：</p>\\[\n\\frac{18}{256}=0.0703125.\n\\]<p>全黑的期望 MSE 是 \\(9\\times4/256=0.140625\\)；選一個合法候選時，另一半情況會在十八個像素各錯 2，所以期望 MSE 也恰好是 0.140625。條件平均的 MSE 則降為 \\(18/256=0.0703125\\)。</p><p>把 GDL 也算進來：在固定 seed 6712 的 160 個情境，這三個候選的 16×16 平均 GDL 都是 0.0975。再把每個候選平均池化到 8×8，將兩尺度的 GDL 取平均，全黑、選左邊完整方塊、條件平均依序是 0.149741、0.137687、0.143714。這三個候選中，完整方塊的兩尺度 GDL 較低；實際訓練的網路仍落到接近黑背景。這讓我們能同時看見 loss 對候選的排序，以及優化最後走到的結果。</p><p>這幾個數字直接解釋了為什麼要檢查整個物體：逐像素 loss 留下了很大的平坦區，模型可能把方塊消掉。第一輪實驗中的 L1+GDL 和直接加入對抗項兩組，確實幾乎都輸出全黑；下面保留完整結果。</p><figure><img src=\"assets/labs/videogen2017/14-trained-predictions.png\" alt=\"三個展示情境。MSE 接近兩個候選的平均；另外兩組在這輪 3,000 步訓練後幾乎都只輸出背景。\" loading=\"lazy\"><figcaption>三個展示情境。MSE 接近兩個候選的平均；另外兩組在這輪 3,000 步訓練後幾乎都只輸出背景。</figcaption></figure><figure><img src=\"assets/labs/videogen2017/13-training-curves.png\" alt=\"固定 160 組情境的評估曲線。Pixel softness 在全黑時也接近零，因此這裡把影像與到合法候選的距離一起看。\" loading=\"lazy\"><figcaption>固定 160 組情境的評估曲線。Pixel softness 在全黑時也接近零，因此這裡把影像與到合法候選的距離一起看。</figcaption></figure>"
+  },
+  {
+    "id": "lab-warm-start",
+    "title": "讓 G 先學會位置，再接上兩種後續目標",
+    "html": "<p>針對已經觀察到的全黑結果，第二輪從完成 3,000 步的 MSE 權重出發，複製成兩組：一組改用 L1+GDL，另一組改用 L1+GDL+adv。兩者都重新建立 Adam，共用接下來 1,500 步 minibatch；對抗組另初始化新的 D，這輪 seed 為 2018。</p><p>這兩組各累積 4,500 次 G 更新。到預先設定的第 1,500 個後續步驟，L1+GDL 仍接近全黑；對抗組則接近某一個完整候選。中間的曲線有明顯起伏，因此也把所有記錄點一起留下。</p><table><thead><tr><th>固定實驗</th><th>兩候選期望 MSE</th><th>最近候選 MSE</th></tr></thead><tbody><tr><td>MSE，3,000 步</td><td>0.074176</td><td>0.064636</td></tr><tr><td>L1+GDL，3,000 步</td><td>0.140625</td><td>0.140625</td></tr><tr><td>L1+GDL+adv，3,000 步</td><td>0.140621</td><td>0.140618</td></tr><tr><td>MSE 後接 L1+GDL，1,500 步</td><td>0.140614</td><td>0.140603</td></tr><tr><td>MSE 後接 L1+GDL+adv，1,500 步</td><td>0.136189</td><td>0.002512</td></tr></tbody></table><p>最後一組把「到某一個合法下一幀的距離」大幅降下來，而對兩個候選的期望 MSE 比平均型的 MSE 模型高。這正是前面的算式預期會出現的方向。固定同一段過去時，這個無噪音 G 仍回傳同一張結果；不同展示情境可能選到不同方向。</p><figure><img src=\"assets/labs/videogen2017/17-warm-start-predictions.png\" alt=\"MSE 權重起始的兩組後續實驗。最後一欄在這三個展示情境中保留了集中的方塊輪廓。\" loading=\"lazy\"><figcaption>MSE 權重起始的兩組後續實驗。最後一欄在這三個展示情境中保留了集中的方塊輪廓。</figcaption></figure><figure><img src=\"assets/labs/videogen2017/18-warm-start-curves.png\" alt=\"第二輪的完整評估曲線：模型中途也曾接近全黑，最後設定步數才得到上圖結果。\" loading=\"lazy\"><figcaption>第二輪的完整評估曲線：模型中途也曾接近全黑，最後設定步數才得到上圖結果。</figcaption></figure>"
+  },
+  {
+    "id": "lab-rollout",
+    "title": "把實際模型接回自己，觀察十六步",
+    "html": "<p>接著使用同一個滑動視窗：取四張輸入，預測下一張，移除最舊輸入，把預測接到最後。下圖選第 1、2、4、8、12、16 步。</p><p>先看每個模型的第一步，再往右追。MSE 的多個半透明位置會參與下一次預測，較後面的畫面逐漸出現條紋與棋盤狀紋理；第一輪的全黑模型則持續餵入接近背景的畫面。第二輪對抗模型在這個展示情境中，約從第 4 步到第 16 步停留在近似的位置，方塊仍清楚，移動卻停滯了。這兩種現象直接展示模型反覆接收自己輸出時會走向哪裡。</p><p>本資料每個未來方向都可能不同，所以這裡主要追生成過程本身。若要計算特定真實路徑的逐幀誤差，Notebook 中可以再指定一串方向，產生對應的完整目標序列。</p><figure><img src=\"assets/labs/videogen2017/15-trained-rollouts.png\" alt=\"第一輪三組模型的十六步遞迴預測。MSE 在後段出現條紋與棋盤狀紋理，另兩組接近全黑。\" loading=\"lazy\"><figcaption>第一輪三組模型的十六步遞迴預測。MSE 在後段出現條紋與棋盤狀紋理，另兩組接近全黑。</figcaption></figure><figure><img src=\"assets/labs/videogen2017/19-warm-start-rollouts.png\" alt=\"MSE 起始的兩組模型遞迴預測。對抗組在本例第 4–16 步位置近似不變；原模型權重固定，輸入視窗每一步更新。\" loading=\"lazy\"><figcaption>MSE 起始的兩組模型遞迴預測。對抗組在本例第 4–16 步位置近似不變；原模型權重固定，輸入視窗每一步更新。</figcaption></figure>"
+  },
+  {
+    "id": "lab-gradient-step",
+    "title": "把第一個 D 步驟與 G 步驟完整印出來",
+    "html": "<p>Notebook 的 <code>one_step_example</code> 使用 seed 2017，先建立兩尺度 G、D，取八組資料，執行一次 D 更新，再執行一次 G 更新。實算得到：</p><table><thead><tr><th>量</th><th>數值</th></tr></thead><tbody><tr><td>D loss</td><td>0.696675777</td></tr><tr><td>G 的 L1</td><td>0.862417161</td></tr><tr><td>G 的 GDL</td><td>0.186960697</td></tr><tr><td>G 的 adv</td><td>0.673821092</td></tr><tr><td>G 總值</td><td>1.083068967</td></tr><tr><td>adv 對 G 的梯度範數</td><td>0.025118200</td></tr></tbody></table><p>總值可以直接驗算 \\(0.862417161+0.186960697+0.05\\times0.673821092\\)。D 更新時，G 的參數位移是 0；G 更新時，D 的參數位移也是 0。G 仍收到非零的對抗梯度，因為 D 對輸入的運算保留在圖中。</p><pre><code>for p in discriminator.parameters():\n    p.requires_grad_(False)\n\nfake = generator(history, all_scales=True)\nadv = bce_logits(discriminator(history, fake), 1)\nloss = pixel_loss + edge_loss + 0.05 * adv\nloss.backward()\ngenerator_optimizer.step()</code></pre><p>先確定這一步走對，再去看幾千步之後的影像，loss 數字和程式之間就有可以追蹤的連結。</p><figure><img src=\"assets/labs/videogen2017/16-alternating-update.png\" alt=\"參數位移直接顯示：每一步只更新指定的網路，G 更新時仍經過 D 的輸入導數。\" loading=\"lazy\"><figcaption>參數位移直接顯示：每一步只更新指定的網路，G 更新時仍經過 D 的輸入導數。</figcaption></figure>"
+  },
+  {
+    "id": "lab-change-parameters",
+    "title": "改參數，讓圖與數字跟著變",
+    "html": "<ol><li><strong>把 <code>PROB_RIGHT</code> 從 0.5 改成 0.7。</strong>條件 MSE 的最小點會移到 0.7，L1 中位數會移到 1。這個參數作用在解析例子；附上的訓練權重仍使用左右各半的資料。</li><li><strong>把 <code>MASK_ACTIVE</code> 從 10 改成 20。</strong>在總共 100 個像素下，全圖分母與有效區分母的 PSNR 差，會從 10 dB 變成約 6.9897 dB。</li><li><strong>改 <code>DISPLAY_SEED</code> 與 <code>ROLLOUT_STEPS</code>。</strong>固定權重，換一組起始畫面，再比較第 1 步與較遠的輸出。</li><li><strong>改 <code>EVAL_SEED</code>。</strong>重新產生 160 個評估情境，五個模型都會重新算 Expected MSE、最近候選誤差與其他指標；下方保留的訓練曲線仍對應原固定評估集。</li><li><strong>改 <code>OMEGA</code>。</strong>語音例子的實際對抗係數會依 \\(\\omega E_{\\mathrm{gen}}/E_{\\mathrm{adv}}\\) 重算。把 \\(\\omega\\) 改成 1，可對照兩項平均量級如何對齊。</li></ol><p>每次修改後都重新執行該段程式，並把輸入、目標、loss 和輸出圖一起看。這些例子對應到本課的主要問題：未來的不確定性、邊界、梯度連通、評分分母，以及不同 loss 的尺度。</p>"
+  },
+  {
+    "id": "source-map",
+    "title": "回到原課時，直接找到對應位置",
+    "html": "<table><thead><tr><th>原課位置</th><th>本講義對應內容</th></tr></thead><tbody><tr><td>第 1 頁</td><td>原論文、Pac-Man 程式、歷史版本與訓練／評分設定</td></tr><tr><td>第 2 頁與 notes</td><td>四幀條件、距離損失、條件式 D、多尺度與完整更新</td></tr><tr><td>第 3 頁</td><td>rainbow_NonAdv 六個關鍵階段、逐步殘影與遞迴機制</td></tr><tr><td>第 4 頁</td><td>兩組三欄動畫、四張真實輸入、第一個預測與長期比較</td></tr><tr><td>第 5 頁</td><td>SRGAN 四欄圖、residual／pixel shuffle、VGG loss、訓練與人眼評分</td></tr><tr><td>第 6 頁</td><td>Kaneko GAN postfilter、Saito 聲學訓練、兩篇的公式與實驗條件</td></tr></tbody></table><p><a href=\"sources/pdf/mlds2017-video-generation.pdf\" target=\"_blank\" rel=\"noopener\">原課 PDF</a> · <a href=\"sources/pptx/mlds2017-video-generation.pptx\">原始 PPTX</a> · <a href=\"https://speech.ee.ntu.edu.tw/~hylee/index.php\" target=\"_blank\" rel=\"noopener\">歷年課程入口</a></p>"
+  }
+]

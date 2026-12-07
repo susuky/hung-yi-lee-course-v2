@@ -1,0 +1,137 @@
+{
+  "author": "assignments_2017",
+  "lesson": "mlds2017-fall-a4-comics",
+  "scope": "Historical implementation, exact reproduced inference, source comparison and additional numerical derivations.",
+  "sections": [
+    {
+      "id": "reed-conditioning-picture",
+      "title": "把文字交給兩邊，才有辦法要求「畫得像，也畫得對」",
+      "html": "<p>Reed 等人的架構圖，把這個作業的兩個關鍵放在同一頁：左邊 G 收到雜訊與文字，右邊 D 同時收到圖片與文字。句子先被編碼成向量，再投影到較低維；G 用它安排生成內容，D 用它判斷圖片和描述是否相配。</p><figure><a href=\"assets/references/mlds2017-fall-a4-comics/reed-figure2.webp\"><img src=\"assets/references/mlds2017-fall-a4-comics/reed-figure2.webp\" width=\"1518\" height=\"480\" alt=\"文字編碼同時送入 generator 和 discriminator；D 在影像特徵的空間位置串接文字特徵\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先沿左半部看，雜訊與文字一起產生花；再沿右半部看，D 把文字向量放到影像特徵的每個位置，最後輸出配對分數。原論文的句子編碼在這份作業中可縮成髮色與眼色的 23 格向量。</figcaption></figure><p>圖中的文字向量進入 D 時，會在 4×4 的位置上複製。文字本身沒有「左上角」或「右下角」之分，複製的作用是讓每個影像位置都能拿同一份條件來比較。卷積層再把局部圖像線索與條件一起轉成分數。</p><p class=\"source-note\">來源：<a href=\"sources/papers/mlds2017-hw3-reed2016v2.pdf#page=4\">Reed 等人論文第 4 頁</a>，圖 2 與 4.1；本篇模型的實際通道數見 <a href=\"experiments/mlds2017-fall-a4-comics/models.py\">models.py</a>。</p>"
+    },
+    {
+      "id": "negative-sampling-collisions",
+      "title": "抽到另一筆資料，顏色可能還是一樣",
+      "html": "<p>錯配負例要改變的是髮色／眼色組合。若只換一個資料索引，兩張圖仍可能都是「棕髮棕眼」，D 就會收到一個顏色相配、卻被標成負例的 pair。先把抽樣方式寫清楚，才知道負例提供了什麼訊息。</p><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-labelledby=\"a4-negative-probabilities\"><table><caption id=\"a4-negative-probabilities\">三種抽法會留下多少相同條件</caption><thead><tr><th scope=\"col\">抽法</th><th scope=\"col\">相同顏色組合的機率</th><th scope=\"col\">這個數字怎麼來</th></tr></thead><tbody><tr><th scope=\"row\">12 種髮色、11 種眼色各自均勻抽</th><td>1/132 ≈ 0.758%</td><td>每筆正確條件恰是 132 種組合中的一種。</td></tr><tr><th scope=\"row\">從 11,418 筆標籤獨立抽兩筆</th><td>Σp(c)² ≈ 2.604%</td><td>常見組合會被抽中更多次；p(c) 是該組合在這 11,418 筆中的比例。</td></tr><tr><th scope=\"row\">64 筆獨立、有放回的 batch 再隨機排列</th><td>1/64 + (63/64)Σp(c)² ≈ 4.126%</td><td>1/64 機會留在原位；換到其他位置時，標籤仍可能相同。</td></tr></tbody></table></div><p>第三列刻意把抽樣假設寫出來：batch 的 64 筆是從同一分布獨立、有放回地取得，再做均勻隨機排列。若使用不放回抽樣、增強後的重複影像，或刻意禁止原位，機率要依新的抽法重算。</p><div class=\"equation\">\\[P(\\text{same pair})=\\sum_c p(c)^2\\]</div><p>本篇的 <code>wrong_indices()</code> 會逐筆檢查髮色與眼色，直到抽到不同組合，而且候選都來自訓練資料中的實際組合。這讓負例把問題放在「圖與文字是否相配」上。原資料的 132 種可能組合中有 128 種出現；其中紅髮綠眼有 46 筆，可以直接在資料分布表找到。</p><p class=\"source-note\">來源：<a href=\"experiments/mlds2017-fall-a4-comics/conditional_math.py\">conditional_math.py</a> 的 negative_sampling；<a href=\"experiments/mlds2017-fall-a4-comics/train.py\">train.py</a> 的 wrong_indices；<a href=\"experiments/mlds2017-fall-a4-comics/reference_assets/original_train.py\">原 train.py</a> 的 wrong_y 與錯配影像抽樣。</p>"
+    },
+    {
+      "id": "freeze-d-gradient-example",
+      "title": "D 的參數凍住，G 還是要透過 D 學",
+      "html": "<p>把兩個網路暫時縮成兩個乘法，就能看懂 G 更新時該留下哪一條梯度。令 G(z)=θz，θ=2、z=0.5，所以 x=1；D 的權重固定為 0.3，分數 s=0.3x=0.3。G 希望這個分數靠近 1。</p><div class=\"equation\">\\[L_G=\\tfrac12(s-1)^2\\]</div><div class=\"equation\">\\[\\frac{\\partial L_G}{\\partial\\theta}=(s-1)\\cdot0.3\\cdot z\\]</div><div class=\"equation\">\\[=(-0.7)(0.3)(0.5)=-0.105\\]</div><p>如果學習率是 η，一步梯度下降會把 θ 改成 2+0.105η。D 的權重沒有動；它對圖片的導數 0.3，仍把「分數還太低」的訊息傳回 G。實際 PyTorch 算例得到 G 梯度 −0.105，D 參數的 <code>grad</code> 是 <code>None</code>。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"G 更新時保留經過 D 的梯度\"><code>for parameter in discriminator.parameters():\n    parameter.requires_grad_(False)\nfake = generator(noise, condition)\nscore = discriminator(fake, condition)\nloss_g = 0.5 * (score - 1).square().mean()\nloss_g.backward()\noptimizer_g.step()</code></pre><p>執行這段前，先把 G 的 optimizer 梯度歸零；完成 G 更新後，在下一個 D 更新前把 D 參數設回可求導。<code>eval()</code> 控制 BatchNorm、Dropout 等層的推論行為，<code>requires_grad</code> 控制參數是否累積梯度，兩個開關各有用途。更新 D 時則取已切開 G 梯度的假圖；更新 G 時讓生成圖保持在計算圖裡。</p><p class=\"source-note\">來源：<a href=\"experiments/mlds2017-fall-a4-comics/conditional_math.py\">conditional_math.py</a> 的 frozen_discriminator_example；<a href=\"experiments/mlds2017-fall-a4-comics/train.py\">主訓練的兩段更新</a>。</p>"
+    },
+    {
+      "id": "logistic-vs-ls-gradient",
+      "title": "同樣希望假圖得高分，梯度可以差 99 倍",
+      "html": "<p>當 D 對假圖很有把握地給出低機率，G 最需要明確的改善方向。用 logistic 輸出 s=σ(a) 看一個數字：假設 s=0.01，原 minimax 寫法最小化 log(1−s)，它對 logit a 的導數是 −s=−0.01。常用的 non-saturating 寫法改成最小化 −log(s)，導數是 s−1=−0.99。</p><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-labelledby=\"a4-logistic-gradient\"><table><caption id=\"a4-logistic-gradient\">s = 0.01 時的 G 梯度</caption><thead><tr><th scope=\"col\">目標</th><th scope=\"col\">對 logit 的導數</th><th scope=\"col\">代入數值</th></tr></thead><tbody><tr><th scope=\"row\">最小化 log(1−s)</th><td>−s</td><td>−0.01</td></tr><tr><th scope=\"row\">最小化 −log(s)</th><td>s−1</td><td>−0.99</td></tr></tbody></table></div><p>兩者在這一步都會把 logit 往上推，後者提供的梯度量級是前者的 99 倍。這也是很多 GAN 程式用「把假圖的 target 設成 1」來更新 G 的原因。</p><p>本篇主實驗改用線性分數加平方誤差，D 的最後一層沒有 sigmoid。當分數是 0.3，½(s−1)² 對 s 的導數就是 −0.7。閱讀 loss 時先看 D 最後一層，再看 loss 接收的是 logit、機率，還是無界的實數分數，才能把算例接回程式。</p><p class=\"source-note\">來源：<a href=\"https://arxiv.org/pdf/1406.2661\">Goodfellow 等人原 GAN 論文，第 3 頁的 non-saturating 說明</a>；<a href=\"sources/pdf/mao2017-lsgan.pdf#page=8\">LSGAN 論文第 8 頁</a> 式 9；<a href=\"experiments/mlds2017-fall-a4-comics/conditional_math.py\">conditional_math.py</a> 的 logistic_generator_example。</p>"
+    },
+    {
+      "id": "weighted-equilibrium-score",
+      "title": "加入錯配負例後，為什麼最低點可能在 2/3？",
+      "html": "<p>先看一個能算完的情境：生成圖與真圖的正確配對分布已重合；錯配 pair 出現在另一塊分布，D 可以辨識並給 0 分。於是我們只要比較正確配對上的分數 s。matched 設定的真例與假例各佔 ½，mismatch 設定把假例改成 ¼，再把另外 ¼ 分給錯配例。</p><div class=\"equation\">\\[L_{\\mathrm{matched}}(s)=\\tfrac12(s-1)^2+\\tfrac12s^2\\]</div><div class=\"equation\">\\[L_{\\mathrm{mismatch}}(s)=\\tfrac12(s-1)^2+\\tfrac14s^2\\]</div><p>第一式導數是 2s−1，設為 0 得 s=½；第二式導數是 1.5s−1，最低點就移到 s=⅔。代回兩式，D loss 分別是 0.25 與 1/6。這個小例子提醒我們：不同權重的 loss 曲線，最低點與絕對尺度都會跟著改。</p><figure><a href=\"assets/experiments/mlds2017-fall-a4-comics/theory-01-negative-weighting.png\"><img src=\"assets/experiments/mlds2017-fall-a4-comics/theory-01-negative-weighting.png\" width=\"1680\" height=\"608\" alt=\"相同真圖與假圖分布下，matched 損失最低點為二分之一，mismatch 最低點為三分之二；右圖對應導數零點\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖把兩種權重寫成兩條拋物線；右圖直接找導數等於 0 的位置。這裡假設錯配分布可被分開辨識，且其分數為 0。</figcaption></figure><p>若正確 pair 與錯配 pair 在某些位置重疊，三種分布都會影響最佳分數。把真實、生成、錯配分布分別寫成 p、q、r，這份 mismatch 權重下，逐點最小化得到下式：</p><div class=\"equation\">\\[s^*(x,c)=\\frac{2p(x,c)}{2p(x,c)+q(x,c)+r(x,c)}\\]</div><p>原先的 2/3，就是在該位置 q=p、r=0 的結果。實際訓練還受模型容量與更新過程影響；讀實驗時把 matched 與 mismatch 各自的圖、配對差距和同條件多樣性一起看，就能知道分數差異來自哪裡。</p><p class=\"source-note\">來源：<a href=\"experiments/mlds2017-fall-a4-comics/train.py\">主實驗 loss 權重</a>；<a href=\"experiments/mlds2017-fall-a4-comics/conditional_math.py\">conditional_math.py</a> 與上述逐點二次式推導。</p>"
+    },
+    {
+      "id": "lsgan-label-conventions",
+      "title": "論文裡的 a、b、c，要對到你真的用的 target",
+      "html": "<p>LSGAN 把假圖 target 寫成 a、真圖 target 寫成 b、G 想讓假圖得到的 target 寫成 c。這三個字母決定了平方誤差要把分數拉到哪裡。本篇採 a=0、b=1、c=1，對應論文實驗使用的式 9；D 把真假分開，G 把假圖往真圖的 target 推。</p><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-labelledby=\"a4-lsgan-targets\"><table><caption id=\"a4-lsgan-targets\">LSGAN 論文中的兩組標記</caption><thead><tr><th scope=\"col\">設定</th><th scope=\"col\">a / b / c</th><th scope=\"col\">讀這組設定時看哪裡</th></tr></thead><tbody><tr><th scope=\"row\">Pearson χ² 推導使用的設定</th><td>−1 / 1 / 0</td><td>式 4–8；b−c=1、b−a=2，並使用文中的延伸目標推導。</td></tr><tr><th scope=\"row\">本篇採用的實用設定</th><td>0 / 1 / 1</td><td>式 9；真圖朝 1、假圖朝 0，G 朝 1。</td></tr></tbody></table></div><p>假如把這份程式的 targets 改成 −1、1、0，G 的最佳方向與 D 分數的解讀也要跟著重寫。對照論文時，把 a、b、c 與程式的三個 target 寫在同一行，會比只記「用了 LSGAN」更精確。</p><p class=\"source-note\">來源：<a href=\"sources/pdf/mao2017-lsgan.pdf#page=6\">Mao 等人 v3，第 6–8 頁，式 2、4–9</a>；<a href=\"experiments/mlds2017-fall-a4-comics/train.py\">train.py</a>。</p>"
+    },
+    {
+      "id": "historical-reference-entry",
+      "title": "先載入當年的模型，直接改一個顏色看看",
+      "html": "<p>想先看到這個題目能畫出什麼，可以開啟 <a href=\"experiments/mlds2017-fall-a4-comics/historical-reference.ipynb\">historical-reference.ipynb</a>。裡面載入 thtang 公開的兩份權重，親手改文字、雜訊與缺少的條件，並從官方四行測試文字產生 JPEG。</p><p>這次使用原始 <code>_100</code>、<code>_200</code> 權重，保留 generator 的層名稱、bias、BatchNorm、LeakyReLU 與輸出縮放。對同一批輸入，原 <code>generate.py</code> 類別和 CPU 寫法的最大逐值差為 0；兩個模型都各有 3,766,083 個參數。</p><p>Notebook 的雜訊固定 seed=20171214，每次保留五張結果。原作者的產圖程式使用預先挑選的五份雜訊檔；本篇把新抽出的五份完整列出來，讓你能直接比較不同人物和失敗情況。</p><p class=\"source-note\">來源：<a href=\"https://github.com/thtang/ADLxMLDS2017/tree/master/hw4\">thtang 的 A4 公開作業</a>；<a href=\"experiments/mlds2017-fall-a4-comics/reference_assets/original_generate.py\">原 generate.py</a>；<a href=\"experiments/mlds2017-fall-a4-comics/reference_outputs/results.json\">兩份權重實測</a>；<a href=\"experiments/mlds2017-fall-a4-comics/reference_assets/LICENSE-thtang.txt\">Apache-2.0 授權全文</a>。</p>"
+    },
+    {
+      "id": "historical-generator-shapes",
+      "title": "這份公開權重，從 123×1×1 開始長",
+      "html": "<p>歷史模型把 100 維雜訊與 23 維條件直接接起來，所以輸入是 123×1×1。這和主實驗先把條件投影到 16 維的做法不同；換權重時，層的形狀必須跟著原模型走。</p><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-labelledby=\"a4-historical-shapes\"><table><caption id=\"a4-historical-shapes\">歷史 generator 的實際張量形狀，略去 batch 維</caption><thead><tr><th scope=\"col\">位置</th><th scope=\"col\">輸出形狀</th><th scope=\"col\">運算</th></tr></thead><tbody><tr><th scope=\"row\">輸入串接</th><td>123×1×1</td><td>100 維 z + 23 維條件</td></tr><tr><th scope=\"row\">deconv1</th><td>512×4×4</td><td>kernel 4，stride 1，padding 0</td></tr><tr><th scope=\"row\">deconv2</th><td>256×8×8</td><td>kernel 4，stride 2，padding 1</td></tr><tr><th scope=\"row\">deconv3</th><td>128×16×16</td><td>kernel 4，stride 2，padding 1</td></tr><tr><th scope=\"row\">deconv4</th><td>64×32×32</td><td>kernel 4，stride 2，padding 1</td></tr><tr><th scope=\"row\">deconv5</th><td>3×64×64</td><td>kernel 4，stride 2，padding 1</td></tr></tbody></table></div><p>前四層後面接 BatchNorm 與斜率 0.2 的 LeakyReLU；最後一層經過 <code>tanh(x)/2+0.5</code>，像素範圍是 0～1。第一層從 1×1 變成 4×4，之後每層把邊長加倍。可以用轉置卷積的尺寸公式核對：</p><div class=\"equation\">\\[H_{\\rm out}=(H_{\\rm in}-1)s-2p+k\\]</div><p>這裡 dilation=1、output_padding=0，因此 4×4 輸入代入 stride=2、padding=1、kernel=4，得到 (4−1)×2−2+4=8。Notebook 直接掛上 forward hooks，印出的每一層都能和表格對照。推論時使用 <code>eval()</code>，讓 BatchNorm 使用儲存的 running statistics。</p><p class=\"source-note\">來源：<a href=\"experiments/mlds2017-fall-a4-comics/reference_assets/original_generate.py\">原 generate.py</a>；<a href=\"experiments/mlds2017-fall-a4-comics/historical_reference.py\">CPU port</a> 與 Notebook 的 forward hooks。</p>"
+    },
+    {
+      "id": "historical-fixed-noise-grid",
+      "title": "同一欄往下看，才知道文字改了什麼",
+      "html": "<p>下面四列沿用官方測試檔：藍髮藍眼、藍髮綠眼、藍髮紅眼、綠髮藍眼。五欄是五份固定雜訊。先看第一欄前三列，眼睛由藍、綠轉成偏紅紫，頭髮大致維持藍色；再看第四列，頭髮變綠，臉的朝向還相近。</p><figure><a href=\"assets/experiments/mlds2017-fall-a4-comics/historical-01-checkpoint-100.png\"><img src=\"assets/experiments/mlds2017-fall-a4-comics/historical-01-checkpoint-100.png\" width=\"1485\" height=\"1187\" alt=\"歷史 checkpoint 100 的四種文字、五份固定雜訊；每欄共用雜訊\" loading=\"lazy\" decoding=\"async\"></a><figcaption>上下比較同一欄，觀察文字造成的變化；左右比較同一列，觀察同一組顏色能畫出哪些不同人物。第四欄常被瀏海遮住眼睛，眼色就較難判讀。</figcaption></figure><p>這張圖也能幫你決定評分方式。髮色可以看大片頭髮，眼色需要瞳孔可見；臉被瀏海遮住、眼睛被裁掉或五官偏移時，先把它記到結構與可見度，再判斷剩下可見的顏色。把四種文字都展示出來，比從每題挑一張最好看的圖更容易找出模型的習慣。</p><p class=\"source-note\">來源：<a href=\"experiments/mlds2017-fall-a4-comics/reference_outputs/results.json\">兩份權重實測</a>；<a href=\"experiments/mlds2017-fall-a4-comics/historical_materials.py\">固定輸入與完整格子產生程式</a>。</p>"
+    },
+    {
+      "id": "historical-checkpoint-comparison",
+      "title": "換一份權重，人物變了，顏色反應也變了",
+      "html": "<p>把同樣四種文字、同樣五份雜訊送進 <code>_200</code>，就得到下圖。兩張格子以相同順序排列，能直接比較某一個條件與雜訊的結果。</p><figure><a href=\"assets/experiments/mlds2017-fall-a4-comics/historical-02-checkpoint-200.png\"><img src=\"assets/experiments/mlds2017-fall-a4-comics/historical-02-checkpoint-200.png\" width=\"1485\" height=\"1187\" alt=\"歷史 checkpoint 200 對相同四種文字與五份雜訊的生成格子\" loading=\"lazy\" decoding=\"async\"></a><figcaption>保留和上一張完全相同的輸入，逐格比較輪廓、髮絲、瞳孔與遮擋，再決定比較偏好的權重。</figcaption></figure><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-labelledby=\"a4-reference-l1\"><table><caption id=\"a4-reference-l1\">同一批輸入下的平均絕對像素差，像素範圍 0～1</caption><thead><tr><th scope=\"col\">權重檔名</th><th scope=\"col\">同文字、換雜訊</th><th scope=\"col\">同雜訊、換眼色</th><th scope=\"col\">同雜訊、換髮色</th></tr></thead><tbody><tr><th scope=\"row\">_100</th><td>0.229457</td><td>0.059867</td><td>0.113359</td></tr><tr><th scope=\"row\">_200</th><td>0.242851</td><td>0.042285</td><td>0.079171</td></tr></tbody></table></div><p>眼睛佔畫面的小區域，所以換眼色的全圖平均差通常較小。表格量的是影像改變的幅度；要判斷指定顏色是否畫對，就回到圖中的瞳孔與頭髮。主實驗張量的範圍是 −1～1，若把兩邊像素差放在同一張表，先把主實驗差值除以 2。</p><p>這批實測中，同輸入重跑，以及整批／逐張推論的最大逐值差都是 0。這讓我們可以把看到的差別歸到輸入條件與權重，而不受本次推論批次排列影響。</p><p class=\"source-note\">來源：<a href=\"experiments/mlds2017-fall-a4-comics/reference_outputs/results.json\">兩份權重實測</a>；<a href=\"experiments/mlds2017-fall-a4-comics/historical_materials.py\">L1 定義與兩份權重的相同輸入</a>。</p>"
+    },
+    {
+      "id": "historical-three-by-three",
+      "title": "九個顏色組合，讓條件糾纏現形",
+      "html": "<p>固定同一份雜訊，把三種髮色排成列、三種眼色排成欄。每次橫向移動，只改眼色；每次縱向移動，只改髮色。這樣就能直接問：改眼色時，頭髮會跟著換嗎？改髮色時，眼色還留得住嗎？</p><figure><a href=\"assets/experiments/mlds2017-fall-a4-comics/historical-03-color-grid.png\"><img src=\"assets/experiments/mlds2017-fall-a4-comics/historical-03-color-grid.png\" width=\"1282\" height=\"1231\" alt=\"同一份雜訊下，三種髮色乘上三種眼色的九格生成圖\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每列固定髮色，每欄固定眼色。除了顏色，也留意嘴型、臉部角度與髮型會跟著變多少。</figcaption></figure><p>文字指定的是顏色，網路學到的卻是整張圖的統計關係：例如某種眼色在資料裡常伴隨特定髮型，改眼色時也可能把髮型一起帶走。要改善這種連動，可以先從資料頻率、條件平衡抽樣與更直接的屬性判斷著手，並用同一套九格重新比較。</p><p class=\"source-note\">來源：<a href=\"experiments/mlds2017-fall-a4-comics/reference_outputs/results.json\">兩份權重實測</a> 與 historical_materials.py 的 color_grid；Reed 等人論文的條件控制與 style／content 分析。</p>"
+    },
+    {
+      "id": "historical-interpolation-and-ganint",
+      "title": "插值的兩條路：換人物，或慢慢換條件",
+      "html": "<p>上列把雜訊從 z₁ 線性移到 z₂，藍髮紅眼保持固定；下列固定雜訊，把髮色由藍移到綠，紅眼保持固定。t=0.5 的髮色向量會在藍、綠兩格各放 0.5，眼色的紅仍放 1。</p><figure><a href=\"assets/experiments/mlds2017-fall-a4-comics/historical-04-interpolation.png\"><img src=\"assets/experiments/mlds2017-fall-a4-comics/historical-04-interpolation.png\" width=\"1871\" height=\"583\" alt=\"上列固定文字插值雜訊，下列固定雜訊插值藍髮到綠髮條件\" loading=\"lazy\" decoding=\"async\"></a><figcaption>沿著上列看人物與姿態如何改變；沿著下列看髮色改變時，哪些臉部特徵保留、哪些一起移動。</figcaption></figure><div class=\"equation\">\\[z_t=(1-t)z_1+tz_2\\]</div><div class=\"equation\">\\[c_t=(1-t)c_1+tc_2\\]</div><p>Reed 等人的圖 8 也用這兩條路檢查模型：左側固定雜訊，插值兩句描述；右側固定文字，插值兩份雜訊。藍鳥慢慢轉紅鳥時，能觀察顏色與外形怎麼過渡。</p><figure><a href=\"assets/references/mlds2017-fall-a4-comics/reed-figure8.webp\"><img src=\"assets/references/mlds2017-fall-a4-comics/reed-figure8.webp\" width=\"729\" height=\"444\" alt=\"Reed 圖八：左邊插值文字描述，右邊插值雜訊向量\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左側每列文字端點不同、雜訊固定；右側每列共用一句文字、雜訊逐步改變。這與本篇的兩列對照使用相同的觀察方式。</figcaption></figure><p>GAN-INT 更進一步，會把插值後的文字 embedding 放進 G 的訓練目標，鼓勵中間條件也能產生合理圖片。論文用兩個 embedding 的平均，也就是 β=0.5；由於插值條件沒有對應的真實圖片，這一項直接用來訓練 G。本篇上面的格子則是在既有權重上做輸入插值，重現它在中間位置的行為。</p><p class=\"source-note\">來源：<a href=\"sources/papers/mlds2017-hw3-reed2016v2.pdf#page=5\">Reed 等人，第 5 頁 4.3</a> 與 <a href=\"sources/papers/mlds2017-hw3-reed2016v2.pdf#page=8\">第 8 頁圖 8</a>；historical_materials.py。</p>"
+    },
+    {
+      "id": "historical-partial-condition",
+      "title": "只有紅髮、沒有眼色，原版選哪一種？",
+      "html": "<p>公開原版的推論程式支援只給一種屬性。它先從訓練資料計數，找出已知顏色最常搭配的另一種顏色，再交給模型。例如紅髮配紅眼有 223 筆、配藍眼有 112 筆，因此 <code>red hair</code> 被補成 <code>red hair red eyes</code>；黑眼最常搭配黑髮，共 141 筆。</p><figure><a href=\"assets/experiments/mlds2017-fall-a4-comics/historical-05-partial-conditions.png\"><img src=\"assets/experiments/mlds2017-fall-a4-comics/historical-05-partial-conditions.png\" width=\"1650\" height=\"1110\" alt=\"紅髮補成紅眼、黑眼補成黑髮；第三列使用眼色在前的紫髮水藍眼描述\" loading=\"lazy\" decoding=\"async\"></a><figcaption>前兩列演示缺少屬性的補齊，第三列檢查詞序反轉。每欄共用相同雜訊，方便看出條件與人物外觀的連動。</figcaption></figure><p>把補齊前的文字和完整條件分別送進同一份模型，15 張結果的最大逐值差全部為 0。補齊是在解析文字時完成，之後用的仍是同一份 23 維條件向量。這也解釋了為什麼只給紅髮時，每個雜訊樣本都使用同一個眼色條件。</p><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-labelledby=\"a4-partial-conditions\"><table><caption id=\"a4-partial-conditions\">歷史入口實際解析結果</caption><thead><tr><th scope=\"col\">輸入</th><th scope=\"col\">解析後的條件</th></tr></thead><tbody><tr><th scope=\"row\">red hair</th><td>red hair red eyes</td></tr><tr><th scope=\"row\">black eyes</th><td>black hair black eyes</td></tr><tr><th scope=\"row\">aqua eyes purple hair</th><td>purple hair aqua eyes</td></tr></tbody></table></div><p>主實驗的入口要求一個髮色加一個眼色；想跟著當年這份公開實作嘗試缺少條件，就使用 <code>historical_reference.py</code>。兩個入口在 README 裡各自列出，範例檔保留官方原來的四個完整條件。</p><p class=\"source-note\">來源：<a href=\"experiments/mlds2017-fall-a4-comics/reference_assets/original_generate.py\">原 generate.py</a>；<a href=\"experiments/mlds2017-fall-a4-comics/reference_assets/original-color-frequency.json\">原始搭配次數</a>；<a href=\"experiments/mlds2017-fall-a4-comics/reference_outputs/partial-conditions.json\">15 張推論實測</a>。</p>"
+    },
+    {
+      "id": "historical-source-settings",
+      "title": "報告、程式與權重，各自留下了哪一種設定",
+      "html": "<p>當年的公開作業保留了報告、訓練程式與兩份權重，三者的設定並不完全相同。讀這類專案時，把每個說法接回出處，才知道重跑的是哪一條路。</p><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-labelledby=\"a4-history-source-settings\"><table><caption id=\"a4-history-source-settings\">本次完整讀過的歷史來源</caption><thead><tr><th scope=\"col\">來源</th><th scope=\"col\">寫下的設定</th><th scope=\"col\">講義採用方式</th></tr></thead><tbody><tr><th scope=\"row\">五頁 report.pdf</th><td>250 epochs；報告比較 D:G=1:1、1:3，偏好 1:3；六倍資料增強</td><td>說明作者報告中的實驗與觀察。</td></tr><tr><th scope=\"row\">公開 train.py</th><td>300 epochs；每次 D 更新後做 5 次 G；Adam 0.0002，β=(0.5,0.999)</td><td>程式行為依實際迴圈與參數解讀。</td></tr><tr><th scope=\"row\">公開 generate.py</th><td>載入檔名帶 _100 的權重；5 份預先選出的 z；每題 5 張</td><td>保留原架構，改成可在 CPU 上重現的入口。</td></tr><tr><th scope=\"row\">本篇歷史 Notebook</th><td>載入 _100 與 _200；seed 20171214 新抽 5 份 z；完整格子</td><td>固定輸入比較兩份現成權重。</td></tr></tbody></table></div><p>權重名稱保留原來的 <code>_100</code>、<code>_200</code>。公開程式的存檔條件與報告的訓練敘述有版本差異，因此圖表用實際檔名識別模型。主實驗則另有完整記錄的 4,000 次 D 更新設定，讀兩套結果時可以清楚對上各自的來源。</p><p>原 train.py 的 D 使用四項 BCE：真圖配正確文字為正例，假圖配正確文字、真圖配錯誤文字、錯誤真圖配正確文字為負例。主實驗改用三項 least-squares，真圖、假圖與錯配文字的權重分別是 ½、¼、¼。這個差異也要列進比較表，才能解釋兩份實作為何有不同的 loss 尺度。</p><p class=\"source-note\">來源：<a href=\"experiments/mlds2017-fall-a4-comics/reference_assets/original_report.pdf\">原報告第 1–5 頁</a>；<a href=\"experiments/mlds2017-fall-a4-comics/reference_assets/original_train.py\">原 train.py</a>；<a href=\"experiments/mlds2017-fall-a4-comics/reference_assets/original_generate.py\">原 generate.py</a>；主實驗 train.py。</p>"
+    },
+    {
+      "id": "historical-run-command",
+      "title": "把四行文字送進模型，拿回二十張圖",
+      "html": "<p>在實驗資料夾開啟終端機後，可以直接執行以下指令。它讀取官方範例檔，保留題號，對每一行產生五張 64×64 JPEG。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"重現歷史模型的產圖指令\"><code>python historical_reference.py sample_testing_text.txt --checkpoint 100 --seed 20171214 --output reference_outputs/my-samples</code></pre><p>第一題會產生 <code>sample_1_1.jpg</code> 到 <code>sample_1_5.jpg</code>，第四題則是 <code>sample_4_1.jpg</code> 到 <code>sample_4_5.jpg</code>。Notebook 真的呼叫了這個命令列入口，讀回 20 個檔案，確認每張都是 64×64。</p><p>若要比較 <code>_200</code>，把 <code>--checkpoint 100</code> 改成 <code>--checkpoint 200</code>，並換一個輸出資料夾。保留 seed 與文字，就能把檔名一一對齊。想重做本章所有格子，執行 <code>python historical_materials.py</code>；缺少條件的格子由 <code>python partial_condition_materials.py</code> 產生。</p><p>要練習改一項再觀察結果，可以先把第一行換成 <code>1,aqua eyes purple hair</code>，保持其餘三行。再換另一組 seed，觀察同一個 checkpoint 對眼睛可見度、髮色與臉部方向的影響。</p><p class=\"source-note\">來源：<a href=\"experiments/mlds2017-fall-a4-comics/historical_reference.py\">歷史模型 CLI</a>；<a href=\"experiments/mlds2017-fall-a4-comics/reference_outputs/notebook-execution.json\">完整 Notebook 執行紀錄</a>。</p>"
+    }
+  ],
+  "insertions": {
+    "reed-conditioning-picture": "after condition-both-networks",
+    "negative-sampling-collisions": "after three-pairs",
+    "freeze-d-gradient-example": "after alternating-updates",
+    "logistic-vs-ls-gradient": "after least-squares",
+    "weighted-equilibrium-score": "after controlled-training",
+    "lsgan-label-conventions": "after least-squares",
+    "historical-reference-entry": "after main experiment evaluation sections",
+    "remaining_historical_sections": "immediately after historical-reference-entry"
+  },
+  "sources": [
+    {
+      "id": "comic2017-thtang",
+      "title": "thtang — 2017 A4 原程式、兩份 generator 權重與五頁報告",
+      "url": "https://github.com/thtang/ADLxMLDS2017/tree/master/hw4",
+      "year": 2017,
+      "kind": "code",
+      "local_path": "experiments/mlds2017-fall-a4-comics/reference_assets",
+      "read": "README、train.py、generate.py、run.sh、sample_testing_text.txt 全文；report.pdf 全五頁文字與原尺寸圖片；原 encoder 與搭配計數；兩份權重實際推論。"
+    }
+  ],
+  "notebook": "experiments/mlds2017-fall-a4-comics/historical-reference.ipynb",
+  "notebook_execution": {
+    "notebook": "historical-reference.ipynb",
+    "cells": 28,
+    "code_cells": 13,
+    "executed": 13,
+    "png_outputs": 7,
+    "errors": 0,
+    "elapsed_seconds": 9.58579899999313
+  },
+  "figures": [
+    "assets/experiments/mlds2017-fall-a4-comics/historical-01-checkpoint-100.png",
+    "assets/experiments/mlds2017-fall-a4-comics/historical-02-checkpoint-200.png",
+    "assets/experiments/mlds2017-fall-a4-comics/historical-03-color-grid.png",
+    "assets/experiments/mlds2017-fall-a4-comics/historical-04-interpolation.png",
+    "assets/experiments/mlds2017-fall-a4-comics/historical-05-partial-conditions.png",
+    "assets/experiments/mlds2017-fall-a4-comics/theory-01-negative-weighting.png",
+    "assets/references/mlds2017-fall-a4-comics/reed-figure2.webp",
+    "assets/references/mlds2017-fall-a4-comics/reed-figure8.webp"
+  ],
+  "modern_web_guidance": {
+    "guides": [
+      "responsive-table",
+      "html",
+      "accessibility"
+    ],
+    "full_read": "C:/Users/hpisj/AppData/Local/Temp/mwg-guide-3036-1795208905416.md",
+    "applied": [
+      "semantic row/column headers and captions",
+      "named focusable overflow containers for tables and code",
+      "actual image width/height, informative alt and explanatory figcaption",
+      "native links to full-resolution figures"
+    ]
+  }
+}

@@ -1,0 +1,673 @@
+{
+  "id": "mlds2017-imitation-bc-irl",
+  "title": "2017 模仿學習（一）：學生偏離以後，老師該教什麼？",
+  "topic": "基礎與訓練",
+  "summary": "從自駕車、Mario與學中文的手勢，走完BC、DAgger、IRL、structured perceptron和feature matching；附完整走廊實驗與逐步reward更新。",
+  "level": "進階",
+  "minutes": 155,
+  "prerequisites": [
+    "reinforcement-basics",
+    "backpropagation"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model",
+    "coding-agent"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "imitation2017-video",
+      "title": "MLDS 2017：Imitation Learning",
+      "year": 2017,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=rOho-2oJFeA",
+      "read": "全片0–4925.514秒14段gpt-transcribe全部閱讀；本篇對應0–約2800秒。248常規候選及150補充/嵌入候選全看。"
+    },
+    {
+      "id": "imitation2017-course",
+      "title": "MLDS 2017春季官方課表：6/9 Imitation Learning",
+      "year": 2017,
+      "kind": "website",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/mlds/2017-spring.php",
+      "read": "官方完整課表與該列PDF/PPTX對照"
+    },
+    {
+      "id": "imitation2017-slides",
+      "title": "IRL (v3)：官方投影片與講者備註",
+      "year": 2017,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2017/Lecture/IRL%20(v3).pdf",
+      "pdf": "sources/pdf/imitation2017-irl-v3.pdf",
+      "read": "39頁PDF、39張PPTX、10份講者notes全文；本篇重點1–17頁"
+    },
+    {
+      "id": "dagger2011",
+      "title": "A Reduction of Imitation Learning and Structured Prediction to No-Regret Online Learning",
+      "year": 2011,
+      "kind": "paper",
+      "url": "https://proceedings.mlr.press/v15/ross11a/ross11a.pdf",
+      "pdf": "sources/papers/math-imitation-dagger-ross11a.pdf",
+      "read": "全文9頁；第4頁Algorithm3.1與理論，第7頁Mario圖/結果親看"
+    },
+    {
+      "id": "abbeel2004",
+      "title": "Apprenticeship Learning via Inverse Reinforcement Learning",
+      "year": 2004,
+      "kind": "paper",
+      "url": "https://ai.stanford.edu/~ang/papers/icml04-apprentice.pdf",
+      "pdf": "sources/papers/imitation2017-abbeel2004.pdf",
+      "read": "全文8頁；第3–4頁特徵期望、max-margin、projection與policy mixture逐式核對"
+    },
+    {
+      "id": "ratliff2006",
+      "title": "Maximum Margin Planning",
+      "year": 2006,
+      "kind": "paper",
+      "url": "https://publications.ri.cmu.edu/storage/publications/pub_files/pub4/ratliff_nathan_2006_1/ratliff_nathan_2006_1.pdf",
+      "pdf": "sources/papers/imitation2017-maximum-margin-ratliff2006.pdf",
+      "read": "全文8頁；本篇使用第3–4頁loss-augmented objective與次梯度"
+    },
+    {
+      "id": "imitation2017-embedded-bc",
+      "title": "官方PPTX內嵌的學中文手勢片段",
+      "year": 2017,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=j2FSB3bseek",
+      "read": "PPTX內嵌完整43.240998秒；gpt-transcribe全文與每4秒候選幀"
+    },
+    {
+      "id": "imitation2017-companion",
+      "title": "模仿學習九組可重跑實驗",
+      "year": 2026,
+      "kind": "code",
+      "url": "experiments/imitation-2017/mechanisms.py",
+      "read": "完整Python實作與真實結果；本篇BC/DAgger、錯誤累積、IRL/MMP"
+    }
+  ],
+  "sections": [
+    {
+      "id": "course-map",
+      "title": "先看別人怎麼做，再決定要學什麼",
+      "html": "<p>教一台車開得像人，可以逐張畫面教它怎麼轉方向盤；也可以讓它從人的行車路線學出「靠右、少倒車、不要亂切」，再自己規劃動作。這兩種做法會碰到不同的資料問題。這篇先把直接模仿、DAgger 與 inverse reinforcement learning 接起來，下一篇再接 GAN。</p><p>原課是 <a href=\"https://speech.ee.ntu.edu.tw/~hylee/mlds/2017-spring.php\">MLDS 2017 春季 6 月 9 日 Imitation Learning</a>。本篇涵蓋原片開頭到約 46:40，保留自駕車、Mario、學中文連手勢都照抄，以及 structured perceptron 的逐步推導。原片後面的機器人與停車場例子放在第二篇；第三人稱、單次示範與多種技能放在第三篇。</p><p><a href=\"assets/downloads/imitation-learning-2017.zip\">下載完整跟做包</a>，或開啟 <a href=\"experiments/imitation-2017/imitation-learning-follow-along.ipynb\">Notebook</a>。走廊中的 BC／DAgger 和三個候選策略的 IRL 都能從頭重跑，後面每個數字都有對應的程式輸出。</p>"
+    },
+    {
+      "id": "what-is-given",
+      "title": "環境還在，缺的是一個好用的評分方法",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-000100.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-000100.webp\" alt=\"Imitation Learning：有專家示範，沒有給定 reward function\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>專家示範提供行為，環境提供互動；學習者要從中找出怎麼做。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=100s\">1:40</a>）</figcaption></figure><p>先把手上的東西列清楚：有一個可以互動的環境，也有專家做過的示範；任務的 reward function 沒有直接交給你。假如機器人動一下手臂，仍然能觀察手臂和物體接下來的位置。缺的是「這樣動得好不好」的明確分數。</p><p>Imitation learning 也常叫 learning from demonstration。課堂還介紹 apprenticeship learning 這個名字；部分文獻會用它專指從示範學 reward 的方法。讀論文時，先看它拿到什麼資料、實際在學什麼函數，名字才會落到具體操作。</p>"
+    },
+    {
+      "id": "reward-design",
+      "title": "光說「不要撞」還得回答一堆取捨",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-000240.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-000240.webp\" alt=\"模仿學習三種做法與手刻 reward 的問題\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>直接學行為、反推 reward、用 GAN 比較行為，都是為了把專家經驗放進學習。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=240s\">4:00</a>）</figcaption></figure><p>自駕車的 reward 要怎麼寫？撞牆、撞車、撞到人或狗，懲罰各是多少？為了避開一個目標可以偏離車道多遠？每個係數都在改變策略的取捨。把所有不喜歡的事情列成負分，還要決定它們彼此的尺度。</p><p>課堂用考試說明同一件事：只給「考到一百分」的目標，學習者可能找到出題者沒想教的捷徑，例如作弊。設計 reward 時，需要把真正想要的行為和可利用的漏洞一起考慮。專家的示範把許多取捨藏在實際選擇裡，於是我們嘗試從選擇反過來學。</p>"
+    },
+    {
+      "id": "bc-data",
+      "title": "把行車記錄切成一筆筆「看見什麼、做什麼」",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-000340.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-000340.webp\" alt=\"專家駕駛產生 observation-action 配對\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每個時間點記下駕駛看到的畫面與當下操作。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=340s\">5:40</a>）</figcaption></figure><figure><a href=\"assets/frames/rOho-2oJFeA/frame-000460.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-000460.webp\" alt=\"神經網路把觀測映射到專家動作\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這一步的訓練資料長得像一般監督式學習。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=460s\">7:40</a>）</figcaption></figure><p>Behavior cloning，簡稱 BC，做法很直接：錄下人開車時的觀測 \\(o_t\\)，以及那一刻的人類操作 \\(a_t^E\\)。把每一對 \\((o_t,a_t^E)\\) 當成訓練樣本，讓神經網路輸入畫面、輸出方向盤或動作機率。</p><p>專家可以是人，也可以是慢但可靠的搜尋程式。老師提到，小型棋類遊戲可以花很多時間窮舉出好動作，再把這些結果教給一個出手較快的模型。示範的來源改了，資料仍是「這個情境下，老師選這個動作」。</p>"
+    },
+    {
+      "id": "observation-state",
+      "title": "一張照片夠不夠，要看動作需要哪些資訊",
+      "html": "<p>影片有時交替使用 observation 與 state。做程式時可以先用 \\(o_t\\) 表示相機或感測器直接給的內容；用 \\(s_t\\) 表示足以描述決策狀況的狀態。以行車為例，同一張車前照片可能對應高速接近，也可能對應低速遠離，正確煞車量就會不同。</p><p>這時可以把數張連續影像、速度感測值或 recurrent network 的記憶加入輸入。所謂 Markov state，是給定目前狀態和動作後，預測未來不再需要額外歷史；把單張影像丟進更深的網路，資訊本身仍取決於輸入。後面的第三人稱模仿會用兩個時間點的影像，正好延續這個問題。</p>"
+    },
+    {
+      "id": "bc-objective",
+      "title": "BC 的 loss：把專家的動作機率拉高",
+      "html": "<p>離散動作可以用交叉熵：</p><p>\\[\\begin{gathered}L_{\\rm BC}(\\theta)\\\\=-\\frac1M\\sum_{i=1}^M\\log\\pi_\\theta(a_i^E\\mid o_i).\\end{gathered}\\]</p><p>如果某張畫面的正確動作是「向左」，loss 就會提高模型在那張畫面下選左的機率。連續方向盤角度則可用平方誤差 \\(\\frac1M\\sum_i\\|\\mu_\\theta(o_i)-a_i^E\\|^2\\)。這個選擇也帶著模型假設：平方誤差偏好條件平均；若同一情境容許左繞與右繞，平均成直走可能不好用，可以改用能表達多峰動作分布的策略。</p><p>每輪訓練仍是取 minibatch、算預測、算 loss、反向傳播、更新參數。真正特殊的地方在部署：模型自己的動作會改變下一筆輸入。</p>"
+    },
+    {
+      "id": "off-path",
+      "title": "一點偏差，就把自己帶到老師沒走過的地方",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-000520.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-000520.webp\" alt=\"學生的車偏離專家示範路線\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>專家常在路中央；學生偏出去後，接著遇到的畫面也跟著變。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=520s\">8:40</a>）</figcaption></figure><p>專家開車很穩，資料幾乎都是正常車道上的畫面。學生第一次轉得太少，車偏向邊緣；下一次需要的是「如何拉回來」，資料裡卻可能很少有這種情境。這不是把同一張考卷再做一次，而是第一次答案會改變下一題。</p><p>Mario 的例子更具體：高手會提早起跳，學生卻可能貼著障礙物卡住。若訓練資料只收高手順利過關的過程，模型就很少看過「已經貼到牆邊，現在如何脫困」。DAgger 原論文的 Mario 實驗也觀察到這種卡住的情況。<a href=\"https://proceedings.mlr.press/v15/ross11a/ross11a.pdf#page=7\">原論文第 7 頁</a>。</p>"
+    },
+    {
+      "id": "distribution-shift",
+      "title": "測試時的輸入分布，是學生自己走出來的",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-001120.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-001120.webp\" alt=\"策略改變會影響下一個 observation\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每一步動作都會把環境帶到下一個觀測，錯誤因此可能接著累積。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=1120s\">18:40</a>）</figcaption></figure><p>把時間 \\(t\\) 時遇到狀態的分布記成 \\(d_\\pi^t\\)。BC 主要在 \\(s\\sim d_{\\pi_E}^t\\) 的專家狀態上降低動作誤差；真正執行時，卻是在 \\(s\\sim d_{\\pi_\\theta}^t\\) 的學生狀態上選動作。兩個分布會因為之前的選擇而分開。</p><p>因此，單步測試準確率之外，還要實際跑完整 episode，看完成率、偏離後的恢復能力，以及失敗集中在哪些狀態。把一條軌跡拆成很多筆監督資料，方便了訓練；環境中的先後因果關係仍然存在。</p>"
+    },
+    {
+      "id": "error-compounding",
+      "title": "錯一次的代價，取決於後面能不能救回來",
+      "html": "<figure><a href=\"assets/experiments/imitation-2017/compounding.png\"><img src=\"assets/experiments/imitation-2017/compounding.png\" alt=\"相同單步錯誤率下，可恢復與不可恢復的期望壞步數\" width=\"1182\" height=\"659\" loading=\"lazy\" decoding=\"async\"></a><figcaption>藍線算完整的錯誤累積；綠線假設下一步就能恢復。橘虛線是小誤差近似，適用於 εT 很小的區段。（<a href=\"experiments/imitation-2017/results/results.json\">本次實際執行數值</a>）</figcaption></figure><p>先看一個能完全算清楚的模型。每個還沒出錯的時間點，第一次犯錯的機率是 \\(\\epsilon\\)；一旦犯錯，後面每一步都付出 1 的成本。長度 \\(T\\) 的期望壞步數是</p><p>\\[\n\\sum_{t=1}^T[1-(1-\\epsilon)^t]\\approx\\epsilon\\frac{T(T+1)}2.\n\\]</p><p>近似用了 \\((1-\\epsilon)^t\\approx1-t\\epsilon\\)，所以在 \\(\\epsilon T\\) 小時才貼近精確值。若每次錯誤只影響當下一步，下一步便恢復，期望成本就是 \\(T\\epsilon\\)。這個差別告訴我們，除了減少犯錯，學會「犯錯後怎麼辦」也很有價值。</p><p>DAgger 論文把這件事寫成 worst-case 的 BC \\(O(T^2\\epsilon)\\)，以及在相應 no-regret 與誤差條件下的 \\(O(uT\\epsilon)\\)：\\(u\\) 衡量一次錯動作加上之後交給專家補救的額外成本。若任務本來就很難挽回，\\(u\\) 也可能隨 \\(T\\) 增加。<a href=\"https://proceedings.mlr.press/v15/ross11a/ross11a.pdf#page=4\">原論文第 3–4 頁</a>。</p>"
+    },
+    {
+      "id": "dagger-start",
+      "title": "DAgger 先讓學生開一段",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-000580.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-000580.webp\" alt=\"讓專家標註學生會看到的狀態\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>新資料要涵蓋學生會遇到的處境。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=580s\">9:40</a>）</figcaption></figure><figure><a href=\"assets/frames/rOho-2oJFeA/frame-000620.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-000620.webp\" alt=\"初始學生策略走出綠色軌跡\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先用目前的策略與環境互動，記錄實際走過的位置。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=620s\">10:20</a>）</figcaption></figure><p>DAgger 是 Dataset Aggregation。先拿原本的專家資料訓練出 \\(\\hat\\pi_1\\)，接著真的讓 \\(\\hat\\pi_1\\) 跑。這一輪的目的，是蒐集學生會把自己帶到的狀態，包括偏離正常路線之後的狀態。</p><p>學習初期也可以混合專家與學生控制：以 \\(\\beta_i\\) 的機率用專家動作，其他時候用學生動作，形成 \\(\\pi_i=\\beta_i\\pi_E+(1-\\beta_i)\\hat\\pi_i\\)。隨著迭代把 \\(\\beta_i\\) 降低，資料就越貼近學生自己執行時的情況。</p>"
+    },
+    {
+      "id": "dagger-query",
+      "title": "學生到了哪裡，就請專家回答那一題",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-000700.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-000700.webp\" alt=\"專家在學生軌跡上的三個位置給出動作標籤\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>位置由學生走出來，正確動作由專家提供。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=700s\">11:40</a>）</figcaption></figure><p>假設學生把車開到快壓線的位置。此時詢問專家：「如果現在由你開，你會怎麼轉？」把這個狀態與專家答案加入新資料。標籤的動作可以和剛才學生真的做過的動作不同。</p><p>可以同步讓專家提供建議，也可以先錄下學生走過的狀態，再離線請專家標註。關鍵是專家回答的是學生遇到的情境。若只把學生自己的動作當標籤，模型就會反覆學到自己的舊錯誤。</p>"
+    },
+    {
+      "id": "dagger-aggregate",
+      "title": "把舊資料留下，再一起重訓",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-000780.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-000780.webp\" alt=\"用新增標註訓練下一個策略\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>新增資料補足學生的盲點，既有專家資料也繼續保留。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=780s\">13:00</a>）</figcaption></figure><figure><a href=\"assets/figures/imitation-2017/dagger-algorithm.webp\"><img src=\"assets/figures/imitation-2017/dagger-algorithm.webp\" alt=\"DAgger Algorithm 3.1：蒐集、標註、聚合、重訓與驗證選模\" width=\"729\" height=\"465\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原始演算法明寫 D←D∪Dᵢ，並在最後從迭代得到的策略中選驗證表現最好的。（<a href=\"https://proceedings.mlr.press/v15/ross11a/ross11a.pdf#page=4\">原論文第 4 頁</a>）</figcaption></figure><p>第 \\(i\\) 輪拿到新資料 \\(D_i\\) 後，做 \\(D\\leftarrow D\\cup D_i\\)，再以整份聚合資料訓練 \\(\\hat\\pi_{i+1}\\)。保留舊資料，能讓新學到的恢復動作和原本的正常操作一起進入訓練。</p><p>接著換新策略收下一批狀態，再問專家，再聚合。原論文的一個簡單安排是第一輪全用專家，之後全用學生；最後回傳在 validation 上最好的策略。下面的跟做程式也保留各輪候選模型，先以驗證集選擇，再跑獨立測試集。</p>"
+    },
+    {
+      "id": "dagger-cost",
+      "title": "多問的專家標籤，要花在學生的盲點上",
+      "html": "<p>課堂拿學開車開玩笑：老師如果坐在失控的學生車上，可能會想先下車。實際系統可以用模擬器、接管控制、離線影像標註或旁邊的操作介面，安排專家介入的方式。要看的是哪些狀態能安全取得、專家能否在那些狀態給出可靠答案。</p><p>DAgger 的資料成本也很明確：每輪都可能需要新標籤。如果原本的專家是一個很慢的規劃器，可以離線多算一些學生常出錯的狀態；如果是人，則要記錄詢問次數與每次標註的工作量。後面的 GAIL 會走另一條路，用固定專家資料反覆和新生成的學生軌跡比較。</p>"
+    },
+    {
+      "id": "copying-gesture",
+      "title": "學中文，結果連老師的手勢也學走了",
+      "html": "<figure><a href=\"assets/figures/imitation-2017/embedded-1-012.webp\"><img src=\"assets/figures/imitation-2017/embedded-1-012.webp\" alt=\"官方內嵌喜劇片段：老師示範中文時同時做出手勢\" width=\"640\" height=\"360\" loading=\"lazy\" decoding=\"async\"></a><figcaption>學生同時看見語句與手勢，兩者都可能被當成要學的內容。（<a href=\"https://www.youtube.com/watch?v=j2FSB3bseek&amp;t=12s\">官方 PPTX 內嵌影片 0:12</a>）</figcaption></figure><figure><a href=\"assets/figures/imitation-2017/embedded-1-024.webp\"><img src=\"assets/figures/imitation-2017/embedded-1-024.webp\" alt=\"學生把手勢當成語句的一部分\" width=\"640\" height=\"360\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這個笑點接到下一張投影片：示範裡哪些細節與任務真正有關？（<a href=\"https://www.youtube.com/watch?v=j2FSB3bseek&amp;t=24s\">官方 PPTX 內嵌影片 0:24</a>）</figcaption></figure><p>老師播放的喜劇片段裡，Sheldon 跟著 Howard 學中文，把示範時的手勢也一起照做。對學生來說，語音和手勢都出現在同一筆資料裡；如果沒有人說哪些部分與任務有關，它就可能把兩者都當成目標。</p><p>這個例子對機器學習很貼切：資料裡同時出現的東西，可能是完成任務的關鍵，也可能只是示範者的習慣。官方講者備註還用敲釘子時的眨眼、搔癢來說明：若目標是把釘子敲進去，學習方法應設法抓住會影響這個結果的行為。</p>"
+    },
+    {
+      "id": "capacity-loss",
+      "title": "模型容量有限時，學得很像也可能學錯重點",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-000920.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-000920.webp\" alt=\"一種模型說話正確手勢錯，另一種手勢正確說話錯\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>如果 loss 把所有模仿細節等量加總，模型可能把容量花在不重要的輸出。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=920s\">15:20</a>）</figcaption></figure><p>假設模型只能學好一部分。一個模型話說對了、手勢沒跟上；另一個手勢很像、內容卻說錯。如果訓練 loss 只是把兩種誤差直接相加，哪個比較好就取決於權重。以「學會說中文」這個任務來看，我們顯然更在意語音和語意。</p><p>可以人工調整各項 loss 權重，但複雜任務的相關性常很難預先寫清楚。IRL 的方向是先學一個能解釋專家取捨的 reward，再讓策略找出達成這個目標的動作。這個 reward 學得好不好，仍要看它對不同情境與候選行為的排序。</p>"
+    },
+    {
+      "id": "irl-reverse",
+      "title": "把強化學習的箭頭倒過來",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-001200.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-001200.webp\" alt=\"正向強化學習：reward 與環境動態產生策略\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先知道怎麼評分，再搜尋好的行動規則。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=1200s\">20:00</a>）</figcaption></figure><figure><a href=\"assets/frames/rOho-2oJFeA/frame-001400.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-001400.webp\" alt=\"Inverse RL 從專家策略與軌跡反推 reward\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>現在專家的行為已知，反過來找一個能解釋它的評分方法。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=1400s\">23:20</a>）</figcaption></figure><figure><a href=\"assets/frames/rOho-2oJFeA/frame-001440.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-001440.webp\" alt=\"用推得的 reward 再訓練自己的策略\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>學到 reward 後，再透過環境互動找到可執行的策略。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=1440s\">24:00</a>）</figcaption></figure><p>正向 RL 的輸入是 reward 與環境，輸出是能拿高分的策略。Inverse reinforcement learning，簡稱 IRL，課堂也介紹 inverse optimal control、inverse optimal planning 這兩個名稱。IRL 從專家的策略或示範軌跡出發，找出一個 reward，讓這些示範行為看起來值得選。</p><p>接著把學到的 reward 交給 RL，訓練自己的策略。整個流程有兩個學習對象：reward 決定怎麼評分，policy 決定怎麼行動。把它們寫成不同變數，後面的交替更新就不容易混亂。</p>"
+    },
+    {
+      "id": "simple-goal-complex-policy",
+      "title": "目標可能一句話，動作規則卻有很多種",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-001540.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-001540.webp\" alt=\"簡單 reward 可能對應複雜 policy\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>用一個較簡潔的目標，整理大量看似不同的行為。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=1540s\">25:40</a>）</figcaption></figure><p>課堂用「每多活一秒加一分」做假想例子。這個 reward 很短，為了多活一點，策略卻可能需要吃東西、避開危險、休息，以及因情境而異的許多行動。簡單評分可以產生複雜行為，所以 reward 有時比完整策略更容易描述。</p><p>敲釘子的例子也一樣：目標可以放在釘子的結果，策略才去決定握槌、揮槌和調整角度。若特徵或模型把無關習慣誤當成高分線索，IRL 也會學偏；好的示範覆蓋與 reward 表達能力，決定這個目標描述能解釋哪些行為。</p>"
+    },
+    {
+      "id": "trajectory-return",
+      "title": "先把一整段行為的分數寫清楚",
+      "html": "<p>一條軌跡可寫成 \\(\\tau=(s_1,a_1,\\ldots,s_T,a_T)\\)。本段沿用原課，先不加折扣：</p><p>\\[\\begin{gathered}R(\\tau)=\\sum_{t=1}^{T}r(s_t,a_t),\\\\\\bar R(\\pi)=\\mathbb E_{\\tau\\sim P_\\pi}[R(\\tau)].\\end{gathered}\\]</p><p>同一策略可以產生很多條軌跡：策略可能抽樣動作，環境或對手也可能有隨機反應。因此要比較策略，用的是期望總分 \\(\\bar R(\\pi)\\)，而不是剛好某一次的好運。若後面使用折扣 \\(\\gamma\\)，會把它明寫進加總；這裡先保留投影片的原式。</p>"
+    },
+    {
+      "id": "forward-rl-loop",
+      "title": "reward 固定時，RL 先解這個問題",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-001660.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-001660.webp\" alt=\"用 N 條軌跡估計策略的期望總分\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每條軌跡先把時間上的 reward 加總，再對 N 次互動取平均。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=1660s\">27:40</a>）</figcaption></figure><p>給定 \\(r\\) 後，初始化策略 \\(\\pi\\)，用它與環境互動 \\(N\\) 次，得到 \\(\\tau^1,\\ldots,\\tau^N\\)。期望回報的 Monte Carlo 估計是</p><p>\\[\n\\bar R(\\pi)\\approx\\frac1N\\sum_{n=1}^N R(\\tau^n).\n\\]</p><p>接著更新 policy 讓這個值增加，再用更新後的 policy 收資料。課堂把最好的策略寫成 \\(\\hat\\pi=\\arg\\max_\\pi\\bar R(\\pi)\\)。實際用神經網路和有限互動訓練時，內層找到的通常是目前訓練預算下的候選策略。IRL 外層每換一次 reward，這個內層問題就跟著改變。</p>"
+    },
+    {
+      "id": "expert-inequality",
+      "title": "反推 reward，就是解釋專家為什麼值得選",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-001800.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-001800.webp\" alt=\"要求專家在 reward 下優於其他候選策略\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>reward 的參數要讓專家行為具有高期望回報。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=1800s\">30:00</a>）</figcaption></figure><p>現在把專家 \\(\\pi_E\\) 視為好策略，想找出能支持這個選擇的 reward。理想的最佳性條件是</p><p>\\[\\begin{gathered}\\bar R_w(\\pi_E)\\geq\\bar R_w(\\pi),\\\\\\text{對所有候選 }\\pi.\\end{gathered}\\]</p><p>影片用嚴格的大於號傳達「讓專家比較好」。如果兩個策略同樣好，就需要允許等號。只有有限示範時，專家的特徵期望也是由樣本估出來的；示範若含次佳行為，可以使用容許違反約束的目標，而非要求每一條示範都嚴格勝過所有可能行為。</p><p>老師用「先看偶像做了什麼，再訂出支持那些選擇的評分標準」來比喻這個方向：先給定行為，再找能解釋它的價值排序。寫成演算法，就是讓專家在學到的 reward 下取得高回報。<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=1800s\">原課 30:00 起的比喻</a>。</p>"
+    },
+    {
+      "id": "structured-mapping",
+      "title": "把 policy 當成一個很大的輸出答案",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-002020.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-002020.webp\" alt=\"IRL 與 structured learning 的訓練、推論對照\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>Structured learning 學會替完整輸出打分；IRL 學會替完整策略的期望行為打分。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=2020s\">33:40</a>）</figcaption></figure><table><thead><tr><th>Structured learning</th><th>這裡的 IRL</th></tr></thead><tbody><tr><td>輸入 x</td><td>固定的任務與環境情境</td></tr><tr><td>完整輸出 y</td><td>一個策略 π</td></tr><tr><td>分數 F_w(x,y)</td><td>期望總 reward R̄_w(π)</td></tr><tr><td>正確標籤 yᴱ</td><td>專家策略 πᴱ 的示範</td></tr><tr><td>推論 argmax_y F_w(x,y)</td><td>RL 內層 argmax_π R̄_w(π)</td></tr></tbody></table><p>Structured learning 的輸出可以是一整句話、一棵樹或一條路徑。與其逐格判斷對錯，可以先給完整答案一個分數，再挑分數最高的答案。IRL 把「一整套行動規則」放到這個位置。</p><p>原課為了看清對應，把環境情境 \\(x\\) 略去，直接寫 \\(\\bar R_w(\\pi)\\)。一旦要跨不同地圖或目標做規劃，就要把各任務的情境重新放進特徵與推論問題。</p>"
+    },
+    {
+      "id": "perceptron",
+      "title": "先回想 structured perceptron 怎麼修正答案",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-002080.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-002080.webp\" alt=\"Structured perceptron：找最高分輸出，答錯就更新特徵差\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每次更新使用正確答案與當前模型偏好答案的特徵差。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=2080s\">34:40</a>）</figcaption></figure><p>令 \\(F_w(x,y)=w^\\top\\phi(x,y)\\)。對一筆資料 \\((x,y_E)\\)，先找</p><p>\\[\n\\hat y=\\arg\\max_y w^\\top\\phi(x,y).\n\\]</p><p>如果 \\(\\hat y\\neq y_E\\)，就更新</p><p>\\[\nw\\leftarrow w+\\eta[\\phi(x,y_E)-\\phi(x,\\hat y)].\n\\]</p><p>然後重新處理資料。課堂的停止條件是整輪沒有再更新權重。這個條件適合拿來理解可分情況的演算法；資料含互相衝突的標籤、或推論只有近似解時，可以設定訓練輪數並用驗證表現選模型。</p>"
+    },
+    {
+      "id": "gap-direction",
+      "title": "真正被拉高的是「專家減學生」的差距",
+      "html": "<p>先固定這次拿來比較的兩個特徵向量，令 \\(\\Delta\\phi=\\phi_E-\\phi_{\\hat y}\\)。更新 \\(\\Delta w=\\eta\\Delta\\phi\\) 後，兩者分數差增加</p><p>\\[\\begin{aligned}&\\Delta(F_E-F_{\\hat y})\\\\&=\\eta\\,\\Delta\\phi^\\top\\Delta\\phi\\\\&=\\eta\\|\\Delta\\phi\\|_2^2.\\end{aligned}\\]</p><p>投影片用「提高正確、降低錯誤」說明方向。精確地看，單獨一邊的分數可增可減。例如 \\(\\phi_E=(1,0)\\)、\\(\\phi_{\\hat y}=(2,1)\\)、\\(\\eta=1\\)，更新是 \\((-1,-1)\\)。專家分數少 1，學生分數少 3，所以差距增加 2。兩者的相對排序變得更有利於專家。</p><p>下一輪重新做 argmax，可能冒出另一個原本沒在比較的候選。這正是要持續推論與更新的原因。</p>"
+    },
+    {
+      "id": "linear-reward",
+      "title": "把每一步的特徵乘上同一組權重",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-002340.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-002340.webp\" alt=\"以 feature vector 與權重表示每步 reward\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一組 w 決定每種行為特徵值得加多少分。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=2340s\">39:00</a>）</figcaption></figure><p>先選線性的 reward：</p><p>\\[\nr_w(s,a)=w^\\top f(s,a).\n\\]</p><p>\\(f(s,a)\\) 可以包含前進距離、倒車距離、偏離車道的程度、曲率等；\\(w\\) 決定每一項的分數。特徵不必全是手刻，也可以由模型抽出；這一段把 \\(f\\) 固定，先看清楚權重如何學。</p><p>在固定狀態與動作下，\\(f(s,a)\\) 是一個向量，\\(r_w(s,a)\\) 是一個數值。把向量的每個分量都叫 reward，後面求和時就容易混淆。</p><p>老師也提到，有些論文只用狀態特徵 \\(f(s)\\)，讓 reward 只由所在狀態決定；加入動作的 \\(f(s,a)\\) 則能表達同一位置下轉向、煞車等操作的差別。你要學的取捨，需要能由選定的特徵表達出來。<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=2280s\">原課 38:00 附近</a>。</p>"
+    },
+    {
+      "id": "feature-expectation",
+      "title": "先沿時間加總，再對軌跡取平均",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-002440.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-002440.webp\" alt=\"將 w 移出期望與時間加總，留下策略的特徵期望 φ(π)\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>φ(π) 描述策略平均會累積哪些行為特徵。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=2440s\">40:40</a>）</figcaption></figure><p>把線性 reward 放進總回報：</p><p>\\[\\begin{aligned}&\\bar R_w(\\pi)\\\\&=\\mathbb E_{\\tau\\sim\\pi}\\sum_t w^\\top f(s_t,a_t)\\\\&=w^\\top\\phi(\\pi),\\\\&\\phi(\\pi)=\\mathbb E_{\\tau\\sim\\pi}\\sum_t f(s_t,a_t).\\end{aligned}\\]</p><p>取樣 \\(N\\) 條軌跡時：</p><p>\\[\n\\hat\\phi(\\pi)=\\frac1N\\sum_{n=1}^N\\sum_{t=1}^{T_n}f(s_t^n,a_t^n).\n\\]</p><p>每條軌跡先累積特徵，外面除的是軌跡數 \\(N\\)。原課比較的是平均一回合的總 reward。第 16 張投影片有一處把 \\(\\bar R\\) 的括號寫成 \\(\\theta\\)，講者當場改口為 \\(\\pi\\)；這裡也依照策略的定義寫。</p>"
+    },
+    {
+      "id": "length-normalization",
+      "title": "兩條不同長度的軌跡，三種平均會得到三個答案",
+      "html": "<p>第一條有兩步，每步特徵 \\((1,0)\\)；第二條有四步，每步特徵 \\((0,1)\\)。它們的總特徵分別是 \\((2,0)\\) 與 \\((0,4)\\)。</p><table><thead><tr><th>計算方式</th><th>本例結果</th><th>解讀</th></tr></thead><tbody><tr><td>各軌跡先加總，再平均</td><td>(1,2)</td><td>每回合平均累積特徵，對應本段 φ(π)</td></tr><tr><td>把六個 transition 全部平均</td><td>(1/3,2/3)</td><td>從資料池均勻抽一個時間點</td></tr><tr><td>每回合先算每步平均，再平均</td><td>(1/2,1/2)</td><td>每回合等權重的平均特徵比例</td></tr></tbody></table><p>長短不一時，這三種做法賦予軌跡的權重不同。後面課堂用 \\(D(\\tau)=\\frac1T\\sum_t d(s_t,a_t)\\) 表示平均判別分數，會明確保留那個 \\(1/T\\)。程式裡的 <code>irl_features()[\"normalizations\"]</code> 把三個值都算出來。</p>"
+    },
+    {
+      "id": "inner-rl",
+      "title": "最難的 argmax，在這裡變成一次強化學習",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-002500.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-002500.webp\" alt=\"structured prediction 的 argmax 對應 policy 的 argmax\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>給定 reward 權重後，要找能拿高分的 policy。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=2500s\">41:40</a>）</figcaption></figure><p>有了 \\(\\bar R_w(\\pi)=w^\\top\\phi(\\pi)\\)，structured perceptron 的推論就變成</p><p>\\[\n\\hat\\pi=\\arg\\max_\\pi w^\\top\\phi(\\pi).\n\\]</p><p>如果候選只有三個策略，把三個分數算出來就好；真實環境可能有無數神經網路策略，需要 RL 透過互動尋找高分行為。老師說「argmax can be an issue」，指的就是這個內層搜尋成本。</p><p>外層更新 reward 之後，原本最高分的策略可能不再最好。可以從目前策略繼續訓練，重新收集互動資料，再拿新結果回頭更新 reward。這個交替關係會一路接到下一篇的 GAIL。</p>"
+    },
+    {
+      "id": "irl-outer-loop",
+      "title": "一輪 IRL：改評分，再讓學生重新找路",
+      "html": "<figure><a href=\"assets/frames/rOho-2oJFeA/frame-002700.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-002700.webp\" alt=\"用專家與學生的平均特徵差更新 reward 權重\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>權重更新方向是 w←w+η(φᴱ−φπ)。原投影片箭頭方向經講者口頭更正。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=2700s\">45:00</a>）</figcaption></figure><figure><a href=\"assets/frames/rOho-2oJFeA/frame-002780.webp\"><img src=\"assets/frames/rOho-2oJFeA/frame-002780.webp\" alt=\"完整 IRL framework：專家、學生、reward 更新與 RL 更新\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>兩個更新分開做：reward 讓專家相對更有利；policy 尋找目前 reward 下的高分行為。（<a href=\"https://www.youtube.com/watch?v=rOho-2oJFeA&amp;t=2780s\">46:20</a>）</figcaption></figure><ol><li>從專家示範估計 \\(\\hat\\phi_E\\)，保留下來。</li><li>給目前權重 \\(w\\)，透過 RL 找到學生策略 \\(\\pi\\)，收集它的軌跡，估計 \\(\\hat\\phi(\\pi)\\)。</li><li>更新 \\(w\\leftarrow w+\\eta[\\hat\\phi_E-\\hat\\phi(\\pi)]\\)。</li><li>用新的 reward 再改進學生策略，接著重複。</li></ol><p>原課第 17 張的權重更新箭頭畫向右，講者說應該向左；上面用標準賦值方向寫清楚。若 reward 寫成 cost，通常採「越低越好」，對應的符號也要一起換，不能只把名稱換掉。</p>"
+    },
+    {
+      "id": "margin",
+      "title": "想讓錯得更多的答案輸得更多，就加 margin",
+      "html": "<p>Structured SVM 會再定義任務損失 \\(L(y_E,y)\\)：候選答案偏離專家越多，想要求的分數間隔就越大。對完整輸出做</p><p>\\[\\begin{gathered}y^*=\\arg\\max_y S_w(y),\\\\S_w(y)=w^\\top\\phi(y)+L(y_E,y).\\end{gathered}\\]</p><p>\\[\\begin{aligned}\\ell(w)&=\\max_y S_w(y)\\\\&\\quad-w^\\top\\phi(y_E)\\\\&\\quad+\\frac\\lambda2\\|w\\|^2.\\end{aligned}\\]</p><p>這個 argmax 刻意幫錯誤候選加上 loss bonus，搜尋最需要修正的競爭者。找到它後，次梯度是 \\(\\phi(y^*)-\\phi(y_E)+\\lambda w\\)，最小化時沿反方向更新。原課提到可換用 structured SVM；第二篇的 Maximum Margin Planning 就把這類做法放進路徑規劃。<a href=\"https://publications.ri.cmu.edu/storage/publications/pub_files/pub4/ratliff_nathan_2006_1/ratliff_nathan_2006_1.pdf#page=3\">Ratliff 等人原文第 3–4 頁</a>。</p>"
+    },
+    {
+      "id": "apprenticeship-bound",
+      "title": "特徵接近，怎麼連到總回報接近？",
+      "html": "<p>Abbeel 與 Ng 的 2004 年論文使用折扣特徵期望 \\(\\mu(\\pi)=\\mathbb E_\\pi\\sum_{t\\geq0}\\gamma^t f(s_t)\\)。如果真實 reward 也是這組特徵的線性組合 \\(r^*(s)=w^{*\\top}f(s)\\)，就有</p><p>\\[\\begin{aligned}&|V^\\pi-V^{\\pi_E}|\\\\&=|w^{*\\top}[\\mu(\\pi)-\\mu_E]|\\\\&\\leq\\|w^*\\|_2\\,\\|\\mu(\\pi)-\\mu_E\\|_2.\\end{aligned}\\]</p><p>論文把 \\(\\|w^*\\|_1\\leq1\\) 作為尺度條件，因此 \\(\\|w^*\\|_2\\leq1\\)。若特徵期望距離至多 \\(\\epsilon\\)，回報差也至多 \\(\\epsilon\\)。這裡每個條件都會影響結論：線性 reward 的特徵選擇、折扣，以及權重的尺度。</p><p>原方法可以保留多個學到的策略，再用它們的特徵期望凸組合靠近專家。這種 policy mixture 是一回合開始時先抽一個策略，整回合用它；若每一步重新抽策略，後續狀態分布會重新組合，特徵期望通常不再是同一個簡單凸組合。<a href=\"https://ai.stanford.edu/~ang/papers/icml04-apprentice.pdf#page=3\">原論文第 3–4 頁</a>。</p>"
+    },
+    {
+      "id": "reward-ambiguity",
+      "title": "同一套示範，可能有很多個說得通的 reward",
+      "html": "<p>在下面的三策略例子裡，\\(w=(0,0,1)\\)、\\((1,1,2)\\)、\\((0,0,10)\\) 都讓專家最好。觀察到專家選了什麼，會限制 reward 的排序；通常不足以唯一決定每一個係數。</p><p>例如固定長度 \\(T\\) 時，\\(r'=ar+b\\)、\\(a>0\\)，會把總回報改成 \\(aR+bT\\)，保留策略排序。若策略可以選擇提早結束，\\(bT\\) 就會隨長度改變，可能鼓勵拖延或提早結束。要比較「學到的偏好」時，先固定這些尺度與結束條件。</p><p>實作會用正則化、權重限制或其他先驗選出一個可用的 reward。最有用的檢查，是拿它去評分新路徑、訓練新策略，看看它是否仍支持想要的行為取捨。</p>"
+    },
+    {
+      "id": "corridor-setup",
+      "title": "跟做：用五個狀態看 BC 為何卡在原地",
+      "html": "<p>程式把車道偏移簡化成 \\(y\\in\\{-2,-1,0,1,2\\}\\)，動作是 \\(-1,0,+1\\)，下一步 \\(y'=y+a\\)。一旦到 \\(|y'|=3\\) 就失敗；從 \\(y=0\\) 撐過 60 步算完成。專家動作是 \\(-\\operatorname{sign}(y)\\)：偏左向右拉回、偏右向左拉回，中央則保持。</p><p>初始資料只有專家在中央的 60 筆標籤。學生使用各狀態的標籤頻率，未見過的狀態先選保持；每一步再用 15% 機率均勻抽三個動作。因為隨機抽樣仍有三分之一抽到原動作，所以正確動作的總機率是 90%，另外兩個各 5%。環境本身沒有額外擾動。</p><pre><code>p[state] = 0.85 * empirical_action_distribution + 0.15 / 3\nnext_offset = offset + action\nexpert_label = -np.sign(offset)</code></pre><p>BC 與 DAgger 的訓練、驗證、測試都使用這套相同的策略抽樣機制。BC 新增的標籤仍來自專家一路留在中央的軌跡；DAgger 的標籤則來自學生實際造訪的五種偏移狀態。</p>"
+    },
+    {
+      "id": "corridor-results",
+      "title": "同樣有失誤，學會回正後結果差很多",
+      "html": "<figure><a href=\"assets/experiments/imitation-2017/bc-dagger.png\"><img src=\"assets/experiments/imitation-2017/bc-dagger.png\" alt=\"BC 與 DAgger 的測試完成率、逐輪驗證及精確轉移遞推\" width=\"1634\" height=\"584\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每種方法測 2,000 回合，使用同一組抽樣亂數；每回合最長 60 步。（<a href=\"experiments/imitation-2017/results/results.json\">本次實際執行數值</a>）</figcaption></figure><table><thead><tr><th>方法</th><th>完成回合／2,000</th><th>完成率</th><th>由轉移機率精確算出的完成機率</th></tr></thead><tbody><tr><td>專家狀態上的 BC</td><td>1,084</td><td>54.2%</td><td>55.3210%</td></tr><tr><td>DAgger，驗證選第 1 輪</td><td>1,968</td><td>98.4%</td><td>98.4983%</td></tr></tbody></table><p>整個訓練跑八輪，每輪 50 回合，合計詢問 23,420 筆專家標籤；BC 比較組也取得相同標籤數。300 回合 validation 使用 seed 2018，最早並列最佳的是第 1 輪，當時已聚合 2,721 筆資料，驗證完成 297／300。正式 2,000 回合測試使用另一個 seed 2019。</p><p>BC 在五個狀態都傾向保持原偏移，所以誤轉一次後，會在偏移的位置停留，等下一次失誤再往邊緣走。DAgger 第一輪就收到了偏左、偏右時的正確標籤，開始主動回正。測試中兩者的單步抽樣機制完全相同，差別來自偏離後的動作規則。</p><p>所有逐步偏移、動作、專家標籤與完成旗標保存在 <code>corridor-test-rollouts.npz</code>。抽樣完成率和精確機率接近但有抽樣差；它們回答的是同一個明確的 60 步環境。</p>"
+    },
+    {
+      "id": "three-policy-run",
+      "title": "三個策略，兩次 reward 更新就能看懂整個迴圈",
+      "html": "<figure><a href=\"assets/experiments/imitation-2017/feature-irl.png\"><img src=\"assets/experiments/imitation-2017/feature-irl.png\" alt=\"三個候選策略的 reward 分數，及 structured hinge 的實際下降\" width=\"1634\" height=\"584\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖每輪重新做 argmax；右圖另跑有正則化的 margin 版本。（<a href=\"experiments/imitation-2017/results/results.json\">本次實際執行數值</a>）</figcaption></figure><p>令三個候選策略的特徵為 \\(\\phi_0=(2,0,0)\\)、\\(\\phi_1=(0,2,0)\\)、專家 \\(\\phi_E=(1,1,1)\\)。從 \\(w=0\\) 開始，argmax 平手選較小索引。</p><table><thead><tr><th>狀態</th><th>w</th><th>三個分數 (F₀,F₁,Fᴱ)</th><th>下一步</th></tr></thead><tbody><tr><td>初始</td><td>(0,0,0)</td><td>(0,0,0)</td><td>選到 0，更新 (−1,1,1)</td></tr><tr><td>第一次更新後</td><td>(−1,1,1)</td><td>(−2,2,1)</td><td>選到 1，再更新 (1,−1,1)</td></tr><tr><td>第二次更新後</td><td>(0,0,2)</td><td>(0,0,2)</td><td>專家最高，停止</td></tr></tbody></table><p>第一次更新解決候選 0，卻讓候選 1 變成最高分；第二次才把這兩個競爭者都壓到專家之下。這就是外層要反覆詢問內層 argmax 的理由。</p><p>margin 版本對兩個錯誤候選設 loss 1，專家設 0，使用 \\(\\lambda=0.1\\) 與 \\(0.2/\\sqrt t\\) 步長，實跑 400 次更新。最終分數約 \\((-0.009088,0.009088,1.019069)\\)，專家比最高錯誤候選高約 1.009981，超過要求的 margin 1。完整權重和次梯度歷程都在結果檔裡。</p>"
+    },
+    {
+      "id": "run-and-next",
+      "title": "從這裡接到 GAN：誰來學這個評分？",
+      "html": "<p>解壓跟做包後，在同一個目錄執行：</p><pre><code>python -m pip install -r requirements.txt\npython mechanisms.py --output results\npython figures.py --results results --figures figures</code></pre><p>Notebook 把資料生成、每種更新與結果圖拆開，能直接改走廊長度、抽樣機率、特徵或正則化係數。先看 <code>bc_dagger</code>、<code>compounding</code>、<code>irl</code> 三組輸出；後六組留給接下來兩篇。</p><p>現在可以把學習問題分清楚：有對應動作標籤時，BC 直接擬合；能持續詢問專家時，DAgger 補學生實際造訪的狀態；想從行為反推取捨時，IRL 在 reward 與 policy 之間交替更新。下一篇把「區分專家與學生」交給 discriminator，讓它提供策略學習的分數。</p><p>接著讀<a href=\"#lesson/mlds2017-imitation-gail\">模仿學習（二）：判別器怎麼教會 actor？</a>，再到<a href=\"#lesson/mlds2017-imitation-transfer-skills\">模仿學習（三）：換視角、看一次、再把技能分開</a>。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "這堂模仿學習課的基本設定，直接提供了什麼？",
+      "options": [
+        "所有可能策略的真實期望回報",
+        "專家示範，以及可取得互動結果的環境",
+        "每個狀態動作的正確 reward 數值"
+      ],
+      "answer": 1,
+      "explanation": "示範告訴我們專家如何行動；任務的評分方法要直接或間接從中學。"
+    },
+    {
+      "question": "BC 的一筆基本訓練資料是哪一種配對？",
+      "options": [
+        "學生執行後的 reward 與參數梯度",
+        "兩個不同策略的整體名次",
+        "專家看到的觀測與當時選的動作"
+      ],
+      "answer": 2,
+      "explanation": "離散 BC 用觀測預測專家動作，連續控制則可預測角度或力量。"
+    },
+    {
+      "question": "單張相機畫面看不出接近速度，最直接的輸入改法是？",
+      "options": [
+        "加入連續影格或速度等相關觀測",
+        "只把 loss 再除以軌跡長度",
+        "把輸出動作機率改成 reward"
+      ],
+      "answer": 0,
+      "explanation": "歷史或感測值提供決策需要的速度資訊。"
+    },
+    {
+      "question": "離散 BC 的 −logπ(aᴱ|o) loss 在做什麼？",
+      "options": [
+        "把專家與學生的 state 分布直接設成相同",
+        "提高指定觀測下專家動作的機率",
+        "提高任意動作之後的累積 reward"
+      ],
+      "answer": 1,
+      "explanation": "交叉熵直接擬合動作標籤；完整執行時的狀態還會受之前的動作影響。"
+    },
+    {
+      "question": "同一情境有左繞與右繞兩種連續動作時，平方誤差擬合可能產生什麼？",
+      "options": [
+        "自動拆成兩個獨立的確定性策略",
+        "必定選擇樣本中最近的一個實際動作",
+        "兩種動作的條件平均，可能變成不合適的直走"
+      ],
+      "answer": 2,
+      "explanation": "平方誤差的最優點是條件平均，能否安全執行取決於動作空間與情境。"
+    },
+    {
+      "question": "BC 在正常車道上很準，完整開車卻容易失敗，課堂主要指出什麼？",
+      "options": [
+        "學生的偏差讓後續觀測離開專家資料常見範圍",
+        "學生在專家狀態的單步錯誤率，會原封不動地維持到整段行車",
+        "專家軌跡越長，就能自動涵蓋學生偏離後會遇到的所有畫面"
+      ],
+      "answer": 0,
+      "explanation": "錯誤改變下一筆輸入，需要在 rollout 中檢查偏離後如何恢復。"
+    },
+    {
+      "question": "Mario 高手提早跳過障礙，學生卻貼牆卡住，最有用的新標籤是？",
+      "options": [
+        "把貼牆時學生原本的錯動作當正確答案",
+        "貼近牆邊時專家會採取的動作",
+        "再錄更多相同的順利起跳畫面"
+      ],
+      "answer": 1,
+      "explanation": "要補學生真正遇到的恢復情境。"
+    },
+    {
+      "question": "在不可恢復的錯誤模型中，時間 t 已至少錯過一次的機率是？",
+      "options": [
+        "tε²",
+        "(1−ε)^t",
+        "1−(1−ε)^t"
+      ],
+      "answer": 2,
+      "explanation": "每一步都尚未出錯的機率為 (1−ε)^t，取補集就是已出過錯的機率。"
+    },
+    {
+      "question": "εT 很小時，吸收式錯誤的期望壞步數近似多少？",
+      "options": [
+        "εT(T+1)/2",
+        "εT",
+        "ε/T"
+      ],
+      "answer": 0,
+      "explanation": "先以 1−(1−ε)^t≈tε，再從 t=1 加到 T。"
+    },
+    {
+      "question": "DAgger 的 uTε 型結果裡，u 表示什麼？",
+      "options": [
+        "專家策略在全部回合中的平均單步成本",
+        "一次錯動作加上之後由專家接手的額外成本尺度",
+        "從開始執行到任務結束的總時間步數"
+      ],
+      "answer": 1,
+      "explanation": "若任務難以恢復，u 可能很大，所以要連同任務條件讀這個界。"
+    },
+    {
+      "question": "DAgger 新一輪要在哪些狀態問專家？",
+      "options": [
+        "只在原本專家資料最常出現的狀態",
+        "只在每回合的最終 state",
+        "由目前學生或混合行為策略實際造訪的狀態"
+      ],
+      "answer": 2,
+      "explanation": "蒐集學生遇到的狀態，再請專家給那些狀態的動作標籤。"
+    },
+    {
+      "question": "DAgger 的聚合更新是哪一項？",
+      "options": [
+        "D←D∪Dᵢ",
+        "D←只保留 Dᵢ",
+        "D←學生自己動作的無標註軌跡"
+      ],
+      "answer": 0,
+      "explanation": "原始演算法保留舊資料並加入新標註，重訓下一個策略。"
+    },
+    {
+      "question": "混合行為策略 πᵢ=βᵢπᴱ+(1−βᵢ)π̂ᵢ 中，βᵢ 是什麼？",
+      "options": [
+        "把舊資料從訓練集刪掉的比例",
+        "執行時選用專家動作的混合比例",
+        "reward 的折扣因子"
+      ],
+      "answer": 1,
+      "explanation": "它控制蒐集資料時由誰出動作；新狀態的標籤仍由專家提供。"
+    },
+    {
+      "question": "DAgger 原始演算法最後如何選回傳策略？",
+      "options": [
+        "一律用最後一輪，不看實際表現",
+        "平均各輪動作索引作為連續輸出",
+        "從迭代候選中選驗證表現最好的"
+      ],
+      "answer": 2,
+      "explanation": "論文 Algorithm 3.1 明列 Return best π̂ on validation。"
+    },
+    {
+      "question": "學中文連手勢也照抄的例子，指出哪個資料問題？",
+      "options": [
+        "示範裡可能混有與目標無關的行為細節",
+        "所有動作維度都必須具有同樣的重要性",
+        "把 loss 降到零就會自動分辨行為的因果作用"
+      ],
+      "answer": 0,
+      "explanation": "任務需要什麼、示範恰好包含什麼，必須透過資料與學習目標連起來。"
+    },
+    {
+      "question": "IRL 接到專家示範後，主要先尋找哪個函數？",
+      "options": [
+        "直接擬合專家動作標籤的策略函數",
+        "能解釋專家取捨的 reward function",
+        "用來預測下一個狀態的環境轉移函數"
+      ],
+      "answer": 1,
+      "explanation": "學到 reward 後，還可用 RL 找出依此評分行動的 policy。"
+    },
+    {
+      "question": "無折扣回報 R(τ) 在本篇怎麼算？",
+      "options": [
+        "一條軌跡中各步動作機率的乘積",
+        "所有訓練軌跡的 reward 最大值",
+        "一條軌跡中各步 r(sₜ,aₜ) 的總和"
+      ],
+      "answer": 2,
+      "explanation": "R(τ) 是單回合總分；R̄(π) 才是策略的期望回報。"
+    },
+    {
+      "question": "用 N 條軌跡估計策略的期望總回報，分母是哪個？",
+      "options": [
+        "N",
+        "所有軌跡長度的總和",
+        "每條軌跡長度的平均值"
+      ],
+      "answer": 0,
+      "explanation": "先算每一回合總分，再對 N 回合平均。"
+    },
+    {
+      "question": "專家和另一個策略同樣好時，理想最佳性條件應寫成？",
+      "options": [
+        "R̄(πᴱ)=0",
+        "R̄(πᴱ)≥R̄(π)",
+        "R̄(πᴱ)>R̄(π) 且排除平手"
+      ],
+      "answer": 1,
+      "explanation": "最佳性允許並列，嚴格大於會把同樣好的策略排除。"
+    },
+    {
+      "question": "Structured learning 的完整輸出 y，在課堂 IRL 對照表裡對應什麼？",
+      "options": [
+        "專家軌跡中的單一步動作",
+        "環境已經提供的完整 reward 表",
+        "一個 policy π"
+      ],
+      "answer": 2,
+      "explanation": "用 reward 對策略的期望行為打分，再搜尋最高分策略。"
+    },
+    {
+      "question": "Structured perceptron 答錯後，w 的更新方向是？",
+      "options": [
+        "φᴱ−φ學生",
+        "φ學生−φᴱ",
+        "φᴱ+φ學生"
+      ],
+      "answer": 0,
+      "explanation": "用正確輸出減目前最高分錯誤輸出的特徵，讓相對分數差增加。"
+    },
+    {
+      "question": "固定兩個特徵比較時，w←w+ηΔφ 讓專家減學生的分數差增加多少？",
+      "options": [
+        "−η‖Δφ‖²",
+        "η‖Δφ‖²",
+        "η‖w‖²"
+      ],
+      "answer": 1,
+      "explanation": "把更新帶入分數差，得到 ηΔφᵀΔφ。"
+    },
+    {
+      "question": "φᴱ=(1,0)、φ學生=(2,1)、η=1，更新後兩者分數各怎麼變？",
+      "options": [
+        "專家+1、學生−1，差距+2",
+        "專家−3、學生−1，差距−2",
+        "專家−1、學生−3，差距+2"
+      ],
+      "answer": 2,
+      "explanation": "Δw=(−1,−1)，分別與兩個特徵向量內積即可得到變化。"
+    },
+    {
+      "question": "線性 reward r_w(s,a)=wᵀf(s,a) 裡，f(s,a) 是什麼？",
+      "options": [
+        "該狀態動作的特徵向量",
+        "策略參數的更新步長",
+        "已經對所有軌跡平均的總 reward"
+      ],
+      "answer": 0,
+      "explanation": "f 是每一步的向量；把它沿軌跡累積並平均才得到 φ(π)。"
+    },
+    {
+      "question": "本篇的 φ(π) 對 N 條不同長度軌跡如何估計？",
+      "options": [
+        "把所有 transition 平均而不保留回合權重",
+        "各軌跡先加總特徵，再除以 N",
+        "每條先除以自己的長度，再對 N 平均"
+      ],
+      "answer": 1,
+      "explanation": "它對應平均每回合總 reward，所以時間加總保留。"
+    },
+    {
+      "question": "兩條軌跡總特徵為 (2,0) 與 (0,4)，φ 的估計是多少？",
+      "options": [
+        "(1/3,2/3)",
+        "(1/2,1/2)",
+        "(1,2)"
+      ],
+      "answer": 2,
+      "explanation": "把兩個總特徵相加，再除以兩條軌跡。"
+    },
+    {
+      "question": "同一組兩步／四步軌跡若把六個 transition 全部平均，會得到？",
+      "options": [
+        "(1/3,2/3)",
+        "(1,2)",
+        "(2,4)"
+      ],
+      "answer": 0,
+      "explanation": "這是均勻抽資料池中的時間點，和每回合總特徵平均有不同尺度。"
+    },
+    {
+      "question": "IRL 中 argmax_π wᵀφ(π) 通常需要什麼計算？",
+      "options": [
+        "固定原本學生策略，只多抽幾條軌跡平均",
+        "給定目前 reward 後進行 policy 搜尋或強化學習",
+        "只擬合專家特徵，不再搜尋其他候選策略"
+      ],
+      "answer": 1,
+      "explanation": "它是內層正向 RL 問題，策略空間大時可能花很多互動成本。"
+    },
+    {
+      "question": "外層改完 reward 後，下一步應做什麼？",
+      "options": [
+        "永遠沿用第一次找到的 argmax 策略",
+        "把更新後的 w 當成動作直接送進環境",
+        "依新的 reward 改進學生策略並重新估計其行為"
+      ],
+      "answer": 2,
+      "explanation": "reward 排序改了，內層的高分策略也可能改變。"
+    },
+    {
+      "question": "Structured SVM 的 loss-augmented inference 搜尋什麼？",
+      "options": [
+        "argmax_y [wᵀφ(y)+L(yᴱ,y)]",
+        "argmax_y [wᵀφ(y)−L(yᴱ,y)]",
+        "argmin_y L(yᴱ,y)，完全忽略模型分數"
+      ],
+      "answer": 0,
+      "explanation": "錯誤候選拿到 loss bonus，訓練就能找出最需要拉開間隔的競爭者。"
+    },
+    {
+      "question": "Structured hinge 加 λ‖w‖²/2，次梯度的正則項為何？",
+      "options": [
+        "λ/‖w‖",
+        "λw",
+        "λw²"
+      ],
+      "answer": 1,
+      "explanation": "平方範數的梯度是 2w，前面的 1/2 消去 2。"
+    },
+    {
+      "question": "若真實 reward 為 w*ᵀf 且 ‖w*‖₂≤1，特徵期望差≤ε 可推出什麼？",
+      "options": [
+        "兩個策略每一步必定選相同動作",
+        "每一條隨機軌跡的總回報完全一致",
+        "對該 reward 的回報差絕對值≤ε"
+      ],
+      "answer": 2,
+      "explanation": "Cauchy–Schwarz 將回報差界在權重範數乘特徵期望距離。"
+    },
+    {
+      "question": "要讓策略混合的特徵期望等於各策略特徵期望的凸組合，論文怎麼混？",
+      "options": [
+        "一回合開始抽一個策略，整回合沿用",
+        "每一步獨立抽一個策略重新出動作",
+        "先把每個策略的參數直接取平均"
+      ],
+      "answer": 0,
+      "explanation": "每步重抽會改變狀態轉移組合；回合開始抽樣才直接對應軌跡分布的混合。"
+    },
+    {
+      "question": "固定回合長度時，r′=ar+b、a>0，為何保留策略排序？",
+      "options": [
+        "因為每一步的 reward 原本就完全相同",
+        "總回報變成 aR+bT，所有策略加同一常數",
+        "因為 a 和 b 都必須等於 1"
+      ],
+      "answer": 1,
+      "explanation": "正縮放保留大小關係，固定 T 讓平移項對所有策略一致。"
+    },
+    {
+      "question": "如果策略能選擇回合長度，給每步 reward 加上常數 b 可能怎樣？",
+      "options": [
+        "只改變數字顯示，不影響行為",
+        "必定讓所有策略提早結束",
+        "改變延長或提早結束回合的誘因"
+      ],
+      "answer": 2,
+      "explanation": "加總的常數是 bT，會隨長度與 b 的正負改變取捨。"
+    },
+    {
+      "question": "跟做走廊的 15% 均勻抽三動作，對原本確定性正確動作的總機率是？",
+      "options": [
+        "90%",
+        "85%",
+        "95%"
+      ],
+      "answer": 0,
+      "explanation": "85% 沿用正確動作，加上15%×1/3也抽到它，合計90%。"
+    },
+    {
+      "question": "走廊例子中，BC 收更多中央標籤後，偏移狀態仍主要選保持，原因是？",
+      "options": [
+        "只有 DAgger 在測試時取消了 15% 的隨機動作",
+        "新資料仍沒有教它偏移時如何回正",
+        "BC 把所有偏移狀態都標成向中央修正"
+      ],
+      "answer": 1,
+      "explanation": "比較組新增的是專家狀態資料；兩組使用相同的策略抽樣規則與無噪音轉移。"
+    },
+    {
+      "question": "DAgger 第1輪候選是如何被選為測試模型的？",
+      "options": [
+        "先看2000回合測試結果，再挑最好的一輪",
+        "因為原論文規定只能做一次更新",
+        "300回合驗證中最早並列最佳，再用獨立2000回合測試"
+      ],
+      "answer": 2,
+      "explanation": "驗證使用seed2018，測試使用seed2019，選模與正式測試分開。"
+    },
+    {
+      "question": "三策略 IRL 由 w=0 更新一次後，分數變成 (−2,2,1)，接著選哪個？",
+      "options": [
+        "候選1，再用專家減候選1的特徵更新",
+        "直接停止，因為候選0已經降分",
+        "選專家，因為它曾出現在示範資料裡"
+      ],
+      "answer": 0,
+      "explanation": "每輪都依目前分數重新argmax，候選1此時分數最高。"
+    },
+    {
+      "question": "三策略 IRL 最後 w=(0,0,2) 時，三個分數是多少？",
+      "options": [
+        "(−2,2,1)",
+        "(0,0,2)",
+        "(2,2,0)"
+      ],
+      "answer": 1,
+      "explanation": "依序與(2,0,0)、(0,2,0)、(1,1,1)內積，專家最高。"
+    }
+  ],
+  "related": [
+    "mlds2017-a3c",
+    "mlds2017-imitation-gail",
+    "mlds2017-imitation-transfer-skills"
+  ],
+  "updated": "2026-11-20"
+}

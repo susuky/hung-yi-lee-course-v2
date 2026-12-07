@@ -1,0 +1,196 @@
+同一張食物照，CNN 到底看了哪裡？
+HW3 已經把食物分類器訓練好了，HW5 接著問：它靠什麼做判斷？雞蛋的亮點、炸物的邊緣、湯碗的外圈，都可能在模型裡變成有用的線索。這份作業把模型拆成幾種可觀察的東西：輸入像素的梯度、中間層的反應、能把某個 filter 激發起來的圖片，以及一張照片附近的局部解釋。 沿著楊書文助教的 2020 原片，下面會把投影片的例子、Colab 與 Python 教學的程式接起來。讀完可以自行產生四題需要的圖，說明圖上哪些區域改變了哪個分數，再把它們整理成可重跑的報告。 可先下載 完整跟做包 ，解壓後開啟 Notebook 。包內有四張原始範例照片、助教模型的推論權重、Python 程式與已執行的 Notebook。依原年度規則寫自己的作業時，模型與 checkpoint 要換成自己 HW3 的成果。 2020 HW5 的主題是 Explainable AI；這堂助教課把方法、報告與重跑方式一起交代。（ 原片 0:15 ）
+
+四題各在問什麼
+先記住你要回答的四個問題。第一題從輸入往回看，第二題停在中間通道，第三題用遮區塊實驗近似模型，第四題由你選一種方法延伸。四題配分依序為 2、3、2、3，原投影片標成 2%、3%、2%、3%。 題目 要產生的東西 寫報告時要回答 1｜Saliency map 原圖及像素梯度圖 模型做這次分類時，哪些位置對指定目標最敏感？ 2｜Filter visualization 梯度上升產生的圖片，以及真實圖片通過指定 filter 的輸出 這個通道容易被什麼圖案激發？同一種圖案在真實照片的哪裡出現？ 3｜LIME 選定類別的區塊解釋 哪些區塊提高或降低目標回應？表現好的類別有沒有共同線索？ 4｜自由發揮 一種自選方法的實作、圖與引用 方法怎麼做、你改了哪些設定、結果讓你看懂了什麼？ 原片先列出 saliency、filter、LIME 與自選延伸，後面再逐題示範。（ 原片 0:30 ）
+
+先把原範例的資料與模型接好
+原 Colab 先下載 Food-11、解壓，再下載助教 checkpoint，安裝 lime==0.1.1.37 。接著匯入 PyTorch、torchvision transforms、PIL、NumPy、matplotlib、LIME 與 SLIC，設定資料路徑及模型路徑。Colab 以 args.ckptpath='./checkpoint.pth' 、 args.dataset_dir='./food-11/' 示範；Python 版把這兩個值放進命令列參數。 原程式建立 Classifier().cuda() ，讀取 checkpoint 裡的 model_state_dict ，再呼叫 load_state_dict 。跟做包用同一個公開 checkpoint 的模型權重，透過 CPU 執行。權重檔保留 CNN 參數與 BatchNorm 狀態，供這些推論與解釋實驗使用。 model = Classifier().eval()
+checkpoint = torch.load("checkpoint.pth", map_location="cpu", weights_only=True)
+model.load_state_dict(checkpoint["model_state_dict"])
+model.requires_grad_(False) 圖解實驗把模型參數固定，梯度依然能對輸入求導。 eval() 會切換 Dropout、BatchNorm 的行為；要畫 saliency 或做 gradient ascent，就讓相應輸入保留梯度計算。 本次四張原圖取自同一份官方教學所連的 Python README 之 Food-11 資料。跟做包已附這四張照片，可直接執行；完整來源鏈與選圖記錄保存在閱讀紀錄中。 2020 年的官方套件表列出 Python 3.6.8，HW5 欄允許下列套件與版本。對照原 Notebook 的 API 時，可以用這張表還原它當年的環境；本次跟做包實跑的版本另存於輸出的 metadata。 套件 2020 表列版本 Python 3.6.8 numpy 1.17.5 matplotlib 3.1.3 pandas 0.25.3 scipy 1.4.1 torch 1.2.0 torchvision 0.4.0 tensorflow 1.15.0 keras 2.2.5 pillow 6.2.2 tqdm 4.28.1 opencv-python 4.1.2.30 scikit-learn 0.22.1 scikit-image 0.16.2 lime 0.1.1.37 h5py 2.10.0 pyyaml 5.3.1 shap 0.35.0 官方套件表 也保留同學期其他作業欄位可供對照。
+
+這個 CNN 的每一段，形狀怎麼走
+原助教模型的基本組合是 Conv2d(3×3, stride=1, padding=1) → BatchNorm2d → ReLU 。同一組裡重複幾次，再用 MaxPool2d(2,2) 把長寬各減半。卷積保留空間大小，pooling 才做這裡的縮小。 階段 卷積次數與通道 通過該組 pooling 後 輸入 RGB，3 通道 [N, 3, 128, 128] 第 1 組 3 次；3→128→128→128 [N, 128, 64, 64] 第 2 組 3 次；128→128→128→128 [N, 128, 32, 32] 第 3 組 3 次；128→256→256→256 [N, 256, 16, 16] 第 4 組 1 次；256→512 [N, 512, 8, 8] 第 5 組 1 次；512→512 [N, 512, 4, 4] 分類頭 攤平成 8192，Linear→1024、ReLU、Dropout(0.3)、Linear→11 [N, 11] logits 總共有 11 個卷積層、5 個 pooling，這份實跑模型有 14,162,827 個可學參數。最後一層輸出 11 個 logits；取最大值的位置得到類別，對 11 個數字做 softmax 才得到這份模型的類別機率。 cnn 裡也收了 BatchNorm、ReLU、pooling，所以 cnn[15] 表示 Sequential 的第 15 號模組。後面會直接讀它的名字和形狀，選定想觀察的輸出。
+
+選圖順序、前處理與 tensor 排列
+原 FoodDataset 的 __getitem__ 負責開圖片、做轉換，再回傳圖片與 label； __len__ 回傳資料數量；助教另外寫 getbatch(indices) ，把指定照片組成一個 batch。檔名底線前的數字就是標籤，例如 9_1206.jpg 的標籤為 9。 用途 原程式的轉換 這樣設定的用意 訓練模式 Resize(128,128)、RandomHorizontalFlip、RandomRotation(15)、ToTensor 訓練時加入不同方向的圖像變化 圖解時的 eval 模式 Resize(128,128)、ToTensor 每次用同一張、同一幾何位置的圖片解釋模型 原範例從 training 資料夾挑照片，Dataset 卻指定 mode='eval' ：取哪個資料夾與套用哪套轉換，都由程式明確決定。換成自己的 HW3 模型時，保留該模型原本的縮放、RGB 處理及 normalization。 names = sorted(os.listdir(training_dir))
+path = os.path.join(training_dir, names[index])
+label = int(names[index].split("_")[0])
+# PyTorch: [N, C, H, W]
+# matplotlib 單張圖: [H, W, C]
+image_for_plot = images[0].permute(1, 2, 0).cpu().numpy() 助教選的索引是 [83,4218,4707,8598] 。這四個索引建立在檔名排序後的清單上；用檔名記錄選圖，更容易把程式、圖說與報告對在一起。
+
+跟做的四張原圖與預測
+排序後索引 原檔名 標籤 本次預測 83 0_173.jpg 0 0 4218 3_626.jpg 3 3 4707 4_179.jpg 4 4 8598 9_1206.jpg 9 9 這四張就是原 Notebook 使用的照片。以相同的 128×128 前處理送入助教模型，本次預測依序為 0、3、4、9。後面各方法都使用這組固定照片，因此可以沿著同一張圖片比較「像素敏感度」「中間通道反應」與「遮區塊後的局部解釋」。 四張原始範例依固定檔名載入，圖上列出標籤與模型預測。（本講義附帶程式實跑） 圖片 本次目標類別機率 0_173.jpg 0.999977946 3_626.jpg 1.000000000 4_179.jpg 0.999993563 9_1206.jpg 0.999999762 第二張圖的機率在這次 float32 運算中顯示為 1.0；其原始 logits 與所有類別機率也保存在數值輸出。
+
+Saliency：輕推一個像素，目標會變多少
+先選一個你想追的數字 \(s(x)\)：例如某類別的分數，或這張圖片的分類 loss。把每個像素稍微改一點，觀察 \(s(x)\) 的變化，輸入梯度就把這件事一次算完： \[s(x+\Delta x)\approx s(x)+\nabla_xs(x)^\top\Delta x.\] 某個位置的梯度絕對值大，表示沿那個像素通道做微小變動，目標在當下附近變動得比較快。原片把四張食物照和 saliency 排在一起，像蛋黃、食物邊緣、碗盤輪廓等位置，會在梯度圖上形成可辨認的亮區。 看圖時先寫下目標與取絕對值的方式：帶正負號的梯度可以看增加像素值的方向；取絕對值後，圖上著重變動幅度。這份作業的原函式使用後者。 上排是四張食物原圖，下排是 saliency；助教用圖上的亮區說明像素對模型目標的敏感位置。（ 原片 1:00 ）
+
+投影片的類別分數，與程式的 cross entropy
+投影片用「分類輸出對輸入的微分」引入 saliency；實際 Colab 的 compute_saliency_maps 先算 CrossEntropyLoss(y_pred, labels) ，再對輸入求導。因此重跑來源程式時，你得到的是 指定真實標籤的 loss 對圖片的梯度 。 若模型 logits 為 \(z_k(x)\)，機率 \(p_k=\operatorname{softmax}(z)_k\)，對標籤 \(y\) 的單張交叉熵： \[L=-\log p_y,\qquad \nabla_xL=\sum_k p_k\nabla_xz_k-\nabla_xz_y.\] 這個梯度結合了所有類別分數的變化。若要直接追「類別 \(y\) 的分數隨像素怎麼改變」，可選 \(s(x)=z_y(x)\)。目標一換，圖也可能改變；把選用的目標放進圖說，讀者就能接著解讀。 同一個二分類例子 數值 z₀=2x、z₁=−x，x=1 logits=[2,−1]，p₀≈0.952574 類別 0 logit 對 x 的導數 2 類別 0 cross entropy 對 x 的導數 3(p₀−1)≈−0.142278 Notebook 的小算例同時計算 autograd 與解析式；兩者對上。原函式以整個 batch 平均 loss，所以每張圖的梯度另含 1/N 因子。逐圖 min–max 顯示會消去正比例縮放，原始梯度值則仍受這個因子影響。
+
+把來源函式拆成五步
+model.eval()
+x = images.detach().clone().requires_grad_(True)
+logits = model(x)
+loss = torch.nn.functional.cross_entropy(logits, labels)
+gradient = torch.autograd.grad(loss, x)[0]
+saliency = gradient.abs().detach().cpu() 第一步保留推論行為；第二步建立可求導的圖片 tensor；第三、四步決定這次追蹤的標量；第五步取得和輸入同形狀的梯度。原程式寫 loss.backward() 再讀 imgs.grad ，上面則直接取得輸入梯度。 範例的梯度形狀是 [4,3,128,128] 。來源保留 RGB 三個通道，把每張圖的所有數字一起縮到 0–1，再轉成 HWC 給 matplotlib。若想畫單通道熱度圖，可以對三個通道的絕對梯度取最大值；本講義的比較圖會明列採用哪種畫法。 a = saliency[i].permute(1, 2, 0).numpy()
+span = a.max() - a.min()
+display_map = (a - a.min()) / span if span > 0 else np.zeros_like(a) 一張常數圖的範圍是 0，這裡把它顯示成全零。對其他圖片，這個縮放讓局部圖案看得清楚；要比較不同圖片的梯度量級，直接讀附帶輸出的 raw maximum 或 L1 值。
+
+把原圖、原輸出與新的目標比較排在一起
+原 Notebook 保存的 saliency 輸出：每張食物圖片對上自己的 RGB 梯度圖。（原 HW5 Notebook 的已保存輸出） 上排原圖，中排是原程式採用的 cross entropy 絕對梯度，下排改成目標類別 logit 的絕對梯度並對 RGB 取最大值；每張梯度圖各自縮放。（本講義附帶程式實跑） 報告可以從第二張的蛋、第三張食物外緣、第四張碗的輪廓逐一描述，再用座標範圍或圖上的區域說明。若把分類目標換成另一個 label，重新算出來的梯度也要配上新的目標名稱。 跟做程式同時保留原始梯度量級，讓你看見高機率預測的 loss 梯度可能很小。畫圖時的縮放仍會把其中最大的值拉到 1，因此讀圖要連著目標和縮放設定一起看。 圖片 平均 CE 梯度最大絕對值 目標 logit 梯度最大絕對值 0_173.jpg 1.82194e-05 1.65368 3_626.jpg 2.02837e-12 6.13431 4_179.jpg 2.69593e-06 1.36088 9_1206.jpg 2.47557e-07 2.29757 蛋圖的兩個原始量級約為 2.03×10⁻¹² 與 6.13。圖上的亮暗各自經過縮放，這組數值把目標函數選擇造成的差異直接列出。
+
+Filter 喜歡什麼圖案，可以直接讓它畫出來
+原片展示不同深度的 filter 視覺化：淺層常出現簡單色塊、線條或方向，較深的圖案則更複雜。這些圖片的產生方式，是固定網路、調整輸入，讓選定通道的反應變大。 你可以想像某個 filter 對三角形特別有反應。若把它在各位置的輸出加總作為目標，輸入圖片可能逐漸長出多個容易觸發該通道的局部圖案。原片用三角形幫忙理解加總目標；實際食物模型要靠後面的實驗看它會長出什麼。 原片引用的不同深度 filter 圖案；觀察重點是線條、顏色與局部結構如何隨層次改變。（ 原片 1:45 ） 連結的 Keras 教學從噪聲開始，最大化選定 filter 的平均 activation，也示範了把梯度正規化後再更新輸入。HW5 的 PyTorch 程式採用 Adam 與 activation 總和，接下來按這份作業的設定實作。
+
+第二題要同時看「理想輸入」與「真實反應」
+第二題有兩張視角互相配合。一張是透過 gradient ascent 得到的輸入，讓你看通道偏好的紋理；另一張是把真實食物照送進模型、取出該通道的 activation map，看看這種反應落在哪裡。 左上是被優化出的綠紫條紋圖；下面把四張食物照與同一 filter 的 activation 對齊，輪廓和邊界有明顯反應。（ 原片 3:45 ） 例如優化結果出現大量線條，真實圖上又在盤緣、碗緣或食物邊界變亮，就有一組可交代的觀察：這個通道在這些照片中對線狀對比與邊界有較強反應。把「選哪一層、哪個 channel」固定下來，兩張視角才接得起來。
+
+用 forward hook 拿出指定層
+captured = {}
+def hook(module, inputs, output):
+    captured["activation"] = output
+
+handle = model.cnn[15].register_forward_hook(hook)
+with torch.no_grad():
+    model(images)
+activation = captured["activation"][:, 0]
+handle.remove() 先註冊 hook，接著做一次 forward。模型走到那個模組、算完輸出後，hook 就收到 output 。上面的 [:,0] 代表保留所有圖片、只選 channel 0；用完後移除 hook。 位置 實際模組 這次的輸出 cnn[13] Conv2d(128,128,3,1,1) [4,128,64,64] cnn[14] BatchNorm2d(128) [4,128,64,64] cnn[15] ReLU() [4,128,64,64] 再取 [:,0] channel 0 的空間圖 [4,64,64] 四張原圖與 cnn[15] 的 channel 0 輸出；各欄附自己的色階與實際 activation 數值。（本講義附帶程式實跑） 要換自己的模型，先列印模型結構、選定模組，再看 hook 收到的 tensor 形狀。這樣能確定你取到卷積前、BatchNorm 後，還是 ReLU 後的數值。
+
+Gradient ascent 的更新對象是圖片
+令選定層、選定 channel 的 activation 為 \(A_{ij}(x)\)。原投影片把所有位置的反應加起來： \[F(x)=\sum_{i,j}A_{ij}(x),\qquad x^{(t+1)}=x^{(t)}+\eta\nabla_xF(x^{(t)}).\] 模型參數固定，梯度指向讓這個通道更活躍的圖片變化。把更新反覆做下去，原本的噪聲或照片就會朝該通道偏好的圖案移動。 先加總選定 filter 的輸出，再對輸入圖片微分，沿梯度上升更新圖片；原投影片以白噪聲作為起點。（ 原片 3:00 ） x = initial_image.detach().clone().requires_grad_(True)
+optimizer = torch.optim.Adam([x], lr=0.1)
+for step in range(100):
+    activation = model.cnn[:16](x)[:, 0]
+    loss = -activation.sum()
+    optimizer.zero_grad()
+    loss.backward()
+    optimizer.step() Adam 預設做最小化，因此程式把欲最大化的 activation 加上負號。 Adam([x]) 明確指定更新圖片。這裡只跑到目標模組，省去後面不影響該層 activation 的計算；取到的目標與 hook 版本相同。
+
+Colab 與 Python 版的三個設定差異
+設定 原 Colab 原 Python script 起點 傳入的四張真實照片 torch.rand(1,3,128,128) Adam 更新次數 100 1000 最大化的目標 activation.sum() activation.abs().sum() learning rate 0.1 0.1 圖像輸出 優化後 batch 的第一張 唯一那張噪聲起點的圖片 Colab 的文字提到隨機噪聲，實際函式裡傳入的圖片會直接開始優化；Python 版則另外建立 torch.rand 。看程式時抓住這一行，就能知道自己的起點是哪一種。 兩份程式在這次選的 cnn[15] 上都取 ReLU 後的 activation，數值非負，所以 abs() 不改變這一層的目標。若改到會輸出負值的層，最大化絕對值會同時獎勵大幅正反應與大幅負反應，要依你想觀察的特性選目標。 原 Notebook 保存的優化圖片呈現綠、紫色細密條紋。（原 HW5 Notebook 的已保存輸出） 原 Notebook 另外保存四張真實照片與指定通道輸出的對照，這也是第二題要求的一部分。（原 HW5 Notebook 的已保存輸出）
+
+看著輸入一步步變化
+上排沿 Colab 設定優化四張照片並顯示第一張的 0、1、10、50、100 步；下排沿 Python 設定從固定噪聲出發，顯示 0、1、10、100、1000 步。（本講義附帶程式實跑） 左圖是四張照片的目標總和，右圖是一張噪聲圖片的目標總和；橫軸是 Adam 更新次數。（本講義附帶程式實跑） 兩張曲線的 batch 大小和起點不同，分別追蹤各自的目標如何變化。每一步的數值都保存在 results.json ，可對照哪些階段出現了明顯紋理。 來源程式更新完像素後沒有把它們裁回 0–1。實跑也保留這個設定，另記錄最小值、最大值與超出範圍的比例；圖上的顏色在顯示前才做 min–max 縮放。若你加入 x.clamp_(0,1) ，便是在原方法上加入像素範圍限制，報告要把這項設定寫出來。 實驗 起始目標總和 最後目標總和 最後像素範圍 四張照片，100 步 2345.217 7928069 -12.498～13.608 單張噪聲，1000 步 962.387 21478890 -149.606～145.427 這組數值清楚顯示，原設定持續把輸入推到很大的範圍。綠紫紋理圖用來觀察選定通道的偏好；程式也保留未縮放的數值範圍。
+
+LIME：把一次複雜判斷，寫成附近的簡單規則
+LIME 的全名是 Local Interpretable Model-Agnostic Explanations。這裡的任務很具體：固定一張輸入，產生它附近的一批變化版本，詢問原模型的反應，再用簡單模型近似這一批回答。 原片先用「是否得流感」作例子。病人的症狀送進模型，模型給出判斷；解釋圖則把 sneeze、headache 等特徵列成正負貢獻，讓人知道這一次判斷附近，哪些項目把回應往上或往下推。 LIME 的流感例子把一次模型預測接到可讀的特徵貢獻；右側以正負方向列出症狀對回應的影響。（ 原片 4:30 ） 影像版本把「症狀」換成照片上的區塊。原模型只要能接收圖片並回傳你要追的分數，就能做這種查詢；LIME 的近似模型則以區塊的保留與隱藏狀態作為輸入。
+
+把青蛙分成區塊，再反覆遮掉一些
+青蛙例子先把圖片切成多個顏色或紋理相近的 superpixel。每個區塊用一個 0/1 表示：1 保留原內容，0 換成遮蔽值。於是同一張照片可以變成許多版本：保留頭、移除心形物、保留身體的一部分，等等。 原片用青蛙玩偶示範影像分區；後續每個擾動樣本，會保留或隱藏不同的區塊組合。（ 原片 5:00 ） 每個版本都送回原分類器，記下「tree frog」的輸出。這批資料就是局部解釋的訓練資料：輸入為區塊開關，目標為原模型對同一類別的回應。 原片口頭用遮黑來說明隱藏區域；官方 Colab 沒指定 hide_color ，在它使用的 LIME 0.1.1.37 中，隱藏區塊實際填成該區塊的平均 RGB。跟做程式也保留這個行為。
+
+為什麼要給附近樣本較大的權重
+每個遮蔽版本都能取得一個預測值，但我們最想解釋的是這張完整原圖。LIME 以遮蔽向量與原圖向量的距離決定權重：在設定的距離下較接近原圖的樣本，對局部擬合有較大的影響。 令 \(m\) 為區塊開關，\(x(m)\) 為對應圖片，\(f_c(x(m))\) 為類別 \(c\) 的模型回應。簡單模型可以寫成： \[g(m)=\beta_0+\sum_j\beta_jm_j,\qquad \min_g\sum_m\pi_x(m)\big[f_c(x(m))-g(m)\big]^2+\Omega(g).\] \(\pi_x\) 給附近樣本較大的權重；\(\Omega\) 控制解釋的複雜度。這份套件的預設回歸器使用 Ridge，並依設定選擇特徵。最後用 \(\beta_j\) 的方向與大小描述區塊。 青蛙原圖的 tree frog 機率是 0.54；投影片列出三個遮蔽版本的 0.85、0.00001、0.52，再以局部加權回歸得到頭部區域的解釋。（原 HW5 投影片第 9 頁） 例如另做一個可手算的小模型 g(m)=0.2+0.4m₁−0.1m₂ ：兩塊都保留時是 0.5，只保留第一塊時是 0.6，只保留第二塊時是 0.1。第一塊的正係數與第二塊的負係數，就有清楚的局部讀法。這個小算例用來解釋係數，青蛙投影片的數值則來自它自己的模型與擾動圖片。
+
+同一張青蛙，指定哪個類別就得到哪份解釋
+同一張完整青蛙圖的類別輸出為 tree frog 0.54、billiard table 0.07、balloon 0.05；下面三張圖各顯示對應類別的解釋區域。（原 HW5 投影片第 10 頁） 看 tree frog 時，頭部是突出的區域；看 billiard table 時，小圓點與其他區塊成為解釋的一部分；看 balloon 時，紅色心形區域被保留下來。每一欄都在解釋同一張原圖的一個類別輸出。 圖上的 0.54、0.07、0.05 是完整原圖的類別機率。下面那些裁出的區域，呈現 LIME 找到的相應解釋。實作時要把你問的 label 固定好，再看哪幾個 superpixel 的係數較大。
+
+回到食物：湯的解釋跑到碗邊了
+食物 LIME 圖中，綠色偏向支持目標回應、紅色偏向降低目標回應；湯圖的外圈與內部呈現不同方向的區塊。（ 原片 8:15 ） 原 Notebook 保存的四張 LIME 解釋；黃色等混色來自紅綠標記與原始食物顏色疊合。（原 HW5 Notebook cell 23 的輸出） 前三張可以追著食物本體、蛋或炸物所在區域讀；第四張則讓人想繼續問：模型辨認湯時，碗的形狀或外圈是不是一個有用線索？原片特別拿這種結果提醒你，把模型實際使用的線索寫出來。 報告可以比較同類別多張圖片，記錄碗、盤、背景與食物本體是否反覆出現。再配合作業三的 confusion matrix，挑出常判對與常混淆的類別，回到相同類別的代表圖分析。這樣第三題的「為何某些 label 表現特別好」就有資料和圖能接著討論。
+
+接 LIME 的 predict：NHWC 進來，11 個回應出去
+LIME 一次傳進多張擾動圖，陣列形狀為 [N,H,W,3] 。PyTorch CNN 使用 [N,3,H,W] ，所以原函式先轉成 float tensor，再 permute(0,3,1,2) ，送入模型後轉回 NumPy。 def predict(images):
+    x = torch.as_tensor(images, dtype=torch.float32)
+    x = x.permute(0, 3, 1, 2).contiguous()
+    with torch.no_grad():
+        logits = model(x)
+        probabilities = logits.softmax(dim=1)
+    return probabilities.cpu().numpy() 上面回傳的是機率，符合 LIME image API 的 classifier_fn 介面說明。原 HW5 Colab 的 predict 則直接回傳模型的 logits，沒有 softmax。照原程式跑時，局部回歸解釋的是該 logit 的變化；採用機率版本時，解釋目標隨之改成該類別的機率。 這個選擇也影響係數單位：logit 係數 0.05 與機率係數 0.05，有不同的尺度。跟做程式把湯圖的兩種回應並排，使用相同分割與隨機遮蔽序列來比較。
+
+SLIC 的 100 是目標區塊數
+def segmentation(image):
+    return slic(
+        image, n_segments=100, compactness=1, sigma=1,
+        start_label=0, channel_axis=-1
+    ) n_segments=100 指定希望接近的區塊數；實際數量由圖片與分割結果決定。 compactness=1 參與平衡色彩與空間距離， sigma=1 對輸入做平滑。每個整數區域編號對應一個 LIME 開關。 原 2020 程式的 SLIC 呼叫只有前三項。配合本次 scikit-image 0.26.0，另外明設 start_label=0 ：LIME 0.1.1.37 的遮蔽程式按 0…K−1 對應區塊，分割標號也從 0 起算，兩端才逐一對上。RGB 圖則用 channel_axis=-1 指定通道所在的位置。 四張圖用相同 SLIC 設定分割，標題列出實際得到的 superpixel 數量；各區塊是後續隨機開關的單位。（本講義附帶程式實跑）
+
+把每個 LIME 參數放回流程裡
+位置／參數 原教學設定 控制的事情 LimeImageExplainer 每張圖建立一個 explainer 局部解釋器 np.random.seed(16) 在原迴圈前設定一次 讓整段抽樣流程可重跑 explain_instance 的 num_samples 未顯式設定，套件預設 1000 產生多少個擾動版本 batch_size 預設 10 每次送幾張擾動圖給分類器 top_labels 預設 5 自動選輸出最高的五個類別做解釋 get_image_and_mask 的 label 圖片真實標籤 從已算出的解釋選一個類別 positive_only=False 正、負係數都呈現 保留兩個方向的區塊 hide_rest=False 保留其他原圖內容 方便讀者對回照片 num_features=11 最多顯示 11 個區塊 控制畫面呈現的區塊數 min_weight=0.05 係數絕對值門檻 顯示較大的局部係數 原模型的四個目標都在前五名，所以真實標籤能直接取到。換成自己的模型時，可以在 explain_instance 明設 labels=(target,) 、 top_labels=None ，直接要求計算所選類別。 explainer = lime_image.LimeImageExplainer(random_state=16)
+explanation = explainer.explain_instance(
+    image.astype(np.float64), predict,
+    labels=(target,), top_labels=None,
+    segmentation_fn=segmentation,
+    num_samples=1000, batch_size=10, random_seed=16
+) 原程式在整個迴圈前設一次 seed，每張圖會接續消耗隨機序列；本講義的比較實驗則為每張圖明設 random_state=16 。若希望對同一張圖、同一設定反覆抽到同樣擾動，要在每次解釋前以相同 seed 重新建立抽樣器，或按原補充連結重設 NumPy seed。
+
+先讀區塊方向，再讀局部擬合
+四張圖的機率版 LIME：綠色區塊係數為正、紅色為負，每張最多顯示 11 塊，係數絕對值門檻設為 0.01；標題附加權 R²。（本講義附帶程式實跑） 同一張湯圖，左欄解釋類別 9 的機率，右欄解釋類別 9 的 logit；下排列出各自絕對值最大的八個區塊係數，橫軸採各自的回應單位。（本講義附帶程式實跑） 機率版圖採 0.01 的顯示門檻，logit 版沿用原教學的 0.05。這兩個門檻都寫進實驗輸出。湯圖的分割、seed、樣本數保持一致，回應函式改變後，局部係數與排序也跟著改變。 左圖把完整原圖的 CNN 目標機率與局部線性模型預測並排；右圖是 1000 個擾動樣本上的加權 R²。（本講義附帶程式實跑） 局部模型有自己的擬合誤差。讀這張圖時，同時看完整原圖上的差距與鄰近擾動樣本的加權 R²；差距大或擬合程度低時，先調整分割、樣本數或關注區域，再看解釋是否穩定。局部線性回歸的輸出也可能超出 0–1，因為這個回歸器沒有機率範圍約束。 圖片 區塊數 CNN 機率 原圖位置的局部預測 加權 R² 0_173.jpg 50 0.999978 0.573331 0.368003 3_626.jpg 64 1.000000 1.600938 0.629588 4_179.jpg 46 0.999994 0.592018 0.367176 9_1206.jpg 61 1.000000 1.163442 0.565241 同一張湯圖改追 logit 時，模型回應是 10.314119，局部預測是 9.598617，加權 R² 為 0.897625。想分析模型輸出機率時用 softmax；想追分類頭原始分數時用 logit，圖說和係數都保留相應單位。 蛋圖的局部預測約 1.601，顯示回歸器在原圖位置的近似有明顯偏差。加權 R² 統計整批擾動樣本，原圖是其中一列；因此兩個數值一起看，才知道這次解釋在何處貼近模型。
+
+把「我看到亮區」寫成一段有內容的分析
+選一張圖片，先交代檔名、真實標籤、預測類別和目標回應。接著指出具體位置，例如「碗外圈」「蛋黃周圍」「右側生菜」；再說這個位置在你所用方法裡的數學意思：梯度幅度、通道 activation，或局部回歸係數。 接著做一個可回答的新比較。例如固定湯圖、把 LIME 目標從類別 9 改成另一類；或固定類別，換三張不同碗、不同背景的湯圖。記下哪些區域反覆被選到、哪些會隨背景改變，再對照模型分數和 confusion matrix。 你想追的問題 適合保留的比較 模型是不是跟著某種背景判斷？ 同類食物、不同背景；以及相似背景、不同食物 這個 filter 喜歡什麼？ 同一層同一通道的合成輸入＋多張真實圖 activation 某張圖為何判錯？ 真實類別與預測類別分別做 class-specific 解釋 LIME 圖為什麼換了？ 固定圖片，逐次只改 seed、分割或回應函式中的一項 類別整體表現好在哪裡？ confusion matrix／類別表現，搭配多張代表圖 這些比較的重點是讓圖說有可以追查的設定。原作業允許你參考範例程式，報告則要把自己的模型、選圖與觀察接成完整說明。
+
+第四題：挑一個自己想追的問題
+第四題要實作自選方法、說明做法、呈現視覺化結果並附引用；投影片列 Deep Dream、SHAP 與其他實作作為入口。（ 原片 10:30 ） 助教打開的 CNN visualization 專案，當時列出 guided backprop、Grad-CAM、SmoothGrad、filter visualization、DeepDream、integrated gradients 等實作。（ 原片 11:15 ） 方向 可以追的問題 本題可呈現的內容 DeepDream 放大某層已經對照片產生的反應，圖片會往哪種圖案改變？ 原圖、不同層／步數的結果，以及優化目標 SHAP 相對於選定背景，哪些特徵推高或拉低輸出？ 背景資料如何選、目標回應、特徵貢獻圖 Grad-CAM 指定食物類別時，後段卷積區域提供什麼支持？ 目標類別、選定層、熱度圖與另一個類別的對照 其他原連結方法 例如把多次帶噪聲梯度平均，或換另一種反傳規則 方法原理、設定、結果及引用來源 原片提到第四題給了較大的發揮空間，助教會看方法與分析內容。可以從既有程式開始，再針對你自己的 Food-11 模型改寫輸入、層名稱、類別與前處理。連結專案的 ImageNet 模型設定，移植時要換成 HW3 的對應設定。 下面加做一個完整的 Grad-CAM，讓第四題有一條可以直接跟著走的實作路線。
+
+Grad-CAM：用類別梯度替通道加權
+前面的 filter 圖固定一個通道；Grad-CAM 先指定類別 \(c\)，再看該類別分數對每個通道有多敏感。選定層的 activation 記為 \(A^k_{ij}\)，對 logit \(z_c\) 求梯度並平均： \[\alpha_k^c=\frac{1}{HW}\sum_{i,j}\frac{\partial z_c}{\partial A^k_{ij}},\qquad L^c=\operatorname{ReLU}\!\left(\sum_k\alpha_k^c A^k\right).\] 這裡選最後一個卷積組的 ReLU cnn[36] ，其前面是 cnn[34] 的卷積與 cnn[35] 的 BatchNorm。四張圖的 activation 形狀為 [4,512,8,8] ，每張有 512 個通道；平均梯度產生每個通道的權重，組合後得到 [4,1,8,8] 的 CAM。 gradient = torch.autograd.grad(target_logit.sum(), activation)[0]
+alpha = gradient.mean(dim=(2, 3), keepdim=True)
+cam = (alpha * activation).sum(dim=1, keepdim=True).relu()
+cam = torch.nn.functional.interpolate(
+    cam, size=(128, 128), mode="bilinear", align_corners=False
+) 四張圖片各自以真實標籤作為目標，從 cnn[36] 的 8×8 Grad-CAM 放大到 128×128，再疊回原圖。（本講義附帶程式實跑） 熱度圖的原生空間解析度是 8×8，放大讓位置容易對回原圖。圖說寫出層、目標 logit、ReLU 與縮放方式，讀者便能知道這片熱度是怎麼算出來的。
+
+固定照片，改變你要解釋的類別
+同一張湯圖，依該模型最高與次高的兩個 logit 類別分別算 Grad-CAM；各圖標示目標類別與原始 CAM 最大值。（本講義附帶程式實跑） 這個比較只改目標類別，照片、模型、層與方法都保持一致。某個類別的加權圖若在 ReLU 後全為 0，顯示結果就會是全零熱度；原始最大值讓這種情況可以直接讀出。 這也是第四題報告的一個完整起點：寫出公式、實作步驟與選層理由，放上這兩個目標的圖，再描述熱區是否改變、模型對兩類的分數相差多少。所用 Grad-CAM 方法引用原論文，模型與資料則交代自己的 HW3 設定。 湯圖的目標類別 原模型 logit 原始 CAM 最大值 9 10.314120 0.110380 2 -5.476226 0.053288 這次類別 9 的熱區包含碗前側和右側；類別 2 則在圖片上方的杯子附近與湯面局部形成熱區。兩張圖各自縮放，表格另列原始 CAM 的最大值。類別 2 的總 logit 仍約為 −5.476，其正的加權 activation 只反映所選層與目標下的局部圖像結構。
+
+用自己的 HW3 模型，把四題做完整
+原作業要求使用 HW3 的 Food Dataset 與自己訓練的 CNN，四題都有程式產生的圖片與文字說明。（ 原片 9:00 ） 2020 HW5 指定使用 HW3 的 Food Dataset，不加入額外 dataset；模型用自己 HW3 訓練好的 CNN。助教 checkpoint 與 Colab 圖片供理解方法，正式報告要產生自己模型的結果。 第一題交 saliency map 並描述分類時的敏感位置。第二題同時交 gradient ascent 的輸入圖與指定 filter 的真實輸出。第三題使用 LIME，解釋模型如何判斷不同食物，也可搭配 HW3 confusion matrix 討論表現好的類別。第四題交自選方法、做法說明、視覺化結果及 reference。 PPTX 的兩則備註都提出「能否使用 pretrained model，例如 VGG、ResNet」的問題。作業頁上給出的正式做法是沿用自己的 HW3 CNN；換模型時，把自己的模型定義、訓練後 checkpoint 和前處理一起帶過來。
+
+報告保留題號，最後輸出 report.pdf
+助教打開 report template：題號、題目內容、PDF 格式與 report.pdf 檔名都寫在最上方。（ 原片 9:30 ） 可以直接使用 官方模板 ，也可以用自己的排版，但要保留題號和題目內容。封面欄位填學號、系級、姓名；模板在第 1、2 題附了 Collaborators 欄位。內容可用中文或英文，助教推薦中文。 把圖放到對應題目下，附上模型、目標、層／通道、圖片檔名及方法參數，接著寫你的觀察。最後匯出 PDF，檔名為 report.pdf ；原模板明列，格式或檔名未按這項要求處理，報告不計分。 完整官方報告模板：四題的題號、題目與填寫位置。（原 report template，1 頁） 你可以在每題圖片旁記錄輸出檔名，例如 q1-saliency-9_1206.png 。繳交 script 的圖片檔名可自行安排，讓它與報告對得起來就好。
+
+一個指令，畫出報告的所有圖片
+bash hw5.sh [Food dataset directory] [Output images directory] 第一個參數是助教提供的 Food dataset 根目錄；第二個參數是你要存放所有報告圖片的目錄。Shell script 收到這兩個值後，自行下載 checkpoint、建立模型、載入權重、執行各題，再把圖片全部存進第二個目錄。 hw5.sh 的介面、checkpoint 載入、所有報告圖片與 10 分鐘限制，都在這一頁。（ 原片 13:00 ） 整段執行不能停下來等待 yes/no、登入確認或其他人工操作。你可以讓一個 Python 檔畫完全部圖，也可以讓各題分別由不同 Python 檔處理；助教用同一個 shell 指令執行，最後在指定輸出目錄查看結果。 原規則要求 script 在 10 分鐘內 完成。計時要包含下載與所有圖片生成。LIME 的樣本數、一次解釋幾張圖、gradient ascent 的步數都會影響時間；選出報告需要的圖後，實際從頭跑一次，記錄總時間。
+
+把兩個路徑參數傳進 Python
+下面是繳交 script 的骨架。把 checkpoint URL、Python 檔名換成你自己的設定； explain.py 內放自己的 HW3 模型定義與四題作圖程式。資料由第一個參數提供，腳本只下載模型。 #!/usr/bin/env bash
+DATASET_DIR="$1"
+OUTPUT_DIR="$2"
+mkdir -p "$OUTPUT_DIR"
+
+MODEL_URL="你的 checkpoint 直接下載網址"
+curl -L "$MODEL_URL" -o checkpoint.pth
+
+python explain.py \
+  --checkpoint checkpoint.pth \
+  --dataset-dir "$DATASET_DIR" \
+  --output-dir "$OUTPUT_DIR" parser = argparse.ArgumentParser()
+parser.add_argument("--checkpoint")
+parser.add_argument("--dataset-dir")
+parser.add_argument("--output-dir")
+args = parser.parse_args()
+output_dir = Path(args.output_dir)
+output_dir.mkdir(parents=True, exist_ok=True)
+# 讀 args.dataset_dir 下你選定的圖片
+# 載入自己 HW3 的模型與 checkpoint
+# 每題都用 fig.savefig(output_dir / "固定圖檔名.png") 保存 路徑用引號包住，包含空白的資料夾名稱也能傳成同一個參數。正式 script 的每張圖片都由當次模型運算生成；用固定檔名可以直接對回報告中的位置。
+
+把 checkpoint 做成能直接下載的檔案
+助教連結的教學示範兩種方式。GitHub 先建立 release、把 checkpoint 放進 release assets，再取得該資產的下載連結；Dropbox 則把分享連結的 dl=0 改成 dl=1 ，再用命令列下載。原截圖沿用 URL 產生的檔名；下面的指令範例用 -o 或 -O 明確存成 checkpoint.pth 。 原補充教學的 GitHub Release 步驟：發布頁面中的模型資產有自己的下載連結。（官方連結的 checkpoint 上傳／下載教學） 原補充教學把 Dropbox 連結改成 dl=1，wget 成功下載檔案；畫面保存的檔名是 train_pixels.pkl?dl=1。（同一份 checkpoint 教學） curl -L "CHECKPOINT_DIRECT_URL" -o checkpoint.pth
+# 或
+wget "CHECKPOINT_DIRECT_URL" -O checkpoint.pth 把這個下載步驟接到建立模型之前，確認得到的是模型檔。模型架構與 checkpoint 的參數名稱要對上，載入後再用固定圖片確認預測與作圖流程。
+
+GitHub 裡至少要有什麼
+原年度 GitHub 作業庫 hw5-<account> 至少包含 report.pdf 與 hw5.sh；資料由批改時的路徑提供。（ 原片 15:00 ） 作業庫名稱是 hw5-<account> ，至少放 report.pdf 、 hw5.sh ，以及腳本實際需要的 Python 程式。助教用第一個參數提供 dataset。 原投影片明列：把 dataset 上傳到 GitHub，或在 hw5.sh 裡下載 dataset，都直接扣本次作業 3 分 ，且這一項沒有補救機會。腳本的下載步驟留給自己的 checkpoint。 課程表這一列列出 4/30；這份原片的作業說明沒有另列精確截止時刻。讀原年度繳交安排時，連著當年的課程公告看。
+
+哪些情況可以補救，分數怎麼算
+原片的補救範圍是 script 無法執行或報告圖片無法重現；補救只改 code。（ 原片 16:00 ） 投影片寫明，報告中某張圖若沒有透過 hw5.sh 畫出來，該圖與相關敘述不計分。助教口頭說明的批改流程是：某題有必要圖片畫不出來，該題先以 0 分計；若整個 script 錯誤而無法執行，整份作業先以 0 分計。 這兩類情況開放補救：修正 code，讓原報告裡的圖片可以被重現。 report 在原繳交時就固定，補救不改報告 。批改後會公告每題分數與計算依據；遲交、補救採期初公告的折算規則。 原片舉例：前 3 題能正常重現，第 4 題圖片差很多；補救成功後，助教按原報告評為 2.7 分。若該次補救折算係數為 \(\alpha\)，總分就是： \[s_1+s_2+s_3+2.7\alpha.\] 折算作用在這次補救的第 4 題；前三題保留原來已取得的分數。配合 2020 課程規則 閱讀，可以把本作業的重現要求和期初時間規則接在一起。
+
+先排序、固定 seed，再保存選圖設定
+原片提醒：列出資料夾檔案後先排序，並固定 PyTorch、NumPy 與 LIME 使用的隨機種子。（ 原片 17:15 ） os.listdir 的回傳順序由執行環境決定。假如你用「第 83 張」選圖，先排序才能讓兩台電腦指到同一個檔名；本講義的跟做包直接記錄四個檔名，讀取時也按固定順序。 names = sorted(os.listdir(training_dir))
+torch.manual_seed(16)
+np.random.seed(16)
+explainer = lime_image.LimeImageExplainer(random_state=16) 把模型 checkpoint、前處理、圖片檔名、target label、layer／channel、seed 和迭代設定一起記在程式旁。圖若改變，逐一對回這些設定就能定位差異。LIME 還要保留分割方法、實際 superpixel 數、遮蔽值與回應單位。 原補充的 seed 討論指出，對同一案例想重新得到相同抽樣，應在每次解釋前重設種子。若在整個迴圈前只設定一次，後面的圖片會繼續使用已往前走的隨機序列。
+
+原年度的問題回報方式
+原課要求作業問題寄到助教信箱，主旨以 [HW5] 開頭，方便在多份作業的郵件中辨識。（ 原片 18:45 ） 2020 課程列出的助教信箱是 ntu-ml-2020spring-ta@googlegroups.com ，郵件主旨以 [HW5] 開頭。原片請同學使用助教信箱，不直接私訊；影片說明欄也列出課程 Facebook 社團作為當年度討論入口。 助教口頭鼓勵在繳交前把規則與實作問題問清楚，並說明即使問題需要同學自行找答案，也會回覆告知。這段安排對應原年度課程的批改與溝通流程。
+
+原 Notebook 的每個區塊，現在讀到哪裡
+官方 Notebook 共 25 格，編號由 0 起算。下面把每一段的角色對回本文，回去修改原程式時可以直接找到位置。 原 cell 編號 內容 本文對應 0 HW5 介紹 開場與四題 1–4 環境、資料下載、checkpoint、LIME 0.1.1.37 原範例設定 5–8 教學程式區、import、參數說明與 Namespace 資料／模型路徑 9–11 Classifier、建立模型、載入 model_state_dict CNN 形狀與固定模型 12–13 Dataset、train/eval transforms、檔名與標籤、getbatch 前處理與選圖 14 沿用的舊章節標題 Start Homework 4 本文依 2020 官方 HW5 入口整理 15–17 Saliency 說明、函式、四張範例與保存輸出 Saliency 全節 18–21 Filter 說明、模型列印、hook/ascent 函式、範例輸出 Filter 與 gradient ascent 22–23 LIME 說明、predict/segmentation、四圖解釋與保存輸出 LIME 全節 24 空白 code cell 無另行內容 獨立 Python 教學的 repo 名稱也沿用 MLHW4-Explainable ，但 2020 官方 HW5 投影片直接連到這個教學，檔案為 hw5_explainable.py 。它和 Colab 的輸入優化設定差異，已在前面的對照表逐項列出。
+
+把整份跟做包跑完，再換成自己的模型
+下載 完整跟做 ZIP 後解壓。Python 與 Notebook 都從包內固定路徑讀四張原圖和推論權重。使用終端機時，在解壓後的根目錄執行： python -m pip install torch numpy pillow matplotlib scikit-image scikit-learn lime==0.1.1.37
+python experiments/ml2020_hw5_explainable.py 圖片與數值預設存到 assets/experiments/ml2020-hw5 。Notebook 逐格執行同一組函式，輸出到 assets/experiments/ml2020-hw5-notebook ，方便保留兩次實驗。兩種入口都使用 1000 個 LIME 擾動樣本；命令列的 --lime-samples 可以改樣本數， --output 可以改輸出目錄。 要換的東西 修改位置 自己的 CNN 把 Classifier 換成 HW3 的模型定義 自己的權重 make_context 的 checkpoint 載入與命令列 --checkpoint 圖片與 label FILES、LABELS、data 目錄或自己的 Dataset 前處理 make_context 內的 RGB／resize／tensor 轉換；沿自己訓練設定 觀察的 filter module_index、channel，先列印模型確認位置 LIME 的解釋目標 predict 回傳值、target label、segmentation 與抽樣設定 Grad-CAM 的目標層 compute_gradcam 的 module_index 與 targets 跟做包採 CPU，完整 LIME 與 1000 步輸入優化會佔較多時間。本次各階段執行時間和套件版本寫在數值輸出；把程式用於原年度繳交時，依自己的執行環境實測包含下載在內的 10 分鐘限制。 原片最後整理 Colab、Python script、checkpoint 上傳下載與 report template，對應本講義的程式與繳交段落。（ 原片 19:45 ） 修改 experiments/ml2020_hw5_explainable.py 後，先重跑Notebook 的 setup 格，再重跑模型與圖片載入格，以及用到這項修改的後續程式格。setup 會重新載入模組，讓剛修改的函式生效。 本次完整 Notebook 以 Python 3.12.14、CPU 4 執行緒完成，11 個程式格無錯誤，耗時 730.8 秒（約 12 分 11 秒）。這次包含兩種輸入優化、四圖機率 LIME、湯圖 logit 比較與 Grad-CAM，使用包內現成權重。

@@ -1,0 +1,1146 @@
+{
+  "id": "language-modeling-2017",
+  "title": "Language Modeling 2017：句子的分數，從哪個詞開始改變？",
+  "topic": "語音與語言",
+  "summary": "把下一詞機率接成整句分數，拆開填空候選與後文的貢獻。原片分鏡、HW1、字元與大詞表延伸，搭配小說、延遲記憶及NCE的31個實際訓練的模型與可執行Notebook。",
+  "level": "進階",
+  "minutes": 190,
+  "prerequisites": [
+    "rnn"
+  ],
+  "routes": [
+    "foundations",
+    "train-small-model",
+    "speech"
+  ],
+  "status": "ready",
+  "keywords": [
+    "Language Modeling",
+    "RNN",
+    "LSTM",
+    "n-gram",
+    "perplexity",
+    "teacher forcing",
+    "NCE",
+    "hierarchical softmax",
+    "GLU",
+    "MSR Sentence Completion",
+    "HW1",
+    "2017"
+  ],
+  "related": [
+    "fully-connected-rnn-2017",
+    "cnn-pooling-2017",
+    "highway-grid-lstm-2017",
+    "computational-graph-2017",
+    "seq2seq-2018",
+    "keras-mini-batch-2016",
+    "self-supervised-ta-2020"
+  ],
+  "updated": "2026-11-21",
+  "sections": [
+    {
+      "id": "first-real-question",
+      "title": "先留一個空格：模型會填哪個詞？",
+      "html": "\n<p>把「Today is _____ hot.」交給語言模型，它可以為 <code>very</code>、<code>was</code> 各算一個分數。最直接的做法是看「Today is」後面接哪個詞；助教還給了另一個做法：把候選詞填回去，連後面的 <code>hot</code> 一起計分。這堂的實作會把這兩筆分數拆開，你會看見右半句怎樣改變答案。</p>\n<p>先抓住主線：語言模型讀到一段文字，產生「下一個詞」的機率分布。把一個句子中的每一步接起來，就能替整句打分；把猜出的詞接回輸入，就能繼續寫。</p>\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-000170.webp\"><img alt=\"投影片以完整詞序列的機率說明語言模型，並列出語音辨識與生成用途\" decoding=\"async\" height=\"720\" loading=\"eager\" src=\"assets/frames/Jvigef51rqk/frame-000170.webp\" width=\"960\"/></a><figcaption>先把句子當成一連串選詞：每一步的分布，會累積成整句的分數。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=170s\">原片 2:50</a>。</figcaption></figure>\n<p>後半篇有真正訓練的固定視窗網路、RNN、LSTM，使用公開小說與 1,040 題填空題。所有模型都保留逐詞分數；讀到錯題時，可以追到究竟是哪個詞把答案拉走。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "source-map",
+      "title": "影片講到哪裡，官稿又往哪裡延伸？",
+      "html": "\n<p>這是 MLDS 2017 的 Language Modeling：官方課表列在 3 月 3 日，影片在 3 月 5 日公開，全長約 29 分 58 秒。錄影實際講完官稿第 1–12 頁，結尾停在「把整段 history 壓進一個向量」。官稿第 13–27 頁另外準備了類別、字元模型、GCNN、外部記憶與大詞表訓練，下面會用<strong>官稿延伸</strong>帶進這些內容。</p>\n<p>HW1 的 33 頁助教投影片則把課堂的機率接到五選一填空：資料格式、完整句子評分、NCE、階層 softmax，以及當年的 LSTM baseline 都在裡面。本篇沿著「一個詞 → 一整句 → 一份作業」閱讀即可；程式與結果集中在後半段。</p>\n<p><a href=\"https://speech.ee.ntu.edu.tw/~tlkagk/courses_MLDS17.html\">2017 官方課程頁</a> · <a href=\"sources/pdf/mlds2017-rnnlm-v3.pdf\">27 頁官稿</a> · <a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf\">33 頁 HW1 助教稿</a>。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "one-token-job",
+      "title": "「recognize speech」為什麼比「wreck a nice beach」合理？",
+      "html": "\n<p>語音辨識可能找到幾串發音相近的文字。聲音模型提供「這串字能否對上聲音」的資訊，語言模型則根據文字的使用情況，為候選句子排序。老師用 <code>recognize speech</code> 與 <code>wreck a nice beach</code> 示範：相近的聲音，可能對應很不一樣的文字組合。</p>\n<p>寫成 \\(P(w_t\\mid w_1,\\ldots,w_{t-1})\\)，左邊是這次要猜的詞，右邊是目前已經讀過的詞。固定右側的歷史後，詞表裡所有候選的機率加起來要等於 1。若詞表只剩 <code>cat</code>、<code>dog</code>、<code>bird</code>，一個合法輸出可以是 \\((0.5,0.3,0.2)\\)。</p>\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-000090.webp\"><img alt=\"recognize speech 與 wreck a nice beach 並排，說明聲音近似但文字序列不同\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-000090.webp\" width=\"960\"/></a><figcaption>語言模型提供文字序列的分數，供辨識系統比較候選。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=90s\">原片 1:30</a>。</figcaption></figure><div class=\"lesson-practice\"><p><strong>動手算 1。</strong>目前三個詞的分數是 \\(2,1,1\\)。直接把它們當成機率，總和是多少？若按比例正規化，三個機率各是多少？</p><details><summary>看解答</summary><p>總和是 4。按比例除以 4 後得到 \\(0.5,0.25,0.25\\)。後面神經網路使用 softmax，會先把實數分數取指數，再做正規化。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "count-a-bigram",
+      "title": "先不用神經網路：數「nice」後面接了什麼",
+      "html": "\n<p>假設語料裡 <code>nice</code> 出現 10 次，其中 3 次後面是 <code>beach</code>。只看前一個詞的模型就寫成</p>\n\\[\\begin{gathered}P(\\text{beach}\\mid\\text{nice})\\\\=\\frac{C(\\text{nice beach})}{C(\\text{nice})}\\\\=\\frac{3}{10}.\\end{gathered}\\]\n<p>這叫 bigram：一次關注相鄰兩個詞。分母數的是有下一個詞可以預測的 <code>nice</code>；實作時把句尾標成 <code>&lt;eos&gt;</code>，句尾的那次 <code>nice</code> 也有明確的下一個標籤。</p>\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-000320.webp\"><img alt=\"bigram 投影片以相鄰詞組出現次數除以前詞次數估計條件機率\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-000320.webp\" width=\"960\"/></a><figcaption>同一個歷史各自有一張次數表，除以這個歷史的總次數，就得到下一詞分布。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=320s\">原片 5:20</a>。</figcaption></figure><div class=\"lesson-practice\"><p><strong>動手算 2。</strong>某個歷史後面接 <code>cat</code> 6 次、<code>dog</code> 3 次、<code>bird</code> 1 次。以最大概似估計，<code>dog</code> 的機率與整列總和是多少？</p><details><summary>看解答</summary><p>\\(P(\\text{dog}\\mid h)=3/(6+3+1)=0.3\\)，整列 \\(0.6+0.3+0.1=1\\)。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "ngram-window",
+      "title": "多看幾個詞，表格會怎樣長大？",
+      "html": "\n<p>Unigram 直接看詞的頻率；bigram 看前一個詞；trigram 看前兩個詞。一般的 \\(n\\)-gram，用最近 \\(n-1\\) 個詞當歷史：</p>\n\\[\\begin{gathered}P(w_t\\mid w_{\\lt t})\\\\\\approx P(w_t\\mid w_{t-n+1:t-1}).\\end{gathered}\\]\n<p>例如預測「潮水 退了 就 知道」裡的「知道」，bigram 只拿「就」查表，trigram 拿「退了 就」。歷史變長後，區分能力更細，但每一格能累積到的次數也更少；這正是接下來要處理的資料稀疏。</p>\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-000340.webp\"><img alt=\"投影片把公式標成 2-gram，並註記可延伸到 3-gram 與 4-gram\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-000340.webp\" width=\"960\"/></a><figcaption>視窗長度決定哪些前文能進入這一次預測。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=340s\">原片 5:40</a>。</figcaption></figure><div class=\"lesson-practice\"><p><strong>動手算 3。</strong>兩個句子的最後三個詞完全相同，更早的內容不同。四元模型的下一詞分布會有什麼關係？</p><details><summary>看解答</summary><p>四元模型只用前 3 詞，所以這兩個歷史查到同一個條件分布。若要讓更早的內容影響輸出，需要加長視窗或改用累積歷史的模型。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "chain-rule",
+      "title": "整句機率，就是把每一步接起來",
+      "html": "\n<p>對固定長度的詞序列，機率的連鎖律給出</p>\n\\[\\begin{gathered}P(w_1,w_2,w_3)\\\\=P(w_1)\\,P(w_2\\mid w_1)\\\\\\quad\\cdot P(w_3\\mid w_1,w_2).\\end{gathered}\\]\n<p>第二項是在已知 \\(w_1\\) 時猜 \\(w_2\\)。官稿第 7 頁上方把這一項印成 \\(P(w_1\\mid w_2)\\)，同頁下方網路節點則標成正確方向；計算時沿用上式。</p>\n<p>假設三步給正確詞的機率依序為 \\(0.5,0.4,0.2\\)，序列機率就是 \\(0.04\\)。其中任何一步降低，都會拉低整串文字的分數。</p>\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-000610.webp\"><img alt=\"RNN 語言模型依序輸出每個詞的條件機率，下方展開序列機率\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-000610.webp\" width=\"960\"/></a><figcaption>沿著時間由左往右：讀過的詞放在條件右側，即將出現的詞放在左側。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=610s\">原片 10:10</a>。</figcaption></figure><div class=\"lesson-practice\"><p><strong>動手算 4。</strong>三步機率為 \\(0.8,0.25,0.5\\)。若第二步改成 \\(0.5\\)，整串機率從多少變成多少？</p><details><summary>看解答</summary><p>原本 \\(0.8\\times0.25\\times0.5=0.1\\)；修改後是 \\(0.2\\)。其他條件相同時，一項加倍，乘積也加倍。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "end-token",
+      "title": "句子在哪裡結束，也是一個預測",
+      "html": "\n<p>「the cat」可以是更長句子的開頭；「the cat，然後結束」多做了一個選擇。對完整句子，我們把結尾也乘進去：</p>\n\\[\\begin{gathered}P(w_1,\\ldots,w_T,\\texttt{eos})\\\\=\\prod_{t=1}^{T}P(w_t\\mid w_{\\lt t})\\\\\\quad\\cdot P(\\texttt{eos}\\mid w_{1:T}).\\end{gathered}\\]\n<p><code>&lt;bos&gt;</code> 是開始時給模型的輸入，<code>&lt;eos&gt;</code> 是模型要預測的輸出。批次補長度用的 <code>&lt;pad&gt;</code> 則會從 loss 排除。本篇實驗的詞表保留 <code>&lt;eos&gt;</code>，把 <code>&lt;bos&gt;</code>、<code>&lt;pad&gt;</code> 放在輸入端，避免輸出分布把機率分給補空格的符號。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 5。</strong>兩句文字部分的機率都是 \\(0.02\\)，結束機率分別為 \\(0.6\\) 與 \\(0.1\\)。完整句子的分數各是多少？</p><details><summary>看解答</summary><p>分別是 \\(0.012\\) 與 \\(0.002\\)。第一句在這個位置結束的機率較高，所以完整句子分數是第二句的 6 倍。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "log-score",
+      "title": "把一長串小數相乘，改成一串 log 相加",
+      "html": "\n<p>句子越長，小於 1 的機率乘積通常越小。程式直接累積自然對數：</p>\n\\[\nS(w_{1:T})=\\sum_t \\log P(w_t\\mid w_{\\lt t}).\n\\]\n<p>Log 是遞增函數，因此比較兩句的 log 分數，和比較它們原本的機率會得到相同排序。數值上卻好處很大：若每一步都是 \\(0.01\\)，連續 200 步的乘積是 \\(10^{-400}\\)，常用浮點數可能已經下溢；log 分數約為 \\(-921.034\\)，仍然很好儲存。</p>\n<p>五選一填空的候選在相同位置、採相同分詞時長度一致，直接比較總 log 分數。評估不同長度句子的平均預測難度，則用下一節的 token 平均 loss。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 6。</strong>句子 A 的 log 分數是 \\(-12\\)，B 是 \\(-15\\)。哪句分數較高？兩者的機率比例約是多少？</p><details><summary>看解答</summary><p>A 較高；比例 \\(e^{-12}/e^{-15}=e^3\\approx20.086\\)。負號比較小的絕對值，對應較大的機率。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "perplexity",
+      "title": "Perplexity：把平均「猜不中的程度」換回倍率",
+      "html": "\n<p>把正確 token 的負 log 機率平均，得到交叉熵：</p>\n\\[\\begin{gathered}L=-\\frac{1}{N}\\sum_{t=1}^{N}\\log p_t,\\\\\\mathrm{PPL}=e^L.\\end{gathered}\\]\n<p>若每一步都給正確答案 \\(1/4\\) 的機率，PPL 就是 4。若兩步分別給 \\(0.5\\)、\\(0.125\\)，它們的幾何平均是 \\(0.25\\)，PPL 同樣為 4。這個「等效選項數」的讀法，比把所有位置當成真的有四個等機率選項更貼近算式。</p>\n<p>比較數字時要一起看 token 定義：字元模型的每步與詞模型的每步長度不同；本篇所有小說模型共用同一份詞表、同一個句尾規則，PPL 的分母也都包含 <code>&lt;eos&gt;</code>。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 7。</strong>兩個 token 的正確機率是 \\(0.25\\) 與 \\(0.25\\)。把每個 token 的 loss 重複抄兩遍後再取平均，PPL 會變嗎？</p><details><summary>看解答</summary><p>不變。總負 log 機率與 token 數都加倍，平均仍是 \\(-\\log0.25\\)，PPL 仍為 4。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "zero-count",
+      "title": "「沒見過這個搭配」會卡在哪裡？",
+      "html": "\n<p>課堂的例子有 <code>dog ran</code>、<code>cat jumped</code>，卻沒有出現 <code>dog jumped</code>。直接數次數時，最後一個組合會得到零機率；放進整句乘積後，整句也變成零，負 log loss 會趨向無限大。</p>\n<p>這裡的兩個詞都在詞表裡，問題出在組合的次數。另一種情況是詞表根本沒有這個詞，實作會把它映成 <code>&lt;unk&gt;</code>。後面的結果會分開列出搭配稀疏與未收錄詞，這樣讀 PPL 和五選一答案時，才知道哪些資訊仍保留在輸入裡。</p>\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-000710.webp\"><img alt=\"訓練文字只有 The dog ran 與 The cat jumped，下方兩個未見搭配的機率被寫成零\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-000710.webp\" width=\"960\"/></a><figcaption>見過 cat jumped 與 dog ran，接下來希望把共同的使用模式傳到稀少搭配。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=710s\">原片 11:50</a>。</figcaption></figure><div class=\"lesson-practice\"><p><strong>動手算 8。</strong>詞表已有 <code>cat</code>、<code>dog</code>、<code>jumped</code>，語料卻只有 <code>cat jumped</code>。計算 <code>dog jumped</code> 時，哪一部分是已知的，哪一部分缺少觀察？</p><details><summary>看解答</summary><p>每個詞的身分都已知；缺少的是 <code>dog</code> 這個歷史後接 <code>jumped</code> 的次數。可以替這個搭配保留機率，也可以讓共享參數從相近上下文傳遞資訊。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "smooth-count",
+      "title": "先替每一格留一點機率",
+      "html": "\n<p>最容易手算的平滑是 add-\\(\\alpha\\)：某個歷史總共觀察 \\(C(h)\\) 次、輸出詞表有 \\(V\\) 類時，</p>\n\\[\nP_\\alpha(w\\mid h)\n=\\frac{C(h,w)+\\alpha}{C(h)+\\alpha V}.\n\\]\n<p>假設三個輸出的次數是 \\((6,3,0)\\)，取 \\(\\alpha=1\\)，分布變成 \\((7,4,1)/12\\)。原本的零格現在有 \\(1/12\\)，其他格也一起調整，整列仍加總為 1。本篇計數 baseline 會用驗證集選 \\(\\alpha\\)，再固定它評估測試集。</p>\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-000780.webp\"><img alt=\"兩個原本為零的條件機率被改寫成 0.0001，旁邊標出 smoothing\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-000780.webp\" width=\"960\"/></a><figcaption>平滑把一部分機率留給稀少或未見搭配；加了多少，要連同整列的正規化一起算。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=780s\">原片 13:00</a>。</figcaption></figure><div class=\"lesson-practice\"><p><strong>動手算 9。</strong>若整個歷史一次也沒見過，add-\\(\\alpha\\) 在 \\(V\\) 個詞上給出什麼分布？</p><details><summary>看解答</summary><p>每個詞都是 \\(\\alpha/(\\alpha V)=1/V\\)。本篇未做回退插值的高階計數模型，在新歷史上就會回到均勻分布；這會反映在實際 PPL 裡。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "two-word-network",
+      "title": "把查表換成網路：前兩個詞決定下一個詞",
+      "html": "\n<p>老師先讓網路讀兩個詞：「潮水、退了」預測「就」；視窗往前移，「退了、就」預測「知道」。每次輸入固定寬度，網路輸出一整排詞的機率，正確的下一詞提供訓練標籤。</p>\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-000380.webp\"><img alt=\"固定兩詞視窗的神經語言模型，潮水與退了輸入，下一詞作為標籤\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-000380.webp\" width=\"960\"/></a><figcaption>把文字切成很多個「前文、下一詞」配對，就得到監督式訓練資料。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=380s\">原片 6:20</a>。</figcaption></figure><figure><a href=\"assets/frames/Jvigef51rqk/frame-000400.webp\"><img alt=\"同一句話向右滑動後形成多個訓練例，前兩個詞與下一詞依序改變\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-000400.webp\" width=\"960\"/></a><figcaption>參數共用，配對隨位置移動；本篇實驗把視窗改成四個輸入詞。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=400s\">原片 6:40</a>。</figcaption></figure>\n<p>用公式寫，就是先把兩個詞換成向量，接起來，再經過隱藏層與 softmax。這個網路的視窗範圍和 \\(n\\)-gram 一樣固定，向量與隱藏層則讓許多配對共用同一組參數。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 10。</strong>「a b c d」若不加句首符號，用兩詞視窗能切出哪些輸入與標籤？</p><details><summary>看解答</summary><p>\\((a,b)\\to c\\) 與 \\((b,c)\\to d\\)。若還要訓練預測句子開頭，可在左側加入約定好的句首／補位輸入。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "sentence-from-next-token",
+      "title": "同一個網路，怎樣把四個詞接成一句？",
+      "html": "\n<p>原片接著把視窗縮成前一詞，逐步展開 <code>wreck a nice beach</code>。先給句首符號，讀出 <code>wreck</code> 的機率；下一步輸入 <code>wreck</code>，讀出 <code>a</code> 的機率。每個方塊是同一組網路參數在不同位置的使用。</p>\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-000450.webp\"><img alt=\"句首 START 的 one-hot 輸入一個神經網路，向上的多個輸出中讀取 wreck 的機率\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-000450.webp\" width=\"960\"/></a><figcaption>第一步：固定句首輸入，從整個詞表分布取出 wreck。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=450s\">原片 7:30</a>。</figcaption></figure><figure><a href=\"assets/frames/Jvigef51rqk/frame-000480.webp\"><img alt=\"第二個相同網路讀入 wreck，從輸出分布取出下一詞 a，第一步的 START 到 wreck 仍保留\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-000480.webp\" width=\"960\"/></a><figcaption>第二步：拿候選句的前一詞作輸入，查這一句下一詞的機率。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=480s\">原片 8:00</a>。</figcaption></figure><figure><a href=\"assets/frames/Jvigef51rqk/frame-000520.webp\"><img alt=\"四個網路依序讀 START、wreck、a、nice，評分 wreck、a、nice、beach\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-000520.webp\" width=\"960\"/></a><figcaption>展開四步後，把四個讀出的條件機率相乘；實作以 log 相加。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=520s\">原片 8:40</a>。</figcaption></figure>\n<p>這三張圖是在<strong>替一個已經給定的句子計分</strong>，所以每一步都餵入那個句子的實際前詞。生成時則從輸出分布選出一詞，再把剛選出的詞接回去；兩種用法共用同一個下一詞模型。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "onehot-lookup",
+      "title": "One-hot 乘上矩陣，其實就是抽一欄",
+      "html": "\n<p>假設詞表有三個詞，<code>dog</code> 的 one-hot 是 \\(e_{\\rm dog}=(0,1,0)^\\top\\)。讓輸入嵌入矩陣的三欄分別是 \\((1,2)^\\top,(3,4)^\\top,(5,6)^\\top\\)，相乘後就拿到第二欄：</p>\n\\[\nE e_{\\rm dog}=(3,4)^\\top.\n\\]\n<p>程式裡的 <code>Embedding</code> 直接查索引，省掉建立一長串零的工作。每個詞有一個可訓練向量；同一個詞出現在不同句子，會更新同一列參數。這就是把原本分散在各種詞組裡的觀察，共用到一個位置。</p>\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-001365.webp\"><img alt=\"只有一個位置為1的輸入選出通往隱藏向量的權重，其他輸入為0\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-001365.webp\" width=\"960\"/></a><figcaption>One-hot 的那個 1 決定這次取哪組連線；embedding lookup 做的是同一個選取。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=1365s\">原片 22:45</a>。</figcaption></figure><div class=\"lesson-practice\"><p><strong>動手算 11。</strong>沿用上面的矩陣，若輸入是 \\((0.25,0.75,0)^\\top\\)，得到哪個向量？</p><details><summary>看解答</summary><p>\\(0.25(1,2)+0.75(3,4)=(2.5,3.5)\\)。One-hot 只選一欄；一般權重向量會形成加權組合。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "history-table",
+      "title": "想像一張表：直欄是歷史，橫列是下一個詞",
+      "html": "\n<p>老師把條件機率排成表格：每個直欄是一種 history，例如前面讀到 <code>dog</code>、<code>cat</code> 或 <code>child</code>；每個橫列是一個可能的下一詞，例如 <code>ran</code>、<code>jumped</code>、<code>cried</code>。</p>\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-000820.webp\"><img alt=\"條件機率表的欄為 dog、cat、child 等歷史，列為 ran、jumped、cried、laughed\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-000820.webp\" width=\"960\"/></a><figcaption>每一個「歷史、下一詞」配對對應一格。投影片只展示部分列，整份詞表還在省略號裡。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=820s\">原片 13:40</a>。</figcaption></figure>\n<p>如果歷史共有 \\(H\\) 種、下一詞共有 \\(V\\) 種，直接儲存整張表要 \\(HV\\) 個數。歷史可以是單詞，也可以是一長串詞；後者的種類數會很快長大。</p>\n<p>畫面中的幾個動作列只是局部例子，因此讀圖時按每一格的條件方向讀；要得到完整的機率總和，得包含沒有畫出來的詞。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 12。</strong>若有 \\(H=10^6\\) 種歷史、\\(V=10^4\\) 個輸出詞，整張表有幾格？每格用4 bytes時約需多少GB（十進位）？</p><details><summary>看解答</summary><p>\\(10^{10}\\) 格，乘4 bytes是 \\(4\\times10^{10}\\) bytes，約40 GB。這還沒加入詞表、索引與其他資料結構。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "factor-history",
+      "title": "把一大張表，拆成兩組短向量",
+      "html": "\n<p>為每個歷史準備 \\(h_j\\in\\mathbb R^k\\)，為每個下一詞準備 \\(v_i\\in\\mathbb R^k\\)。現在用內積 \\(v_i^\\top h_j\\) 填回那一格。</p>\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-000950.webp\"><img alt=\"歷史與下一詞分別有向量，內積用來近似原表格的格子\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-000950.webp\" width=\"960\"/></a><figcaption>格子不再各自持有完全獨立的參數；一個向量會同時參與很多格。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=950s\">原片 15:50</a>。</figcaption></figure>\n<p>參數數量從 \\(HV\\) 變成 \\(k(H+V)\\)。沿用上一題的 \\(H,V\\)，若 \\(k=100\\)，就是 101,000,000 個數，約 0.404 GB。中間的向量寬度決定能保留多少表格變化。</p>\n<p>官稿先用平方誤差講矩陣分解的想法，下一步才把內積接上 softmax。前者可以先當作「擬合分數表」來理解：內積可以是任意實數；加入 softmax 以後，每個歷史才會對應一個正規化分布。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 13。</strong>兩組長度 \\(k\\) 的向量共有 \\(k(H+V)\\) 個參數。當 \\(H=V=1000,k=10\\)，直接查表的參數數量是分解後的幾倍？</p><details><summary>看解答</summary><p>直接表格 \\(10^6\\) 個數，分解後 \\(10(1000+1000)=20000\\)，是原本的1/50。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "share-statistics",
+      "title": "「dog jumped」的分數，從哪裡借到資訊？",
+      "html": "\n<p>假設模型已從多個搭配，把 <code>cat</code> 和 <code>dog</code> 的歷史向量學得很近。訓練 <code>cat jumped</code> 時會調整 <code>jumped</code> 的輸出向量，這個向量又同時參與 <code>dog jumped</code> 的內積。因此，一次觀察可以改變許多相近歷史的預測。</p>\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-001100.webp\"><img alt=\"cat 與 dog 的歷史向量接近，jumped 的詞向量與兩者共同參與內積\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-001100.webp\" width=\"960\"/></a><figcaption>共享向量讓更新有機會跨過原本沒有次數的格子。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=1100s\">原片 18:20</a>。</figcaption></figure><figure><a href=\"assets/frames/Jvigef51rqk/frame-001130.webp\"><img alt=\"原來為零的 dog 與 jumped 組合，經由相近歷史向量得到估計\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-001130.webp\" width=\"960\"/></a><figcaption>這裡沿著參數共用的路徑，看一次訓練怎樣影響另一個配對。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=1130s\">原片 18:50</a>。</figcaption></figure>\n<p>相近與否來自訓練中的分布及目標。如果兩個詞的用法差很多，模型也可以把它們分開。後面的小說實驗會保留詞表外的情況：字被映成同一個 <code>&lt;unk&gt;</code> 後，模型接收到的輸入就是同一個索引。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 14。</strong>若 \\(h_{\\rm dog}=h_{\\rm cat}\\)，且兩者共用同一個輸出矩陣與 bias，兩個下一詞分布有什麼關係？</p><details><summary>看解答</summary><p>所有 logits 一樣，softmax 後的整個分布也一樣。這是由計算式直接得到的；兩個向量只是接近時，分布的差距還會受到輸出矩陣影響。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "scores-to-probabilities",
+      "title": "算出三個內積，再把它們變成機率",
+      "html": "\n<p>用一個小例子算到底。歷史向量 \\(h=(1,2)^\\top\\)，三個詞的輸出向量是 \\(v_1=(1,0)^\\top\\)、\\(v_2=(0,1)^\\top\\)、\\(v_3=(-1,0)^\\top\\)。內積分數就是 \\((1,2,-1)\\)。</p>\n\\[\\begin{gathered}p_i=\\frac{\\exp(s_i)}{\\sum_j\\exp(s_j)},\\\\p\\approx(0.25950,0.70538,0.03512).\\end{gathered}\\]\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-001230.webp\"><img alt=\"歷史向量與不同輸出詞向量分別做內積，得到多個分數\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-001230.webp\" width=\"960\"/></a><figcaption>先算同一個歷史對每個候選詞的分數。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=1230s\">原片 20:30</a>。</figcaption></figure><figure><a href=\"assets/frames/Jvigef51rqk/frame-001260.webp\"><img alt=\"所有輸出分數通過 softmax，形成下一詞機率分布\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-001260.webp\" width=\"960\"/></a><figcaption>分母使用整份輸出詞表，因此各個候選會在同一次正規化中互相影響。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=1260s\">原片 21:00</a>。</figcaption></figure>\n<p>算指數之前，可先把所有分數減掉最大值：\\((1,2,-1)\\to(-1,0,-3)\\)。每個分子與分母都少了相同倍率，分布保持不變，數值則比較容易計算。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 15。</strong>若把三個 logits 都加上100，softmax 的機率會怎樣？用分子與分母各提一個因子說明。</p><details><summary>看解答</summary><p>\\(\\exp(s_i+100)=e^{100}\\exp(s_i)\\)，分母也多同一個 \\(e^{100}\\)，約掉後機率完全相同。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "train-a-softmax",
+      "title": "正確答案只給一個詞，梯度卻會碰到整排輸出",
+      "html": "\n<p>假設上一節的正確詞是第一類，loss 是 \\(-\\log p_1\\approx1.34901\\)。對 logits 的導數很短：</p>\n\\[\n\\frac{\\partial L}{\\partial s_i}\n=p_i-\\mathbf1[i=y].\n\\]\n<p>三個數約為 \\((-0.74050,0.70538,0.03512)\\)。梯度下降會提高第一類的分數，降低其他類分數；分到錯誤類別的機率越多，那一類收到的推回力越大。</p>\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-001280.webp\"><img alt=\"softmax 輸出旁放上語料累積的條件分布，target 的 ran 格顯示 0.2\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-001280.webp\" width=\"960\"/></a><figcaption>圖中 target 來自同一歷史的條件次數，ran 這格是 0.2；下一節會把它接到逐 token 的 one-hot 訓練。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=1280s\">原片 21:20</a>。</figcaption></figure><figure><a href=\"assets/frames/Jvigef51rqk/frame-001300.webp\"><img alt=\"cross entropy 接在 softmax 輸出與目標分布之間\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-001300.webp\" width=\"960\"/></a><figcaption>圖上把同一歷史的預測分布，與語料累積出的條件分布做交叉熵比較。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=1300s\">原片 21:40</a>。</figcaption></figure>\n<p>這張過渡投影片上方保留上一段的平方誤差式，中央接著示範 softmax 與 cross-entropy。本節實作使用中央的分類目標；圖裡只畫出 ran、cried 等部分詞，正規化與 loss 計算會包含整個輸出詞表。</p>\n<p>輸出詞向量的梯度是 \\((p_i-\\mathbf1[i=y])h\\)。即使這次只觀察到一個詞，完整 softmax 的所有輸出列通常都會更新；大詞表的運算成本也由此而來。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/softmax-gradient.png\"><img alt=\"左圖列出三個logit所產生的機率，右圖列出正確類別為第一詞時的交叉熵梯度\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/softmax-gradient.png\" width=\"1400\"/></a><figcaption>三類分數為1、2、−1。右圖第一類梯度為負，其餘為正，總和為零。</figcaption></figure><div class=\"lesson-practice\"><p><strong>動手算 16。</strong>如果正確詞的機率已經是0.99，它對自己 logit 的梯度是多少？若只有0.01呢？</p><details><summary>看解答</summary><p>分別是 \\(-0.01\\) 與 \\(-0.99\\)。後者把正確類別分數往上推的訊號大得多。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "repeated-history-weight",
+      "title": "同一個歷史出現十次，十次都會留下份量",
+      "html": "\n<p>某個歷史後面接 A 共9次、接 B 共1次。把十次 one-hot 訓練 loss 平均，等於拿目標分布 \\((0.9,0.1)\\) 做交叉熵：</p>\n\\[\\begin{aligned}L_h&amp;=-0.9\\log p(A\\mid h)\\\\&amp;\\quad-0.1\\log p(B\\mid h).\\end{aligned}\\]\n<p>這接上了課堂的「一欄條件分布」與程式的「每次一個正確標籤」。如果再把許多歷史放在一起，逐 token 訓練會讓常出現的歷史占比較大的權重。若改成每一種歷史各算一票，則是在改變各歷史對目標函數的影響。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 17。</strong>歷史 h1出現100次，h2出現1次。逐 token 平均 loss 時，兩者的總權重比例是多少？若每個歷史各平均後再對兩個歷史取平均呢？</p><details><summary>看解答</summary><p>逐 token 的總權重比例是100:1；每個歷史各算一票時是1:1。這兩種加權會把訓練注意力放在不同的位置。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "recurrent-history",
+      "title": "歷史有無限多種，就用同一個函數一路更新",
+      "html": "\n<p>每種歷史都各存一個向量，長句仍然會讓查表變得很大。RNN 改用一個共享函數：先保留目前的歷史摘要，再把新讀到的詞融進去。</p>\n\\[\\begin{gathered}e_t=E[w_t],\\\\h_t=\\tanh(W_hh_{t-1}+W_e e_t+b),\\\\P(w_{t+1}\\mid w_{1:t})\\\\=\\operatorname{softmax}(Uh_t+c).\\end{gathered}\\]\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-001680.webp\"><img alt=\"相鄰歷史向量由共享函數 f 串接，新詞和舊向量一起產生新向量\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-001680.webp\" width=\"960\"/></a><figcaption>序列長度改變時，重複使用的仍是同一個更新函數。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=1680s\">原片 28:00</a>。</figcaption></figure><figure><a href=\"assets/frames/Jvigef51rqk/frame-001715.webp\"><img alt=\"最後的歷史向量連到ran與cried等輸出詞向量，將前文表示轉為下一詞分數\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-001715.webp\" width=\"960\"/></a><figcaption>更新完歷史向量，再用輸出詞向量替各候選打分。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=1715s\">原片 28:35</a>。</figcaption></figure>\n<p>這裡 \\(h_t\\) 是讀完第 \\(t\\) 個詞後的向量，所以它用來猜第 \\(t+1\\) 個詞。程式從 <code>&lt;bos&gt;</code> 開始，讀完這個起始輸入後猜第一個詞。RNN、LSTM 的逐步計算可接著看 <a href=\"#/lesson/fully-connected-rnn-2017\">2017 RNN Part I</a>。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 18。</strong>一個已訓練好的RNN從長度10改成長度100的輸入，哪個數量會增加：共享權重矩陣的大小，還是這次前向計算的步數？</p><details><summary>看解答</summary><p>前向步數從10增加到100；共享矩陣的大小保持原設定。訓練時若要跨整段反向傳播，保存中間狀態的需求也隨步數增加。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "shifted-labels",
+      "title": "輸入與答案錯開一格，整句就變成訓練資料",
+      "html": "\n<p>對「潮水 退了 就 知道」，我們準備兩列：</p>\n<div class=\"table-scroll\" tabindex=\"0\"><table><thead><tr><th>位置</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><th>輸入</th><td>&lt;bos&gt;</td><td>潮水</td><td>退了</td><td>就</td><td>知道</td></tr><tr><th>標籤</th><td>潮水</td><td>退了</td><td>就</td><td>知道</td><td>&lt;eos&gt;</td></tr></tbody></table></div>\n<figure><a href=\"assets/frames/Jvigef51rqk/frame-000540.webp\"><img alt=\"RNN 從 begin、潮水、退了等輸入預測下一個詞，輸入與標籤向右錯開\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-000540.webp\" width=\"960\"/></a><figcaption>每一步接收到的是真實前詞，輸出要對上下一詞。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=540s\">原片 9:00</a>。</figcaption></figure>\n<p>訓練時餵入真實的前詞，通常叫 teacher forcing。計算一個給定句子的似然時，也照這列真實文字往前讀；自由生成時，才把自己抽出的詞接回輸入。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 19。</strong>模型在第二步把「退了」猜錯。計算這句的 teacher-forced 訓練 loss 時，第三步的輸入要餵真實「退了」，還是第二步猜出的詞？</p><details><summary>看解答</summary><p>餵真實「退了」。每個位置都在指定的真實前文下計算下一詞分布；自由生成另採樣自己的輸出。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "bptt-and-reset",
+      "title": "哪一個位置的錯誤，會更新到前面？",
+      "html": "\n<p>最後一個詞的 loss 會經過 \\(h_T,h_{T-1},\\ldots\\) 往回傳；中間位置的 loss 也有各自的路徑。BPTT 把這些路徑對同一組權重的貢獻加起來，再做一次更新。若把所有位置的 loss 取平均，反向傳播的尺度也跟著除以有效 token 數。</p>\n<p>本篇小說資料是一句一句抽樣，所以每句開始都把循環狀態歸零；batch裡較短句子的補位標籤設成 <code>-100</code>，交叉熵忽略它們。有效句子的右側才補位，這些補位後面的狀態不再參與任何有效 loss。</p>\n<p>若研究的是連續章節，可把狀態帶到下一段，再用截斷 BPTT 控制梯度回傳長度。那會讓句首得到前一段的資訊，評估設定也要跟著改寫。完整反向路徑可看 <a href=\"#/lesson/computational-graph-2017\">Computational Graph</a>。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 20。</strong>兩句有效長度分別為3與1。四個 token 的 loss 是1、2、3、10。逐 token 平均與先逐句平均再平均，各是多少？</p><details><summary>看解答</summary><p>逐 token 是 \\((1+2+3+10)/4=4\\)；先逐句平均是 \\(((1+2+3)/3+10)/2=6\\)。本篇採前者，所以每個有效 token 有相同份量。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "causal-scoring",
+      "title": "算左到右的機率時，輸入也照這個方向走",
+      "html": "\n<p>要算 \\(P(w_t\\mid w_{\\lt t})\\)，第 \\(t\\) 步可使用的資訊就是左側前文。程式用錯開一格的輸入與標籤，保留這個順序。若直接把含答案的 \\(w_t\\) 放進同位置的輸入，再要求網路猜 \\(w_t\\)，任務會變成另一種重建問題。</p>\n<p>五選一題已經知道右側文字，稍後會利用它：把每個候選詞放回去，從左到右把後續 token 的機率也算完。這時右側文字是被評分的內容；每一步仍然只讀自己左邊的詞。</p>\n<p>這個安排讓同一個模型可以生成，也可以替完整句子排序。後面的逐 token 圖會把候選詞與右側貢獻分開，直接看這個流程。</p><figure><a href=\"assets/frames/Jvigef51rqk/frame-001770.webp\"><img alt=\"歷史狀態h上方的輸出與下一詞one-hot標籤比較，底部輸入停在目前詞wt\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/Jvigef51rqk/frame-001770.webp\" width=\"960\"/></a><figcaption>影片最後把下一詞標籤放在輸出上方；輸入沿目前已讀到的詞更新，標籤用來計算loss。 <a href=\"https://www.youtube.com/watch?v=Jvigef51rqk&amp;t=1770s\">原片 29:30</a>。</figcaption></figure>",
+      "kicker": ""
+    },
+    {
+      "id": "word-or-character",
+      "title": "一步是一個詞，還是一個字元？",
+      "html": "\n<p>詞模型每一步跨一個詞，序列較短，輸出詞表可能很大；字元模型一步跨一個字元，輸出類別較少，同一句話卻要走更多步。像 <code>cat</code>，詞模型可能一次輸出一個ID，字元模型則依序輸出 <code>c</code>、<code>a</code>、<code>t</code>。</p>\n<p>新拼法在字元模型裡可由已有字元逐步組成。詞模型若採固定詞表，未收錄的詞會依規則映到 <code>&lt;unk&gt;</code>。另一條路是用字元網路產生詞向量，外面的語言模型仍然按詞前進；官稿後半的 CNN softmax 就會用到這個想法。</p>\n<p>讀完這裡，原片的主線已經齊了：從次數表到向量、從固定視窗到遞迴 history。以下接官稿第13頁以後的延伸，再回到實際的HW1。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "hard-classes",
+      "title": "官稿延伸：先把詞分組，再估計組與組的關係",
+      "html": "\n<p>官稿把 <code>dog、cat、bird</code> 放在 Animal，<code>ran、jumped、walk</code> 放在 Verb，<code>the、by、a</code> 放在 Function word。若 \\(C(w)\\) 是一個詞固定所屬的類別，類別 bigram 可以寫成</p>\n\\[\\begin{gathered}P(w_t\\mid w_{t-1})\\\\\\approx P(C(w_t)\\mid C(w_{t-1}))\\\\\\quad\\cdot P(w_t\\mid C(w_t)).\\end{gathered}\\]\n<p>前一項學「哪類詞接在哪類詞後面」，後一項決定這一類裡的具體詞。這個簡化讓同組詞共用較粗的統計，組內分布則保留各詞的頻率。</p>\n<figure><a href=\"assets/slides/mlds2017-rnnlm-v3/page-013.webp\"><img alt=\"Animal、Verb、Function word 三組詞，以及類別轉移乘上組內詞機率的公式\" decoding=\"async\" height=\"810\" loading=\"lazy\" src=\"assets/slides/mlds2017-rnnlm-v3/page-013.webp\" width=\"1080\"/></a><figcaption>這一頁使用固定類別與類別 bigram；後面的大詞表網路會把完整歷史向量帶進兩層 softmax。 <a href=\"sources/pdf/mlds2017-rnnlm-v3.pdf#page=13\">官方投影片第 13 頁</a>。</figcaption></figure><div class=\"lesson-practice\"><p><strong>動手算 21。</strong>若 \\(P(\\mathrm{Animal}\\mid\\mathrm{Function})=0.6\\)，且 \\(P(\\mathrm{cat}\\mid\\mathrm{Animal})=0.3\\)，這個類別模型給 <code>cat</code> 的機率是多少？</p><details><summary>看解答</summary><p>\\(0.6\\times0.3=0.18\\)。若所有類別構成詞表的分割，且每個組內分布都正規化，整份詞表也會加總為1。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "soft-classes",
+      "title": "用向量描述相似性，就有了比較柔軟的分組",
+      "html": "\n<p>硬分組替每個詞指定一個類別；embedding 則讓每個詞有一串可學習的座標。官稿把 <code>cat、dog、rabbit</code> 畫在附近，把 <code>run、jump</code> 畫在另一區，藉此說明相近使用方式可以對應相近的表示。</p>\n<figure><a href=\"assets/slides/mlds2017-rnnlm-v3/page-016.webp\"><img alt=\"cat 與 dog 的 one-hot 經相同嵌入矩陣映成相近點，旁邊還有動作與植物詞群\" decoding=\"async\" height=\"810\" loading=\"lazy\" src=\"assets/slides/mlds2017-rnnlm-v3/page-016.webp\" width=\"1080\"/></a><figcaption>座標由訓練調整；one-hot 的詞身分，轉成能供後續網路計算的向量。 <a href=\"sources/pdf/mlds2017-rnnlm-v3.pdf#page=16\">官方投影片第 16 頁</a>。</figcaption></figure>\n<p>一般的詞向量座標可正可負，也沒有「總和必須等於1」的條件。這裡的 soft class 是幫助理解的說法：一個詞可以同時具有多個方向的特徵。若需要真正的類別機率，仍然在適當的輸出位置加上正規化。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 22。</strong>兩個 embedding 向量分別是 \\((1,-2)\\) 與 \\((0.9,-1.8)\\)。只因為裡面有負數，就需要把它們改成機率分布嗎？</p><details><summary>看解答</summary><p>直接保留作為特徵向量即可。網路的中間表示可含負值；下一詞機率是在輸出 softmax 那裡形成。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "bengio-model",
+      "title": "Bengio 2003：把詞向量和預測任務一起學",
+      "html": "\n<p>早期神經語言模型的一個關鍵安排，是把每個上下文詞映成向量、依位置串接，再送入隱藏層。詞向量跟後面的網路一起調整，所以「什麼樣的表示有用」由下一詞預測的 loss 決定。</p>\n<figure><a href=\"assets/papers/lm2017/bengio2003-figure1-crop.webp\"><img alt=\"Bengio 2003 的模型圖：上下文索引查共享詞向量，串接後經隱藏層與輸出機率\" decoding=\"async\" height=\"1004\" loading=\"lazy\" src=\"assets/papers/lm2017/bengio2003-figure1-crop.webp\" width=\"1500\"/></a><figcaption>圖中的詞向量矩陣在各個上下文位置共用，位置順序則透過串接保留。 <a href=\"sources/papers/asr-lm2020-bengio2003.pdf#page=6\">原論文第 6 頁</a>。（Figure 1 裁圖）</figcaption></figure>\n<p>設上下文有兩個詞，\\(x=[E[w_{t-2}];E[w_{t-1}]]\\)。核心可以寫成 \\(z=b+U\\tanh(d+Hx)\\)；原論文也討論直接從 \\(x\\) 到輸出的線性連接。這正好連回影片前半的固定視窗模型：視窗大小決定讀多少詞，參數共用則決定資訊怎樣在許多例子間流動。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 23。</strong>同一個詞在視窗第一格與第二格都出現，輸入 embedding 是查兩份不同矩陣，還是同一份矩陣？串接後的位置是否仍可區分？</p><details><summary>看解答</summary><p>查同一份詞向量矩陣；串接後占不同的向量區段，後面的線性層可對不同位置使用不同權重。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "recurrent-lm-paper",
+      "title": "Mikolov 2010：讀表格時，把 static 與 dynamic 一起看",
+      "html": "\n<p>Mikolov 等人的 2010 RNN 語言模型，把目前詞與上一個循環狀態一起送入 sigmoid 隱藏層。論文使用 \\(x=w+s\\) 的排法表示向量串接；看圖時要把兩個輸入區段都保留下來。</p>\n<p>它同時報告 static 與 dynamic 評估：static 固定訓練好的參數，dynamic 會依已讀過的測試文字繼續更新，因此後續句子的分數會受到測試閱讀順序影響。原文也討論序列順序對 dynamic 結果的影響。</p>\n<p>本篇實驗選出驗證集 loss 最小的權重後，固定權重跑完整測試；每句的循環狀態也重新開始。這讓九組模型使用同一個可直接核算的評估流程。<a href=\"sources/papers/asr-lm2020-mikolov2010.pdf#page=2\">原論文第2–4頁</a>。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 24。</strong>若模型讀完測試集第一句後更新了權重，第二句分數與「從頭固定權重」的流程有哪個具體差異？</p><details><summary>看解答</summary><p>第二句使用的參數已含第一句提供的更新。要重現這個結果，需要保存測試句子的順序與每次更新規則；固定權重流程則只需同一份選定權重與輸入。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "hello-character",
+      "title": "兩個 l，為什麼要猜出不同的下一個字？",
+      "html": "\n<p>Karpathy 的字元模型示範把 <code>hello</code> 切成四個配對：<code>h→e</code>、<code>he→l</code>、<code>hel→l</code>、<code>hell→o</code>。最後兩次剛讀到的字元都是 <code>l</code>，答案卻不同；循環狀態保存的前文，讓這兩個位置可以分開。</p>\n<p>生成時，模型抽出一個字元，把它接回輸入，再抽下一個。逐字的運作方式會產生拼字、標點與格式上的模式。該文章用英文、程式碼等語料展示這個過程，本篇後面的小說模型則按詞抽樣，並固定採樣 seed 來比較溫度。</p>\n<p><a href=\"https://karpathy.github.io/2015/05/21/rnn-effectiveness/\">Karpathy：The Unreasonable Effectiveness of Recurrent Neural Networks</a>。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 25。</strong>若模型只有一張「目前字元→下一字元」的查表，<code>hel</code> 與 <code>hell</code> 會查到什麼條件？</p><details><summary>看解答</summary><p>兩者都查 \\(P(\\text{下一字元}\\mid l)\\)，得到同一個分布。循環模型可用不同的歷史狀態替兩個位置產生不同分布。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "brace-distance",
+      "title": "括號隔很遠，LSTM 還留了多少線索？",
+      "html": "\n<p>官稿引用 Karpathy 等人 2015 的分析，按程式碼中左、右大括號之間的距離分組，畫出 LSTM 與 20-gram 給右大括號的機率差。縱軸是兩個機率相減；橫軸是括號距離，單位為字元。</p>\n<figure><a href=\"assets/slides/mlds2017-rnnlm-v3/page-020.webp\"><img alt=\"按左右大括號距離分組的長條圖，縱軸為 LSTM 和20-gram對右大括號的機率差\" decoding=\"async\" height=\"810\" loading=\"lazy\" src=\"assets/slides/mlds2017-rnnlm-v3/page-020.webp\" width=\"1080\"/></a><figcaption>這張圖比較特定目標字元的機率，距離較長的組別仍可觀察到正差。本篇保存的 Karpathy v2 論文第7頁把兩種平均機率並列，官稿這張圖則直接畫差值，兩張圖的距離分箱也不同。 <a href=\"sources/pdf/mlds2017-rnnlm-v3.pdf#page=20\">官方投影片第 20 頁</a>。</figcaption></figure>\n<p>例如柱高0.2，意思是該組右大括號位置上，LSTM給正確字元的機率平均比20-gram多0.2。它讓我們看見平均loss背後的一種長距離事件。後面的延遲提示實驗，也會把「隔幾步還記得」獨立畫成一條曲線。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 26。</strong>某組20-gram給右括號0.15，LSTM給0.40。這個位置對圖中差值的貢獻是多少？若改看機率倍率呢？</p><details><summary>看解答</summary><p>差值是 \\(0.40-0.15=0.25\\)；倍率是 \\(0.40/0.15\\approx2.667\\)。官方圖使用前者。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "cell-colors",
+      "title": "沿著文字看一個記憶單元，顏色會告訴你什麼？",
+      "html": "\n<p>原論文把個別LSTM cell的 \\(\\tanh(c_t)\\) 映成顏色：接近−1偏紅，接近+1偏藍。有些單元在引號或註解裡維持某種狀態，有些隨表達式深度或行內位置變化。官稿第21–22頁把這些例子搬過來，右邊文字的色帶就是沿時間讀出的值。</p>\n<figure><a href=\"assets/slides/mlds2017-rnnlm-v3/page-021.webp\"><img alt=\"LSTM 的 cell state 旁連到三段程式文字色帶，展示註解／引號、表達式深度與換行相關模式\" decoding=\"async\" height=\"810\" loading=\"lazy\" src=\"assets/slides/mlds2017-rnnlm-v3/page-021.webp\" width=\"1080\"/></a><figcaption>顏色對應原論文所畫的 tanh(cell state)；圖中也保留了 −1 紅、+1 藍的圖例。 <a href=\"sources/pdf/mlds2017-rnnlm-v3.pdf#page=21\">官方投影片第 21 頁</a>。</figcaption></figure>\n<p>讀這種圖，可以先提出一個具體觀察：「進入引號後變紅，離開引號後改變」。再換另一段含引號的文字檢查是否重現。原論文同時展示難以簡單命名的單元，整個狀態仍由許多座標共同參與下一步預測。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 27。</strong>若某個cell的 \\(c_t=-2\\)，圖上使用的是 \\(c_t\\) 還是 \\(\\tanh(c_t)\\)？顏色會接近哪一端？</p><details><summary>看解答</summary><p>原圖使用 \\(\\tanh(c_t)\\)，此時約−0.964，接近紅色端。輸出狀態 \\(h_t\\) 還會乘上output gate，所以讀圖時要看清楚被著色的是哪個量。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "causal-gcnn",
+      "title": "把一段前文交給卷積，同樣可以猜下一詞",
+      "html": "\n<p>官稿的GCNN圖先把詞查成embedding，再用一維卷積讀一段鄰近前文。每層同時計算兩組值 \\(A\\) 與 \\(B\\)，然後以門控制輸出：</p>\n\\[\n\\mathrm{GLU}(A,B)=A\\odot\\sigma(B).\n\\]\n<figure><a href=\"assets/slides/mlds2017-rnnlm-v3/page-023.webp\"><img alt=\"文字經詞向量、卷積的A與B兩路、sigmoid gate及多層堆疊，最後輸出softmax\" decoding=\"async\" height=\"810\" loading=\"lazy\" src=\"assets/slides/mlds2017-rnnlm-v3/page-023.webp\" width=\"1080\"/></a><figcaption>Dauphin等人的GCNN以卷積建立前文表示；用來做下一詞預測時，位置安排採因果方向。 <a href=\"sources/pdf/mlds2017-rnnlm-v3.pdf#page=23\">官方投影片第 23 頁</a>。</figcaption></figure>\n<p>只向左取輸入、在左端補零，就能讓每個位置的表示只依賴已讀到的詞。訓練時許多位置的卷積可平行計算；生成一段新文字時，每個新詞仍要等前面已產生的詞。卷積的基本形狀與池化可接 <a href=\"#/lesson/cnn-pooling-2017\">2017 CNN與Pooling</a>。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 28。</strong>GLU的某個位置若 \\(A=2,B=0\\)，輸出是多少？對A與B的偏導各是多少？</p><details><summary>看解答</summary><p>\\(\\sigma(0)=0.5\\)，輸出是1；對A的偏導為0.5，對B的偏導為 \\(2\\times0.5(1-0.5)=0.5\\)。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "glu-calculation",
+      "title": "兩層寬度3的卷積，最遠能讀到哪裡？",
+      "html": "\n<p>步長1、不做膨脹的因果卷積，第一層在位置 \\(t\\) 讀 \\(t,t-1,t-2\\)。第二層又讀第一層的三個相鄰位置，合起來能接觸原輸入的 \\(t\\) 到 \\(t-4\\)，共5個位置。</p>\n<p>本篇附了一個可直接重算的兩層GLU例子：只更改第5個位置之後的輸入，前四個位置的兩層輸出保持相同。這個檢查對應的是輸入依賴方向，與模型是否已訓練無關。</p>\n<p>Dauphin原文比較不同感受範圍時，同時調整深度與kernel，並在每個範圍選表現較好的設定；讀原圖時把這個選擇方式一起保留。<a href=\"sources/papers/lm2017-dauphin2016v1.pdf#page=7\">2016預印本第7頁</a>。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/glu-causality.png\"><img alt=\"三個面板分別畫輸入、第一層GLU與第二層GLU的一個座標，兩條線比較修改未來輸入前後\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/glu-causality.png\" width=\"1400\"/></a><figcaption>陰影從零起算位置4開始；前三個面板的前四個位置保持相同，直接對應因果依賴。</figcaption></figure><div class=\"lesson-practice\"><p><strong>動手算 29。</strong>三層、每層寬度3、步長1且無膨脹的因果卷積，感受範圍共有幾個位置？</p><details><summary>看解答</summary><p>每新增一層多往左延伸2個位置，所以是 \\(1+3(3-1)=7\\)。若改變步長或膨脹率，則要依各層的間距重新計算。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "external-memory",
+      "title": "把記憶放在矩陣裡，控制器每次決定讀哪裡",
+      "html": "\n<p>Ko、Tseng、Lee的2017研究把語言模型接上外部記憶矩陣。控制器除了預測下一詞，也產生讀寫位址與寫入參數。它使用的讀取時序是</p>\n\\[\nr_t=M_{t-1}\\omega_{t-1}.\n\\]\n<p>也就是讀上一步記憶、沿用上一步位址。若記憶三欄為 \\((1,0)^\\top,(0,2)^\\top,(3,1)^\\top\\)，權重為 \\((0.2,0.5,0.3)\\)，讀出的向量是 \\((1.1,1.3)^\\top\\)。當前控制器再產生新的位址，供後續流程使用。</p>\n<figure><a href=\"assets/papers/lm2017/ko2017-figure1-crop.webp\"><img alt=\"控制器接收當前詞與讀取向量，預測下一詞並產生外部記憶的位址、擦除與寫入參數\" decoding=\"async\" height=\"1256\" loading=\"lazy\" src=\"assets/papers/lm2017/ko2017-figure1-crop.webp\" width=\"1501\"/></a><figcaption>控制器從記憶讀回向量，再產生下一詞分布與寫入參數；下方算例會分開列出讀取與更新。 <a href=\"sources/papers/lm2017-ko2017.pdf#page=2\">原論文第 2 頁</a>，Figure 1 裁圖。</figcaption></figure>\n<p>消融實驗在PTT資料上得到：移除shift的PPL為94.09，略低於完整設定的94.43。其他讀寫步驟的移除結果也列在同一張表中。<a href=\"sources/papers/lm2017-ko2017.pdf#page=3\">原論文第3–4頁</a>。</p>\n<p>寫入時改用當前位址 \\(\\omega_t=(0.6,0.3,0.1)\\)。若erase為 \\(e=(0.5,0.25)\\)，add為 \\(a=(0.4,-0.2)\\)，先擦掉部分舊值，再加上新值：</p>\n\\[\nM_t=M_{t-1}\\odot(1-e\\omega_t^\\top)\n    +a\\omega_t^\\top.\n\\]\n<p>第一欄會從 \\((1,0)^\\top\\) 變成 \\((0.94,-0.12)^\\top\\)：第一座標保留 \\(1-0.5\\times0.6=0.7\\)，再加 \\(0.4\\times0.6=0.24\\)；第二座標由零加上 \\(-0.2\\times0.6=-0.12\\)。<a href=\"sources/papers/lm2017-ko2017.pdf#page=3\">原文第3頁式15</a>。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/external-memory.png\"><img alt=\"左圖以三個記憶欄向量與舊位址權重算出讀取向量1.1、1.3，右表列出當前位址擦除與寫入後的矩陣\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/external-memory.png\" width=\"1400\"/></a><figcaption>左邊讀取沿用舊權重0.2、0.5、0.3；右邊更新使用當前權重0.6、0.3、0.1。</figcaption></figure><div class=\"lesson-practice\"><p><strong>動手算 30。</strong>沿用本節矩陣，把讀取權重改成 \\((0.6,0.3,0.1)\\)，會讀到什麼向量？</p><details><summary>看解答</summary><p>\\(0.6(1,0)+0.3(0,2)+0.1(3,1)=(0.9,0.7)\\)。本節第一個時間步的正式算例用的是舊權重，所以讀值仍為 \\((1.1,1.3)\\)。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "vocabulary-cost",
+      "title": "大詞表最花力氣的地方，常在最後一層",
+      "html": "\n<p>假設歷史向量寬64、輸出詞表12,000類。只計算一次輸出線性層，就有 \\(12000\\times64=768000\\) 個權重參與；加上每個詞的bias，輸出層共780,000個數。接著softmax還要把12,000個候選一起正規化。</p>\n<p>本篇三個小說模型的循環核心大小不同，輸入與輸出尺寸相同，所以大部分參數都在詞向量與輸出層。這也解釋了為什麼助教花了好幾頁介紹NCE、類別與樹狀softmax：換輸出層的計算方式，就可能大幅改變大詞表的訓練成本。</p>\n<p>接下來逐一看它們到底計算哪些分數：先是走到正確詞的路徑，再是把真詞與抽出的噪音分開。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "class-softmax",
+      "title": "兩層softmax：先算類別，再算該類裡的詞",
+      "html": "\n<p>把詞表分成互不重疊的類別，給定完整歷史向量 \\(h\\)，用</p>\n\\[\\begin{gathered}P(w\\mid h)\\\\=P(C(w)\\mid h)\\\\\\quad\\cdot P(w\\mid C(w),h).\\end{gathered}\\]\n<p>兩類的機率若是 \\((0.6,0.4)\\)，第一類的三個詞分布為 \\((0.5,0.3,0.2)\\)，第二類的兩個詞為 \\((0.75,0.25)\\)，完整五詞分布就是 \\((0.30,0.18,0.12,0.30,0.10)\\)。</p>\n<p>訓練時已知正確詞，所以也知道應該走哪個類別。若 \\(V\\) 個詞平均分成約 \\(\\sqrt V\\) 類，一個目標詞所需的兩次softmax大約各有 \\(\\sqrt V\\) 個候選。這個估算使用平衡分組，實際類別大小會決定每一步的運算量。<a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf#page=13\">HW1第13–16頁</a>；<a href=\"sources/papers/lm2017-chen2016.pdf#page=2\">Chen等人第2頁</a>。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "binary-tree",
+      "title": "樹狀softmax：一個詞是一條路徑",
+      "html": "\n<p>把每個詞放在二元樹的一片葉子上。每個內部節點用一個sigmoid決定往右的機率，往左就是1減掉它。某個詞的機率，等於從根走到那片葉子的所有分支機率相乘。</p>\n\\[\\begin{gathered}P(w\\mid h)\\\\=\\prod_{\\ell\\in\\mathrm{path}(w)}P(\\text{分支}_\\ell\\mid h,\\ell).\\end{gathered}\\]\n<p>若一條路徑是「左、右、右」，三步右分支機率依序是 \\(0.4,0.2,0.6\\)，該詞機率就是 \\(0.6\\times0.2\\times0.6=0.072\\)。每個節點的左右分支加總為1，沿整棵樹分配完後，所有葉子機率也加總為1。</p>\n<figure><a href=\"assets/slides/mlds2017-hw1-language-modeling/page-020.webp\"><img alt=\"助教用左、右、右三個sigmoid分支相乘，算出最後葉節點的詞機率\" decoding=\"async\" height=\"810\" loading=\"lazy\" src=\"assets/slides/mlds2017-hw1-language-modeling/page-020.webp\" width=\"1080\"/></a><figcaption>已知目標詞時，只計算通往它的那條路徑。 <a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf#page=20\">官方投影片第 20 頁</a>。</figcaption></figure>\n<p>平衡樹放10,000個詞，最長路徑約需 \\(\\lceil\\log_2 10000\\rceil=14\\) 步。樹的形狀與詞的分組方式會影響實際速度和學習結果。<a href=\"sources/papers/lm2017-morin2005.pdf#page=3\">Morin與Bengio第3–6頁</a>。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 31。</strong>若樹根往左機率0.6，左子樹下兩片葉子的條件機率是0.7與0.3，這兩片葉子的完整機率總和是多少？</p><details><summary>看解答</summary><p>\\(0.6\\times0.7+0.6\\times0.3=0.6\\)。子樹把分到它的0.6繼續分完，沒有增加或減少機率總量。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "global-best-word",
+      "title": "每一步都挑較大的分支，最後會找到最高機率詞嗎？",
+      "html": "\n<p>看一個具體例子。根把0.6分給左類、0.4分給右類；左類四個詞平均分配，每詞0.15。右類的兩個詞分配比例是0.99與0.01，所以完整機率是0.396與0.004。</p>\n<p>一路挑較大分支會先走左邊，最後得到0.15；把葉子機率列出來，最大值卻是右側的0.396。要找全詞表最高分詞，可以比較更多路徑、用上界剪枝，或計算所有需要比較的葉子。</p>\n<p>因此輸出層的速度表要配上任務讀：替一個已知詞打分、沿樹抽樣、找全域最高分詞，做的工作量各有不同。Chen等人的測試速度表採「找下一詞」的比較，而階層模型用於重排已知候選時可只走候選路徑。<a href=\"sources/papers/lm2017-chen2016.pdf#page=6\">原論文第6頁</a>。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/greedy-counterexample.png\"><img alt=\"六根長條列出左類四個詞各0.15與右類兩詞0.396、0.004\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/greedy-counterexample.png\" width=\"1400\"/></a><figcaption>根節點的類別機率為左0.6、右0.4，最高葉子卻是右側的R1。</figcaption></figure><div class=\"lesson-practice\"><p><strong>動手算 32。</strong>若右類第一個詞的組內機率改成0.3、其餘0.7集中在第二個詞，右類最高完整機率是多少？和左類的0.15相比呢？</p><details><summary>看解答</summary><p>右類最高為 \\(0.4\\times0.7=0.28\\)，仍高於0.15。要比較的是整條路徑乘積。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "nce-question",
+      "title": "NCE問的是：這個詞從資料來，還是從抽樣器來？",
+      "html": "\n<p>助教用「真實下一詞」與「噪音詞」說明Noise Contrastive Estimation。把這個分類問題寫精確一點：一個樣本來自資料分布 \\(p_{\\rm data}(w\\mid h)\\)，或者來自已知噪音分布 \\(q(w)\\)。每個資料樣本搭配 \\(k\\) 個噪音樣本，兩種來源的比例就是1:k。</p>\n\\[\\begin{gathered}P(D=1\\mid h,w)\\\\=\\frac{p_{\\rm data}(w\\mid h)}{p_{\\rm data}(w\\mid h)+kq(w)}.\\end{gathered}\\]\n<p>這裡 \\(D=1\\) 表示「從資料抽到」。噪音抽樣器也會抽中合理的詞，甚至與同一筆正樣本相同；標籤記錄的是這次樣本的來源。只要 \\(q\\) 在要學的詞上有正機率，就能讓這個二元任務比較兩種來源的相對密度。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 33。</strong>若 \\(p_{\\rm data}(w\\mid h)=0.1\\)、\\(q(w)=0.05\\)，每個正樣本配4個噪音樣本，來源為資料的後驗機率是多少？</p><details><summary>看解答</summary><p>\\(0.1/(0.1+4\\times0.05)=1/3\\)。雖然這個詞在資料中比噪音中常見，整個混合池裡噪音樣本數也比較多。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "nce-correction",
+      "title": "把噪音出現率放回logit裡",
+      "html": "\n<p>用正值分數 \\(u_\\theta(w,h)=\\exp s_\\theta(w,h)\\) 代表模型的密度，NCE分類器就寫成</p>\n\\[\\begin{gathered}g_\\theta(w,h)\\\\=s_\\theta(w,h)-\\log(kq(w)),\\\\P_\\theta(D=1\\mid h,w)\\\\=\\sigma(g_\\theta(w,h)).\\end{gathered}\\]\n<p>一次正樣本與 \\(k\\) 次噪音樣本，使用的loss是</p>\n\\[\n\\begin{aligned}\n\\ell={}&amp;-\\log\\sigma(g_\\theta(w,h))\\\\\n&amp;-\\sum_{j=1}^k\\log\\sigma(-g_\\theta(\\tilde w_j,h)).\n\\end{aligned}\n\\]\n<p>訓練只需計算這些被選到的詞。要報完整的下一詞分布或PPL時，本篇仍對全部詞的score做softmax；同時保留 \\(\\log Z(h)=\\log\\sum_w e^{s_\\theta(w,h)}\\)，讓正規化程度有數字可看。<a href=\"sources/papers/lm2017-zoph2016.pdf#page=2\">Zoph等人第2頁</a>；<a href=\"sources/papers/lm2017-jozefowicz2016.pdf#page=4\">Jozefowicz等人第4頁</a>。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 34。</strong>固定模型正值分數 \\(u=0.1\\)、\\(k=4\\)。噪音機率從0.05增加到0.1，來源分類器的輸出從多少變成多少？</p><details><summary>看解答</summary><p>從 \\(0.1/(0.1+0.2)=1/3\\)，變成 \\(0.1/(0.1+0.4)=0.2\\)。噪音更容易抽到這個詞時，同一個詞出現所提供的資料來源證據較弱。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "nce-experiment",
+      "title": "真的把三種目標各訓練三次",
+      "html": "\n<p>我們設定4種歷史、8個詞，以及一個已知的真實下一詞分布。每個方法使用同一批正樣本；NCE每筆再抽8個噪音，噪音詞的機率刻意不均勻。三種目標各跑seed11、29、47，每組2,400次Adam更新。</p>\n<p>比較的是：完整softmax交叉熵、帶 \\(-\\log(kq)\\) 修正的NCE，以及省去這個修正的二元分類。評估時把三者都轉成完整的8詞分布，再對已知真實分布計算期望交叉熵。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/nce-objectives.png\"><img alt=\"三種目標的期望交叉熵曲線，以及訓練後機率對真實分布的差距\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/nce-objectives.png\" width=\"1400\"/></a><figcaption>細線是三個seed，粗線是平均。修正過的NCE與MLE接近相同的交叉熵，未修正目標的機率誤差停在較高的位置。</figcaption></figure><p>三個seed的平均PPL：完整softmax為<strong>6.037</strong>，修正NCE為<strong>6.035</strong>，省略修正為<strong>6.740</strong>。這個例子把噪音分布的影響直接顯示出來：分類目標會回應詞被抽中的頻率，還原下一詞分布時也要把這項頻率算進去。</p><p>把每個歷史的 \\(Z=\\sum_w e^{s_w}\\) 也畫出來。MLE只看正規化後的分布，所有scores共同平移時loss相同；這個自由量會反映在log Z。修正NCE在這個自由score實驗中，則把已知的噪音比例納入來源分類，所以學到的log Z靠近0。</p><figure><a href=\"assets/diagrams/language-modeling-2017/nce-normalization.png\"><img alt=\"三個面板分別顯示MLE、修正NCE與未修正目標的logZ軌跡，每條曲線對應一種歷史並取三seed平均\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/nce-normalization.png\" width=\"1400\"/></a><figcaption>虛線0對應Z=1。各面板使用同一個logZ定義；這裡的四個score向量都可以直接與真實分布比較。</figcaption></figure><figure><a href=\"assets/diagrams/language-modeling-2017/nce-distributions.png\"><img alt=\"四組並排長條比較歷史0的真實八詞分布與seed11三種訓練目標的最終分布\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/nce-distributions.png\" width=\"1400\"/></a><figcaption>四組都已在完整八詞上正規化。未修正來源分類把噪音較少的詞抬高，與p除以q的推導相符。</figcaption></figure><div class=\"lesson-practice\"><p><strong>動手算 35。</strong>省略修正時，自由score的最優解滿足 \\(e^s\\propto p_{\\rm data}/q\\)。若 \\(p=(0.8,0.2)\\)、\\(q=(0.9,0.1)\\)，把這組score直接softmax後得到什麼分布？</p><details><summary>看解答</summary><p>先算 \\((0.8/0.9,0.2/0.1)=(8/9,2)\\)，正規化後是 \\((4/13,9/13)\\approx(0.3077,0.6923)\\)，排序翻轉了。若噪音機率每類相同，除以q只是共同倍率，這個特定偏移就會在softmax中約掉。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "sampling-objectives",
+      "title": "抽樣後做一個softmax，和逐個做二元分類的差別",
+      "html": "\n<p>Jozefowicz等人把另一種抽樣目標寫成「這一包候選裡，哪個位置來自資料？」。對一個正樣本與多個噪音樣本，候選位置的logit使用 \\(s(w)-\\log q(w)\\)，然後在這一包候選內做softmax。各候選會共享同一個分母。</p>\n<p>NCE則對每個樣本各自判斷來源，使用sigmoid。兩者都需要知道噪音抽樣方式，優化的分類問題與梯度耦合方式卻不同。讀程式時可以直接找：最後用了binary cross entropy，還是對一整包候選做cross entropy？</p>\n<p>這個多候選推導位於<a href=\"sources/papers/lm2017-jozefowicz2016.pdf#page=4\">原論文第4頁</a>，可以對照前一節逐個判斷來源的sigmoid loss閱讀。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 36。</strong>兩個候選的score都是0，噪音機率分別是0.8、0.2。使用 \\(s-\\log q\\) 後，在這兩個候選上的softmax各是多少？</p><details><summary>看解答</summary><p>指數分數是 \\(1/0.8=1.25\\) 與 \\(1/0.2=5\\)，正規化後是0.2與0.8。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "differentiated-softmax",
+      "title": "常見詞給多一點容量，稀少詞用較短向量",
+      "html": "\n<p>Chen等人的Differentiated Softmax按詞頻分組，讓不同詞群使用不同維度的輸出向量。圖中的A、B、C三組只各自連到隱藏層的一個區段，輸出權重因此形成稀疏區塊。</p>\n<figure><a href=\"assets/papers/lm2017/chen2016-figure1-crop.webp\"><img alt=\"Differentiated Softmax 的輸出矩陣與隱藏向量按三個詞群分塊，空白區域為零\" decoding=\"async\" height=\"1114\" loading=\"lazy\" src=\"assets/papers/lm2017/chen2016-figure1-crop.webp\" width=\"1500\"/></a><figcaption>各詞群使用自己的特徵區段；所有輸出logits仍會進入整份詞表的正規化。 <a href=\"sources/papers/lm2017-chen2016.pdf#page=3\">原論文第 3 頁</a>。（Figure 1 裁圖）</figcaption></figure>\n<p>這個做法減少輸出層的非零乘法，同時改變容量分配。原文的詞頻分組結果也顯示：常見詞上的收益，會和稀少詞較短的表示一起出現。讀速度與PPL時，順手把分組結果也看過，能知道改善集中在哪裡。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 37。</strong>1,000個常見詞各用64維，9,000個其他詞各用16維。只數非零輸出權重共有多少個？若所有10,000詞都用64維呢？</p><details><summary>看解答</summary><p>分組後 \\(1000\\times64+9000\\times16=208000\\)；全部64維是640000。這裡計算的是輸出權重，完整模型還包括隱藏層與bias。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "cnn-softmax",
+      "title": "讓拼字產生詞向量：輸入端和輸出端各有一種用法",
+      "html": "\n<p>字元CNN可以把 <code>walking</code> 的字元序列算成一個詞向量，再餵給按詞前進的LSTM。Jozefowicz等人又把這個想法移到輸出端：候選詞 \\(w\\) 的輸出向量由它的拼字產生，與歷史向量做內積。</p>\n\\[\ns(w,h)=h^\\top\\operatorname{CNN}(\\mathrm{chars}(w)).\n\\]\n<p>原文的輸入CNN與輸出CNN各有自己的參數。它還加入每個詞的小型修正向量，補上拼字相似但使用方式不同的差異。輸出端向量可事先算好，之後再和各個歷史向量配對。<a href=\"sources/papers/lm2017-jozefowicz2016.pdf#page=4\">原論文第4、6–8頁</a>。</p>\n<p>對一個新拼法，CNN可以產生其向量與分數；要把它納入一組候選的機率比較時，就連同那組候選一起計算正規化分母。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 38。</strong>詞向量可由拼字生成後，若把候選集合從100個詞擴大成101個詞，舊詞的logit保持不變，舊詞的softmax機率會如何變化？</p><details><summary>看解答</summary><p>分母加入新候選的正指數項，所以每個舊詞的機率會降低。向量與logit的計算，和對哪一份候選集合正規化，要一起記錄。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "rare-word-findings",
+      "title": "兩篇2016論文，為什麼對稀少詞有不同觀察？",
+      "html": "\n<p>Chen等人在固定訓練時間的比較裡，以前饋模型測試大詞表方法；Gigaword最稀少的70–100K詞頻區間，Kneser–Ney的entropy是11.57，完整softmax是12.39，Differentiated Softmax是12.69。較低的數字表示在這組詞上分配的正確機率較高。</p>\n<p>Jozefowicz等人使用大型LSTM，在One Billion Word資料上讓模型訓練得更久；其最佳模型相對KN-5的圖，所有詞頻區間都有正的log機率差，稀少區間改善尤其明顯。兩篇提供的具體線索是：架構、資料與訓練預算，會改變「共享表示」最後能學到的細節。</p>\n<p>回到我們的實作，先看固定預算下的九組結果，再看哪些候選詞真正進入了詞表。<a href=\"sources/papers/lm2017-chen2016.pdf#page=8\">Chen第8–9頁</a>；<a href=\"sources/papers/lm2017-jozefowicz2016.pdf#page=8\">Jozefowicz第8頁</a>。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "hw1-question",
+      "title": "HW1交來的是一個空格和五個選項",
+      "html": "\n<p>2017 HW1使用Microsoft Research Sentence Completion Challenge：每題是一個挖掉一詞的句子，提供a–e五個選項，輸出選項字母。助教稿的CSV欄位是 <code>id, question, a), b), c), d), e)</code>；答案檔則是 <code>id, answer</code>。</p>\n<figure><a href=\"assets/slides/mlds2017-hw1-language-modeling/page-005.webp\"><img alt=\"助教列出的testing_data.csv含題目與a至e選項，答案範例只有id與answer兩欄\" decoding=\"async\" height=\"810\" loading=\"lazy\" src=\"assets/slides/mlds2017-hw1-language-modeling/page-005.webp\" width=\"1080\"/></a><figcaption>讀取時保留題號與原選項順序；本篇兩個公開鏡像的1,040列題目與選項已逐列比對相同。 <a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf#page=5\">官方投影片第 5 頁</a>。</figcaption></figure>\n<p>原始研究由福爾摩斯文本整理1,040題，並提供522本小說作訓練來源。本篇取得公開小說鏡像與答案檔，把所有訓練與詞表選擇留在小說的訓練／驗證切分；題目答案用於最後計分與錯題分析。</p>\n<p><a href=\"https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/MSR_SCCD.pdf\">Microsoft原始報告</a> · <a href=\"https://github.com/pochih/Sentence-Completion\">小說與題目鏡像</a> · <a href=\"https://github.com/BenChris19/MicrosoftSentenceCompletionChallenge\">含公開答案的鏡像</a>。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "hw1-two-scores",
+      "title": "助教的兩種算分，先用0.03和0.00016算一次",
+      "html": "\n<p>第一種方法只比較空格位置：\\(P(\\mathrm{very}\\mid\\mathrm{Today,is})\\) 與 \\(P(\\mathrm{was}\\mid\\mathrm{Today,is})\\)。這時所有選項共用同一段前文，只要查同一個輸出分布的不同位置。</p>\n<figure><a href=\"assets/slides/mlds2017-hw1-language-modeling/page-006.webp\"><img alt=\"Today is空格hot的第一種作法，只比較very與was在空格位置的機率\" decoding=\"async\" height=\"810\" loading=\"lazy\" src=\"assets/slides/mlds2017-hw1-language-modeling/page-006.webp\" width=\"1080\"/></a><figcaption>前面共同的詞已經讀過，直接比較空格位置的候選機率。 <a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf#page=6\">官方投影片第 6 頁</a>。</figcaption></figure>\n<p>第二種方法把後面的詞也算進去。助教例子給出的兩條候選尾段分數是</p>\n\\[\n\\begin{aligned}\nS_{\\rm very}&amp;=0.3\\times0.1=0.03,\\\\\nS_{\\rm was}&amp;=0.002\\times0.08=0.00016.\n\\end{aligned}\n\\]\n<figure><a href=\"assets/slides/mlds2017-hw1-language-modeling/page-007.webp\"><img alt=\"填入very後，模型依序給出very機率0.3及後面hot機率0.1\" decoding=\"async\" height=\"810\" loading=\"lazy\" src=\"assets/slides/mlds2017-hw1-language-modeling/page-007.webp\" width=\"1080\"/></a><figcaption>very分支的尾段機率為0.03。 <a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf#page=7\">官方投影片第 7 頁</a>。</figcaption></figure><figure><a href=\"assets/slides/mlds2017-hw1-language-modeling/page-008.webp\"><img alt=\"填入was後，模型給出was機率0.002及後面hot機率0.08，頂端並列兩條候選分數\" decoding=\"async\" height=\"810\" loading=\"lazy\" src=\"assets/slides/mlds2017-hw1-language-modeling/page-008.webp\" width=\"1080\"/></a><figcaption>was分支的尾段機率為0.00016；上方保留very分支的0.03，直接比較兩個乘積。 <a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf#page=8\">官方投影片第 8 頁</a>。</figcaption></figure><div class=\"lesson-practice\"><p><strong>動手算 39。</strong>上面兩個尾段機率相差多少倍？若前面共同乘上一個0.01，排序會改變嗎？</p><details><summary>看解答</summary><p>\\(0.03/0.00016=187.5\\)倍。兩者共同乘0.01後比例維持187.5，排序不變。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "suffix-contribution",
+      "title": "右半句提供的資訊，可以逐詞攤開",
+      "html": "\n<p>令候選填在位置 \\(b\\)，把總log分數拆成三段：</p>\n\\[\n\\begin{aligned}\nS(c)={}&amp;\\underbrace{\\sum_{t&lt;b}\\log p(w_t\\mid w_{&lt;t})}_{\\text{共同前綴}}\\\\\n&amp;+\\underbrace{\\log p(c\\mid w_{&lt;b})}_{\\text{候選詞}}\\\\\n&amp;+\\underbrace{\\sum_{t&gt;b}\\log p(w_t\\mid w_{&lt;t},c)}_{\\text{後續詞與句尾}}.\n\\end{aligned}\n\\]\n<p>比較選項時，共同前綴會相消。候選詞改變了後續輸入，所以後面的每個詞與 <code>&lt;eos&gt;</code> 都可能給出額外偏好。這套分解仍逐步使用左到右的條件機率。</p>\n<p>後面的結果圖會同時顯示「候選詞那一格」和「後續各格」；你可以看到模型為什麼改選，以及改選之後有沒有對上公開答案。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 40。</strong>共同前綴略去後，A的候選詞log分數−2、後續總分−8；B分別為−3、−4。空格單步與整句各選誰？</p><details><summary>看解答</summary><p>空格單步選A，因為−2大於−3；整句選B，因為−7大於−10。B在後續詞多拿到4分，抵過候選詞少拿到的1分。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "hw1-run-settings",
+      "title": "把當年的助教baseline，轉成可比較的實作設定",
+      "html": "\n<p>助教公布的baseline使用256 hidden units的BasicLSTM、完整softmax、Adam與12,000詞表，訓練2個epochs，以Method 1只評空格詞。投影片記錄TITAN X約76分鐘、accuracy 0.3317。<a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf#page=26\">HW1第26頁</a>。</p>\n<figure><a href=\"assets/slides/mlds2017-hw1-language-modeling/page-026.webp\"><img alt=\"助教的Method 1基線列出256維BasicLSTM、完整softmax、Adam、12,000詞表與accuracy 0.3317\" decoding=\"async\" height=\"810\" loading=\"lazy\" src=\"assets/slides/mlds2017-hw1-language-modeling/page-026.webp\" width=\"1080\"/></a><figcaption>這個0.3317使用Method 1，只評空格詞；投影片同時列出2個epochs與TITAN X約76分鐘。 <a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf#page=26\">官方投影片第 26 頁</a>。</figcaption></figure>\n<p>當年的作業包含TF1.0程式、<code>run.sh</code>、測試CSV到答案CSV的流程，以及報告中的環境、模型、改進與參數說明。本篇提供已執行的Python／PyTorch Notebook，使用明確保存的小說子集、詞表與權重，把每個分數拆到token；最後也會產生同樣兩欄的答案格式。</p>\n<p>重做作業時可沿著四個產物檢查：句子與詞表、訓練曲線、五選一預測、錯題的逐詞分數。這四份會在下面直接展開。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "hw1-two-deadlines",
+      "title": "答案先交 Kaggle，隔一天再交完整程式",
+      "html": "<p>原題把答案與程式分成兩個期限，時區都是 UTC+8。照當年的流程，先在 Kaggle 選好兩次提交，再把可執行程式、模型與報告交齊。</p><table><thead><tr><th>交什麼</th><th>2017 原截止時間</th><th>當時的操作</th></tr></thead><tbody><tr><td>Kaggle 答案 CSV</td><td>3/25（六）23:59:59</td><td>每天最多5次，每天08:00重置；截止前選2次提交</td></tr><tr><td>GitHub 完整作業</td><td>3/26（日）23:59:59</td><td>放入MLDS2017/hw1，準備master與best兩個分支</td></tr></tbody></table><p>答案檔的兩欄是 <code>id,answer</code>，每個 answer 寫 a–e 的選項字母；題號與選項順序沿用測試資料。原頁的<a href=\"https://inclass.kaggle.com/c/hw1-language-model\">競賽連結</a>、<a href=\"https://goo.gl/9jIYDd\">當年資料連結</a>與提交範例也保留在下面。</p><figure><a href=\"assets/slides/mlds2017-hw1-language-modeling/page-027.webp\"><img src=\"assets/slides/mlds2017-hw1-language-modeling/page-027.webp\" width=\"1080\" height=\"810\" alt=\"Kaggle 原規則：每天5次、08:00重置、截止前選2次提交。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>Kaggle 原規則：每天5次、08:00重置、截止前選2次提交。 <a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf#page=27\">原第27頁</a>。</figcaption></figure>"
+    },
+    {
+      "id": "hw1-submission-entry",
+      "title": "run.sh 收到測試題和輸出路徑，就把答案寫好",
+      "html": "<p>原入口只有兩個參數。助教給測試 CSV 的位置，你的程式把結果寫到第二個參數指定的檔案。</p><pre><code>bash run.sh [path to testing data] [output path]</code></pre><p><code>MLDS2017/hw1</code> 要放齊 run.sh、模型、report.pdf，以及用到的預訓練詞向量等檔案。大檔放雲端時，下載程式也要由 run.sh 呼叫。原評分頁要求使用 RNN，十分鐘內產生輸出；當年的助教執行環境限定 Python 與 TensorFlow r1.0。</p><p>實作時把讀檔、分詞、詞表查詢、載入模型、五候選評分、寫 CSV 接成一條能直接跑完的路徑。這篇後面附的兩參數配套使用既有 PyTorch LSTM 權重，所有模型檔都已放在下載包裡。</p><figure><a href=\"assets/slides/mlds2017-hw1-language-modeling/page-028.webp\"><img src=\"assets/slides/mlds2017-hw1-language-modeling/page-028.webp\" width=\"1080\" height=\"810\" alt=\"GitHub 原入口、交付目錄與 TensorFlow r1.0 環境。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>GitHub 原入口、交付目錄與 TensorFlow r1.0 環境。 <a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf#page=28\">原第28頁</a>。</figcaption></figure>"
+    },
+    {
+      "id": "hw1-branches",
+      "title": "master 保存 RNN，best 保存最佳版本",
+      "html": "<p><code>master</code> 存只使用 RNN 的模型；<code>best</code> 存最佳模型。兩者相同時，就把 master 的完整檔案複製到 best，讓兩個分支各自都有相同的推論入口。</p><p>報告要另外寫出「只使用 RNN」時達到的最佳表現。比較新方法時保留這一列，再列出修改後的資料處理、模型與結果，讀者就能沿著實驗看出變化。</p><p>原規則使用提供的資料，預訓練 word embedding 是列出的例外，使用時在報告註明來源。</p><figure><a href=\"assets/slides/mlds2017-hw1-language-modeling/page-029.webp\"><img src=\"assets/slides/mlds2017-hw1-language-modeling/page-029.webp\" width=\"1080\" height=\"810\" alt=\"master、best 的原定用途，以及報告需列出的 RNN 最佳表現。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>master、best 的原定用途，以及報告需列出的 RNN 最佳表現。 <a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf#page=29\">原第29頁</a>。</figcaption></figure>"
+    },
+    {
+      "id": "hw1-grading",
+      "title": "二十分怎麼分，排行榜加分怎麼拿",
+      "html": "<table><thead><tr><th>原評分項目</th><th>占課程成績</th><th>原要求</th></tr></thead><tbody><tr><td>報告</td><td>10%</td><td>環境、模型、改進、實驗與分工</td></tr><tr><td>程式</td><td>6%</td><td>使用RNN，十分鐘內輸出</td></tr><tr><td>Baseline</td><td>2%＋2%</td><td>原頁分列兩個2%</td></tr><tr><td>一般配分合計</td><td>20%</td><td>10＋6＋2＋2</td></tr></tbody></table><p>排行榜前三名的額外加分依序是 10%、5%、3%。原頁也寫了領取條件：3/31 要分享如何超過其他隊伍。準備這類分享時，最有用的是能重現的改動與對照表，像固定同一份資料後比較空格詞評分和完整句評分。</p><figure><a href=\"assets/slides/mlds2017-hw1-language-modeling/page-030.webp\"><img src=\"assets/slides/mlds2017-hw1-language-modeling/page-030.webp\" width=\"1080\" height=\"810\" alt=\"原配分合計20%；前三名另有10%、5%、3%，並須在3/31分享方法。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原配分合計20%；前三名另有10%、5%、3%，並須在3/31分享方法。 <a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf#page=30\">原第30頁</a>。</figcaption></figure>"
+    },
+    {
+      "id": "hw1-report",
+      "title": "三頁報告，把每個改動接到一個結果",
+      "html": "<p>原報告最多三頁，使用中文；原文另列不會輸入中文者的例外。五項配分如下，可以直接用<a href=\"downloads/mlds2017-hw1-report-template.md\">三頁報告模板</a>填寫。</p><table><thead><tr><th>內容</th><th>配分</th><th>可以放的證據</th></tr></thead><tbody><tr><td>環境</td><td>1%</td><td>OS、CPU/GPU、記憶體、套件與版本</td></tr><tr><td>模型說明</td><td>3%</td><td>詞表、RNN結構、loss、句子評分方式</td></tr><tr><td>如何改善表現</td><td>3%</td><td>原問題、單項改動、對照與解釋</td></tr><tr><td>實驗設定與結果</td><td>2%</td><td>epochs、時間、超參數、只用RNN的最佳結果</td></tr><tr><td>分工</td><td>1%</td><td>每個人實際完成的部分</td></tr></tbody></table><p>本篇已把改對和改錯的題目拆成逐詞分數。報告可以各挑一題：哪個後文詞提高正確候選的分數？哪個詞又把模型引向另一個選項？這比單獨貼一個總 accuracy 更能交代改動的效果。</p><figure><a href=\"assets/slides/mlds2017-hw1-language-modeling/page-031.webp\"><img src=\"assets/slides/mlds2017-hw1-language-modeling/page-031.webp\" width=\"1080\" height=\"810\" alt=\"原報告五項配分為1、3、3、2、1%，頁數上限是三頁。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原報告五項配分為1、3、3、2、1%，頁數上限是三頁。 <a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf#page=31\">原第31頁</a>。</figcaption></figure>"
+    },
+    {
+      "id": "hw1-policies",
+      "title": "資料來源、組別與遲交，照原頁逐項讀",
+      "html": "<p>原第32頁列出：格式不符不計分；每晚交一天扣30%；遲交表單另行公布。Kaggle 使用 NTU 帳號註冊，填寫<a href=\"https://docs.google.com/forms/d/1N_XCzCH5ZqPXJp70cGEyGw3DpuoaB7a69XCLhs9KX18\">組別表單</a>，並把 <code>MLDS2017TA</code> 加為 GitHub collaborator。原頁同時禁止抄襲。</p><p>資料範圍是提供的資料；使用預訓練 word embedding 時，在報告交代來源。重做實驗時，也把訓練資料、詞表如何建立、驗證集如何選模一併記下來，才能追到某次改進來自哪個環節。</p><figure><a href=\"assets/slides/mlds2017-hw1-language-modeling/page-032.webp\"><img src=\"assets/slides/mlds2017-hw1-language-modeling/page-032.webp\" width=\"1080\" height=\"810\" alt=\"原資料範圍、30%每日遲交規則，以及當年的帳號與組別要求。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原資料範圍、30%每日遲交規則，以及當年的帳號與組別要求。 <a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf#page=32\">原第32頁</a>。</figcaption></figure>"
+    },
+    {
+      "id": "hw1-tutorial-prep",
+      "title": "助教下一堂實作，先準備哪幾樣東西？",
+      "html": "<p>HW1 的最後一頁接到 TensorFlow tutorial：在自己的筆電裝 Python 3 shell、TensorFlow r1.0，下載資料，並準備 CUDA。原頁連到 <a href=\"https://www.youtube.com/watch?v=1PC3etgLwVc\">Python 安裝示範</a>、<a href=\"https://www.tensorflow.org/install/\">TensorFlow 安裝頁</a>、<a href=\"https://drive.google.com/file/d/0B27ghKdkaWv-amZDQWtQRElsUDA/view\">實作資料</a>與<a href=\"https://developer.nvidia.com/cuda-downloads\">CUDA 下載頁</a>。</p><p>接著讀<a href=\"sources/pdf/20261120-mlds2017-tensorflow-introduction.pdf\">3/10 的 TensorFlow Introduction 原投影片</a>，會從 computational graph、Session 和變數開始，再把網路訓練與 TensorBoard 接起來。本篇小說模型與下方推論配套則已在 CPU 上完成實跑。</p><figure><a href=\"assets/slides/mlds2017-hw1-language-modeling/page-033.webp\"><img src=\"assets/slides/mlds2017-hw1-language-modeling/page-033.webp\" width=\"1080\" height=\"810\" alt=\"原課為 TensorFlow tutorial 安排的四項準備。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原課為 TensorFlow tutorial 安排的四項準備。 <a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf#page=33\">原第33頁</a>。</figcaption></figure>"
+    },
+    {
+      "id": "our-corpus",
+      "title": "先把522本小說分開，再抽句子",
+      "html": "\n<p>這次實作使用作業資料的公開鏡像，保留522個小說文字檔。先以seed 1701將書分成400本訓練、61本驗證、61本測試，才從各本抽句子。訓練每本30句，另外兩邊各10句；重複的完整句子只保留一次。模型讀到的是這批抽出的句子，訓練集共有12,000句。</p>\n<p>處理原始檔時，521本沿文字檔的結束標記去掉前言，一本使用固定前後邊界。再保留切詞後5–30個token的句子，補上EOS；超過長度的句子整句排除。每筆樣本保留書名、候選句位置、原詞與映射後ID，可以回到來源看實際內容。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/book-split.png\"><img alt=\"三幅長條圖分別顯示訓練、驗證、測試的書本數、抽樣句數與含EOS的token數\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/book-split.png\" width=\"1400\"/></a><figcaption>400／61／61本先分開，再得到12,000／610／610句。最右圖計入每句的結尾符號。</figcaption></figure><div aria-label=\"小說資料切分\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">切分</th><th scope=\"col\">書本</th><th scope=\"col\">句子</th><th scope=\"col\">含EOS的targets</th><th scope=\"col\">UNK targets</th></tr></thead><tbody><tr><td>訓練</td><td>400</td><td>12000</td><td>199,298</td><td>4557</td></tr><tr><td>驗證</td><td>61</td><td>610</td><td>10,558</td><td>671</td></tr><tr><td>測試</td><td>61</td><td>610</td><td>10,166</td><td>632</td></tr></tbody></table></div>\n<p>小說與題目取得紀錄在<a href=\"sources/notes/20261115-twentythird-language-model2017-dataset-acquired.json\">資料來源紀錄</a>；處理步驟在<a href=\"experiments/language_model2017_data.py\">資料準備程式</a>。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 41。</strong>若先把全部小說的句子混在一起，再隨機切成訓練與測試，測到的情境會和本篇哪裡不同？</p><details><summary>看解答</summary><p>同一本小說的人名、敘事方式與相鄰情節可能同時出現在兩邊。按書切分的測試是在新書上預測；按句切分則混合了熟悉書本中的新句子。兩者各有用途，這次要觀察的是跨書的預測，所以先切書。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "tokenize-and-oov",
+      "title": "12,000個輸出位置，怎麼裝下小說裡的詞？",
+      "html": "\n<p>文字先轉小寫；英文詞保留內部撇號與連字號，標點另外成為token。數字含千分位逗號、小數點時先辨識成一個數，再統一映成 <code>&lt;num&gt;</code>。詞表包含 <code>&lt;unk&gt;</code>、<code>&lt;eos&gt;</code>，再加上訓練句子中最常見的11,998個token。</p>\n<p>訓練抽樣共出現16,555種token。較少見的詞合到UNK之後，測試集10,166個targets中有632個UNK，約6.22%。這632個位置的loss，是模型替「未知詞這一類」給出的分數；原詞的拼字留在資料紀錄中。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/token-coverage.png\"><img alt=\"左圖將測試targets分為EOS、UNK、標點與其餘已知詞；右圖依一題的UNK選項數統計1,040題\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/token-coverage.png\" width=\"1400\"/></a><figcaption>token預測與五選一題目使用不同的計數單位。先知道各欄包含什麼，後面就能解釋詞表對成績的影響。</figcaption></figure><div class=\"lesson-practice\"><p><strong>動手算 42。</strong>五個原選項中有三個都映到UNK，其餘句子相同。這三個選項的完整句子分數會怎樣？</p><details><summary>看解答</summary><p>它們形成相同的輸入與目標ID序列，數學上的完整句子機率相同。float32計算可能留下幾個末位的捨入差；argmax比較實際保存的分數，數值完全相等時才取最前面的選項。想分辨這三個原詞，可以擴詞表，或改用能讀拼字的字元／subword表示。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "three-models",
+      "title": "大部分參數放在哪裡？先把三個模型拆開",
+      "html": "\n<p>三種模型都使用32維詞向量、64維隱藏向量與12,000類輸出。FF4把最近四個輸入詞向量串起來，送進一個tanh線性層；RNN每一步接回上一個hidden；LSTM再加上cell與三個gate。</p>\n<p>同一seed的三種模型共用相同的初始embedding、輸出矩陣與minibatch順序。核心形狀不同，各有自己的初始化。儲存參數中包含padding embedding的32個固定零值；扣掉它們，就是會更新的純量數。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/parameter-budget.png\"><img alt=\"三根堆疊長條分別拆出FF4、RNN、LSTM的輸入embedding、核心與輸出層參數\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/parameter-budget.png\" width=\"1400\"/></a><figcaption>輸出層每組都是780,000個純量；輸入embedding有384,064個，其中32個padding值固定為零。</figcaption></figure><div aria-label=\"三種語言模型的參數數量\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">核心參數</th><th scope=\"col\">儲存參數</th><th scope=\"col\">可更新參數</th></tr></thead><tbody><tr><td>FF4</td><td>8,256</td><td>1,172,320</td><td>1,172,288</td></tr><tr><td>RNN</td><td>6,272</td><td>1,170,336</td><td>1,170,304</td></tr><tr><td>LSTM</td><td>25,088</td><td>1,189,152</td><td>1,189,120</td></tr></tbody></table></div>\n<p>PyTorch的RNN／LSTM分別儲存輸入與循環bias；寫成數學式時可把同一步的兩個bias加成一項。參數表依實際儲存形狀計數。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "training-budget",
+      "title": "四個epoch，實際做了多少次更新？",
+      "html": "\n<p>每次拿64句，依有效token數平均交叉熵。12,000句每個epoch有188個batch，最後一批32句；四個epoch共752次Adam更新。三種模型、三個seed，主小說實驗共6,768次更新，學習率0.002，梯度向量的範數上限設為5。</p>\n<p>每句開始時hidden與cell歸零。模型在句內沿著真實前詞前進，EOS也算loss；padding位置忽略。每個epoch結束後重算驗證CE，連未訓練的epoch 0也一起比較，保存最低者。模型選好後再讀610句測試與1,040題填空結果。</p>\n\\[\\begin{gathered}\\ell_{it}=-\\log p_\\theta(y_{it}\\mid y_{i,\\lt t}),\\\\N_{\\mathrm{valid}}=\\sum_{i,t}\\mathbf1[y_{it}\\ne\\mathrm{PAD}],\\\\\\mathcal L=\\frac{\\sum_{i,t:\\,y_{it}\\ne\\mathrm{PAD}}\\ell_{it}}{N_{\\mathrm{valid}}}.\\end{gathered}\\]\n<p>實驗記錄每一步loss、梯度範數、有效token數與batch順序，也保存第一步更新前後的權重。這些欄位讓同一條曲線能追到實際更新的單位。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 43。</strong>12,000句、batch 64，為什麼每個epoch是188次更新？最後一批多大？</p><details><summary>看解答</summary><p>\\(12000=64\\times187+32\\)，所以187個完整batch加上一個32句batch，共188次。四個epoch是752次。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "ngram-results",
+      "title": "先替n-gram補上平滑，再混合不同長度",
+      "html": "\n<p>三個計數模型用相同詞表、相同訓練句子、相同EOS規則。每個模型先在驗證集比較五個add-α值。單獨的trigram遇到完全未見的前兩詞時，這個平滑方式會給全詞表均勻機率；前文變長的代價，會直接顯示在測試PPL。</p>\n<p>再用一個簡單混合：把unigram、bigram、trigram給同一個詞的機率加權相加。權重以0.1為格點、總和為1，共66組；仍以驗證CE選擇。</p>\n\\[\\begin{gathered}p_{\\mathrm{mix}}(w\\mid h)=\\sum_{n=1}^{3}\\lambda_n p_n(w\\mid h),\\\\\\sum_n\\lambda_n=1.\\end{gathered}\\]\n<figure><a href=\"assets/diagrams/language-modeling-2017/ngram-smoothing.png\"><img alt=\"左圖列出三種n-gram在不同add-alpha下的驗證CE，右圖顯示66組候選中選出的混合權重\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/ngram-smoothing.png\" width=\"1400\"/></a><figcaption>選擇α與混合權重時都只使用驗證句子；右側順序為unigram、bigram、trigram。</figcaption></figure><div aria-label=\"計數語言模型結果\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">選定α／權重</th><th scope=\"col\">測試PPL</th><th scope=\"col\">只看空格</th><th scope=\"col\">完整句子</th></tr></thead><tbody><tr><td>1-gram</td><td>0.0001</td><td>331.125</td><td>178/1040</td><td>178/1040</td></tr><tr><td>2-gram</td><td>0.01</td><td>271.165</td><td>193/1040</td><td>189/1040</td></tr><tr><td>3-gram</td><td>0.001</td><td>1525.878</td><td>184/1040</td><td>185/1040</td></tr><tr><td>機率混合</td><td>[0.3, 0.6, 0.1]</td><td>176.408</td><td>176/1040</td><td>185/1040</td></tr></tbody></table></div><div class=\"lesson-practice\"><p><strong>動手算 44。</strong>兩個模型分別給某詞0.1與0.4，權重各0.5。先混合機率再取log，與先平均log會得到什麼不同數字？</p><details><summary>看解答</summary><p>機率混合得到0.25，log約−1.3863；平均log是 \\((\\log0.1+\\log0.4)/2=\\log0.2\\approx-1.6094\\)。本節使用前者，這樣每個模型的完整機率分布相加後仍歸一。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "heldout-results",
+      "title": "同一批小說，九組模型各自得到什麼結果？",
+      "html": "\n<p>下面逐組列出保存權重的測試結果。每組seed都保留，圖中的神經網路長條是三組PPL的算術平均，黑點是單次訓練。計數模型只依語料次數與驗證選擇，沒有這三組初始化。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/heldout-results.png\"><img alt=\"七根長條比較unigram、bigram、trigram、混合與三種神經網路的測試PPL，神經網路另標三個seed\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/heldout-results.png\" width=\"1400\"/></a><figcaption>縱軸使用對數刻度，所有模型計算的是同一批測試targets與同一個12,000類詞表。</figcaption></figure><div aria-label=\"九組小說模型的測試結果\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">模型／seed</th><th scope=\"col\">選定epoch</th><th scope=\"col\">測試CE</th><th scope=\"col\">測試PPL</th><th scope=\"col\">token答對率</th></tr></thead><tbody><tr><td>ff4-s11</td><td>4</td><td>4.90129</td><td>134.464</td><td>21.30%</td></tr><tr><td>rnn-s11</td><td>4</td><td>4.91049</td><td>135.706</td><td>21.28%</td></tr><tr><td>lstm-s11</td><td>4</td><td>5.05548</td><td>156.881</td><td>20.50%</td></tr><tr><td>ff4-s29</td><td>4</td><td>4.89051</td><td>133.022</td><td>21.23%</td></tr><tr><td>rnn-s29</td><td>4</td><td>4.91723</td><td>136.624</td><td>21.20%</td></tr><tr><td>lstm-s29</td><td>4</td><td>5.00213</td><td>148.729</td><td>20.76%</td></tr><tr><td>ff4-s47</td><td>4</td><td>4.89644</td><td>133.812</td><td>21.29%</td></tr><tr><td>rnn-s47</td><td>4</td><td>4.92731</td><td>138.007</td><td>21.19%</td></tr><tr><td>lstm-s47</td><td>4</td><td>5.04003</td><td>154.475</td><td>20.42%</td></tr></tbody></table></div>\n<p>在這份12,000句、四個epoch的設定，三個seed的平均測試PPL依序為FF4 133.766、RNN 136.779、LSTM 153.361。每一組同seed比較也是FF4最低。三種模型都選中epoch 4，驗證曲線到最後一個停點仍在下降。</p><p>token答對率每次只看機率最高的詞，CE則保留正確詞到底分到多少機率。當模型把正確詞從0.01提高到0.1、最高候選仍未改變時，CE已經改善，argmax答對率還可能相同。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "epoch-curves",
+      "title": "實線看驗證，虛線看訓練正在走的路",
+      "html": "\n<p>每個epoch裡的訓練loss，是每個batch更新前的loss按有效token數加權平均；這一段途中模型一直在變。驗證實線則是在epoch結束後，把該份固定權重跑過全部驗證句子。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/learning-curves.png\"><img alt=\"三個面板分別畫FF4、RNN、LSTM，三色對應seed11、29、47；實線為驗證CE，虛線為更新途中訓練CE\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/learning-curves.png\" width=\"1400\"/></a><figcaption>實線與虛線的取樣時機不同。選模使用實線各個保存停點，表格保留實際選中的epoch。</figcaption></figure>\n<p>看曲線時先問兩件具體的事：同一seed的驗證CE在哪一個停點最低？另外兩個seed有沒有走出相近的形狀？如果要增加epoch，就沿同一個切分與記錄方式延長，讓新的停點與這張圖可以直接接在一起。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "completed-sentence-results",
+      "title": "完整句子打分，這次改對與改錯多少題？",
+      "html": "\n<p>空格分數只讀候選詞那一格；完整分數把整句含EOS全部加起來。兩種方法用的是同一份模型、同一題的五個候選。表中「錯→對」與「對→錯」直接數出加入後文後的變化。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/sentence-accuracy.png\"><img alt=\"上下兩個面板分別顯示全部1,040題與238題已知選項子集，各比較空格與全句分數\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/sentence-accuracy.png\" width=\"1400\"/></a><figcaption>神經網路長條取三個seed的平均；點線是每題等機率隨機選一個候選的20%期望。</figcaption></figure><div aria-label=\"加入後文後的五選一答案變化\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">模型／seed</th><th scope=\"col\">空格答對</th><th scope=\"col\">全句答對</th><th scope=\"col\">答案改變</th><th scope=\"col\">錯→對</th><th scope=\"col\">對→錯</th></tr></thead><tbody><tr><td>ff4-s11</td><td>174</td><td>184</td><td>74</td><td>20</td><td>10</td></tr><tr><td>rnn-s11</td><td>175</td><td>170</td><td>83</td><td>13</td><td>18</td></tr><tr><td>lstm-s11</td><td>169</td><td>171</td><td>68</td><td>15</td><td>13</td></tr><tr><td>ff4-s29</td><td>171</td><td>177</td><td>73</td><td>19</td><td>13</td></tr><tr><td>rnn-s29</td><td>179</td><td>178</td><td>95</td><td>20</td><td>21</td></tr><tr><td>lstm-s29</td><td>174</td><td>185</td><td>74</td><td>20</td><td>9</td></tr><tr><td>ff4-s47</td><td>174</td><td>177</td><td>85</td><td>21</td><td>18</td></tr><tr><td>rnn-s47</td><td>172</td><td>174</td><td>90</td><td>17</td><td>15</td></tr><tr><td>lstm-s47</td><td>169</td><td>173</td><td>67</td><td>15</td><td>11</td></tr></tbody></table></div>\n<p>九組模型的全題正確率都低於均勻五選一的20%期望。小說中的下一詞預測進步了多少、候選詞能否被詞表區分、完整句子排序是否正確，接著分別看各自的欄位。</p><p>FF4 seed 11從174題變184題：20題因後文改對，10題改錯，淨增10題。RNN seed 11則從175題變170題：13題改對、18題改錯。加入後文讓模型使用更多自己的條件機率；每個條件機率的偏差也會一起進入總分。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "known-candidates",
+      "title": "把詞表覆蓋率和答案排序一起看",
+      "html": "\n<p>全部題目中，五個選項都能用已知詞ID表示的共有238題。這個子集可以減少UNK合併造成的同分；仍使用同一份已訓練權重與同一個完整詞表正規化。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/ppl-vs-fill.png\"><img alt=\"左圖以小說測試PPL對全部題目正確率，右圖對238題已知選項子集；每個點是一份保存模型並標seed\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/ppl-vs-fill.png\" width=\"1400\"/></a><figcaption>橫軸與縱軸各自讀不同資料：小說中的下一詞機率，以及五個完整候選句的相對順序。</figcaption></figure><div aria-label=\"詞表內候選子集與並列最高分數\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">模型／seed</th><th scope=\"col\">已知選項：空格</th><th scope=\"col\">已知選項：全句</th><th scope=\"col\">全題：空格同分</th><th scope=\"col\">全題：全句同分</th></tr></thead><tbody><tr><td>ff4-s11</td><td>19.75%</td><td>23.53%</td><td>398</td><td>395</td></tr><tr><td>rnn-s11</td><td>20.59%</td><td>19.33%</td><td>384</td><td>359</td></tr><tr><td>lstm-s11</td><td>17.65%</td><td>18.49%</td><td>398</td><td>398</td></tr><tr><td>ff4-s29</td><td>18.49%</td><td>21.01%</td><td>398</td><td>397</td></tr><tr><td>rnn-s29</td><td>21.85%</td><td>20.59%</td><td>384</td><td>360</td></tr><tr><td>lstm-s29</td><td>19.75%</td><td>24.37%</td><td>398</td><td>398</td></tr><tr><td>ff4-s47</td><td>19.33%</td><td>20.59%</td><td>398</td><td>395</td></tr><tr><td>rnn-s47</td><td>18.49%</td><td>20.59%</td><td>380</td><td>359</td></tr><tr><td>lstm-s47</td><td>17.65%</td><td>19.33%</td><td>398</td><td>398</td></tr></tbody></table></div><p>若再要求五個選項的ID彼此不同，剩下237題。數字正規化可能把不同原選項合成同一個 <code>&lt;num&gt;</code>，這些碰撞也保存在分析檔。</p>\n<p>表中的「同分」是與最高分相差不超過 \\(10^{-7}\\) 的候選有兩個以上。實際選答案時，argmax直接比較保存的浮點分數。例如RNN seed 11在第218題中，兩個都映成UNK的候選得到−3.2170262337與−3.2170257568，約 \\(4.77\\times10^{-7}\\) 的捨入差就會決定先後。以float64獨立重算，三個RNN的空格排序各有6、10、13題改變，全句各有25、29、30題；這些變動都發生在完整token序列相同的候選之間。238題已知詞子集的答案順序一致。上表保留原float32實驗的分數與統計。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "sentence-success",
+      "title": "一題改對：哪個後文詞把答案拉上來？",
+      "html": "<p>固定使用FF4 seed 11，按照題號選出第一個五選項都在詞表內、符合這種改變的例子。原題是：</p><blockquote>He shook hands eagerly with Sherlock Holmes , and his dark eyes sparkled with pleasure when he understood that the specialist was _____ to hear his story.</blockquote><div aria-label=\"第17題逐段分數\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">選項</th><th scope=\"col\">原詞</th><th scope=\"col\">空格log分數</th><th scope=\"col\">後文含EOS</th><th scope=\"col\">兩者合計</th></tr></thead><tbody><tr><td>a</td><td>unable</td><td>-9.8096</td><td>-18.2459</td><td>-28.0554</td></tr><tr><td>b</td><td>accustomed</td><td>-9.1503</td><td>-19.5300</td><td>-28.6803</td></tr><tr><td>c</td><td>beginning</td><td>-9.1239</td><td>-18.7192</td><td>-27.8431</td></tr><tr><td>d</td><td>forced</td><td>-8.3898</td><td>-19.2047</td><td>-27.5945</td></tr><tr><td>e</td><td>anxious</td><td>-8.5459</td><td>-19.0384</td><td>-27.5843</td></tr></tbody></table></div><p>正確答案是e；只看空格選d，加入後文後選e。共同前綴已從表格拿開，選項排名保持相同。</p><figure><a href=\"assets/diagrams/language-modeling-2017/sentence-success.png\"><img alt=\"上圖比較五個候選的相對分數，下圖逐token累計全句勝出候選相對空格勝出候選的分數差\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/sentence-success.png\" width=\"1400\"/></a><figcaption>第17題。上圖每個方法各自減去最高分；下圖使用同一對候選逐詞相減，包含結尾。</figcaption></figure><p>下圖每個token的差值大於零，表示這一步比較支持全句選出的候選；小於零則支持空格選出的候選。累計曲線最後的高度，就是兩個完整候選的總分差。看哪一個詞造成最大跳動，可以找到這次改選的主要來源。</p><p>這題的關鍵是 <code>hear</code>。空格時 <code>anxious</code> 比 <code>forced</code> 少0.15615分，接著 <code>to</code> 又少0.11573分；輪到 <code>hear</code>，一次補回0.27388分，差距才翻到零附近。<code>his</code> 減0.02108，<code>story</code> 加0.02921，最後以0.01013的總log差選中 <code>anxious</code>。從後文支持哪個搭配來看，這個轉折比只看最後答案更清楚。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "sentence-regression",
+      "title": "一題改錯：哪段後文讓模型走偏？",
+      "html": "<p>固定使用FF4 seed 11，按照題號選出第一個五選項都在詞表內、符合這種改變的例子。原題是：</p><blockquote>I read nothing except the criminal _____ and the agony column.</blockquote><div aria-label=\"第79題逐段分數\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">選項</th><th scope=\"col\">原詞</th><th scope=\"col\">空格log分數</th><th scope=\"col\">後文含EOS</th><th scope=\"col\">兩者合計</th></tr></thead><tbody><tr><td>a</td><td>courage</td><td>-8.4205</td><td>-33.0275</td><td>-41.4479</td></tr><tr><td>b</td><td>peace</td><td>-9.3220</td><td>-32.3309</td><td>-41.6529</td></tr><tr><td>c</td><td>news</td><td>-8.2767</td><td>-33.5618</td><td>-41.8385</td></tr><tr><td>d</td><td>nuts</td><td>-11.1899</td><td>-31.6410</td><td>-42.8309</td></tr><tr><td>e</td><td>plans</td><td>-10.1020</td><td>-33.2393</td><td>-43.3413</td></tr></tbody></table></div><p>正確答案是c；只看空格選c，加入後文後選a。共同前綴已從表格拿開，選項排名保持相同。</p><figure><a href=\"assets/diagrams/language-modeling-2017/sentence-regression.png\"><img alt=\"上圖比較五個候選的相對分數，下圖逐token累計全句勝出候選相對空格勝出候選的分數差\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/sentence-regression.png\" width=\"1400\"/></a><figcaption>第79題。上圖每個方法各自減去最高分；下圖使用同一對候選逐詞相減，包含結尾。</figcaption></figure><p>下圖每個token的差值大於零，表示這一步比較支持全句選出的候選；小於零則支持空格選出的候選。累計曲線最後的高度，就是兩個完整候選的總分差。看哪一個詞造成最大跳動，可以找到這次改選的主要來源。</p><p>這次正確詞 <code>news</code> 在空格本身領先 <code>courage</code> 0.14378分。後文的 <code>and</code> 替 <code>courage</code> 加0.72986，<code>the</code> 又把它拉低1.23415，<code>agony</code> 再減0.05319；最後 <code>column</code> 加回1.09182，總差成了0.39056。模型因此把「criminal courage」排到「criminal news」前面。錯誤集中在這些後文的條件分數，圖中可以直接指出是哪幾步累積成錯誤排序。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "suffix-distance",
+      "title": "改一個空格，影響可以傳多遠？",
+      "html": "<p>這裡另選第6題，a為 <code>balloon</code>，b為 <code>stick</code>。選例規則固定為第一個五選項已知、a/b的ID不同、空格到結尾至少12個targets的題目。每種模型使用seed 11的保存權重，逐詞計算b減a的log分數。</p><figure><a href=\"assets/diagrams/language-modeling-2017/context-window.png\"><img alt=\"橫軸從空格位置0往後數，三條線分別顯示FF4、RNN、LSTM的候選b減a逐詞log分數差\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/context-window.png\" width=\"1400\"/></a><figcaption>空格自己的分數在位置0；FF4的候選詞最多繼續出現在後面四個預測視窗，位置5起兩個視窗完全相同。</figcaption></figure><p>FF4的這個歸零點可以直接從輸入視窗推導。RNN與LSTM則沿著各自狀態往後走，曲線大小反映這份權重如何把候選差異保留下來。若差值接近零，就回到狀態與輸出矩陣看是哪一段把差異壓小。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "unknown-collisions",
+      "title": "不同原詞都變成UNK，模型看到的是同一條序列",
+      "html": "<p>第3題提供一個實際例子：As I descended , my old ally , the _____ , came out of the room and closed the door tightly behind him.</p><div aria-label=\"原詞映射到未知詞後的分數\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">選項</th><th scope=\"col\">原詞</th><th scope=\"col\">模型token</th><th scope=\"col\">ID</th><th scope=\"col\">完整log分數</th></tr></thead><tbody><tr><td>a</td><td>gods</td><td>gods</td><td>2306</td><td>-122.61729</td></tr><tr><td>b</td><td>moon</td><td>moon</td><td>1166</td><td>-121.63364</td></tr><tr><td>c</td><td>panther</td><td>&lt;unk&gt;</td><td>0</td><td>-117.93137</td></tr><tr><td>d</td><td>guard</td><td>guard</td><td>938</td><td>-121.70165</td></tr><tr><td>e</td><td>country-dance</td><td>&lt;unk&gt;</td><td>0</td><td>-117.93137</td></tr></tbody></table></div><figure><a href=\"assets/diagrams/language-modeling-2017/oov-collisions.png\"><img alt=\"左圖顯示同一題五個選項的空格log分數，UNK選項用橘色標示；右表並列原詞、模型token與空格加後文的總分\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/oov-collisions.png\" width=\"1400\"/></a><figcaption>同一個UNK可以代表許多原詞。這一題先把原詞與模型token對照，就能看見同分從哪裡產生。</figcaption></figure><p>要查一題的失誤，先列出這五個ID。如果原詞已經合併，下一步是改表示或詞表；如果ID彼此不同，就拆空格與後文分數。這個順序能讓修改對準真正進入模型的資訊。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "temperature-samples",
+      "title": "同一個開頭，溫度會把選詞拉得多開？",
+      "html": "\n<p>把每個logit除以溫度 \\(T\\)，再做softmax：</p>\n\\[\np_T(w\\mid h)=\n\\frac{\\exp(s_w/T)}{\\sum_v\\exp(s_v/T)}.\n\\]\n<p>小於1會放大相對差距，大於1會壓小差距。這裡固定FF4 seed 11的同一份權重、prompt <code>the</code>與抽樣seed 7001，只改溫度。圖中先比較同一個開頭的分布，再看抽出的文字如何接回後續輸入。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/temperature.png\"><img alt=\"同一組初始logits在溫度0.7、1、1.3下的前十二類機率與完整分布熵\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/temperature.png\" width=\"1400\"/></a><figcaption>熵對全部12,000類計算；柱狀圖只列初始分布的十二個最高候選，三組使用相同候選順序。</figcaption></figure><p><strong>T=0.7</strong>：<samp>the &lt;unk&gt; , if you could have not me to find a &lt;unk&gt; of the &lt;unk&gt; ! &lt;eos&gt;</samp></p><p><strong>T=1.0</strong>：<samp>the spell had determination to life , but in home at a hungrier of the bearers ! &lt;eos&gt;</samp></p><p><strong>T=1.3</strong>：<samp>the haunt includin determination vein informed arose but in home at one's hungrier consolation without schwartz ! &lt;eos&gt;</samp></p><div class=\"lesson-practice\"><p><strong>動手算 45。</strong>兩個logits相差2，T=1與T=0.5時，兩個詞的機率比各是多少？</p><details><summary>看解答</summary><p>比值為 \\(e^{(s_a-s_b)/T}\\)。所以分別是 \\(e^2\\approx7.389\\) 與 \\(e^4\\approx54.598\\)。分母相同會約掉，因此可以直接看logit差。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "delay-task",
+      "title": "把長距離記憶單獨拉出來：讀到SEP後再答開頭",
+      "html": "\n<p>小說句子的難度同時受詞頻、文法、詞表與上下文影響。接著用一個可以精確控制距離的序列：開頭放一個cue，中間塞入隨機filler，讀到SEP之後，要求模型再輸出開頭的cue，最後結束。</p>\n<pre tabindex=\"0\" role=\"region\" aria-label=\"把長距離記憶單獨拉出來：讀到SEP後再答開頭\"><code>cue  filler ... filler  SEP  cue  EOS\n  2      6   4   7       8    2    9</code></pre>\n<p>cue從0–3取一種，filler從4–7取，SEP是8、EOS是9。訓練時filler數量gap均勻取1–12；每次batch 64、共900次Adam更新。模型預測整條序列的每個token，沒有特別提高重複cue的loss權重。</p>\n<p>三種核心都用12維embedding與24維hidden，三個seed各跑一次，這組任務共8,100次更新。每組在0、100、300、600、900步重算驗證CE，以最低者選模；接著評估gap 1、4、8、12、16、24、32、64，各512條序列。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 46。</strong>FF4在SEP之後預測重複cue。若中間有4個filler，此時最近四個輸入詞包含開頭cue嗎？</p><details><summary>看解答</summary><p>不包含。輸入到這一步是「cue、4個filler、SEP」，最近四個是後3個filler加SEP；開頭cue已離開視窗。gap只有1或2時，cue仍在最近四個輸入裡。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "delay-results",
+      "title": "隔了多少個filler，還能選對cue？",
+      "html": "\n<p>回想正確率只看SEP之後那一格，從完整十類輸出做argmax，然後與原cue比較。四個cue等機率，所以固定只猜四類中的某一個，長期平均為25%；若模型把filler、SEP或EOS選為最高類別，該筆一樣算錯。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/delay-curves.png\"><img alt=\"三色曲線比較FF4、RNN、LSTM在八種filler距離的cue回想率，細線各為一個seed，粗線為三seed平均\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/delay-curves.png\" width=\"1400\"/></a><figcaption>背景淡色區域標出訓練gap 1–12，右側是更長間隔；每個gap使用512條固定測試序列。</figcaption></figure><div aria-label=\"延遲提示的各組回想正確率\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">模型／seed</th><th scope=\"col\">選定步數</th><th scope=\"col\">參數</th><th scope=\"col\">gap 1</th><th scope=\"col\">gap 4</th><th scope=\"col\">gap 8</th><th scope=\"col\">gap 12</th><th scope=\"col\">gap 16</th><th scope=\"col\">gap 24</th><th scope=\"col\">gap 32</th><th scope=\"col\">gap 64</th></tr></thead><tbody><tr><td>ff4 / 11</td><td>900</td><td>1570</td><td>100.0%</td><td>25.6%</td><td>27.3%</td><td>22.9%</td><td>22.9%</td><td>26.4%</td><td>27.0%</td><td>28.7%</td></tr><tr><td>rnn / 11</td><td>600</td><td>1306</td><td>26.4%</td><td>27.0%</td><td>25.8%</td><td>23.4%</td><td>23.8%</td><td>26.4%</td><td>27.5%</td><td>28.9%</td></tr><tr><td>lstm / 11</td><td>900</td><td>4042</td><td>26.4%</td><td>27.0%</td><td>25.8%</td><td>23.4%</td><td>23.8%</td><td>25.6%</td><td>27.5%</td><td>28.3%</td></tr><tr><td>ff4 / 29</td><td>900</td><td>1570</td><td>100.0%</td><td>27.0%</td><td>25.8%</td><td>23.4%</td><td>23.8%</td><td>26.4%</td><td>27.5%</td><td>28.9%</td></tr><tr><td>rnn / 29</td><td>900</td><td>1306</td><td>26.4%</td><td>27.0%</td><td>25.8%</td><td>23.4%</td><td>23.0%</td><td>25.6%</td><td>29.1%</td><td>27.5%</td></tr><tr><td>lstm / 29</td><td>600</td><td>4042</td><td>20.7%</td><td>21.5%</td><td>24.4%</td><td>25.2%</td><td>26.2%</td><td>21.1%</td><td>24.2%</td><td>23.4%</td></tr><tr><td>ff4 / 47</td><td>900</td><td>1570</td><td>100.0%</td><td>24.2%</td><td>23.8%</td><td>26.0%</td><td>22.9%</td><td>24.4%</td><td>24.6%</td><td>23.6%</td></tr><tr><td>rnn / 47</td><td>900</td><td>1306</td><td>26.4%</td><td>27.0%</td><td>25.8%</td><td>25.2%</td><td>24.8%</td><td>25.6%</td><td>25.0%</td><td>24.0%</td></tr><tr><td>lstm / 47</td><td>900</td><td>4042</td><td>26.4%</td><td>27.0%</td><td>25.8%</td><td>23.4%</td><td>24.8%</td><td>25.6%</td><td>25.0%</td><td>24.0%</td></tr></tbody></table></div>\n<p>這次900步的結果，FF4在gap 1的三個seed都答對512／512，gap 4起約落在四cue猜測的範圍。RNN與LSTM連gap 1都未學會穩定回想，三組結果大多接近25%。回到下一節的曲線，可以看到它們已降低整句CE，但重複cue這一格仍未分出原cue。</p><p>表中的參數包含12個固定為零的padding embedding值。這組比較固定輸入、hidden尺寸與訓練步數；三種核心各自所需的參數量列在同一行。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "delay-loss-and-memory",
+      "title": "整句loss與回想率，各把哪一段算進來？",
+      "html": "\n<p>把完整驗證 CE 拆成五類位置，就能看見 loss 下降集中在哪裡。第一張圖使用同一批序列，比較訓練前與選定權重的表現；每類位置各自平均，再按 token 數加權，才是整句 CE。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/delay-position-loss.png\"><img alt=\"三個面板將起始cue、fillers、SEP、重複cue與EOS的驗證CE分開，灰色為初始權重、彩色為選定權重的三seed平均\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/delay-position-loss.png\" width=\"1400\"/></a><figcaption>同一批驗證序列逐位置重算；每根長條各自在該類位置內平均，與整句平均的權重分開看。</figcaption></figure>\n<p>以 LSTM seed 11 為例，EOS 的 CE 從 2.319 降到 0.00170，預測全對；fillers 從 2.294 降到 1.532。重複 cue 的 CE 從 2.310 降到 1.397，接近把機率均分給四個 cue 時的 \\(\\log4\\approx1.386\\)，這一格的正確率是 23.44%。模型已學到不同位置該把機率放在哪些 token 類別上；這組權重對開頭 cue 的回想仍接近四選一猜測。</p>\n<p>再沿著更新次數看，上圖列完整驗證 CE，下圖列重複 cue 的正確率。這批驗證資料中 fillers 占 62.62%，回想 cue 占 9.34%；平均 loss 與回想率的差異可以直接從這些位置權重讀出來。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/delay-learning.png\"><img alt=\"上圖顯示各保存停點的完整驗證CE，下圖顯示同一停點的cue回想率，三色為三種模型\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/delay-learning.png\" width=\"1400\"/></a><figcaption>選模依上圖CE，兩張圖沿用同一批512條驗證序列與同一份保存權重。</figcaption></figure>\n<p>再把所有filler固定，只換開頭cue。下面選LSTM seed 11，畫出cue 0與cue 1兩條軌跡的座標差；上圖是hidden，下圖是cell。每個時間位置的輸入相同，只有開頭cue不同，所以後續差值可追到這項改動。</p>\n<figure><a href=\"assets/diagrams/language-modeling-2017/delay-memory.png\"><img alt=\"兩張熱圖逐座標顯示LSTM seed11的cue0減cue1狀態差，上方hidden、下方cell，橫軸為BOS、cue、64個共同filler與SEP\" decoding=\"async\" height=\"910\" loading=\"lazy\" src=\"assets/diagrams/language-modeling-2017/delay-memory.png\" width=\"1400\"/></a><figcaption>上下圖各自使用對稱色階，色條刻度分開列出；cell與hidden的數值範圍不同。完整四cue軌跡與gate亦保存在NPZ中。</figcaption></figure><div class=\"lesson-practice\"><p><strong>動手算 47。</strong>gap=12的句子共有16個targets。假設只把重複cue的正確機率從0.25提高到1，其他位置完全相同，整句token平均CE下降多少？</p><details><summary>看解答</summary><p>重複cue的NLL少了 \\(-\\log0.25=\\log4\\)，分到16個targets後，平均CE下降 \\(\\log4/16\\approx0.08664\\)。回想率可以明顯變化，而整句平均量只分到其中一格的貢獻。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "main-training-code",
+      "title": "把訓練那一步縮到能逐行讀完",
+      "html": "\n<p>下面是主訓練迴圈中真正決定梯度的幾行。<code>xy</code>已把BOS接到輸入最前面，把padding目標改成−100；<code>model(x)</code>一次給出batch內每個時間位置的完整詞表logits。</p>\n<pre tabindex=\"0\" role=\"region\" aria-label=\"把訓練那一步縮到能逐行讀完\"><code class=\"language-python\">x, y = xy(sentences)\noptimizer.zero_grad(set_to_none=True)\nlogits = model(x)                        # batch, time, 12000\nloss = F.cross_entropy(\n    logits.reshape(-1, 12000),\n    y.reshape(-1),\n    ignore_index=-100,\n)\nloss.backward()\nnorm_before_clip = nn.utils.clip_grad_norm_(\n    model.parameters(), 5.0\n)\noptimizer.step()</code></pre>\n<p>交叉熵預設取有效targets的平均，所以長句在同一batch內會貢獻較多token。每一步的 <code>norm_before_clip</code> 保留裁切前的範數；大於5時，整個梯度向量一起縮小，方向保持相同。</p>\n<p>完整實作放在<a href=\"experiments/language_model2017_model.py\">模型與評分函式</a>、<a href=\"experiments/language_model2017.py\">小說訓練與計數基線</a>。固定視窗、RNN、LSTM都經過同一個輸出與評估函式。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "scored-question-code",
+      "title": "把一道題填五次，再拆每一格的分數",
+      "html": "\n<p>同一題產生五條完整候選序列，各自沿真實前綴計算log機率。空格位置記作b；把它前面、自己、後面三段切開，就得到講義表格使用的三筆數字。</p>\n<pre tabindex=\"0\" role=\"region\" aria-label=\"把一道題填五次，再拆每一格的分數\"><code class=\"language-python\">logp = F.log_softmax(model(x), dim=-1)\nchosen = logp.gather(\n    -1, y.clamp_min(0).unsqueeze(-1)\n).squeeze(-1)\nchosen = torch.where(y != -100, chosen, 0.0)\n\nblank_score = chosen[:, b]\nprefix_score = chosen[:, :b].sum(dim=1)\nsuffix_score = chosen[:, b+1:].sum(dim=1)\nfull_score = prefix_score + blank_score + suffix_score\nanswer = full_score.argmax()</code></pre>\n<p>這段示意碼使用同一道題，五條序列的空格位置相同；完整程式會依每題的b逐列取值。候選之後的詞保留在目標序列中，EOS也留在suffix。模型因看到不同候選而改變後續分布，差值正是前面兩個實例的來源。</p>\n<div class=\"lesson-practice\"><p><strong>動手算 48。</strong>五個候選共同前綴的log分數都是−12。把它加回每個候選，argmax會改變嗎？softmax後的五選項相對機率會改變嗎？</p><details><summary>看解答</summary><p>兩者都保持相同。相同常數不改變大小順序；softmax時分子分母同時乘上 \\(e^{-12}\\)，會約掉。這讓逐題表格可以先移開共同前綴，專看空格和後文。</p></details></div>",
+      "kicker": ""
+    },
+    {
+      "id": "notebook-walk",
+      "title": "打開Notebook，從一個句子一路做到新的權重",
+      "html": "\n<p><a href=\"notebooks/20261115-language-model2017.ipynb\">下載並開啟實際執行的Notebook</a>。前半載入資料與保存模型，核對移位後的輸入／目標、softmax梯度、逐token分數與候選排名；後半讀延遲任務、NCE、因果GLU與外部記憶的計算結果。</p>\n<p>Notebook也實際訓練一組新的LSTM：seed 73、固定前2,048句訓練、驗證與測試各前200句，batch 32、三個epoch，共192次更新。接著對已知四個條件分布各跑MLE、NCE、未修正來源分類，每種600次，共1,800次更新。</p>\n<div aria-label=\"Notebook新增實際訓練\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">新增實驗</th><th scope=\"col\">更新次數</th><th scope=\"col\">結果</th></tr></thead><tbody><tr><td>LSTM seed73</td><td>192</td><td>選定epoch 3；測試PPL 299.452</td></tr><tr><td>三種來源／似然目標</td><td>1800</td><td>同一seed73、同一批正樣本與噪音</td></tr><tr><td>合計</td><td>1992</td><td>各停點權重與實際執行結果已另存</td></tr></tbody></table></div>\n<p>最後一格輸出1,040題的 <code>id,answer</code> CSV。你可以先改一個候選、重算那五條序列，再觀察是哪個token使排名翻轉。每個程式格下方保留了這次執行的文字與圖片輸出。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "hw1-executable-interface",
+      "title": "下載後，真的跑一次原題的兩參數入口",
+      "html": "<p><a href=\"assets/downloads/mlds2017-hw1-interface.zip\">下載 HW1 推論與報告跟做包</a>。包內已放入詞表、LSTM 權重、1,040 題、原始33頁投影片與報告模板；<a href=\"notebooks/20261121-mlds2017-hw1-interface.ipynb\">入口 Notebook</a>會逐步走過分詞、五候選與輸出格式。</p><pre><code>python -m pip install -r requirements.txt\npython infer.py data/testing_data.csv outputs/answers.csv\n\n# Bash 的原兩參數形式\nbash run.sh data/testing_data.csv outputs/answers.csv</code></pre><p>這份配套取用三組 LSTM 中驗證 token cross-entropy 最低的 <code>lstm-s29</code>，保留第4個epoch的權重。它有1,189,152個參數，詞表12,000、embedding32、hidden64；載入後直接推論。</p><p>同一批1,040題，空格詞評分答對174題，完整句評分答對185題。兩組五候選分數都逐值對上先前保存的實驗結果。這次原入口完整執行約14.90秒，包含Python啟動、套件匯入、讀檔、推論與寫出CSV。</p><pre><code>python infer.py data/testing_data.csv outputs/blank.csv --method blank\npython infer.py data/testing_data.csv outputs/answers.csv --scores outputs/scores.npz</code></pre><p><code>scores.npz</code>保存blank與full兩張1,040×5分數表。每一列對應同一題，五欄依序對應a–e；full把句首到EOS的log probability加總。選最高分時遇到完全平手，程式取最前面的選項。</p><p><a href=\"experiments/mlds2017_spring_hw1/infer.py\">推論程式</a>；<a href=\"experiments/mlds2017_spring_hw1/outputs/interface-run.json\">這次實跑與逐值比較</a>。前面的31個模型訓練與完整Notebook仍可用來修改資料、重訓和分析。</p>"
+    },
+    {
+      "id": "practice-application",
+      "title": "換自己的句子時，照這個順序往下看",
+      "html": "\n<p>先保留一句完整文字，標出想比較的位置，再把候選填回去。列出切詞結果與ID：有幾個詞映成UNK？候選是否仍是不同ID？這一步就能決定接下來需要改詞表，還是繼續檢查分數。</p>\n<p>接著同時列空格分數與完整分數。若兩者選不同詞，畫出每個後文token的差值，找出最大的一次跳動；再把視窗改短，觀察差異在哪一步消失。這個做法把「模型覺得哪句比較自然」拆成可重算的局部判斷。</p>\n<p>想增加訓練資料時，沿用現有書本切分，先增加每本抽樣句數。模型尺寸、訓練步數與詞表都會影響結果，將這些欄位和token CE、五選一答案數、已知候選子集一起記錄，下一次比較就有明確的對照。</p>\n<p>想研究長距離記憶時，先用延遲cue任務改gap範圍，觀察保存狀態如何變化；再回到自然文字中挑一種具體事件，例如括號、引號或跨句的人名，建立對應的評估分組。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "read-next",
+      "title": "下一篇可以沿哪條線接下去？",
+      "html": "\n<p>想把RNN與LSTM的門逐步拆開，可以接<a href=\"#/lesson/fully-connected-rnn-2017\">2017 Fully Connected與RNN</a>；想看卷積如何讀位置，接<a href=\"#/lesson/cnn-pooling-2017\">2017 CNN與Pooling</a>。本篇的時間方向、padding與輸出詞表，會在這些結構上繼續出現。</p>\n<p>想比較深層資訊如何穿過gate，可接<a href=\"#/lesson/highway-grid-lstm-2017\">2017 Highway Network與Grid LSTM</a>。那篇把plain、residual、Highway與不同Grid路徑放在實際任務中比較，可以接著看層深與時間兩個方向的狀態。</p><p>想從「根據前文接下一詞」走到「根據另一段輸入產生句子」，接<a href=\"#/lesson/seq2seq-2018\">2018 Sequence-to-sequence</a>。輸出仍是一詞一詞產生，差別在模型還要讀影片、原句或其他條件；每一步分數怎樣接成整句，正好沿用這篇的計算。</p>\n<p>想看模型怎樣從一組記憶挑出當前需要的內容，可接<a href=\"#/lesson/attention-based-model-2018\">2018 Attention-based Model</a>。外部記憶算例中的權重與讀取向量，會在更完整的讀寫與注意力結構裡重新出現。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "source-ledger",
+      "title": "來源與重跑入口",
+      "html": "\n<p>原片<a href=\"https://www.youtube.com/watch?v=Jvigef51rqk\">Deep Learning for Language Modeling</a>全長1,798.474秒；全文閱讀使用本地medium ASR的62段轉錄。官方課表列2017年3月3日，影片公開日為3月5日；主片內容對應RNNLM v3前12頁。</p>\n<p>官方教材已讀完<a href=\"sources/pdf/mlds2017-rnnlm-v3.pdf\">27頁PDF</a>、27張PPT與5則實質speaker notes；HW1已讀完<a href=\"sources/pdf/mlds2017-hw1-language-modeling.pdf\">33頁PDF</a>與33張PPT。官稿後15頁與作業中的大詞表方法，依下列原文補成可讀的解說。</p>\n<div aria-label=\"本篇完整閱讀的原始論文與技術報告\" class=\"table-scroll\" role=\"region\" tabindex=\"0\"><table><thead><tr><th scope=\"col\">原始來源</th><th scope=\"col\">版本／頁數</th><th scope=\"col\">本文對照</th></tr></thead><tbody><tr><td>Bengio et al., A Neural Probabilistic Language Model</td><td>JMLR 2003；19頁</td><td>共享詞向量、固定視窗與輸出層</td></tr><tr><td>Mikolov et al., Recurrent neural network based language model</td><td>Interspeech 2010；4頁</td><td>循環歷史、靜態與動態測試設定</td></tr><tr><td>Karpathy et al., Visualizing and Understanding Recurrent Networks</td><td>arXiv 1506.02078v2；12頁</td><td>括號距離、cell色帶</td></tr><tr><td>Dauphin et al., Language Modeling with Gated Convolutional Networks</td><td>arXiv 1612.08083v1；8頁</td><td>因果卷積與GLU</td></tr><tr><td>Ko et al., Recurrent Neural Network Based Language Modeling with Controllable External Memory</td><td>ICASSP 2017；5頁</td><td>舊位址讀取、擦除與寫入</td></tr><tr><td>Morin and Bengio, Hierarchical Probabilistic Neural Network Language Model</td><td>AISTATS 2005；6頁</td><td>類別與二元樹路徑</td></tr><tr><td>Zoph et al., Simple, Fast Noise-Contrastive Estimation for Large RNN Vocabularies</td><td>NAACL 2016；6頁</td><td>kq修正、批次共用噪音</td></tr><tr><td>Chen et al., Strategies for Training Large Vocabulary Neural Language Models</td><td>ACL 2016；11頁</td><td>D-softmax、NCE與稀有詞分組</td></tr><tr><td>Jozefowicz et al., Exploring the Limits of Language Modeling</td><td>arXiv 1602.02410v2；11頁</td><td>CNN輸出向量與修正項</td></tr><tr><td>Zweig and Burges, The Microsoft Research Sentence Completion Challenge</td><td>2011技術報告；7頁官方web全文</td><td>522本來源小說與1,040題設計</td></tr></tbody></table></div>\n<p>這十份共89頁，其中九份82頁保存本地PDF；Microsoft報告另保存官方PDF的web全文紀錄。Karpathy的<a href=\"https://karpathy.github.io/2015/05/21/rnn-effectiveness/\">The Unreasonable Effectiveness of Recurrent Neural Networks</a>也已全文閱讀，官稿的字元生成例子可由這裡接回原文。</p>\n<p>實驗入口依用途分開：<a href=\"experiments/language_model2017_data.py\">資料準備</a>、<a href=\"experiments/language_model2017.py\">九組小說訓練</a>、<a href=\"experiments/language_model2017_delay.py\">延遲cue</a>、<a href=\"experiments/language_model2017_mechanisms.py\">NCE與手算機制</a>、<a href=\"experiments/language_model2017_analysis.py\">固定權重分析</a>、<a href=\"experiments/language_model2017_figures.py\">實驗圖表</a>。完整版本與閱讀紀錄見<a href=\"sources/notes/20261115-twentythird-language-model2017-reading.json\">本篇來源紀錄</a>。</p>",
+      "kicker": ""
+    }
+  ],
+  "exercises": [
+    {
+      "question": "P(w₂｜w₁) 的意思是什麼？",
+      "options": [
+        "已知第二個詞，猜第一個詞",
+        "兩個詞各自的機率相加",
+        "已知第一個詞，猜第二個詞",
+        "不考慮前文的第二詞頻率"
+      ],
+      "answer": 2,
+      "explanation": "條件線右邊是已知資訊；左邊是要預測的事件。所以它是在讀過w₁後，替w₂打分。"
+    },
+    {
+      "question": "本篇實作裡，哪個符號是模型必須預測的輸出類別？",
+      "options": [
+        "<eos>",
+        "<pad>",
+        "三者都排除在輸出之外",
+        "<bos>"
+      ],
+      "answer": 0,
+      "explanation": "<eos>表示選擇在這裡結束。<bos>和<pad>是輸入端的特殊索引，padding標籤由loss忽略。"
+    },
+    {
+      "question": "四元語言模型在預測下一詞時，使用幾個前文詞？",
+      "options": [
+        "全部前文",
+        "1個",
+        "4個",
+        "3個"
+      ],
+      "answer": 3,
+      "explanation": "n-gram中的n包含本次要預測的詞，所以四元模型用前三詞做條件。"
+    },
+    {
+      "question": "某個歷史後的三類次數是(6,3,0)，add-1平滑後是哪個分布？",
+      "options": [
+        "(6,3,1)/10",
+        "(7,4,1)/12",
+        "(7,4,1)/9",
+        "(6,3,0)/9"
+      ],
+      "answer": 1,
+      "explanation": "每類分子都加1，分母也增加詞表大小3，得到(7,4,1)/(9+3)。"
+    },
+    {
+      "question": "兩個正確token機率是0.5與0.125，PPL是多少？",
+      "options": [
+        "3.2",
+        "16",
+        "2",
+        "4"
+      ],
+      "answer": 3,
+      "explanation": "幾何平均為√(0.5×0.125)=0.25，取倒數得到4；等價於對平均負log機率取指數。"
+    },
+    {
+      "question": "One-hot乘上embedding矩陣，主要完成哪個動作？",
+      "options": [
+        "依各詞機率對向量做加權平均",
+        "把詞表中所有向量相加",
+        "選出該詞對應的向量",
+        "先對向量座標做 softmax"
+      ],
+      "answer": 2,
+      "explanation": "One-hot 只有一個非零位置，矩陣乘法只保留該詞索引對應的向量；程式通常直接以索引查 embedding。"
+    },
+    {
+      "question": "H=V=1000、向量寬k=10時，HV是k(H+V)的幾倍？",
+      "options": [
+        "50倍",
+        "5倍",
+        "10倍",
+        "20倍"
+      ],
+      "answer": 0,
+      "explanation": "HV=1,000,000，k(H+V)=20,000，比例為50。這是這個因子分解表示的參數數量。"
+    },
+    {
+      "question": "兩個歷史向量完全相同，並共用同一個輸出矩陣與bias，下一詞分布會如何？",
+      "options": [
+        "只保證分布總和相同",
+        "完整分布相同",
+        "會因原始歷史長度不同而自動不同",
+        "只保證最高機率詞相同"
+      ],
+      "answer": 1,
+      "explanation": "相同向量通過相同的確定性輸出層，產生相同logits和softmax分布。"
+    },
+    {
+      "question": "把所有logits共同加上100，softmax會如何改變？",
+      "options": [
+        "改變 logit 的相對差距",
+        "分布保持相同",
+        "把分布變得更集中",
+        "等同把溫度調成 100"
+      ],
+      "answer": 1,
+      "explanation": "分子與分母同時多出e¹⁰⁰，正規化時約掉。實作常用減去最大logit來維持數值穩定。"
+    },
+    {
+      "question": "正確類別機率為0.99時，單筆交叉熵對該logit的梯度是多少？",
+      "options": [
+        "0.99",
+        "−0.99",
+        "0.01",
+        "−0.01"
+      ],
+      "answer": 3,
+      "explanation": "梯度為p−one-hot，因此正確類別是0.99−1=−0.01。"
+    },
+    {
+      "question": "兩句有效長度3與1，token loss依序為1、2、3、10。逐token平均是多少？",
+      "options": [
+        "8",
+        "16",
+        "4",
+        "6"
+      ],
+      "answer": 2,
+      "explanation": "四個有效token的總loss是16，除以4得到4；先逐句平均再平均則是6，兩種加權不同。"
+    },
+    {
+      "question": "Teacher forcing中，前一步猜錯時，下一步餵入哪個詞？",
+      "options": [
+        "真實的前詞",
+        "在每一步依模型機率重抽前詞",
+        "前一步猜出的詞",
+        "將兩者的 embedding 平均"
+      ],
+      "answer": 0,
+      "explanation": "訓練與給定句子似然計算沿著真實前綴前進；自由生成才把自己抽出的詞接回輸入。"
+    },
+    {
+      "question": "FF4用最近四個輸入詞。在候選詞之後第5個預測位置，共同後文相同時，該候選還在輸入視窗嗎？",
+      "options": [
+        "仍在最左一格",
+        "RNN 式的隱藏狀態會保留它",
+        "已經離開視窗",
+        "仍會影響每一步的輸出 bias"
+      ],
+      "answer": 2,
+      "explanation": "候選影響後面第1至4個預測的輸入；第5個預測時，四個輸入詞都已是共同後文。"
+    },
+    {
+      "question": "要從四個epoch的保存權重中選一份再測試，本篇使用哪個規則？",
+      "options": [
+        "挑填空題答對最多的 epoch",
+        "挑驗證 token 平均交叉熵最低的 epoch",
+        "挑訓練 token 平均交叉熵最低的 epoch",
+        "挑測試 PPL 最低的 epoch"
+      ],
+      "answer": 1,
+      "explanation": "選模只讀驗證集；固定權重後再讀測試與填空題成績。Epoch0也列入候選，讓選擇規則完整。"
+    },
+    {
+      "question": "類別機率0.6、該類裡某詞機率0.3，完整詞機率是多少？",
+      "options": [
+        "0.18",
+        "0.3",
+        "0.9",
+        "0.5"
+      ],
+      "answer": 0,
+      "explanation": "完整機率是類別路徑與組內路徑的乘積0.6×0.3=0.18。"
+    },
+    {
+      "question": "左類機率0.6且四詞均分；右類機率0.4，兩詞分配0.99與0.01。最高詞機率是多少？",
+      "options": [
+        "0.6",
+        "0.15",
+        "0.99",
+        "0.396"
+      ],
+      "answer": 3,
+      "explanation": "左側每詞0.15，右側最大詞0.4×0.99=0.396。根節點較大的分支，可能分散給更多葉子。"
+    },
+    {
+      "question": "NCE中p_data=0.1、q=0.05、每筆配4個噪音，來源為資料的後驗機率是多少？",
+      "options": [
+        "1/3",
+        "2/3",
+        "0.1",
+        "1/2"
+      ],
+      "answer": 0,
+      "explanation": "依混合來源比例計算0.1/(0.1+4×0.05)=1/3。"
+    },
+    {
+      "question": "NCE抽到的噪音詞剛好和正樣本相同時，本篇實驗怎樣處理？",
+      "options": [
+        "刪掉這筆噪音，仍沿用原本的 kq 修正",
+        "重抽噪音，直到和正樣本不同",
+        "保留，標籤記錄這次抽樣的來源",
+        "合併兩筆，統一當成正樣本"
+      ],
+      "answer": 2,
+      "explanation": "資料抽樣與噪音抽樣可以得到同一個詞。來源分類目標保留各次抽樣，讓資料與噪音的相對頻率反映在梯度中。"
+    },
+    {
+      "question": "非均勻噪音下，省去NCE的log(kq)修正，直接正規化自由score的最優解，會偏向哪個量？",
+      "options": [
+        "p_data",
+        "p_data/q",
+        "q",
+        "p_data+q"
+      ],
+      "answer": 1,
+      "explanation": "未修正的二元分類最優score滿足exp(s)=p_data/(kq)。再softmax後，常數k約掉，分布正比p_data/q。"
+    },
+    {
+      "question": "GLU的一個位置A=2、B=0，A×sigmoid(B)是多少？",
+      "options": [
+        "0.5",
+        "2",
+        "0",
+        "1"
+      ],
+      "answer": 3,
+      "explanation": "sigmoid(0)=0.5，輸出2×0.5=1。"
+    },
+    {
+      "question": "記憶欄為(1,0)、(0,2)、(3,1)，舊位址權重(0.2,0.5,0.3)。讀出的向量是多少？",
+      "options": [
+        "(0.2,0.5)",
+        "(0.9,0.7)",
+        "(4,3)",
+        "(1.1,1.3)"
+      ],
+      "answer": 3,
+      "explanation": "加權和為0.2(1,0)+0.5(0,2)+0.3(3,1)=(1.1,1.3)。"
+    },
+    {
+      "question": "Differentiated Softmax如何分配輸出層容量？",
+      "options": [
+        "不同詞頻群使用不同維度的向量區塊",
+        "每詞使用相同維度，只依詞頻改學習率",
+        "每次只計算抽中的噪音詞",
+        "先預測詞類，再在類內做 softmax"
+      ],
+      "answer": 0,
+      "explanation": "詞頻群各自連到不同大小的隱藏區段，輸出矩陣有零區塊；各詞的logits仍進入完整詞表的softmax。"
+    },
+    {
+      "question": "Jozefowicz論文的CNN softmax用什麼產生候選詞輸出向量？",
+      "options": [
+        "候選詞在階層樹上的路徑",
+        "直接共用輸入端 CNN 的全部權重",
+        "候選詞的字元序列",
+        "歷史句子經 CNN 池化後的向量"
+      ],
+      "answer": 2,
+      "explanation": "候選詞的拼字經字元CNN形成輸出向量，再與歷史向量做內積；輸入CNN與輸出CNN在該模型中各有參數。"
+    },
+    {
+      "question": "兩個不同原詞都映成<unk>，其餘句子完全相同，這兩個候選在本篇模型中如何計分？",
+      "options": [
+        "由同一個 UNK 向量保留各原詞的拼字",
+        "使用相同 ID 序列，因此模型分數相同",
+        "依原詞在訓練集中的次數各自修正",
+        "只在空格位置同分，後文會自動分開"
+      ],
+      "answer": 1,
+      "explanation": "這些詞模型只接收詞ID。不同原詞一旦映到同一個ID，完整輸入與目標序列相同，分數也相同；讀結果時會另列這類碰撞。"
+    },
+    {
+      "question": "原HW1的Kaggle與GitHub截止時間如何排列？",
+      "options": [
+        "Kaggle 3/25，GitHub 3/26，皆23:59:59 UTC+8",
+        "兩者皆3/25中午",
+        "GitHub 3/25，Kaggle 3/26",
+        "兩者皆3/31"
+      ],
+      "answer": 0,
+      "explanation": "原第27、28頁分別列答案與完整程式的期限，相差一天。"
+    },
+    {
+      "question": "原Kaggle每天的提交上限與重置時間是哪一組？",
+      "options": [
+        "2次，00:00",
+        "5次，08:00 UTC+8",
+        "10次，12:00",
+        "不限次數"
+      ],
+      "answer": 1,
+      "explanation": "第27頁寫每天5次，08:00 UTC+8重置；截止前另須選2次提交。"
+    },
+    {
+      "question": "原run.sh的兩個參數各是什麼？",
+      "options": [
+        "模型名稱、學習率",
+        "報告路徑、組別",
+        "測試資料路徑、輸出路徑",
+        "Kaggle帳號、GitHub帳號"
+      ],
+      "answer": 2,
+      "explanation": "第28頁明列 bash run.sh [path to testing data] [output path]。"
+    },
+    {
+      "question": "master與best使用同一個最佳模型時，原規則要求怎麼做？",
+      "options": [
+        "刪除master",
+        "只交一個網址",
+        "把測試答案放入訓練資料",
+        "把master的完整檔案複製到best"
+      ],
+      "answer": 3,
+      "explanation": "原第29頁允許兩個分支存同一模型，並明確要求把master的檔案複製到best。"
+    },
+    {
+      "question": "原HW1一般配分如何加成20%？",
+      "options": [
+        "報告10＋程式6＋baseline2＋2",
+        "報告15＋程式5",
+        "報告6＋程式10＋互評4",
+        "報告10＋程式10"
+      ],
+      "answer": 0,
+      "explanation": "原第30頁列報告10%、code6%、baseline2%+2%。"
+    },
+    {
+      "question": "原報告最多幾頁，五項配分為何？",
+      "options": [
+        "四頁，1/3/5/5/1",
+        "三頁，1/3/3/2/1",
+        "兩頁，2/2/2/2/2",
+        "五頁，2/3/3/1/1"
+      ],
+      "answer": 1,
+      "explanation": "第31頁是三頁中文報告：環境1、模型3、改進3、實驗2、分工1%。"
+    },
+    {
+      "question": "排行榜前三名要領取原bonus，還要完成哪個動作？",
+      "options": [
+        "再交一次作業就好",
+        "另建十個模型",
+        "在3/31分享如何超過其他隊伍",
+        "改用Python以外的語言"
+      ],
+      "answer": 2,
+      "explanation": "第30頁把方法分享列為前三名取得10%、5%、3%加分的條件。"
+    },
+    {
+      "question": "原規則對預訓練word embedding怎麼規定？",
+      "options": [
+        "完全禁止",
+        "只可使用測試答案訓練",
+        "不必交代來源",
+        "可以使用，並在報告註明來源"
+      ],
+      "answer": 3,
+      "explanation": "第29、32頁都列出這個例外；其餘使用提供的資料。"
+    },
+    {
+      "question": "這次下載包的lstm-s29，是依什麼從三個LSTM seeds中選出？",
+      "options": [
+        "小說驗證集token cross-entropy最低",
+        "公開答案accuracy最高",
+        "模型名稱最後兩碼最大",
+        "推論時間最長"
+      ],
+      "answer": 0,
+      "explanation": "選模依先前保存的validation CE；用第4epoch的selected權重，公開答案只用於最後評分。"
+    },
+    {
+      "question": "scores.npz的full每列五個數值，代表什麼？",
+      "options": [
+        "五種不同模型的參數量",
+        "同一題五個候選完整句子的log probability總和",
+        "五個epoch的loss",
+        "五份不同的資料集大小"
+      ],
+      "answer": 1,
+      "explanation": "a–e各填回同一句，模型逐詞評分到EOS，再把各詞log probability相加。"
+    }
+  ],
+  "sources": [
+    {
+      "id": "Jvigef51rqk",
+      "title": "Deep Learning for Language Modeling（MLDS 2017）",
+      "year": 2017,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=Jvigef51rqk",
+      "pdf": "sources/pdf/mlds2017-rnnlm-v3.pdf",
+      "read": "完整課程影片；錄影講官稿1–12頁。",
+      "label": "原課影片"
+    },
+    {
+      "id": "mlds2017-rnnlm-v3",
+      "title": "RNNLM (v3) 官方投影片",
+      "year": 2017,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2017/Lecture/RNNLM%20(v3).pdf",
+      "pdf": "sources/pdf/mlds2017-rnnlm-v3.pdf",
+      "read": "完整投影片內容；第13–27頁作官稿延伸，與錄影實際範圍分開標明。",
+      "label": "官方PDF"
+    },
+    {
+      "id": "mlds2017-rnnlm-v3-pptx",
+      "title": "RNNLM (v3) PowerPoint與講者備註",
+      "year": 2017,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2017/Lecture/RNNLM%20(v3).pptx",
+      "read": "27張全文及5則實質speaker notes；2筆數字placeholder另記。",
+      "label": "官方PPTX"
+    },
+    {
+      "id": "mlds2017-hw1-language-modeling",
+      "title": "MLDS 2017 HW1 Language Modeling 助教說明",
+      "year": 2017,
+      "kind": "slides",
+      "url": "https://docs.google.com/presentation/d/1h51R4pMeZkS_CCdU0taBkQucUnPeyucQX433lsw8bVk/edit",
+      "pdf": "sources/pdf/mlds2017-hw1-language-modeling.pdf",
+      "read": "33頁PDF與33張PPT全文、無speaker notes；兩種填空計分、資料、softmax變體、TF1.0流程、baseline、雙截止時間、兩分支、配分、三頁報告與執行環境。第27–33頁已另完成逐頁圖文互審。",
+      "label": "HW1助教"
+    },
+    {
+      "id": "lm2017-karpathy2015",
+      "title": "Visualizing and Understanding Recurrent Networks",
+      "year": 2015,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/1506.02078v2",
+      "read": "完整12頁，含附錄與參考文獻。",
+      "label": "2015原論文",
+      "pdf": "sources/papers/lm2017-karpathy2015.pdf"
+    },
+    {
+      "id": "lm2017-dauphin2016v1",
+      "title": "Language Modeling with Gated Convolutional Networks",
+      "year": 2016,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/1612.08083v1",
+      "read": "完整8頁，含附錄與參考文獻。",
+      "label": "2016原論文",
+      "pdf": "sources/papers/lm2017-dauphin2016v1.pdf"
+    },
+    {
+      "id": "lm2017-ko2017",
+      "title": "Recurrent Neural Network based Language Modeling with Controllable External Memory",
+      "year": 2017,
+      "kind": "paper",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/paper/NTMICASSP17.pdf",
+      "read": "完整5頁，含附錄與參考文獻。",
+      "label": "2017原論文",
+      "pdf": "sources/papers/lm2017-ko2017.pdf"
+    },
+    {
+      "id": "lm2017-morin2005",
+      "title": "Hierarchical Probabilistic Neural Network Language Model",
+      "year": 2005,
+      "kind": "paper",
+      "url": "https://proceedings.mlr.press/r5/morin05a/morin05a.pdf",
+      "read": "完整6頁，含附錄與參考文獻。",
+      "label": "2005原論文",
+      "pdf": "sources/papers/lm2017-morin2005.pdf"
+    },
+    {
+      "id": "lm2017-zoph2016",
+      "title": "Simple, Fast Noise-Contrastive Estimation for Large RNN Vocabularies",
+      "year": 2016,
+      "kind": "paper",
+      "url": "https://aclanthology.org/N16-1145.pdf",
+      "read": "完整6頁，含附錄與參考文獻。",
+      "label": "2016原論文",
+      "pdf": "sources/papers/lm2017-zoph2016.pdf"
+    },
+    {
+      "id": "asr-lm2020-bengio2003",
+      "title": "A Neural Probabilistic Language Model",
+      "year": 2003,
+      "kind": "paper",
+      "url": "https://www.jmlr.org/papers/volume3/bengio03a/bengio03a.pdf",
+      "read": "完整19頁，含附錄與參考文獻。",
+      "label": "2003原論文",
+      "pdf": "sources/papers/asr-lm2020-bengio2003.pdf"
+    },
+    {
+      "id": "asr-lm2020-mikolov2010",
+      "title": "Recurrent Neural Network Based Language Model",
+      "year": 2010,
+      "kind": "paper",
+      "url": "https://www.isca-archive.org/interspeech_2010/mikolov10_interspeech.pdf",
+      "read": "完整4頁，含附錄與參考文獻。",
+      "label": "2010原論文",
+      "pdf": "sources/papers/asr-lm2020-mikolov2010.pdf"
+    },
+    {
+      "id": "lm2017-chen2016",
+      "title": "Strategies for Training Large Vocabulary Neural Language Models",
+      "year": 2016,
+      "kind": "paper",
+      "url": "https://aclanthology.org/P16-1186.pdf",
+      "read": "完整11頁，含附錄與參考文獻。",
+      "label": "2016原論文",
+      "pdf": "sources/papers/lm2017-chen2016.pdf"
+    },
+    {
+      "id": "lm2017-jozefowicz2016",
+      "title": "Exploring the Limits of Language Modeling",
+      "year": 2016,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/1602.02410v2",
+      "read": "完整11頁，含附錄與參考文獻。",
+      "label": "2016原論文",
+      "pdf": "sources/papers/lm2017-jozefowicz2016.pdf"
+    },
+    {
+      "id": "lm2017-zweig2011-report-web",
+      "title": "The Microsoft Research Sentence Completion Challenge",
+      "year": 2011,
+      "kind": "paper",
+      "url": "https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/MSR_SCCD.pdf",
+      "read": "官方7頁PDF的完整網頁抽字；全文保存在本機JSON，原PDF直接下載回應403。",
+      "label": "2011原論文",
+      "text": "sources/papers/lm2017-zweig2011-report-web.json"
+    },
+    {
+      "id": "lm2017-karpathy2015-blog",
+      "title": "The Unreasonable Effectiveness of Recurrent Neural Networks",
+      "year": 2015,
+      "kind": "article",
+      "url": "https://karpathy.github.io/2015/05/21/rnn-effectiveness/",
+      "read": "完整47938字元，含例句、字元生成、記憶單元視覺化與更新。",
+      "label": "作者文章",
+      "text": "sources/text/lm2017-karpathy2015-blog.json"
+    },
+    {
+      "id": "lm2017-public-books",
+      "title": "522本MSR小說與1040題公開鏡像",
+      "year": 2017,
+      "kind": "data",
+      "url": "https://github.com/pochih/Sentence-Completion",
+      "read": "實際取得完整公開archive，522文本按書切分後選句；400/61/61本形成12000/610/610句，詞表僅由訓練句建立。"
+    },
+    {
+      "id": "lm2017-public-answer-key",
+      "title": "MicrosoftSentenceCompletionChallenge 公開答案",
+      "year": 2017,
+      "kind": "data",
+      "url": "https://github.com/BenChris19/MicrosoftSentenceCompletionChallenge",
+      "read": "完整1040題答案；兩鏡像的全部題目與五選項順序逐列相同，答案供最後評估與錯題拆解。"
+    },
+    {
+      "id": "lm2017-data-code",
+      "title": "本篇小說切分、分詞與詞表",
+      "year": 2026,
+      "kind": "code",
+      "url": "experiments/language_model2017_data.py",
+      "read": "實際執行；保留書名切分、句子來源、token、UNK覆蓋與原始題目。"
+    },
+    {
+      "id": "lm2017-model-code",
+      "title": "固定視窗、RNN、LSTM與逐詞評分",
+      "year": 2026,
+      "kind": "code",
+      "url": "experiments/language_model2017_model.py",
+      "read": "完整模型、句首與句尾、teacher forcing、五候選評分與固定seed生成。"
+    },
+    {
+      "id": "lm2017-main-code",
+      "title": "九組小說訓練與計數基線",
+      "year": 2026,
+      "kind": "code",
+      "url": "experiments/language_model2017.py",
+      "read": "九模型各752次保留更新，共6768次；所有epoch權重、第一步梯度與Adam、batch順序及逐token評估保存；中斷恢復另列。"
+    },
+    {
+      "id": "lm2017-delay-code",
+      "title": "九組延遲提示訓練",
+      "year": 2026,
+      "kind": "code",
+      "url": "experiments/language_model2017_delay.py",
+      "read": "九模型各900次，共8100次；全部保存停點、8種gap各512列、cue/hidden/cell/gate探針；保留未學會回想的結果。"
+    },
+    {
+      "id": "lm2017-mechanisms-code",
+      "title": "NCE、GLU、類別樹與外部記憶實驗",
+      "year": 2026,
+      "kind": "code",
+      "url": "experiments/language_model2017_mechanisms.py",
+      "read": "九NCE/ML比較各2400次共21600更新；每步score、梯度、Adam與樣本保存；另計算softmax、GLU因果性、樹與記憶讀寫。"
+    },
+    {
+      "id": "lm2017-analysis-code",
+      "title": "固定權重與填空逐詞分析",
+      "year": 2026,
+      "kind": "code",
+      "url": "experiments/language_model2017_analysis.py",
+      "read": "66種計數插值由驗證集選模；填空成功與反例、UNK合併、上下文距離、五類延遲位置與同seed溫度。"
+    },
+    {
+      "id": "lm2017-notebook",
+      "title": "Language Modeling 2017 執行版Notebook",
+      "year": 2026,
+      "kind": "notebook",
+      "url": "notebooks/20261115-language-model2017.ipynb",
+      "read": "41格／20code完整執行，15個PNG；新增LSTM192與三種NCE各600，共1992更新。"
+    },
+    {
+      "id": "mlds2017-hw1-executable-interface",
+      "title": "HW1兩參數推論與完整1040題結果",
+      "year": 2026,
+      "kind": "code",
+      "url": "experiments/mlds2017_spring_hw1/infer.py",
+      "read": "完整獨立推論程式；兩組1040×5分數與既有保存值逐項相同；未新增訓練。"
+    },
+    {
+      "id": "mlds2017-hw1-interface-notebook",
+      "title": "HW1兩參數推論執行版Notebook",
+      "year": 2026,
+      "kind": "notebook",
+      "url": "notebooks/20261121-mlds2017-hw1-interface.ipynb",
+      "read": "8格、4個code全部執行，0errors；實跑前5題CLI，載入1040題保存分數作結果拆解。"
+    },
+    {
+      "id": "mlds2017-hw1-interface-package",
+      "title": "HW1獨立實作包",
+      "year": 2026,
+      "kind": "code",
+      "url": "assets/downloads/mlds2017-hw1-interface.zip",
+      "read": "18檔，含12000詞表、lstm-s29第4epoch選定權重、原33頁PDF、資料、報告範本、Notebook及CLI；獨立解壓後前5題全部相同。"
+    }
+  ],
+  "pending_related": [],
+  "subtitle": ""
+}

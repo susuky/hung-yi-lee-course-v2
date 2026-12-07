@@ -1,0 +1,100 @@
+{
+  "sections": [
+    {
+      "id": "gaussian-naive-bayes-model",
+      "title": "第二種方法：先描述兩類信件的特徵分布",
+      "html": "\n<p>Gaussian Naive Bayes 先估計兩類各有多少資料，再描述「已知類別」時每個特徵的平均與變異數。這次與 logistic 的 log1p 設定共用同一套 fitting 前處理：</p><div class=\"formula\">\\[\\begin{gathered}\nP(y=c)=\\pi_c,\\\\\np(\\tilde x\\mid y=c)\\\\\n=\\prod_{j=1}^{57}\n\\mathcal N(\\tilde x_j;\\mu_{cj},v_{cj}).\n\\end{gathered}\\]</div>\n<p>乘積代表模型採用<strong>給定類別後，各特徵獨立</strong>的假設。每類都儲存 57 個平均與 57 個變異數，加上兩個總和為 1 的 prior；自由參數共 \\(2(57+57)+1=229\\) 個。</p>\n<p>這個模型的參數可直接由資料統計得到，訓練不需要走 1,500 次 gradient descent。預測時比較兩類對這封信的分數。</p><p class=\"source-note\">原題：<a href=\"sources/pdf/ml2016-hw2.pdf#page=8\">第 8 頁</a>, <a href=\"sources/pdf/ml2016-hw2.pdf#page=11\">第 11 頁</a>。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016-hw2"
+        },
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "class-prior-mean-variance",
+      "title": "從標籤分組，估計 prior、平均與變異數",
+      "html": "\n<p>令 \\(N_c\\) 是類別 \\(c\\) 的筆數，估計式為：</p><div class=\"formula\">\\[\\begin{aligned}\n\\pi_c&=\\frac{N_c}{N},\\\\\n\\mu_{cj}&=\\frac1{N_c}\\sum_{i:y_i=c}\\tilde x_{ij},\\\\\n\\hat v_{cj}&=\\frac1{N_c}\\sum_{i:y_i=c}\n(\\tilde x_{ij}-\\mu_{cj})^2,\\\\\nv_{cj}&=\\max(\\hat v_{cj},\\epsilon).\n\\end{aligned}\\]</div>\n<p>變異數採最大概似估計的分母 \\(N_c\\)，所以 NumPy 用 <code>ddof=0</code>。最後一行設定變異數下限：例如 \\(\\epsilon=0.1\\)，原變異數 0.02 會改成 0.1，原變異數 0.4 維持 0.4。</p>\n<p>原資料有許多零值；某個特徵在一類完全不變時，MLE 變異數就是零。變異數下限讓高斯密度具有有限寬度，也會改變模型對各特徵差異的敏感度。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "five-row-gaussian-estimates",
+      "title": "五筆小例子，兩類的參數全部算出來",
+      "html": "\n<p>這個教學例子直接使用下列二維輸入，不另做標準化：</p><div class=\"table-scroll\"><table><thead><tr><th>類別</th><th>資料點</th></tr></thead><tbody><tr><td>0</td><td>(0,0)、(2,0)、(1,3)</td></tr><tr><td>1</td><td>(2,1)、(4,3)</td></tr></tbody></table></div>\n<p>類別 0 的第一維平均是 1，變異數為 \\([(0-1)^2+(2-1)^2+(1-1)^2]/3=2/3\\)。完整結果：</p><div class=\"table-scroll\"><table><thead><tr><th>類別</th><th>prior</th><th>平均</th><th>變異數</th></tr></thead><tbody><tr><td>0</td><td>3/5</td><td>(1,1)</td><td>(2/3,2)</td></tr><tr><td>1</td><td>2/5</td><td>(3,2)</td><td>(1,1)</td></tr></tbody></table></div>\n<p>取 \\(\\epsilon=.25\\)，上表所有 MLE 變異數都已高於下限，所以數值保持原樣。Notebook 可以將下限改成 3，直接看到四個變異數一起被抬高後的預測。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "gaussian-log-scores",
+      "title": "把很多個密度相乘，改成 log 分數相加",
+      "html": "\n<p>57 個小密度直接相乘，數值可能很快接近浮點的下限。取 log 後，每個特徵提供一項分數：</p><div class=\"formula\">\\[\\begin{aligned}\nS_c(\\tilde x)&=\\log\\pi_c\\\\\n&\\quad+\\sum_j\\log\\mathcal N(\\tilde x_j;\\mu_{cj},v_{cj})\\\\\n&=\\log\\pi_c\\\\\n&\\quad-\\frac12\\sum_j\\log(2\\pi v_{cj})\\\\\n&\\quad-\\frac12\\sum_j\\frac{(\\tilde x_j-\\mu_{cj})^2}{v_{cj}}.\n\\end{aligned}\\]</div>\n<p>高斯這裡給的是連續變數的<strong>密度</strong>；它可以大於 1。兩類相對的 posterior 則由正規化得到：</p><div class=\"formula\">\\[\\begin{aligned}\nP(y=1\\mid\\tilde x)\n&=\\frac{e^{S_1}}{e^{S_0}+e^{S_1}}\\\\\n&=\\sigma(S_1-S_0).\n\\end{aligned}\\]</div>\n<p>所以程式也能使用同一個穩定 sigmoid。這次的 logit 是兩個高斯 log 分數之差。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "three-gaussian-queries",
+      "title": "三個查詢點：先算分數，再算機率",
+      "html": "\n<p>用前面的五筆資料估出參數。對查詢點 \\((1,1)\\)，類別 0 的兩個特徵都剛好在平均上：</p><div class=\"formula\">\\[\\begin{aligned}\nS_0(1,1)\n&=\\log .6-\\frac12\\log(2\\pi\\cdot\\tfrac23)\\\\\n&\\quad-\\frac12\\log(2\\pi\\cdot2)\\\\\n&\\approx-2.492543726.\n\\end{aligned}\\]</div>\n<p>類別 1 的平均是 \\((3,2)\\)，兩維距離的平方合計 \\(4+1=5\\)，得到 \\(S_1\\approx-5.254167798\\)。其他兩個查詢點同樣計算：</p><div class=\"table-scroll\"><table><thead><tr><th>查詢</th><th>S₀</th><th>S₁</th><th>P(class 1)</th></tr></thead><tbody><tr><td>(1,1)</td><td>−2.492544</td><td>−5.254168</td><td>0.059434</td></tr><tr><td>(2,2)</td><td>−3.492544</td><td>−3.254168</td><td>0.559313</td></tr><tr><td>(3,1)</td><td>−5.492544</td><td>−3.254168</td><td>0.903643</td></tr></tbody></table></div><figure><a href=\"assets/labs/ml2016fall-hw2/figures/04-naive-bayes-scores.png\"><img src=\"assets/labs/ml2016fall-hw2/figures/04-naive-bayes-scores.png\" alt=\"左圖列三個查詢點的兩類 log 分數，右圖是換算後的 class 1 機率\" width=\"1517\" height=\"587\" loading=\"lazy\"></a><figcaption>相對分數決定分類；第二個查詢點只是略偏向 class 1。 <a href=\"assets/labs/ml2016fall-hw2/results.json\">來源</a></figcaption></figure>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "gaussian-boundary-shape",
+      "title": "Naive Bayes 的邊界可以有平方項",
+      "html": "\n<p>把 \\(S_1-S_0\\) 展開，對每個特徵都會出現 \\(\\tilde x_j^2\\) 與 \\(\\tilde x_j\\)。當兩類在同一特徵的變異數相等，平方項才會抵消。</p><div class=\"formula\">\\[\\begin{aligned}\nS_1-S_0&=a_0+\\sum_j a_j\\tilde x_j\\\\\n&\\quad+\\sum_j q_j\\tilde x_j^2,\\\\\nq_j&=\\frac1{2v_{0j}}-\\frac1{2v_{1j}}.\n\\end{aligned}\\]</div>\n<p>這解釋了它和 logistic regression 的幾何差異：本篇 logistic 對轉換後的特徵使用一個線性分數；Gaussian Naive Bayes 由兩類密度相減，通常產生對角二次項。特徵間的交叉項則被獨立假設省略。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "conditional-independence-in-data",
+      "title": "在同一類內，看看哪些特徵一起變",
+      "html": "\n<p>Naive Bayes 的獨立假設是「已知 label 之後」。因此檢查時也要在類別內看特徵關係。以同一批 fitting 資料、log1p 與標準化後的數值計算 Pearson correlation：</p><div class=\"table-scroll\"><table><thead><tr><th>特徵組</th><th>label 0</th><th>label 1</th></tr></thead><tbody><tr><td>word_freq_857／415</td><td>0.999356</td><td>857 全為 0，相關係數不定義</td></tr><tr><td>大寫最長段／總長度</td><td>0.838058</td><td>0.795302</td></tr></tbody></table></div>\n<p>這些關係顯示，在已知類別後，某些特徵仍一起變動。模型的分數卻會把每欄的 log density 分別相加；讀它的高信心錯誤時，這就是值得追查的結構。</p>\n<p>原資料文件也指出 <em>george</em>、<em>650</em> 等特徵帶有特定收件者的工作與地區背景。看到這些特徵與普通信的關聯時，可以把模型的學習結果連回資料蒐集情境。</p>\n<p class=\"source-note\"><a href=\"assets/labs/ml2016fall-hw2/conditional-correlation.json\">類別內相關係數與樣本數</a>；<a href=\"sources/text/20261122-ml2016fall-hw2-full-uci-spambase.DOCUMENTATION\">原始資料說明</a>。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-spambase"
+        },
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    },
+    {
+      "id": "variance-floor-experiment",
+      "title": "變異數下限會改變哪些錯誤",
+      "html": "\n<p>Gaussian Naive Bayes 都先 log1p 再標準化，只改變下限 \\(\\epsilon\\)：</p><div class=\"table-scroll\"><table><thead><tr><th>ε</th><th>validation accuracy</th><th>BCE</th><th>FP</th><th>FN</th></tr></thead><tbody><tr><td>0.01</td><td>83.9844%</td><td>8.753811</td><td>107</td><td>16</td></tr><tr><td>0.1</td><td>82.4219%</td><td>4.446347</td><td>122</td><td>13</td></tr><tr><td>1</td><td>90.6250%</td><td>0.649623</td><td>42</td><td>30</td></tr></tbody></table></div>\n<p>下限較小時，高斯分布在某些維度很窄，偏離平均的資料會累積很大的負分數。這次把下限拉到 1，降低了普通信被誤擋的數量，也減少錯誤預測的極端信心。</p>\n<p>下限從 .01 改到 .1，BCE 改善，但 accuracy 略降；從 .1 改到 1，accuracy 才大幅上升。看完整三列，才能分別理解機率品質與判斷門檻附近的變化。</p>",
+      "source_refs": [
+        {
+          "source": "ml2016fall-hw2-lab"
+        }
+      ]
+    }
+  ],
+  "figures": [
+    {
+      "path": "assets/labs/ml2016fall-hw2/figures/04-naive-bayes-scores.png",
+      "width": 1517,
+      "height": 587,
+      "alt": "左圖列三個查詢點的兩類 log 分數，右圖是換算後的 class 1 機率",
+      "caption": "相對分數決定分類；第二個查詢點只是略偏向 class 1。",
+      "source_url": "assets/labs/ml2016fall-hw2/results.json"
+    }
+  ]
+}

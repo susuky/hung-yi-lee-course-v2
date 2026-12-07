@@ -1,0 +1,522 @@
+[
+  {
+    "section_id": "target-to-source-grid",
+    "section": "target-to-source-grid",
+    "question": "STN 用 affine 矩陣把 target grid 轉成 source 座標。這個方向在做什麼？",
+    "options": [
+      "把分類機率當成像素座標",
+      "把每個輸入像素推到最近的輸出整數位置",
+      "先把輸入影像依顏色分類",
+      "對每個輸出位置，查回輸入影像的取樣位置"
+    ],
+    "answer": 3,
+    "explanation": "輸出格點先固定，再用 θ 找輸入座標；bilinear sampler 於該處讀取像素。這讓每個輸出格點都有明確的來源。 「把每個輸入像素推到最近的輸出整數位置」：這是 forward splatting 且另需處理碰撞與空洞，本例由輸出格點回查輸入。 「先把輸入影像依顏色分類」：θ 處理空間座標，分類 head 在取樣後才使用特徵。 「把分類機率當成像素座標」：分類機率位於最後輸出，座標由 localizer 的參數產生。"
+  },
+  {
+    "section_id": "four-transformed-points",
+    "section": "four-transformed-points",
+    "question": "採 align-corners 座標，輸入寬 4、高 3；normalized source=(−0.62,−0.27)。對應零起算像素座標為何？",
+    "options": [
+      "(0.57,0.73)",
+      "(0.76,1.095)",
+      "(1.57,1.73)",
+      "(−0.62,−0.27)"
+    ],
+    "answer": 0,
+    "explanation": "x=(x_s+1)(W−1)/2=0.38×3/2=0.57，y=0.73×2/2=0.73。 「(0.76,1.095)」：它使用 W/H 代替 W−1/H−1，和 align-corners 定義不同。 「(−0.62,−0.27)」：這是 normalized 座標，尚未轉成像素索引。 「(1.57,1.73)」：零起算座標不需再加 1。"
+  },
+  {
+    "section_id": "bilinear-four-neighbors",
+    "section": "bilinear-four-neighbors",
+    "question": "在 (x,y)=(0.57,0.73) 取樣，四鄰像素依左上、右上、左下、右下為 [0.2,0.8,−0.5,0.3]。bilinear 結果為何？",
+    "options": [
+      "0.80000",
+      "0.20000",
+      "0.11422",
+      "0.30000"
+    ],
+    "answer": 2,
+    "explanation": "四權重為 [0.1161,0.1539,0.3139,0.4161]，加權和為 .2×.1161+.8×.1539−.5×.3139+.3×.4161=.11422。 「0.20000」：這只取左上像素，未計算其餘三格。 「0.30000」：這只取右下像素，未依四權重混合。 「0.80000」：這只取右上像素，未依座標內插。"
+  },
+  {
+    "section_id": "sampler-gradient-input",
+    "section": "sampler-gradient-input",
+    "question": "上述四權重為 [0.1161,0.1539,0.3139,0.4161]，這個取樣值的 upstream gradient 是 0.7。每個像素收到哪種梯度？",
+    "options": [
+      "各自的權重乘 0.7，再與其他輸出格點送來的貢獻相加",
+      "把 0.7 平均分成四份",
+      "只把 0.7 給最近的一格",
+      "四個像素各收到 0.7"
+    ],
+    "answer": 0,
+    "explanation": "bilinear 輸出對每個輸入像素的導數就是相應權重。同一像素若被多個輸出格點使用，反傳採 scatter-add。 「四個像素各收到 0.7」：各格的導數是各自權重，四格通常不同。 「只把 0.7 給最近的一格」：最近鄰取樣才只選一格；此處使用 bilinear。 「把 0.7 平均分成四份」：只有恰在方格中心時四權重才都是1/4。"
+  },
+  {
+    "section_id": "six-affine-gradients",
+    "section": "six-affine-gradients",
+    "question": "單個 target 點齊次座標為 t=[x_t,y_t,1]，對 source 的梯度為 g=[g_x,g_y]。它對 2×3 affine 矩陣的梯度是什麼？",
+    "options": [
+      "g 與 t 的逐座標平均",
+      "gᵀt 的外積",
+      "tᵀg 的外積",
+      "只更新兩個平移參數"
+    ],
+    "answer": 1,
+    "explanation": "source=t θᵀ，所以每個 θ_{ab} 的導數是 g_a t_b；對所有 target 點再求和。 「tᵀg 的外積」：這會得到3×2而非θ所需的2×3梯度。 「g 與 t 的逐座標平均」：矩陣乘法的鏈式法則產生外積。 「只更新兩個平移參數」：縮放與剪切係數也影響 source 座標。"
+  },
+  {
+    "section_id": "spatial-one-sgd-update",
+    "section": "spatial-one-sgd-update",
+    "question": "固定 STN 分類小例 target=2，以 η=.05 同時更新 θ、分類 W 與 b。保存的 CE 約如何變化？",
+    "options": [
+      "兩次都必須等於 ln(3)",
+      "1.307564776 降到 1.216845364",
+      "1.216845364 升到 1.307564776",
+      "只改 θ，CE 一定保持不變"
+    ],
+    "answer": 1,
+    "explanation": "按同一份梯度做一步 SGD 後，gold 機率約由 .27047793 升為 .29616298，−ln p 相應下降。 「1.216845364 升到 1.307564776」：這把保存的更新前後次序倒置。 「兩次都必須等於 ln(3)」：只有均勻三類分布的 CE 才是ln3。 「只改 θ，CE 一定保持不變」：本題三組參數都更新，θ也會透過取樣影響CE。"
+  },
+  {
+    "section_id": "sampling-outside-image",
+    "section": "sampling-outside-image",
+    "question": "zero-padding bilinear sampler 的座標略超出影像邊界，但四鄰中仍有有效像素。輸出怎麼算？",
+    "options": [
+      "只要中心在外側，整個輸出立即設 0",
+      "只用有效鄰居，重新正規化到權重和 1",
+      "有效像素照三角核權重貢獻，影像外的鄰居取 0",
+      "把所有鄰居夾到最近邊界像素"
+    ],
+    "answer": 2,
+    "explanation": "本例使用零延伸：每個格點各按是否落在影像內取值。部分超界時有效權重之和可以小於 1。 「只要中心在外側，整個輸出立即設 0」：部分鄰居有效時仍有非零貢獻。 「把所有鄰居夾到最近邊界像素」：這是border replication，與zero padding不同。 「只用有效鄰居，重新正規化到權重和 1」：重新正規化會改變本例的零延伸算式。"
+  },
+  {
+    "section_id": "sampling-knot-derivatives",
+    "section": "sampling-knot-derivatives",
+    "question": "固定算例對 triangular kernel 在整數 knot 的導數採哪個明列約定？",
+    "options": [
+      "每次隨機選左右導數",
+      "在差值 0 與 ±1 的 knot 取 0",
+      "在所有位置都取 1",
+      "依 gold 類別選正負號"
+    ],
+    "answer": 1,
+    "explanation": "k(x)=max(0,1−|x|) 在 knot 有折點；本例明定該點導數為 0，支撐內兩側開區間的斜率為 ±1，|x|>1 時為 0。 「在所有位置都取 1」：支撐內兩側分別為+1／−1，支撐外為0。 「依 gold 類別選正負號」：取樣核的導數由座標決定，與gold類別無關。 「每次隨機選左右導數」：本例採固定0約定，便於逐步重現。"
+  },
+  {
+    "section_id": "spatial-shifted-success-and-failure",
+    "section": "spatial-shifted-success-and-failure",
+    "question": "保存 STN 的 test1 與 shifted1 是同一個 T 圖形，shifted1 的真實中心 x≈2.45，但 learned crop 中心 x≈7.07。哪個對照最能解釋失敗？",
+    "options": [
+      "模型已把裁切中心移到 x≈2.45",
+      "shifted split 把所有像素乘 .35",
+      "原圖類別在 shifted split 改成 L",
+      "裁切仍偏向中間，gold 機率由約 .99889 降到 .00772，預測變成 L"
+    ],
+    "answer": 3,
+    "explanation": "paired 圖保留字形、角度、大小、對比與噪音，只改中心位置。這個樣本的定位預測沒有移到字形中心，裁切與四類機率可逐格對照。 「模型已把裁切中心移到 x≈2.45」：保存的crop中心約7.07，與真實中心2.45有明顯距離。 「原圖類別在 shifted split 改成 L」：配對split保留相同gold T。 「shifted split 把所有像素乘 .35」：乘.35是low_contrast對字形對比的處理。"
+  },
+  {
+    "section_id": "hidden-size-and-memory-size",
+    "section": "hidden-size-and-memory-size",
+    "question": "外部 memory 有 128 個 slots、每格寬 20。單次完整 dot-content match 與 weighted read 各需多少 MACs（依本例計數）？",
+    "options": [
+      "各 128",
+      "各 20",
+      "各 2,560",
+      "各 128²×20"
+    ],
+    "answer": 2,
+    "explanation": "每個操作都掃 128×20 個座標。controller、cosine norm 與 softmax 的運算另有成本。 「各 128」：128只是slots數，還需乘每格20維。 「各 20」：20只是單格寬度，還需掃128格。 「各 128²×20」：此處逐格對一個query配對，沒有所有slots兩兩配對。"
+  },
+  {
+    "section_id": "read-updated-memory",
+    "section": "read-updated-memory",
+    "question": "本篇三步 NTM 新增算例採哪個時間順序？",
+    "options": [
+      "先刪掉全部 M，再算 cosine",
+      "用下一步的 target 決定本步位置",
+      "先讀更新後的 M，再決定本步寫入",
+      "先對舊 M addressing，再寫入，最後用本步權重讀更新後的 M"
+    ],
+    "answer": 3,
+    "explanation": "算例把 read/write 共用權重的順序完整固定，讓同一步 loss 可經新 memory 的讀取、erase/add 與 address 三段反傳。 「先讀更新後的 M，再決定本步寫入」：尚未寫入就無法讀本步更新後的記憶，保存流程先address再write/read。 「先刪掉全部 M，再算 cosine」：erase是加權逐座標操作，舊記憶也用來content match。 「用下一步的 target 決定本步位置」：targets只進loss，沒有送入address計算。"
+  },
+  {
+    "section_id": "ntm-content-and-gate",
+    "section": "ntm-content-and-gate",
+    "question": "NTM content addressing 先算 softmax(β cosine)。固定 key/M、β>0 時，提高 β 通常會怎樣？",
+    "options": [
+      "把每格權重同時乘 β，總和變成 β",
+      "必定反轉最大與最小位置",
+      "改變 memory 儲存的數值",
+      "放大不同 cosine 的 logit 差距，使權重更集中於較大者"
+    ],
+    "answer": 3,
+    "explanation": "β 進入 softmax logits，正規化後權重仍合計 1；不同分數的比值為 exp(βΔcos)。 「把每格權重同時乘 β，總和變成 β」：softmax會重新正規化，權重總和維持1。 「必定反轉最大與最小位置」：正β放大差距，保留cosine排序。 「改變 memory 儲存的數值」：β調整address分布，本身不寫memory。"
+  },
+  {
+    "section_id": "ntm-content-and-gate",
+    "section": "ntm-content-and-gate",
+    "question": "w_gate=g w_content+(1−g)w_prev。g=0 時會讀到哪組位置權重？",
+    "options": [
+      "w_content",
+      "全部為 0",
+      "w_prev",
+      "均勻分布"
+    ],
+    "answer": 2,
+    "explanation": "代入 g=0 得到完整的上一刻權重；後面仍可進行 circular shift 與 sharpening。 「w_content」：g=1才完整採用content分布。 「均勻分布」：w_prev一般不是均勻分布。 「全部為 0」：w_prev是正規化權重，總和為1。"
+  },
+  {
+    "section_id": "lecture-and-paper-address-results",
+    "section": "lecture-and-paper-address-results",
+    "question": "原課簡圖把上一刻位置訊號與 cosine 分數先混再 softmax；原 NTM 論文的完整流程如何排列？",
+    "options": [
+      "content softmax → 與 w_prev 插值 → circular shift → power sharpening",
+      "只做 shift，省去 content 與 interpolation",
+      "先把兩種原始分數相加再一次 softmax，與完整論文逐值相同",
+      "先 erase/add，再求 content softmax"
+    ],
+    "answer": 0,
+    "explanation": "原論文先取得已正規化的 content distribution，再與 w_prev 插值。課中簡圖另列為一種簡化分數更新，兩條數值路徑在講義並排計算。 「先把兩種原始分數相加再一次 softmax，與完整論文逐值相同」：softmax與機率插值的次序改變會產生不同結果。 「先 erase/add，再求 content softmax」：本例先對舊memory配對，再執行寫入。 「只做 shift，省去 content 與 interpolation」：原論文也包含content、interpolation與sharpen。"
+  },
+  {
+    "section_id": "ntm-circular-shift",
+    "section": "ntm-circular-shift",
+    "question": "三格 memory 的權重是 [1,0,0]，只選 offset=+1，採 shifted[i]=Σ_offset s[offset] w[(i−offset) mod 3]。結果為何？",
+    "options": [
+      "[1,0,0]",
+      "[0,0,1]",
+      "[1/3,1/3,1/3]",
+      "[0,1,0]"
+    ],
+    "answer": 3,
+    "explanation": "原索引 0 的質量移到索引 1；mod 讓超過最後一格時繞回第一格。 「[0,0,1]」：它是offset=−1時的結果。 「[1,0,0]」：這對應offset=0。 「[1/3,1/3,1/3]」：單一確定shift會搬移質量，不會自行平均。"
+  },
+  {
+    "section_id": "ntm-sharpen",
+    "section": "ntm-sharpen",
+    "question": "power sharpening 定義 w_i=v_i^γ/Σ_jv_j^γ，v_i,v_j>0。兩個位置的權重比如何變化？",
+    "options": [
+      "w_i/w_j=(v_i/v_j)^γ",
+      "w_i/w_j=(v_i/v_j)/γ",
+      "所有位置的比例都變成 1",
+      "w_i/w_j=γ(v_i−v_j)"
+    ],
+    "answer": 0,
+    "explanation": "共同分母消去後就是冪次比。γ=1 保留原比例，γ>1 放大大於 1 的比例。 「w_i/w_j=γ(v_i−v_j)」：這是差距的線性表達，和冪次正規化不同。 「w_i/w_j=(v_i/v_j)/γ」：γ位於冪次，未除在原比例上。 「所有位置的比例都變成 1」：相同權重才會有比例1。"
+  },
+  {
+    "section_id": "erase-add-complete-example",
+    "section": "erase-add-complete-example",
+    "question": "單格舊值 M=.6、位置權重 w=.2、erase=.7、add=.4。更新 M′=M(1−we)+wa 得多少？",
+    "options": [
+      "0.516",
+      "0.596",
+      "0.680",
+      "0.188"
+    ],
+    "answer": 1,
+    "explanation": "erase mask=1−.2×.7=.86，先得 .516，再加 .2×.4=.08，得到 .596。 「0.516」：這只有erase後的值，少加wa=.08。 「0.680」：這只把wa加回舊值，漏掉erase。 「0.188」：代入本題 erase/add 算式得到 .596，.188 未符合這組輸入。"
+  },
+  {
+    "section_id": "erase-vector-and-location",
+    "section": "erase-vector-and-location",
+    "question": "某座標 erase e=1、位置權重 w=.2，該座標的舊值會保留多少比例？",
+    "options": [
+      "0",
+      "1",
+      "0.8",
+      "0.2"
+    ],
+    "answer": 2,
+    "explanation": "舊值乘 1−we=.8；e=1 只有在位置權重也為 1 時才會把該格舊值清為 0。 「0」：仍有1−w=.8的舊值保留。 「1」：e=1且w=.2會抹去20%。 「0.2」：0.2是抹去比例，保留比例為0.8。"
+  },
+  {
+    "section_id": "address-backward-key-memory",
+    "section": "address-backward-key-memory",
+    "question": "在完整 NTM 中，舊 memory 同時用於 cosine addressing 與 erase/add。它的總梯度包含什麼？",
+    "options": [
+      "經 addressing 的路徑，加上經 memory 內容更新的路徑及未來步回傳",
+      "只對最終最大權重位置求導",
+      "只保留 erase mask 的乘積",
+      "把各路梯度取最大值"
+    ],
+    "answer": 0,
+    "explanation": "舊 M 同時影響位置權重與更新後內容；時間展開後還有未來 loss。完整 BPTT 依計算圖把這些用途合併。 「只保留 erase mask 的乘積」：這只有固定address時的部分導數。 「只對最終最大權重位置求導」：soft權重讓多個位置都有導數。 「把各路梯度取最大值」：鏈式法則把實際用途的導數相加。"
+  },
+  {
+    "section_id": "multiple-heads-order",
+    "section": "multiple-heads-order",
+    "question": "原 NTM 多個 write heads 採「先全部 erase，再全部 add」。交換兩個 heads 的排列時，給定 head 控制值的結果如何？",
+    "options": [
+      "交換後等同把兩個 head 權重平均",
+      "相同，erase masks 逐元素相乘，add vectors 的貢獻相加",
+      "只有兩個 heads 的 add 全零時才相同",
+      "第二個 head 一定覆蓋第一個"
+    ],
+    "answer": 1,
+    "explanation": "M′=M∏_h(1−w_he_h)+Σ_hw_ha_h；乘法與加法都可交換。 「第二個 head 一定覆蓋第一個」：先全部erase再add沒有「後者覆蓋前者」的順序。 「只有兩個 heads 的 add 全零時才相同」：給定控制值時加法本身也可交換，無需add為0。 「交換後等同把兩個 head 權重平均」：原式保留每個head的獨立erase與add貢獻。"
+  },
+  {
+    "section_id": "sequential-heads-variant",
+    "section": "sequential-heads-variant",
+    "question": "若改成 head1 erase/add 全做完，再做 head2 erase/add，為何通常會和「全部 erase 再全部 add」不同？",
+    "options": [
+      "head2 的 erase 也會作用到 head1 剛加入的內容",
+      "兩個 heads 的權重總和必須是 2",
+      "第二個 add 會自動取相反數",
+      "head2 無法讀取任何 memory"
+    ],
+    "answer": 0,
+    "explanation": "逐 head 更新多了第一個 add 被第二個 erase mask 縮減的項。正文同一組輸入已把兩種結果完整列出。 「head2 無法讀取任何 memory」：逐head版本仍正常讀寫memory。 「兩個 heads 的權重總和必須是 2」：每個head各自有正規化權重；這不解釋兩種更新差異。 「第二個 add 會自動取相反數」：add控制值沒有因順序自動改符號。"
+  },
+  {
+    "section_id": "tiny-ntm-three-losses",
+    "section": "tiny-ntm-three-losses",
+    "question": "三步 NTM 的 CE 約為 1.06952921、1.00717858、1.17630172，採 summed loss。總 loss 約多少？",
+    "options": [
+      "0.361445501",
+      "3.253009512",
+      "1.176301720",
+      "1.084336504"
+    ],
+    "answer": 1,
+    "explanation": "將三步 loss 相加得到 3.253009512。若改成 mean loss，數值與全部梯度都再除以 3。 「1.084336504」：這是三步平均loss。 「1.176301720」：這只取最後一步loss。 「0.361445501」：它又把平均值多除了一次3。"
+  },
+  {
+    "section_id": "tiny-ntm-backward-merges",
+    "section": "tiny-ntm-backward-merges",
+    "question": "三步 NTM BPTT 需跨時間保存哪四種主要狀態的梯度？",
+    "options": [
+      "只有輸入 token 與 gold label",
+      "只有 erase 與 add 的 bias",
+      "controller hidden、read vector、位置權重與 memory",
+      "只有最後一步的 class probability"
+    ],
+    "answer": 2,
+    "explanation": "下一個時間步會用到前一步的 hidden、read、位置權重與 memory；反向掃回時逐一接回對應路徑。 「只有最後一步的 class probability」：class機率經輸出頭回傳，但跨時間還有四種狀態。 「只有輸入 token 與 gold label」：輸入與標籤是觀測資料，不是這四條recurrent狀態。 「只有 erase 與 add 的 bias」：head bias是參數，沒有涵蓋跨步state。"
+  },
+  {
+    "section_id": "structured-memory-three-designs",
+    "section": "structured-memory-three-designs",
+    "question": "Structured Memory 的 NTM1 由 controller 寫 Mc，再用 Mh=a Mh_prev+b Mc 累積。read head 讀哪塊？",
+    "options": [
+      "把 Mc 與 Mh 接成一次雙倍寬度讀取",
+      "只讀 Mc_prev",
+      "Mh",
+      "只讀 controller hidden"
+    ],
+    "answer": 2,
+    "explanation": "NTM1 將當前寫入的 Mc 與上一刻 Mh 混合，read 只讀累積後的 Mh。NTM2 則讓上下兩塊都有各自 write head。 「只讀 Mc_prev」：Mc_prev還未納入本步寫入與累積。 「把 Mc 與 Mh 接成一次雙倍寬度讀取」：NTM1只對Mh做一次read，未串接兩塊寬度。 「只讀 controller hidden」：read vector來自memory的加權和。"
+  },
+  {
+    "section_id": "structured-memory-results",
+    "section": "structured-memory-results",
+    "question": "固定 Structured Memory 小例 a=.4、b=.7，NTM1 read 對 a 的導數為何？",
+    "options": [
+      "[0.3978,0.12825]",
+      "[0.23,0.25]，等於以同一 read weights 讀 Mh_prev",
+      "[0.37046,0.189775]",
+      "[0.4,0.7]"
+    ],
+    "answer": 1,
+    "explanation": "r=Σ_iw_i(a Mh_prev,i+b Mc,i)，所以 ∂r/∂a=Σ_iw_i Mh_prev,i；對 b 的導數才是已寫入 Mc 的加權讀出。 「[0.3978,0.12825]」：這是本例∂read/∂b。 「[0.37046,0.189775]」：這是NTM1最後read本身。 「[0.4,0.7]」：a/b是混合係數，不是read向量的導數。"
+  },
+  {
+    "section_id": "structured-memory-original-curves",
+    "section": "structured-memory-original-curves",
+    "question": "Structured Memory 原文的 copy 與 associative recall 結果，哪句符合兩項任務的原始敘述？",
+    "options": [
+      "NTM3 在所有 runs 都最快收斂",
+      "所有曲線都是至少五次 run 的逐點平均",
+      "NTM1/2 在兩個任務都一定比原 NTM 早 500 iterations",
+      "copy 的原 NTM 約早 500 iterations；recall 的 NTM2 約 37k，原 NTM/NTM1 約 50k"
+    ],
+    "answer": 3,
+    "explanation": "原文分任務報告不同趨勢，曲線挑至少五次 run 中最常見的樣貌；NTM3 在 recall 常不收斂。 「NTM1/2 在兩個任務都一定比原 NTM 早 500 iterations」：copy的早約500步原文是原NTM；recall另有不同趨勢。 「NTM3 在所有 runs 都最快收斂」：原文記錄NTM3常不收斂。 「所有曲線都是至少五次 run 的逐點平均」：原文選典型樣貌曲線，沒有逐點取平均。"
+  },
+  {
+    "section_id": "stack-old-read-and-new-control",
+    "section": "stack-old-read-and-new-control",
+    "question": "Stack-RNN 在時間 t 更新 hidden 時，先讀哪一份 stack？",
+    "options": [
+      "本步 action 尚未算出時的新 stack",
+      "整段輸入的最後 stack",
+      "上一刻 stack 的 top-k",
+      "下一刻的 gold stack"
+    ],
+    "answer": 2,
+    "explanation": "先由舊 top-k 與 x_t、h_prev 算 h_t，再產生 push/pop/no-op 權重與新 push value，最後更新 stack。 「本步 action 尚未算出時的新 stack」：本步action/value需先由hidden產生，hidden因而先讀舊stack。 「下一刻的 gold stack」：本例沒有gold stack監督輸入。 「整段輸入的最後 stack」：未來stack還取決於後續輸入和actions。"
+  },
+  {
+    "section_id": "stack-padding-and-mixture",
+    "section": "stack-padding-and-mixture",
+    "question": "本篇 scalar stack 的空位值與容量邊界如何處理？",
+    "options": [
+      "空位為 1；push 不移動舊值",
+      "空位為 0；pop 尾端補目前 top",
+      "空位等於目前 loss",
+      "空位為 −1；pop 的尾端補 −1，push 超出固定容量的最底一格被捨去"
+    ],
+    "answer": 3,
+    "explanation": "新增小例明定固定容量與 −1 空值；原模型的 stack 容量可依序列需要增加。 「空位為 0；pop 尾端補目前 top」：本例空值是−1且pop尾端補空。 「空位為 1；push 不移動舊值」：push會把舊stack往深處移一格。 「空位等於目前 loss」：空值是固定資料結構約定。"
+  },
+  {
+    "section_id": "stack-three-candidates",
+    "section": "stack-three-candidates",
+    "question": "舊 stack=[.8,.5,.2,−1,−1]，push value=.6，push/pop/no-op 機率=[.7,.2,.1]。新 top 為何？",
+    "options": [
+      "0.42",
+      "0.7",
+      "0.8",
+      "0.6"
+    ],
+    "answer": 3,
+    "explanation": "top=.7×.6+.2×.5+.1×.8=.6。更深位置也把各自 push/pop/no-op 候選逐格混合。 「0.8」：這只保留no-op候選的top。 「0.7」：0.7是push機率，未混合候選內容。 「0.42」：0.42只有push項，還有pop與no-op兩項。"
+  },
+  {
+    "section_id": "stack-one-step-backward",
+    "section": "stack-one-step-backward",
+    "question": "三種 action 機率 p=softmax(a)，已知 loss 對 p 的導數 g。對 action logits 的導數為何？",
+    "options": [
+      "p⊙(g−Σ_jp_jg_j)",
+      "把最大機率那格設為 1，其餘設為 0",
+      "p⊙g",
+      "g−平均(g)"
+    ],
+    "answer": 0,
+    "explanation": "softmax 的共同分母讓每個 logit 同時影響三個 action 機率，因此需扣掉 p 加權的梯度平均。 「p⊙g」：少了共同分母帶來的交叉項。 「g−平均(g)」：應先扣p加權平均，再逐格乘p；此式同時漏掉外面的p。 「把最大機率那格設為 1，其餘設為 0」：這改成離散選擇，未計算softmax導數。"
+  },
+  {
+    "section_id": "stack-backward-4",
+    "section": "stack-backward-4",
+    "question": "四步 Stack-RNN 小例的 loss 只讀每步 hidden 輸出，最後更新的新 stack 沒有再被後續步讀取。最後一步 action head 的梯度為何？",
+    "options": [
+      "0",
+      "必定大於最後一步 hidden 梯度",
+      "與第一步 action 梯度相同",
+      "一定等於最後一步 class CE"
+    ],
+    "answer": 0,
+    "explanation": "本步輸出在新 stack 寫入前已由 hidden 產生；最後的新 stack 沒有通往任何 loss 的後續讀取路徑，所以 action/value head 這次用途的梯度為零。 「一定等於最後一步 class CE」：class CE通過hidden/output head，最後action沒有連到它。 「與第一步 action 梯度相同」：第一步新stack會被後續hidden讀取，有不同的loss路徑。 「必定大於最後一步 hidden 梯度」：這裡沒有連到loss的路徑，梯度為零。"
+  },
+  {
+    "section_id": "soft-stack-versus-rounding",
+    "section": "soft-stack-versus-rounding",
+    "question": "固定 aaabbb 例把 action 機率在測試時改成 argmax one-hot，六步後 stack 全為 −1；原 soft 版本仍有殘留。這個比較改了什麼？",
+    "options": [
+      "每一步的更新規則由 soft mixture 改成離散 action",
+      "只把最後顯示的小數捨去",
+      "重新訓練了所有權重",
+      "把輸入從 aaabbb 改成 ababab"
+    ],
+    "answer": 0,
+    "explanation": "每一步 one-hot 都會影響下一步的 stack，因此兩條軌跡從第一步就不同。原 counting 研究也將 test-time rounding 條件分開列出。 「重新訓練了所有權重」：比較使用相同給定機率，只改測試更新。 「把輸入從 aaabbb 改成 ababab」：兩條軌跡都使用aaabbb。 「只把最後顯示的小數捨去」：one-hot在每一步進計算，後續狀態隨之改變。"
+  },
+  {
+    "section_id": "stack-language-model",
+    "section": "stack-language-model",
+    "question": "原 Stack-RNN 論文 PTB 表列 Stack PPL118、LSTM/SRCN115、RNN129。依這個指標哪個排序正確？",
+    "options": [
+      "Stack 較低，其次 RNN，再來 LSTM/SRCN",
+      "LSTM/SRCN 較低，其次 Stack，再來 RNN",
+      "RNN 較低，其次 Stack",
+      "三者 PPL 不同仍表示完全相同的 log loss"
+    ],
+    "answer": 1,
+    "explanation": "同一語言模型評估中 PPL 越低表示平均負 log probability 越低。原表標 SRCN，講義另註其命名。 「Stack 較低，其次 RNN，再來 LSTM/SRCN」：這把PPL的大小方向與表值排序倒置。 「RNN 較低，其次 Stack」：129大於118與115。 「三者 PPL 不同仍表示完全相同的 log loss」：PPL差異直接對應平均負log probability差異。"
+  },
+  {
+    "section_id": "spatial-two-trained-models",
+    "section": "spatial-two-trained-models",
+    "question": "保存影像實訓的固定 crop 分類器有 832 參數，STN 共有 3,942。多出 3,110 參數來自哪裡？",
+    "options": [
+      "256→12→2 的 localizer：256×12+12+12×2+2",
+      "把分類器的 832 參數複製四次",
+      "讓每個 8×8 crop 像素有 48 個獨立模型",
+      "為 128 張 test 圖各存一個標籤"
+    ],
+    "answer": 0,
+    "explanation": "localizer 的兩個線性層含 bias，共 3,084+26=3,110。兩個模型共用同形狀分類頭的初值。 「把分類器的 832 參數複製四次」：多出的參數可精確拆成localizer兩層，並非複製分類頭。 「為 128 張 test 圖各存一個標籤」：test標籤只作評分。 「讓每個 8×8 crop 像素有 48 個獨立模型」：crop像素是輸入，並沒有各自一套分類模型。"
+  },
+  {
+    "section_id": "spatial-first-update",
+    "section": "spatial-first-update",
+    "question": "STN localizer 的最後一層權重與 bias 初始化為 0。第一批 loss 與固定 crop 相同，為何前一個 localizer hidden 層的第一步梯度是 0？",
+    "options": [
+      "bilinear sampler 對所有座標都不可微",
+      "梯度回到 hidden 時要乘上該零權重矩陣",
+      "整個 STN 的全部參數都沒有梯度",
+      "第一批沒有任何影像"
+    ],
+    "answer": 1,
+    "explanation": "最後一層仍可收到梯度並更新；前一層此時乘零矩陣而得到 0。下一步最後一層已有非零權重，hidden 層便能收到梯度。 「整個 STN 的全部參數都沒有梯度」：分類頭和localizer最後層都可收到梯度。 「bilinear sampler 對所有座標都不可微」：bilinear在非折點有座標梯度，且本批實際有回傳。 「第一批沒有任何影像」：first_batch保存32張影像及各自標籤。"
+  },
+  {
+    "section_id": "spatial-all-checkpoints",
+    "section": "spatial-all-checkpoints",
+    "question": "保存 STN 最終訓練到 step1500，選中的 best 是 step1350。哪項資料決定這個選擇？",
+    "options": [
+      "shifted test 的最高 accuracy",
+      "各 checkpoint 的完整 validation cross-entropy",
+      "low_contrast test 的最低 CE",
+      "最後一步 training loss"
+    ],
+    "answer": 1,
+    "explanation": "先以 validation CE 選 model checkpoint，再讀取 test／shifted／low_contrast 的結果；它們用來比較選好模型的行為。 「shifted test 的最高 accuracy」：shifted是選模後的評估split。 「最後一步 training loss」：checkpoint以validation而非單筆或最後training loss選擇。 「low_contrast test 的最低 CE」：low_contrast是選模後的評估split。"
+  },
+  {
+    "section_id": "spatial-matched-test-construction",
+    "section": "spatial-matched-test-construction",
+    "question": "low_contrast 配對測試如何產生？",
+    "options": [
+      "只把 crop 的八個角點設成 0",
+      "把整張含背景與噪音的影像乘 .35",
+      "把字形的 contrast 乘 .35，保留背景、噪音、位置、角度與大小",
+      "重新生成一張不同類別的影像"
+    ],
+    "answer": 2,
+    "explanation": "保存生成器只改字形的對比參數，再用同一背景與噪音重建影像。shifted split 則只改中心位置。 「把整張含背景與噪音的影像乘 .35」：那會連背景與噪音一起縮小，與保存生成器不同。 「重新生成一張不同類別的影像」：原gold與所有幾何參數保持。 「只把 crop 的八個角點設成 0」：本例改字形對比，沒有改取樣格點值。"
+  },
+  {
+    "section_id": "spatial-accuracy-and-cross-entropy",
+    "section": "spatial-accuracy-and-cross-entropy",
+    "question": "shifted split 中，STN 正確46/128、固定crop32/128，但 CE約4.1982高於3.7210。保存逐筆結果如何解釋？",
+    "options": [
+      "STN 答對更多題，但答錯的題對 gold 給得更低，錯題平均 CE 約6.468高於4.846",
+      "CE 是錯誤率，所以這組結果必定計算錯誤",
+      "CE 只看答對題，因此 STN 得分較差",
+      "accuracy 的分母改成了46"
+    ],
+    "answer": 0,
+    "explanation": "accuracy 每題只記對錯；CE 使用每題 gold 的完整機率。保存錯題平均的差距足以拉高整體 CE。 「CE 是錯誤率，所以這組結果必定計算錯誤」：CE使用機率大小，accuracy只使用argmax是否正確。 「CE 只看答對題，因此 STN 得分較差」：CE對每題都有−log p_gold。 「accuracy 的分母改成了46」：兩模型分母都是完整128題。"
+  },
+  {
+    "section_id": "spatial-gradient-two-input-paths",
+    "section": "spatial-gradient-two-input-paths",
+    "question": "learned STN 的 loss 對輸入影像 I 的梯度有哪兩條主要路徑？",
+    "options": [
+      "sampler 直接讀像素的路徑，以及 I→localizer→取樣座標的路徑",
+      "只要有 localizer 就不用算像素讀取路徑",
+      "只有輸出分類頭的 bias 與 softmax 分母",
+      "將兩條路徑逐元素相乘"
+    ],
+    "answer": 0,
+    "explanation": "影像既提供被取樣的數值，也決定取樣位置。完整梯度是兩路的和；保存24個探針逐格重算都能對回。 「只有輸出分類頭的 bias 與 softmax 分母」：這兩者是分類階段的運算，沒有列出影像的兩條用途。 「只要有 localizer 就不用算像素讀取路徑」：影像仍被sampler直接讀值。 「將兩條路徑逐元素相乘」：共享輸入的兩條導數按鏈式法則相加。"
+  },
+  {
+    "section_id": "spatial-low-contrast-success-and-failure",
+    "section": "spatial-low-contrast-success-and-failure",
+    "question": "配對 sample3 的 T，test 的 gold 機率約 .998810，low_contrast 則約 .000425 並預測 X。若要看一次輸入擾動怎樣走到答案，應沿哪條完整記錄？",
+    "options": [
+      "只把兩個答案字母交換",
+      "只看兩個模型參數總數",
+      "相同樣本的原圖、localizer 位移、8×8 crop、分類 hidden、四個 logits 與機率",
+      "只看訓練資料的平均亮度"
+    ],
+    "answer": 2,
+    "explanation": "這組保存輸出讓每一段變化都能連起來：低對比影像改變定位與裁切內容，再經分類器形成錯誤的高信心輸出。 「只看兩個模型參數總數」：參數數目固定，無法逐步說明同張圖的輸出改變。 「只看訓練資料的平均亮度」：資料平均沒有保留此樣本的定位與分類變化。 「只把兩個答案字母交換」：答案由保存logits決定，交換字母會破壞紀錄。"
+  }
+]
