@@ -12,7 +12,7 @@ import urllib.request
 from collections import Counter
 from pathlib import Path
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY = 'https://speech.ee.ntu.edu.tw/~hylee/index.php'
@@ -36,7 +36,27 @@ def write_json(path, data):
 
 
 def text(node):
-    return re.sub(r'\s+', ' ', node.get_text(' ', strip=True)).strip() if node else ''
+    if not node:
+        return ''
+    if node.name == 'li':
+        value = ' '.join(str(value) for value in node.find_all(string=True)
+                         if not isinstance(value, Comment) and value.find_parent('li') is node)
+    else:
+        value = node.get_text(' ', strip=True)
+    return re.sub(r'\s+', ' ', value).strip()
+
+
+def block_title(node):
+    """Keep teaching subtitles while omitting language and file-format links."""
+    parts = []
+    for value in node.find_all(string=True):
+        if isinstance(value, Comment) or (node.name == 'li' and value.find_parent('li') is not node):
+            continue
+        anchor = value.find_parent('a')
+        if anchor and re.fullmatch(r'Chinese|English|中文|英文|video|youtube|mp4|watch|link|pdf|pptx?|slides?|code|download', text(anchor), re.I):
+            continue
+        parts.append(str(value))
+    return re.sub(r'\s+', ' ', ' '.join(parts)).strip(' :：')
 
 
 def poor_title(value):
@@ -175,11 +195,162 @@ def refresh_pages():
     print(json.dumps({'refreshed': sum(x['status'] == 'refreshed' for x in results), 'failed': sum(x['status'] == 'refresh-failed' for x in results), 'unindexed_courses': report['unindexed_course_urls']}, ensure_ascii=False), flush=True)
 
 
+def source_link_url(url):
+    """Normalize a source address without discarding its teaching location."""
+    parsed = urllib.parse.urlsplit(url)
+    vid = video_id(url)
+    if vid:
+        query = urllib.parse.parse_qs(parsed.query)
+        fragment = urllib.parse.parse_qs(parsed.fragment)
+        start = next((values[0] for values in (query.get('t'), query.get('start'), fragment.get('t')) if values), '0')
+        match = re.fullmatch(r'(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?', start)
+        if match and any(match.groups()):
+            start = str(sum(int(value or 0) * scale for value, scale in zip(match.groups(), (3600, 60, 1))))
+        return 'https://www.youtube.com/watch?v=' + vid + ('&t=' + start if start != '0' else '')
+    return canonical(url) + ('#' + parsed.fragment if parsed.fragment else '')
+
+
+def outline_link_urls(item):
+    return {source_link_url(link[key]) for link in item.get('links', [])
+            for key in ('url', 'original_url') if link.get(key)}
+
+
+def retain_outline_id(item, previous, previous_urls, used_ids, reserved_ids, *, allow_context=False, allocate=True):
+    """Match course content before considering its current table position."""
+    candidates = [old for old in previous if old['id'] not in used_ids]
+    urls = outline_link_urls(item)
+
+    def same(old, key):
+        values = [old.get(key, '')]
+        if key == 'title':
+            values.append(old.get('source_title', ''))
+        return bool(item.get(key)) and str(item[key]).strip() in [str(value).strip() for value in values]
+
+    def unique_match(matches):
+        if len(matches) == 1:
+            return matches[0]
+        labels = {(source_link_url(link['url']), link.get('title', '').strip())
+                  for link in item.get('links', []) if link.get('url')}
+        labeled = [old for old in matches if labels and labels <= {
+            (source_link_url(link['url']), link.get('title', '').strip())
+            for link in old.get('links', []) if link.get('url')}]
+        if len(labeled) == 1:
+            return labeled[0]
+        for keys in (('title', 'date'), ('title', 'number'), ('date', 'number'), ('title',), ('number',), ('date',)):
+            narrowed = [old for old in matches if all(same(old, key) for key in keys)]
+            if len(narrowed) == 1:
+                return narrowed[0]
+        return None
+
+    # Authored links can extend the official row; every current source location
+    # must still belong to the same previous entry.
+    exact = [old for old in candidates if urls and urls <= previous_urls[old['id']] and
+             (urls == previous_urls[old['id']] or
+              any(same(old, key) for key in ('title', 'date', 'number')) or
+              not any(item.get(key) and old.get(key) for key in ('date', 'number')))]
+    matched = unique_match(exact)
+    if matched is None:
+        video_urls = {url for url in urls if video_id(url)}
+        matched = unique_match([old for old in candidates if video_urls and
+                                video_urls <= previous_urls[old['id']] and
+                                (video_urls == {url for url in previous_urls[old['id']] if video_id(url)} or
+                                 any(same(old, key) for key in ('title', 'date', 'number')))])
+    if matched is None and allow_context:
+        matched = unique_match([old for old in candidates if same(old, 'title') and
+                                not any(item.get(key) and old.get(key) and not same(old, key) for key in ('date', 'number'))])
+    if matched is None and allow_context:
+        matched = unique_match([old for old in candidates if urls & previous_urls[old['id']] and
+                                any(same(old, key) for key in ('title', 'date', 'number'))])
+    if matched is None and allow_context:
+        matched = unique_match([old for old in candidates if
+                                (same(old, 'date') or same(old, 'number')) and old.get('kind') == item.get('kind') and
+                                old.get('source_position', {}).get('part') == item.get('source_position', {}).get('part')])
+    if matched is None and not allocate:
+        return None
+    if matched is not None:
+        item_id = matched['id']
+    else:
+        base = item['id']
+        item_id = base
+        suffix = 2
+        while item_id in reserved_ids or item_id in used_ids:
+            item_id = f'{base}-new-{suffix}'
+            suffix += 1
+        reserved_ids.add(item_id)
+    used_ids.add(item_id)
+    return item_id
+
+
+def merge_outline_item(previous, current):
+    """Refresh official fields while retaining authored mappings and sources."""
+    if not previous:
+        return {**current, 'source_title': current['title']}
+    merged = {**previous, **current, 'source_title': current['title']}
+    empty_values = (None, '', [], {})
+    for key, value in previous.items():
+        if key in current and current[key] in empty_values and value not in empty_values:
+            merged[key] = value
+    if 'source_title' not in previous or previous['title'] != previous['source_title']:
+        merged['title'] = previous['title']
+    for key in ('video_ids', 'material_ids', 'legacy_video_urls', 'categories'):
+        merged[key] = list(dict.fromkeys(current.get(key, []) + previous.get(key, [])))
+    remaining = [dict(link) for link in previous.get('links', [])]
+    links = []
+    for link in current.get('links', []):
+        url = source_link_url(link.get('url', ''))
+        index = next((i for i, old in enumerate(remaining) if source_link_url(old.get('url', '')) == url and
+                      old.get('column', '') == link.get('column', '')), None)
+        if index is None:
+            same_source = [i for i, old in enumerate(remaining) if source_link_url(old.get('url', '')) == url]
+            if len(same_source) == 1:
+                index = same_source[0]
+        if index is not None:
+            old = remaining.pop(index)
+            merged_link = {**old, **link, 'url': old['url']}
+            if 'lesson_ids' in old:
+                for key in ('lesson_ids', 'lesson_sections', 'title', 'role', 'column'):
+                    if key in old:
+                        merged_link[key] = old[key]
+            links.append(merged_link)
+        else:
+            links.append(link)
+    merged['links'] = links + remaining
+    return merged
+
+
+def add_source_occurrence(resource, occurrence):
+    courses = resource.setdefault('courses', [])
+    if occurrence['course_id'] not in courses:
+        courses.append(occurrence['course_id'])
+    occurrences = resource.setdefault('occurrences', [])
+    matches = [old for old in occurrences if old.get('course_id') == occurrence['course_id'] and
+               old.get('outline_id') == occurrence['outline_id'] and
+               old.get('anchor_text', '') == occurrence.get('anchor_text', '') and
+               old.get('source') != 'course-playlist']
+    if not matches:
+        matches = [old for old in occurrences if old.get('course_id') == occurrence['course_id'] and
+                   not old.get('outline_id') and old.get('title') == occurrence['title'] and
+                   old.get('anchor_text', '') == occurrence.get('anchor_text', '') and
+                   old.get('source') != 'course-playlist']
+    if matches:
+        for old in matches:
+            old.update({key: occurrence[key] for key in ('kind', 'column', 'outline_id', 'source_url')})
+    else:
+        occurrences.append(occurrence)
+
+
 def update_source_index(catalog=None):
     owns_catalog = catalog is None
     if owns_catalog: catalog = read_json(ROOT / 'sources/catalog.json', {})
+    previous_outline = read_json(ROOT / 'sources/course-outline.json', {})
+    previous_items = previous_outline.get('items', [])
+    reserved_outline_ids = {item['id'] for item in previous_items}
+    used_outline_ids = set()
     videos = {v['video_id']: v for v in catalog['videos']}
-    materials = {canonical(m['url']): m for m in catalog['materials']}
+    materials = {}
+    for material in catalog['materials']:
+        materials.setdefault(canonical(material['url']), []).append(material)
+    material_ids = {material['id'] for material in catalog['materials']}
     playlists = {p['id']: p for p in catalog.get('playlists', [])}
     legacy = {canonical(v['url']): v for v in catalog.get('legacy_videos', [])}
     items, courses, gaps = [], [], []
@@ -187,7 +358,10 @@ def update_source_index(catalog=None):
 
     for course in catalog['courses']:
         cid = course['id']
+        previous_course_items = [item for item in previous_items if item['course_id'] == cid]
+        previous_urls = {item['id']: outline_link_urls(item) for item in previous_course_items}
         course_items = []
+        pending_occurrences = []
         if not course.get('html_path'):
             entry = {'id': cid + '-course-policy', 'course_id': cid, 'title': '課程介紹與線性系統', 'section': 'Course policy', 'kind': 'course-information',
                      'number': '', 'date': '', 'source_url': course['url'], 'video_ids': [], 'material_ids': [], 'legacy_video_urls': [],
@@ -238,13 +412,16 @@ def update_source_index(catalog=None):
             seen_anchors = set()
 
             def make_item(node, title, section, position, cell_columns=None, number='', date='', fixed_kind=None):
-                if not title: return None
+                if not title or re.fullmatch(r'(?:Ceiba|NTU COOL) 課程網頁|授課教師|核心能力關聯|評量方式(?:\s*\(僅供參考\))?|(?:分組|修課)名單(?:\s*[:：].*)?', title):
+                    return None
                 item_id = cid + (f"-hw{position['homework']}" if 'homework' in position else (f"-t{position['table']:02d}-r{position['row']:03d}" if 'table' in position else f"-block-{position['block']:03d}"))
                 if position.get('part'): item_id += '-' + position['part']
                 nodes = node if isinstance(node, list) else [node]
                 context = ' '.join(text(n) for n in nodes)
+                occurrence_start = len(pending_occurrences)
                 links, vids, mats, oldvids, roles = [], [], [], [], []
-                for a in [a for n in nodes for a in n.find_all('a', href=True)]:
+                for a in [a for n in nodes for a in n.find_all('a', href=True)
+                          if n.name != 'li' or a.find_parent('li') is n]:
                     if id(a) in seen_anchors: continue
                     seen_anchors.add(id(a))
                     original_url = urllib.parse.urljoin(course['url'], a['href'].strip())
@@ -258,7 +435,7 @@ def update_source_index(catalog=None):
                     kind = link_kind(url)
                     vid, pid = video_id(url), playlist_id(url)
                     source_role = role(label if label and not re.fullmatch(r'(?:video|youtube|mp4|watch|link)(?:\s*\d+)?', label, re.I) else title, section, column)
-                    descriptor = {'url': original_url if 'homework' in position else url, 'title': label or column or title, 'kind': kind, 'column': column, 'role': source_role}
+                    descriptor = {'url': original_url, 'title': label or column or title, 'kind': kind, 'column': column, 'role': source_role}
                     links.append(descriptor)
                     occurrence = {'course_id': cid, 'source': 'official-course-outline', 'section': section, 'title': title, 'anchor_text': label,
                                   'context': context[:2400], 'kind': source_role, 'column': column, 'outline_id': item_id, 'source_url': course['url']}
@@ -269,48 +446,50 @@ def update_source_index(catalog=None):
                         candidate_title = title if poor_title(label) else label
                         if poor_title(v.get('display_title')): v['display_title'] = candidate_title
                         if poor_title(v.get('title')): v['title'] = candidate_title
-                        if cid not in v['courses']: v['courses'].append(cid)
-                        previous = [o for o in v['occurrences'] if o.get('course_id') == cid and o.get('anchor_text', '') == label and o.get('source') != 'course-playlist']
-                        if previous:
-                            for o in previous: o.update({k: occurrence[k] for k in ('kind', 'column', 'outline_id', 'source_url')})
-                        else: v['occurrences'].append(occurrence)
+                        pending_occurrences.append((v, dict(occurrence)))
                         observed_video_roles.setdefault(vid, set()).add(source_role)
                     if pid:
                         p = playlists.setdefault(pid, {'id': pid, 'url': 'https://www.youtube.com/playlist?list=' + pid, 'title': label or title,
                               'courses': [], 'occurrences': [], 'status': 'indexed'})
-                        if cid not in p['courses']: p['courses'].append(cid)
-                        if not any(o.get('course_id') == cid and o.get('outline_id') == item_id for o in p['occurrences']):
-                            p['occurrences'].append(occurrence)
-                    mat = materials.get(url)
-                    if mat is None and 'homework' in position and kind in ('slides', 'resource'):
-                        material_id = f"{cid.split('-')[0]}-hw{position['homework']}-slides"
-                        mat = materials.setdefault(url, {'id': material_id, 'url': original_url, 'title': title + ' 官方作業投影片',
-                            'kind': kind, 'courses': [cid], 'occurrences': [occurrence], 'status': 'indexed'})
+                        pending_occurrences.append((p, dict(occurrence)))
+                    candidates = materials.get(url, [])
+                    mat = next((candidate for candidate in candidates if cid in candidate.get('courses', [])), candidates[0] if candidates else None)
+                    if mat is None and kind in ('slides', 'resource', 'archive', 'code', 'paper'):
+                        base_id = f"{cid.split('-')[0]}-hw{position['homework']}-slides" if 'homework' in position else item_id + '-material'
+                        material_id = base_id
+                        suffix = 2
+                        while material_id in material_ids:
+                            material_id = f'{base_id}-{suffix}'
+                            suffix += 1
+                        mat = {'id': material_id, 'url': original_url, 'title': title + (' 官方作業投影片' if 'homework' in position else ' 原始教材'),
+                               'kind': kind, 'courses': [], 'occurrences': [], 'status': 'indexed'}
+                        materials.setdefault(url, []).append(mat)
+                        catalog['materials'].append(mat)
+                        material_ids.add(material_id)
                     if mat:
                         mats.append(mat['id'])
-                        if cid not in mat['courses']: mat['courses'].append(cid)
-                        for o in mat['occurrences']:
-                            if o.get('course_id') == cid and o.get('anchor_text', '') == label:
-                                o.update({'kind': source_role, 'column': column, 'outline_id': item_id})
+                        pending_occurrences.append((mat, dict(occurrence)))
                     if kind == 'legacy-video':
                         oldvids.append(url)
                         lv = legacy.setdefault(url, {'id': 'legacy-' + item_id + '-' + str(len(oldvids)), 'url': url, 'title': title, 'courses': [], 'occurrences': [], 'status': 'indexed'})
-                        if cid not in lv['courses']: lv['courses'].append(cid)
-                        if not any(o.get('outline_id') == item_id for o in lv['occurrences']): lv['occurrences'].append(occurrence)
+                        pending_occurrences.append((lv, dict(occurrence)))
                 item_role = fixed_kind or role(title, section)
                 if item_role == 'lecture' and roles and all(r == 'course-information' for r in roles): item_role = 'course-information'
                 if not links and not context: return None
-                for vid in vids:
-                    for o in videos[vid]['occurrences']:
-                        if o.get('outline_id') == item_id and mats:
-                            o['material_ids'] = list(dict.fromkeys(o.get('material_ids', []) + mats))
-                            o.setdefault('material_relation', 'same_source_row_or_list')
+                for resource, occurrence in pending_occurrences[occurrence_start:]:
+                    if resource.get('video_id') in vids and mats:
+                        occurrence['material_ids'] = list(dict.fromkeys(occurrence.get('material_ids', []) + mats))
+                        occurrence.setdefault('material_relation', 'same_source_row_or_list')
                 return {'id': item_id, 'course_id': cid, 'section': section, 'kind': item_role, 'categories': list(dict.fromkeys([item_role] + [l['role'] for l in links])), 'title': title, 'number': number, 'date': date,
                         'source_url': course['url'], 'video_ids': list(dict.fromkeys(vids)), 'material_ids': list(dict.fromkeys(mats)),
                         'legacy_video_urls': list(dict.fromkeys(oldvids)), 'links': links, 'source_position': position,
                         'availability': 'linked' if links else 'no-public-link'}
 
             for table_number, table in enumerate(soup.find_all('table'), 1):
+                if not table.find('a', href=True) and all(
+                        not text(cell) or re.fullmatch(r'review|overview|basic concept|optional|definition|example|proof|theorem|✓|★|＋|🔍|def\.|ex\.|pf\.|thm\.', text(cell), re.I)
+                        for cell in table.find_all(['td', 'th'])):
+                    continue
                 headers = []
                 heading = text(table.find_previous(['h1', 'h2', 'h3', 'h4']))
                 for row_number, row, grid, direct in expanded_rows(table):
@@ -368,7 +547,7 @@ def update_source_index(catalog=None):
                 if not usable(url) or link_kind(url) in ('reference', 'related-course'): continue
                 block = a.find_parent('li') or a.find_parent('p') or a.parent
                 heading = text(a.find_previous(['h1', 'h2', 'h3', 'h4']))
-                title = re.split(r'[:：]', text(block), maxsplit=1)[0]
+                title = block_title(block)
                 if not title or len(title) > 220: title = text(a) or text(block)[:200]
                 footer = a.find_parent('footer')
                 card = footer.find_parent('section') if footer else None
@@ -381,6 +560,68 @@ def update_source_index(catalog=None):
                     block_number += 1
                     result = make_item(block, title, heading, {'block': block_number})
                 if result: course_items.append(result)
+        # Reserve unique source-location matches across the whole course before
+        # using titles or dates. Competing claims remain separate new entries.
+        proposed_items = [(item, item['id']) for item in course_items]
+        previous_by_id = {item['id']: item for item in previous_course_items}
+        resolved_ids = {}
+        for allow_context in (False, True):
+            claims = {}
+            for item, proposed_id in proposed_items:
+                if proposed_id in resolved_ids:
+                    continue
+                retained_id = retain_outline_id(item, previous_course_items, previous_urls,
+                                                set(used_outline_ids), reserved_outline_ids,
+                                                allow_context=allow_context, allocate=False)
+                if retained_id is not None:
+                    claims.setdefault(retained_id, []).append((item, proposed_id))
+            for retained_id, claimants in claims.items():
+                if len(claimants) > 1:
+                    exact = [(item, proposed_id) for item, proposed_id in claimants
+                             if outline_link_urls(item) == previous_urls[retained_id]]
+                    old_titles = [value for value in (previous_by_id[retained_id]['title'],
+                                                      previous_by_id[retained_id].get('source_title')) if value]
+                    named = [(item, proposed_id) for item, proposed_id in claimants if item['title'] in old_titles]
+                    expanded = [(item, proposed_id) for item, proposed_id in claimants
+                                if any(item['title'].startswith(value + separator) for value in old_titles for separator in (':', '：'))]
+                    if len(exact) == 1:
+                        claimants = exact
+                    elif len(named) == 1:
+                        claimants = named
+                    elif len(expanded) == 1:
+                        claimants = expanded
+                if len(claimants) == 1:
+                    item, proposed_id = claimants[0]
+                    resolved_ids[proposed_id] = retained_id
+                    item['id'] = retained_id
+                    used_outline_ids.add(retained_id)
+        for item, proposed_id in proposed_items:
+            if proposed_id not in resolved_ids:
+                item['id'] = retain_outline_id(item, [], {}, used_outline_ids, reserved_outline_ids)
+                resolved_ids[proposed_id] = item['id']
+        video_corrections = {}
+        for item in course_items:
+            previous = previous_by_id.get(item['id'], {})
+            for link in item['links']:
+                corrected = next((old for old in previous.get('links', []) if old.get('original_url') and
+                                  source_link_url(old['original_url']) == source_link_url(link['url'])), None)
+                if corrected is not None:
+                    original_video = video_id(link['url'])
+                    correct_video = video_id(corrected['url'])
+                    link.update(corrected)
+                    if original_video and correct_video:
+                        video_corrections[(item['id'], original_video)] = correct_video
+            item['video_ids'] = list(dict.fromkeys(video_corrections.get((item['id'], vid), vid)
+                                                   for vid in item['video_ids']))
+        for resource, occurrence in pending_occurrences:
+            occurrence['outline_id'] = resolved_ids[occurrence['outline_id']]
+            correct_video = video_corrections.get((occurrence['outline_id'], resource.get('video_id')))
+            if correct_video:
+                resource = videos[correct_video]
+            add_source_occurrence(resource, occurrence)
+        course_items = [merge_outline_item(previous_by_id.get(item['id']), item) for item in course_items]
+        current_ids = {item['id'] for item in course_items}
+        course_items.extend(item for item in previous_course_items if item['id'] not in current_ids)
         items.extend(course_items)
         counters = Counter(x['kind'] for x in course_items)
         course_videos = {vid for x in course_items for vid in x['video_ids']}
@@ -401,7 +642,6 @@ def update_source_index(catalog=None):
         if not categories: categories = {role(v.get('youtube_title') or v['title'])}
         v['categories'] = [k for k in KINDS if k in categories]
         v['kind'] = next(k for k in ('tutorial', 'assignment', 'live', 'course-information', 'lecture', 'supplement') if k in categories)
-    catalog['materials'] = list(materials.values())
     catalog['videos'] = list(videos.values())
     catalog['playlists'] = list(playlists.values())
     for v in legacy.values():
@@ -416,7 +656,7 @@ def update_source_index(catalog=None):
         catalog['scope']['official_checked_at'] = refresh.get('checked_at')
         gaps.extend({'kind': 'course-catalog', 'source_url': u, 'reason': '官方首頁新增課程，尚待擷取課程頁。'} for u in refresh.get('unindexed_course_urls', []))
         gaps.extend({'course_id': x['course_id'], 'kind': 'refresh', 'source_url': x['url'], 'reason': x['reason']} for x in refresh.get('pages', []) if x['status'] == 'refresh-failed')
-    outline = {'schema_version': 1, 'generated_at': now(), 'entry_url': ENTRY, 'courses': courses, 'items': items, 'gaps': gaps,
+    outline = {**previous_outline, 'schema_version': 1, 'generated_at': now(), 'entry_url': ENTRY, 'courses': courses, 'items': items, 'gaps': gaps,
                'summary': {'courses': len(courses), 'items': len(items), 'kinds': dict(Counter(x['kind'] for x in items)),
                            'unique_youtube_video_ids': len({v for x in items for v in x['video_ids']}), 'legacy_video_urls': len(legacy),
                            'no_public_link_items': sum(x['availability'] == 'no-public-link' for x in items)}}

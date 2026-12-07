@@ -1,0 +1,1 @@
+window.LECTURE_SEARCH_TERMS["number-9l"] = "H4sIAAAAAAAACqtWssxRslLKqShU0gEy89MNgLx840owryA/NR/INcor0LMw0jM0TNIzT0xXqgUAckrd+TQAAAA=";

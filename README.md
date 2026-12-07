@@ -97,6 +97,8 @@
 
 ## 在本機繼續製作
 
+[影片更新與維護交接](docs/MAINTENANCE.md) 說明來源刷新、字幕與原幀、教材修訂、圖卡重建、回歸驗收及交付流程。
+
 開啟本地伺服器：
 
 ```bash
@@ -109,6 +111,8 @@ python scripts/serve.py
 
 ```bash
 python scripts/build_site.py --strict
+python scripts/build_gallery.py
+python scripts/build_source_gap_report.py
 ```
 
 [講義欄位說明](CONTENT_SCHEMA.md) · [老師歷年課程網站](https://speech.ee.ntu.edu.tw/~hylee/index.php) · [官方 YouTube 頻道](https://www.youtube.com/@HungyiLeeNTU/videos)

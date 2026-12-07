@@ -1,17 +1,48 @@
 (() => {
   'use strict';
+  history.scrollRestoration = 'manual';
+  const assetVersion = new URL(document.currentScript.src).searchParams.get('v') || 'study-v2';
   const lessons = Array.isArray(window.LESSONS) ? window.LESSONS : [];
-  const catalog = window.CATALOG || {courses: [], videos: [], materials: [], playlists: []};
-  const production = window.PRODUCTION || {videos: [], items: [], courses: [], summary: {total: 0, complete: 0, started: 0, unstarted: 0, remaining: 0}};
+  let catalog = window.CATALOG || {videos: [], materials: [], playlists: [], ...(window.CATALOG_SUMMARY || {courses: []})};
+  let production = window.PRODUCTION || {videos: [], items: [], courses: [], summary: {total: 0, complete: 0, started: 0, unstarted: 0, remaining: 0}};
   const byId = new Map(lessons.map(lesson => [lesson.id, lesson]));
   const ready = lessons.filter(lesson => lesson.status === 'ready');
   window.LESSON_PAGES = Object.create(null);
   const pageLoads = new Map();
-  let searchLoad;
+  const dataLoads = new Map();
+  const engine = window.StudyEngine;
+  let labsLoad;
+  let mathLoad;
+  function ensureData(path) {
+    if (!dataLoads.has(path)) dataLoads.set(path, loadDataScript(path).catch(error => { dataLoads.delete(path); throw error; }));
+    return dataLoads.get(path);
+  }
+  async function ensureCatalog() {
+    if (!window.CATALOG) await ensureData('data/catalog.js');
+    catalog = window.CATALOG;
+  }
+  async function ensureProduction() {
+    if (!window.PRODUCTION) await ensureData('data/production.js');
+    production = window.PRODUCTION;
+  }
+  function ensureMath() {
+    if(!mathLoad) {
+      const style=new Promise((resolve,reject)=>{
+        const link=document.createElement('link');link.rel='stylesheet';link.href='assets/vendor/katex/katex.min.css';
+        link.onload=resolve;link.onerror=()=>{link.remove();reject(new Error('公式樣式載入失敗'));};document.head.appendChild(link);
+      });
+      mathLoad=Promise.all([style,ensureData('assets/vendor/katex/katex.min.js').then(()=>ensureData('assets/vendor/katex/auto-render.min.js'))]).catch(error=>{mathLoad=null;throw error;});
+    }
+    return mathLoad;
+  }
+  function ensureLabs() {
+    if (!labsLoad) labsLoad = ['labs', 'extra-labs', 'model-labs', 'generative-labs', 'practice-labs', 'math-labs', 'meta-lab', 'research-labs'].reduce((promise, name) => promise.then(() => ensureData(`assets/ui/${name}.js`)), Promise.resolve()).catch(error => { labsLoad = null; throw error; });
+    return labsLoad;
+  }
   function loadDataScript(path) {
     return new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = path;
+      script.src = path + '?v=' + encodeURIComponent(assetVersion);
       script.onload = () => { script.remove(); resolve(); };
       script.onerror = () => { script.remove(); reject(new Error(path)); };
       document.head.appendChild(script);
@@ -30,13 +61,6 @@
       pageLoads.set(id, loading);
     }
     await pageLoads.get(id);
-  }
-  function ensureSearch() {
-    if (window.LESSON_SEARCH) return Promise.resolve();
-    if (!searchLoad) searchLoad = loadDataScript('data/lesson-search.js').then(() => {
-      if (!window.LESSON_SEARCH) throw new Error('search index');
-    }).catch(error => { searchLoad = null; throw error; });
-    return searchLoad;
   }
   const topics = ['基礎與訓練', '推論與架構', '模型訓練與調整', 'Agent與強化學習', '影像生成', '語音與語言', '進階專題', '線性代數', '電路學', '作業與實作'];
   const routeDefs = [
@@ -1205,24 +1229,24 @@
     ]},
     foundations: {title: '機器學習基礎', prerequisite: '', steps: [
       ['把問題交給模型', ['ml-problem', 'neural-network-modeling']],
-      ['看懂參數更新', ['backpropagation', 'gradient-optimization', 'adaptive-optimizers']],
-      ['判斷模型學得如何', ['generalization-validation', 'regularization-dropout', 'training-diagnosis']],
+      ['診斷損失與更新參數', ['training-diagnosis', 'gradient-optimization', 'backpropagation', 'adaptive-optimizers']],
+      ['判斷模型的泛化', ['generalization-validation', 'regularization-dropout']],
       ['接到程式與架構', ['pytorch-training-loop', 'cnn', 'attention-basics']]
     ]},
     'linear-algebra': {title: '線性代數', prerequisite: '', steps: [
       ['向量、方程與空間', ['vectors-matrices-products-2016', 'span-linear-combinations-2016', 'solving-linear-equations-2016', 'basis-dimension-2016']],
-      ['換一組座標看矩陣', ['matrix-inverse-2016', 'eigenvalues', 'diagonalization']],
-      ['投影與降維', ['orthogonal-projection', 'pca', 'svd-low-rank']]
+      ['投影與更換座標', ['matrix-inverse-2016', 'orthogonal-projection', 'eigenvalues', 'diagonalization']],
+      ['降維與低秩近似', ['pca', 'svd-low-rank']]
     ]},
     'local-llm': {title: '語言模型與推論', prerequisite: 'foundations', steps: [
       ['文字怎麼變成能力', ['genai-principles-2025', 'llm-pretraining-2024', 'llm-instruction-tuning-2024']],
-      ['走一遍 Transformer', ['attention-basics', 'transformer-generation', 'position-encoding']],
+      ['走一遍 Transformer', ['attention-basics', 'position-encoding', 'transformer-generation']],
       ['把推論跑得更快', ['kv-cache', 'flash-attention', 'long-context', 'linear-attention-mamba']],
       ['推理與成本', ['reasoning-scaling', 'compression']]
     ]},
     'train-small-model': {title: '模型訓練與微調', prerequisite: 'foundations', steps: [
-      ['跑順訓練迴圈', ['pytorch-training-loop', 'training-diagnosis', 'adaptive-optimizers', 'normalization']],
-      ['控制泛化與資料', ['regularization-dropout', 'generalization-validation', 'training-transformer-workshop']],
+      ['診斷、切分與訓練迴圈', ['training-diagnosis', 'generalization-validation', 'pytorch-training-loop', 'adaptive-optimizers', 'normalization']],
+      ['控制泛化與資料', ['regularization-dropout', 'training-transformer-workshop']],
       ['微調與部署', ['pretrain-alignment', 'finetuning-workshop', 'finetuning-forgetting', 'compression', 'multi-gpu-training']]
     ]},
     'coding-agent': {title: 'Agent、RAG 與評估', prerequisite: 'local-llm', steps: [
@@ -1247,9 +1271,9 @@
       ['把策略練起來', ['reinforcement-learning-workshop', 'imitation-learning', 'sparse-reward-shaping']]
     ]},
     circuits: {title: '電路學', prerequisite: '', steps: [
-      ['電流、電位與方程', ['circuit-variables-laws-2014', 'circuit-node-analysis-2014', 'circuit-mesh-analysis-2014']],
-      ['把網路換成好算的形式', ['circuit-equivalence-2014', 'circuit-superposition-2014', 'circuit-thevenin-norton-2014']],
-      ['受控源與回授', ['circuit-controlled-sources-2014', 'circuit-controlled-analysis-2014']]
+      ['基本定律與重疊原理', ['circuit-variables-laws-2014', 'circuit-node-analysis-2014', 'circuit-mesh-analysis-2014', 'circuit-superposition-2014']],
+      ['受控源與回授', ['circuit-controlled-sources-2014', 'circuit-controlled-analysis-2014']],
+      ['把網路換成好算的形式', ['circuit-equivalence-2014', 'circuit-thevenin-norton-2014']]
     ]}
   };
   for (const id of ['reinforcement', 'circuits']) {
@@ -1295,31 +1319,82 @@
   }
   const subjectLessons = topic => ready.filter(lesson => subjectOf(lesson) === topic);
   const coreLessons = id => (routeGuides[id]?.steps || []).flatMap(step => step[1]).map(id => byId.get(id)).filter(lesson => lesson?.status === 'ready');
+
+  function routeUnitProgress(core) {
+    return core.reduce((progress, lesson) => {
+      const total = lesson.unitCount || engine.unitsFor(lesson).length;
+      const done = state.completed[lesson.id] ? total : Object.keys(state.units[lesson.id] || {})
+        .filter(unitId => engine.unitDone(state,lesson.id,unitId)).length;
+      return {done: progress.done + done, total: progress.total + total};
+    }, {done: 0, total: 0});
+  }
   function routeCard(id) {
-    const definition = routeDefs.find(item => item.id === id);
-    const core = coreLessons(id);
-    const done = core.filter(lesson => state.completed[lesson.id]).length;
-    return `<li><a class="map-card" href="${href('route', id)}"><div><h3>${esc(definition.title)}</h3><span class="map-card-arrow" aria-hidden="true">↗</span></div><p>${routeGuides[id].steps.map(step => esc(step[0])).join(' · ')}</p><div class="map-card-meta"><span>${core.length} 篇核心</span><span>${done ? `已讀 ${done} 篇` : '從第一課開始'}</span></div><progress value="${done}" max="${core.length || 1}" aria-label="${esc(definition.title)}閱讀進度"></progress></a></li>`;
+    const definition = routeDefs.find(item => item.id === id), core = coreLessons(id);
+    const done = core.filter(lesson => state.completed[lesson.id]).length, units = routeUnitProgress(core);
+    return window.LectureGallery.card({id:core[0]?.id,title:definition.title,href:href('route',id),
+      summary:routeGuides[id].steps.map(step=>step[0]).join(' → '),heading:3,
+      meta:[`${core.length} 篇核心 · 已讀 ${done} 篇`,`已讀 ${units.done}/${units.total} 單元`],
+      progress:{value:units.done,max:units.total||1,label:definition.title+'單元閱讀進度'}});
   }
   function subjectCards(level = 2) {
-    return `<ul class="subject-grid" role="list">${topics.filter(topic => subjectLessons(topic).length).map(topic => `<li><a href="${href('topic', topic)}"><h${level}>${esc(topic)}</h${level}><p>${esc(subjectDescriptions[topic])}</p><span>${subjectLessons(topic).length} 篇 ${icon('right')}</span></a></li>`).join('')}</ul>`;
+    return window.LectureGallery.list(topics.filter(topic=>subjectLessons(topic).length).map(topic=>{
+      const items=subjectLessons(topic);
+      const representative={'推論與架構':'attention-basics','模型訓練與調整':'adaptive-optimizers','影像生成':'diffusion','線性代數':'pca'}[topic];
+      return {id:byId.has(representative)?representative:items[0].id,title:topic,summary:subjectDescriptions[topic],href:href('topic',topic),heading:level,meta:[`${items.length} 篇講義`]};
+    }),{label:'依主題探索',className:'subject-gallery'});
   }
-
+  function lessonCard(lesson, routeId='', options={}) {
+    return window.LectureGallery.card({id:lesson.id,title:lesson.title,summary:lesson.summary,href:lessonHref(lesson.id,routeId),
+      meta:[subjectOf(lesson),lesson.level,lesson.minutes?`約 ${lesson.minutes} 分鐘`:''].filter(Boolean),
+      badge:state.completed[lesson.id]?'已讀完':'',...options});
+  }
+  function discoveryCards(routeId) {
+    const records = window.ReasoningLab.exportState().records;
+    const cases = window.REASONING_CASES.map(item => ({item, passed:window.ReasoningLab.completion(item,records[item.id])}));
+    const unfinished = cases.filter(({item,passed}) => passed < item.stages.length);
+    const completed = cases.filter(({item,passed}) => passed === item.stages.length);
+    const dayIndex = Math.floor(Date.now()/86400000);
+    const selected = [unfinished,completed].flatMap(group => Array.from({length:group.length},(_,index) => group[(dayIndex+index)%group.length])).slice(0,3);
+    return window.LectureGallery.list(selected.map(({item,passed}) => ({id:item.lessonId,title:item.title,summary:item.teaser,
+      href:'#/reasoning?case='+encodeURIComponent(item.id),heading:3,
+      meta:[item.route,`${item.minutes} 分鐘`,`${passed}/${item.stages.length} 情境通過`]})),{label:'今日探索'});
+  }
+  function galleryImage(id, href, title) {
+    const cover=window.LectureGallery.cover(id);
+    return `<a class="gallery-cover" href="${esc(href)}" tabindex="-1" aria-hidden="true"><img src="${esc(cover.src)}" alt="" loading="lazy" decoding="async" width="640" height="360"></a>`;
+  }
+  function exportLearningState() {
+    return {...engine.exportState(state),reasoning:window.ReasoningLab?.exportState()};
+  }
+  function importLearningState(payload) {
+    const result=engine.importState(state,payload);
+    const data=typeof payload==='string'?JSON.parse(payload):payload;
+    if(data.reasoning&&window.ReasoningLab)window.ReasoningLab.importState(data.reasoning);
+    return result;
+  }
   const main = document.getElementById('main');
   const searchInput = document.getElementById('global-search');
   const storageKey = 'hylee-study-notes-v1';
+  const editorId = crypto.randomUUID();
   let state;
   try { state = JSON.parse(localStorage.getItem(storageKey) || '{}'); } catch { state = {}; }
-  state = {completed: {}, notes: {}, positions: {}, lastLesson: '', lastRoute: '', ...state};
-  for (const key of ['completed', 'notes', 'positions']) {
-    if (!state[key] || typeof state[key] !== 'object' || Array.isArray(state[key])) state[key] = {};
-  }
+  state = engine.normalize(state);
+  let lastSerialized = JSON.stringify(state);
+  let lastPersisted = JSON.parse(lastSerialized);
+  let versionsNeedSave = false;
+  let currentUnitId = '';
+  let isReading = false;
+  let renderRevision = 0;
+  let homeRevision = 0;
+  let noteSelection = null;
   let currentLesson = null;
   let currentRouteId = '';
+  let currentReaderUrl = '';
   let observer = null;
   let scrollTimer = null;
   let noteTimer = null;
   let searchTimer = null;
+  let filterTimer = null;
   let storageErrorShown = false;
   const icons = {
     home: '<path d="m3 10 9-7 9 7"/><path d="M5 9v12h5v-7h4v7h5V9"/>',
@@ -1343,7 +1418,7 @@
     return (definition?.lessonIds || []).map(id => byId.get(id)).filter(lesson => lesson?.status === 'ready');
   }
   function lessonHref(id, routeId = '', sectionId = '') {
-    const definition = routeDefs.find(item => item.id === routeId && item.lessonIds.includes(id) && byId.get(id)?.status === 'ready');
+    const definition = routeDefs.find(item => item.id === routeId && (item.lessonIds.includes(id) || engine.prerequisiteOrder(lessons,item.lessonIds).ids.includes(id)) && byId.get(id)?.status === 'ready');
     const parameters = new URLSearchParams();
     if (definition) parameters.set('route', definition.id);
     if (sectionId) parameters.set('section', sectionId);
@@ -1363,10 +1438,45 @@
     return values.map(value => typeof value === 'string' ? courseById.get(value) : value).filter(Boolean);
   };
   const unique = values => [...new Set(values)];
+  function mergeExternal(raw) {
+    let incoming;
+    try { incoming = engine.normalize(JSON.parse(raw || '{}')); } catch { return; }
+    const snapshot=JSON.parse(JSON.stringify(incoming));
+    for (const [field, stamps] of [['notes', 'noteUpdated'], ['sectionNotes', 'sectionNoteUpdated']]) {
+      const versions=field==='notes'?'noteVersions':'sectionNoteVersions';
+      for (const [key, value] of Object.entries(incoming[field])) {
+        if(engine.compareVersions(incoming[versions][key],lastPersisted[versions]?.[key])===0 && value===lastPersisted[field]?.[key] && (incoming[stamps][key]||'')===(lastPersisted[stamps]?.[key]||'')) {
+          delete incoming[field][key]; delete incoming[stamps][key]; continue;
+        }
+        if (state[field][key] === lastPersisted[field]?.[key] && !(Object.keys(state[versions][key]||{}).length&&Object.keys(incoming[versions][key]||{}).length)) {
+          state[field][key] = value;
+          state[stamps][key] = incoming[stamps][key] || '';
+        }
+      }
+    }
+    const previousAttempts = state.attempts;
+    const result = engine.mergeState(state, incoming);
+    state = result.state;
+    versionsNeedSave = [['notes','noteVersions'],['sectionNotes','sectionNoteVersions']].some(([field,versions])=>Object.keys(state[field]).some(key=>state[field][key]===snapshot[field][key]&&engine.compareVersions(state[versions][key],snapshot[versions][key])===1));
+    lastSerialized = raw;
+    lastPersisted = snapshot;
+    syncQuizUI(previousAttempts);
+    return result.conflicts.length;
+  }
   function saveState() {
-    try { localStorage.setItem(storageKey, JSON.stringify(state)); }
-    catch {
-      if (!storageErrorShown) { toast('筆記儲存失敗，請先匯出筆記。'); storageErrorShown = true; }
+    try {
+      const stored = localStorage.getItem(storageKey);
+      if (stored && stored !== lastSerialized) mergeExternal(stored);
+      lastSerialized = JSON.stringify(state);
+      localStorage.setItem(storageKey, lastSerialized);
+      lastPersisted = JSON.parse(lastSerialized);
+      versionsNeedSave = false;
+      storageErrorShown = false;
+      document.dispatchEvent(new CustomEvent('hylee:study-change', {detail: {lessonId: state.lastLesson, version: 2}}));
+      return true;
+    } catch {
+      if (!storageErrorShown) { toast('儲存空間不足。請從「我的筆記」匯出這次的紀錄。'); storageErrorShown = true; }
+      return false;
     }
   }
   function toast(text) {
@@ -1377,8 +1487,16 @@
     element.hideTimer = window.setTimeout(() => element.classList.remove('show'), 2300);
   }
   function flushReading() {
-    if (currentLesson) {
-      state.positions[currentLesson.id] = Math.max(0, Math.round(window.scrollY));
+    if (currentLesson && isReading) {
+      const positionKey = currentLesson.id + (currentUnitId ? '::' + currentUnitId : '');
+      state.positions[positionKey] = Math.max(0, Math.round(window.scrollY));
+      if (location.hash === currentReaderUrl) {
+        history.replaceState({...history.state, readerPosition: {url:currentReaderUrl, key:positionKey, y:state.positions[positionKey]}}, '');
+      }
+      state.positionUpdated = state.positionUpdated || {};
+      state.positionUpdated[positionKey] = new Date().toISOString();
+      state.lastUnit = currentUnitId;
+      state.lastReadingAt = new Date().toISOString();
       state.lastLesson = currentLesson.id;
       saveState();
     }
@@ -1406,24 +1524,55 @@
     document.getElementById('close-sidebar').focus();
   }
   function renderNavigation(active = 'home') {
-    const links = [{id: 'home', name: '首頁', url: '#/', icon: 'home'}, {id: 'map', name: '學習地圖', url: '#/map', icon: 'link'}, {id: 'topics', name: '全部講義', url: '#/topics', icon: 'book'}, {id: 'courses', name: '歷年課程', url: '#/courses', icon: 'book'}, {id: 'notes', name: '我的筆記', url: '#/notes', icon: 'note'}];
+    const links = [{id: 'home', name: '首頁', url: '#/', icon: 'home'}, {id: 'map', name: '學習地圖', url: '#/map', icon: 'link'}, {id: 'topics', name: '全部講義', url: '#/topics', icon: 'book'}, {id: 'courses', name: '歷年課程', url: '#/courses', icon: 'book'}, {id:'reasoning',name:'推理實驗',url:'#/reasoning',icon:'link'}, {id: 'review', name: '練習與複習', url: '#/review', icon: 'check'}, {id: 'notes', name: '我的筆記', url: '#/notes', icon: 'note'}];
     document.getElementById('primary-nav').innerHTML = `<ul>${links.map(item => `<li><a href="${item.url}" class="${active === item.id ? 'active' : ''}"${active === item.id ? ' aria-current="page"' : ''}>${icon(item.icon)}${item.name}</a></li>`).join('')}</ul>`;
     const currentTopic = currentLesson ? subjectOf(currentLesson) : '';
-    document.getElementById('sidebar-topics').innerHTML = `<p class="sidebar-label">主題</p><ul class="sidebar-subjects">${topics.filter(topic => subjectLessons(topic).length).map(topic => `<li><a href="${href('topic', topic)}"${currentTopic === topic ? ' class="active"' : ''}><span>${esc(topic)}</span><span class="sidebar-count">${subjectLessons(topic).length}</span></a></li>`).join('')}</ul><div class="sidebar-secondary"><a href="#/sources">原始素材</a><a href="#/progress">製作進度</a></div>`;
+    document.getElementById('sidebar-topics').innerHTML = `<p class="sidebar-label">主題</p><ul class="sidebar-subjects">${topics.filter(topic => subjectLessons(topic).length).map(topic => `<li><a href="${href('topic', topic)}"${currentTopic === topic ? ' class="active"' : ''}><span>${esc(topic)}</span><span class="sidebar-count">${subjectLessons(topic).length}</span></a></li>`).join('')}</ul><div class="sidebar-secondary"><a href="#/challenges">實作挑戰</a><a href="#/sources">原始素材</a><a href="#/progress">製作進度</a></div>`;
   }
-  function listLessons(items, routeId = '') {
-    if (!items.length) return '<p class="empty-state">這個主題的講義正在整理。</p>';
-    return `<ol class="lesson-list">${items.map((lesson, index) => `<li><a href="${lessonHref(lesson.id, routeId)}"><span class="lesson-number">${String(index + 1).padStart(2, '0')}</span><div><h2>${esc(lesson.title)}${lesson.status === 'draft' ? '<span class="status-draft">待補</span>' : ''}</h2>${lesson.summary ? `<p>${esc(lesson.summary)}</p>` : ''}<div class="lesson-meta"><span>${esc(subjectOf(lesson))}</span>${lesson.minutes ? `<span>約 ${esc(lesson.minutes)} 分鐘</span>` : ''}${lesson.imageCount ? `<span>${lesson.imageCount} 張圖</span>` : ''}</div></div>${state.completed[lesson.id] ? `<span class="complete-check" aria-label="已讀完">${icon('check')}</span>` : '<span></span>'}</a></li>`).join('')}</ol>`;
+
+function listLessons(items, routeId = '') {
+    if(!items.length)return '<p class="empty-state">這個主題的講義正在整理。</p>';
+    return window.LectureGallery.list(items.map(lesson=>lessonCard(lesson,routeId)),{label:'講義圖庫'});
   }
-  function renderHome() {
-    renderNavigation('home'); setBreadcrumbs([{title: '首頁'}]);
+  const unitHref = (id, unitId, routeId = '', sectionId = '') => { const base=lessonHref(id,routeId,sectionId);return base+(base.includes('?')?'&':'?')+'unit='+encodeURIComponent(unitId||''); };
+  function practiceHref(lessonId, index, view = 'due', context = {}) {
+    const parameters = new URLSearchParams({exercise: String(index), view});
+    if (context.routeId) parameters.set('route', context.routeId);
+    if (context.unitId) parameters.set('unit', context.unitId);
+    return href('practice', lessonId) + '?' + parameters;
+  }
+  const displayDate = value => value ? new Date(value).toLocaleString('zh-TW', {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'}) : '';
+  const taskHref = (task, routeId) => task.kind === 'review' ? practiceHref(task.lessonId, task.exerciseIndex) : unitHref(task.lessonId, task.unitId, routeId);
+  async function renderHome() {
+    renderNavigation('home'); setBreadcrumbs([{title: '今日學習'}]);
+    const revision = renderRevision, home = ++homeRevision;
+    const routeId = routeGuides[state.preferences.route] ? state.preferences.route : 'foundations';
+    const minutes = Number(state.preferences.minutes) || 30;
+    const routeIds = coreLessons(routeId).map(lesson => lesson.id);
+    let plan = engine.dailyPlan(state, lessons, routeIds, {minutes});
+    let missing = plan.tasks.filter(task => task.kind === 'study' && !task.unitId && !byId.get(task.lessonId)?.sections);
+    while (missing.length) {
+      main.innerHTML = '<div class="page"><h1>今日學習</h1><p role="status">準備今天的單元…</p></div>';
+      try { await Promise.all(missing.map(task => ensureLesson(task.lessonId))); }
+      catch { if (revision === renderRevision) main.innerHTML = '<div class="page"><h1>單元載入失敗</h1><button data-retry>重新載入</button></div>'; return; }
+      if (revision !== renderRevision || home !== homeRevision) return;
+      plan = engine.dailyPlan(state, lessons, routeIds, {minutes});
+      missing = plan.tasks.filter(task => task.kind === 'study' && !task.unitId && !byId.get(task.lessonId)?.sections);
+    }
     const last = byId.get(state.lastLesson);
-    main.innerHTML = `<div class="page discovery-page"><header class="discovery-header"><h1>學習講義</h1><p>${format(ready.length)} 篇講義 · ${format(catalog.courses.length)} 門歷年課程</p></header>${last ? `<div class="continue-row"><div><small>繼續閱讀</small><a href="${lessonHref(last.id, state.lastRoute)}">${esc(last.title)}</a></div><a class="button-link" href="${lessonHref(last.id, state.lastRoute)}">接著讀 ${icon('right')}</a></div>` : ''}<div class="entry-grid"><a href="#/map"><span class="entry-icon">${icon('link')}</span><div><h2>學習地圖</h2><p>從核心課開始，接到你想深入的方向</p></div>${icon('right')}</a><a href="#/courses"><span class="entry-icon">${icon('book')}</span><div><h2>歷年課程</h2><p>按學期找講課、作業與助教補充</p></div>${icon('right')}</a></div><section><div class="section-topline"><h2>依主題閱讀</h2><a href="#/topic/all">全部 ${format(ready.length)} 篇 ${icon('right')}</a></div>${subjectCards(3)}</section></div>`;
+    const records = Object.values(state.attempts);
+    const weak = records.filter(record => !record.correct).length;
+    const mastered = records.filter(record => record.correct && record.streak >= 2).length;
+    const first = plan.tasks[0];
+    main.innerHTML = `<div class="page discovery-page today-page"><header class="today-header"><h1>今日學習</h1><a href="#/review">${plan.dueCount ? `${plan.dueCount} 題待複習` : '練習與複習'} ${icon('right')}</a></header><div class="plan-controls"><label class="sr-only" for="plan-route">學習路線</label><select id="plan-route">${Object.keys(routeGuides).map(id => `<option value="${id}"${routeId === id ? ' selected' : ''}>${esc(routeGuides[id].title)}</option>`).join('')}</select><div class="time-choices" role="group" aria-label="今天可用時間">${[15,30,60].map(value => `<button data-budget="${value}" aria-pressed="${minutes === value}">${value} 分</button>`).join('')}</div><a class="quiet-link" href="${href('route', routeId)}">路線全覽</a></div><section class="daily-plan" aria-label="今天的計畫"><div class="daily-heading"><h2>${first ? `今天約 ${plan.minutes} 分鐘` : '核心單元已讀完'}</h2>${first ? `<a class="button-link button-primary" href="${taskHref(first, routeId)}">開始${first.kind === 'review' ? '複習' : '學習'} ${icon('right')}</a>` : `<a class="button-link button-primary" href="#/challenges?route=${routeId}">開始實作挑戰 ${icon('right')}</a>`}</div>${window.LectureGallery.list(plan.tasks.map((task,index)=>({id:task.lessonId,title:task.title,href:taskHref(task,routeId),heading:3,summary:byId.get(task.lessonId)?.title||'',badge:task.kind==='review'?'回想練習':routeIds.includes(task.lessonId)?'新單元':'先備單元',meta:[task.partial?`先讀 ${task.minutes} 分鐘 · 共 ${task.fullMinutes} 分鐘`:`${task.minutes} 分鐘`]})),{label:'今天的學習計畫',className:'daily-gallery'+(plan.tasks.length>1?' daily-gallery--compact':'')})}</section><div class="learning-summary"><span><strong>${routeUnitProgress(ready).done}</strong> 單元讀完 · <strong>${Object.values(state.completed).filter(Boolean).length}</strong> 篇完整</span><a href="#/review?view=all"><strong>${records.length}</strong> 題已答</a><a href="#/review?view=weak"><strong>${weak}</strong> 題待加強</a><span><strong>${mastered}</strong> 題跨日答對</span></div>${last ? `<div class="continue-row">${window.LectureGallery.list([lessonCard(last,state.lastRoute,{href:state.lastUnit ? unitHref(last.id,state.lastUnit,state.lastRoute) : lessonHref(last.id,state.lastRoute),heading:2,badge:'上次閱讀',summary:'',meta:[state.completed[last.id] || (state.lastUnit && engine.unitDone(state,last.id,state.lastUnit)) ? '回看' : '接著讀']})],{label:'上次閱讀',className:'continue-gallery gallery-grid--compact'})}</div>` : ''}<section class="discovery-picks"><div class="section-topline"><h2>今天想弄懂哪一件事？</h2><a href="#/reasoning?route=${encodeURIComponent(routeId)}">推理實驗 ${icon('right')}</a></div>${discoveryCards(routeId)}</section><section><div class="section-topline"><h2>依主題閱讀</h2><a href="#/topic/all">全部講義 ${icon('right')}</a></div>${subjectCards(3)}</section></div>`;
+    document.getElementById('plan-route').addEventListener('change', event => {
+      engine.setPreferences(state,{route:event.target.value,minutes:state.preferences.minutes}); saveState(); renderHome();
+    });
   }
   function renderMap() {
     renderNavigation('map'); setBreadcrumbs([{title: '學習地圖'}]);
     document.title = '學習地圖｜李宏毅・學習講義';
-    main.innerHTML = `<div class="page discovery-page"><header class="discovery-header"><h1>學習地圖</h1><p>每條路線先列核心課，延伸內容收在路線下方。</p></header><section class="map-stage"><div class="map-stage-heading"><span>01</span><h2>打好基礎</h2></div><ul class="map-cards" role="list">${['foundations', 'linear-algebra'].map(routeCard).join('')}</ul></section><section class="map-stage"><div class="map-stage-heading"><span>02</span><h2>選擇模型方向</h2></div><ul class="map-cards" role="list">${['local-llm', 'train-small-model', 'generation', 'speech'].map(routeCard).join('')}</ul></section><section class="map-stage"><div class="map-stage-heading"><span>03</span><h2>把模型接到任務</h2></div><ul class="map-cards" role="list">${['coding-agent', 'reinforcement', 'research-engineering'].map(routeCard).join('')}</ul></section><section class="map-stage"><div class="map-stage-heading"><h2>獨立課程</h2></div><ul class="map-cards" role="list">${routeCard('circuits')}</ul></section></div>`;
+    main.innerHTML = `<div class="page discovery-page"><header class="discovery-header"><h1>學習地圖</h1><p>每條路線先列核心課，延伸內容收在路線下方。</p></header><section class="map-stage"><div class="map-stage-heading"><span>01</span><h2>打好基礎</h2></div><ul class="gallery-grid route-gallery" role="list">${['foundations', 'linear-algebra'].map(routeCard).join('')}</ul></section><section class="map-stage"><div class="map-stage-heading"><span>02</span><h2>選擇模型方向</h2></div><ul class="gallery-grid route-gallery" role="list">${['local-llm', 'train-small-model', 'generation', 'speech'].map(routeCard).join('')}</ul></section><section class="map-stage"><div class="map-stage-heading"><span>03</span><h2>把模型接到任務</h2></div><ul class="gallery-grid route-gallery" role="list">${['coding-agent', 'reinforcement', 'research-engineering'].map(routeCard).join('')}</ul></section><section class="map-stage"><div class="map-stage-heading"><h2>獨立課程</h2></div><ul class="gallery-grid route-gallery" role="list">${routeCard('circuits')}</ul></section></div>`;
   }
   function renderTopics(topic = '', parameters = new URLSearchParams()) {
     renderNavigation('topics');
@@ -1442,9 +1591,13 @@
     const query = document.getElementById('lesson-query');
     const read = document.getElementById('lesson-read');
     read.value = selected;
+    const filterRevision = renderRevision;
     const update = () => {
-      const terms = query.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-      const filtered = items.filter(lesson => terms.every(term => [lesson.title, lesson.summary, ...(lesson.keywords || [])].join(' ').toLocaleLowerCase().includes(term)) && (!read.value || Boolean(state.completed[lesson.id]) === (read.value === 'read')));
+      if (filterRevision !== renderRevision || !query.isConnected) return;
+      const queryText = query.value.trim();
+      const matches = queryText ? new Map(window.LectureSearch.preview(queryText, {limit: lessons.length}).map((result, index) => [result.lessonId, index])) : null;
+      const filtered = items.filter(lesson => (!matches || matches.has(lesson.id)) && (!read.value || Boolean(state.completed[lesson.id]) === (read.value === 'read')));
+      if (matches) filtered.sort((a, b) => matches.get(a.id) - matches.get(b.id));
       document.getElementById('lesson-count').textContent = `${filtered.length} 篇講義`;
       document.getElementById('lesson-results').innerHTML = filtered.length ? listLessons(filtered) : '<p class="empty-state">這個條件下沒有講義。</p>';
       const params = new URLSearchParams();
@@ -1452,10 +1605,9 @@
       if (read.value) params.set('read', read.value);
       history.replaceState(null, '', href('topic', topic) + (params.size ? '?' + params.toString() : ''));
     };
-    let timer;
-    query.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(update, 150); });
+    query.addEventListener('input', () => { clearTimeout(filterTimer); filterTimer = setTimeout(update, 150); });
     read.addEventListener('change', update);
-    document.getElementById('lesson-filter-form').addEventListener('submit', event => { event.preventDefault(); clearTimeout(timer); update(); });
+    document.getElementById('lesson-filter-form').addEventListener('submit', event => { event.preventDefault(); clearTimeout(filterTimer); update(); });
     update();
   }
   function renderRoutePage(id) {
@@ -1469,8 +1621,10 @@
     const coreIds = new Set(core.map(lesson => lesson.id));
     const extended = routeLessons(id).filter(lesson => !coreIds.has(lesson.id));
     const done = core.filter(lesson => state.completed[lesson.id]).length;
-    const next = core.find(lesson => !state.completed[lesson.id]) || core[0];
-    main.innerHTML = `<div class="page route-page"><header class="discovery-header"><h1>${esc(definition.title)}</h1><p>${core.length} 篇核心 · 已讀 ${done} 篇</p>${guide.prerequisite ? `<p class="route-prerequisite">先備：<a href="${href('route', guide.prerequisite)}">${esc(routeGuides[guide.prerequisite].title)}</a></p>` : ''}</header>${next ? `<a class="button-link button-primary route-start" href="${lessonHref(next.id, id)}">${done ? '接著讀' : '開始閱讀'} ${icon('right')}</a>` : ''}${guide.steps.map(([title, ids], index) => {
+    const units = routeUnitProgress(core);
+    const next = core.find(lesson => !engine.lessonRead(state,lesson));
+    const nextUnit = next && engine.unitsFor(next).find(unit => !engine.unitDone(state,next.id,unit.id));
+    main.innerHTML = `<div class="page route-page"><header class="discovery-header"><h1>${esc(definition.title)}</h1><p>${core.length} 篇核心 · 已讀 ${done} 篇 · 已讀 ${units.done}/${units.total} 單元</p>${guide.prerequisite ? `<p class="route-prerequisite">先備：<a href="${href('route', guide.prerequisite)}">${esc(routeGuides[guide.prerequisite].title)}</a></p>` : ''}</header>${nextUnit ? `<a class="button-link button-primary route-start" href="${unitHref(next.id, nextUnit.id, id)}">${units.done ? '接著讀' : '開始閱讀'} ${icon('right')}</a>` : ''}${guide.steps.map(([title, ids], index) => {
       const items = ids.map(id => byId.get(id)).filter(lesson => lesson?.status === 'ready');
       return items.length ? `<section class="route-step"><div class="map-stage-heading"><span>${String(index + 1).padStart(2, '0')}</span><h2>${esc(title)}</h2></div>${listLessons(items, id).replaceAll('<h2>', '<h3>').replaceAll('</h2>', '</h3>')}</section>` : '';
     }).join('')}${extended.length ? `<section class="route-more"><h2>延伸閱讀</h2><div class="extension-groups">${topics.map(topic => { const items = extended.filter(lesson => subjectOf(lesson) === topic); return items.length ? `<details><summary>${esc(topic)}<span>${items.length} 篇</span></summary>${listLessons(items, id).replaceAll('<h2>', '<h3>').replaceAll('</h2>', '</h3>')}</details>` : ''; }).join('')}</div></section>` : ''}</div>`;
@@ -1490,18 +1644,19 @@
     }
     return result.slice(0, 4).map(link => external(link.url, link.label)).join('');
   }
-  function renderLesson(id, sectionId = '', routeId = '') {
+  function renderLesson(id, sectionId = '', routeId = '', unitId = '') {
     const lesson = byId.get(id);
     if (!lesson) {
       renderNavigation('topics'); setBreadcrumbs([{title: '主題', url: '#/topics'}]);
       main.innerHTML = '<div class="page"><h1>這篇講義尚未建立</h1><a href="#/topics">查看已完成的主題</a></div>'; return;
     }
-    const readingRoute = routeDefs.find(item => item.id === routeId && item.lessonIds.includes(id) && lesson.status === 'ready');
+    const readingRoute = routeDefs.find(item => item.id === routeId && (item.lessonIds.includes(id) || engine.prerequisiteOrder(lessons,item.lessonIds).ids.includes(id)) && lesson.status === 'ready');
     currentLesson = lesson;
+    isReading = true;
+    currentUnitId = unitId;
     currentRouteId = readingRoute?.id || '';
     state.lastLesson = id;
     state.lastRoute = currentRouteId;
-    saveState();
     renderNavigation('topics');
     setBreadcrumbs(readingRoute ? [{title: '學習地圖', url: '#/map'}, {title: readingRoute.title, url: href('route', readingRoute.id)}, {title: lesson.title}] : [{title: '全部講義', url: '#/topics'}, {title: subjectOf(lesson), url: href('topic', subjectOf(lesson))}, {title: lesson.title}]);
     document.title = `${lesson.title}｜李宏毅・學習講義`;
@@ -1510,20 +1665,31 @@
     const routeCore = readingRoute ? coreLessons(readingRoute.id) : [];
     const coreIds = new Set(routeCore.map(item => item.id));
     const readingList = readingRoute
-      ? (coreIds.has(id) ? routeCore : routeLessons(readingRoute.id).filter(item => !coreIds.has(item.id)))
+      ? (coreIds.has(id) ? routeCore : readingRoute.lessonIds.includes(id) ? routeLessons(readingRoute.id).filter(item => !coreIds.has(item.id)) : engine.prerequisiteOrder(lessons,readingRoute.lessonIds).ids.map(id=>byId.get(id)).filter(item=>item?.status==='ready'))
       : subjectLessons(subjectOf(lesson));
     const index = readingList.findIndex(item => item.id === id);
     const previous = readingList[index - 1];
     const next = readingList[index + 1];
-    const sections = lesson.sections || [];
-    const completeButton = () => `<button data-complete="${esc(id)}" aria-pressed="${Boolean(state.completed[id])}" class="${state.completed[id] ? '' : 'button-primary'}">${state.completed[id] ? '已讀完' : '標記讀完'}</button>`;
-    main.innerHTML = `<div class="reader-layout"><article class="reader"><header class="reader-header"><h1>${esc(lesson.title)}</h1><div class="source-links">${sourceLinks(lesson)}</div><div class="reading-meta">${lesson.origin === 'original-extension' ? '<span>原創延伸講義</span> ' : ''}${lesson.minutes ? `約 ${esc(lesson.minutes)} 分鐘` : ''}${lesson.status === 'draft' ? '<span class="status-draft">待補</span>' : ''}</div></header>${prerequisites.length ? `<div class="lesson-prereqs"><span>先備知識</span>${prerequisites.map(item => `<a href="${lessonHref(item.id, currentRouteId)}">${esc(item.title)}</a>`).join('')}</div>` : ''}${sections.map(section => `<section id="section-${esc(section.id)}" data-section="${esc(section.id)}"><h2>${esc(section.title)}</h2>${section.html || ''}</section>`).join('')}${lesson.exercises?.length ? `<section id="section-exercises" data-section="exercises"><h2>練習</h2>${lesson.exercises.map((exercise, index) => `<div class="quiz" data-quiz="${index}"><h3>${index + 1}. ${esc(exercise.question)}</h3><div class="quiz-options">${exercise.options.map((option, optionIndex) => `<label><input type="radio" name="quiz-${index}" value="${optionIndex}"><span>${esc(option)}</span></label>`).join('')}</div><button data-check-quiz="${index}">查看解析</button><div class="quiz-answer" aria-live="polite"></div></div>`).join('')}</section>` : ''}${related.length ? `<section id="section-related"><h2>接著讀</h2><ul>${related.map(item => `<li><a href="${lessonHref(item.id, currentRouteId)}">${esc(item.title)}</a></li>`).join('')}</ul></section>` : ''}<details class="source-notes" id="lesson-sources"><summary>來源與閱讀範圍</summary><ol>${(lesson.sources || []).map(source => `<li>${external(source.retrieved_url || source.resolved_url || source.url || source.pdf || '#', source.title || source.url)}${source.year ? `（${esc(source.year)}）` : ''}${source.read ? `<span class="source-read">${esc(source.read)}</span>` : ''}${source.pdf ? `<div><a href="${esc(source.pdf)}" target="_blank" rel="noopener">${source.kind === 'paper' ? '論文 PDF' : source.kind === 'assignment' ? '作業 PDF' : '投影片'}</a></div>` : ''}</li>`).join('')}</ol></details><div class="lesson-notes"><label for="lesson-note">我的筆記</label><textarea id="lesson-note" placeholder="寫下自己的理解、問題或實驗結果…" aria-describedby="note-status">${esc(state.notes[id] || '')}</textarea><span class="note-status" id="note-status" role="status"></span></div><div class="reader-end">${completeButton()}<a href="${href(readingRoute ? 'route' : 'topic', readingRoute?.id || subjectOf(lesson))}">${readingRoute ? '回到路線' : '回到主題'}</a></div><nav class="lesson-pager" aria-label="上一篇與下一篇">${previous ? `<a href="${lessonHref(previous.id, currentRouteId)}"><small>上一篇</small>${esc(previous.title)}</a>` : '<span></span>'}${next ? `<a class="next" href="${lessonHref(next.id, currentRouteId)}"><small>下一篇</small>${esc(next.title)}</a>` : '<span></span>'}</nav></article><aside class="toc" aria-label="本文內容"><p>本文內容</p><ol>${sections.map(section => `<li><a href="${lessonHref(id, currentRouteId, section.id)}" data-scroll="${esc(section.id)}">${esc(section.title)}</a></li>`).join('')}${lesson.exercises?.length ? `<li><a href="${lessonHref(id, currentRouteId, 'exercises')}" data-scroll="exercises">練習</a></li>` : ''}</ol><div class="toc-progress"><span id="reading-bar"></span></div><small id="reading-progress"></small><div class="toc-actions">${completeButton()}<button data-scroll-notes>寫筆記</button></div></aside></div>`;
+    const units = engine.unitsFor(lesson);
+    const activeUnit = units.find(unit => unit.id === unitId);
+    currentUnitId = activeUnit?.id || '';
+    state.lastUnit = currentUnitId;
+    state.lastReadingAt = new Date().toISOString();
+    saveState();
+    const sections = activeUnit ? (lesson.sections || []).filter(section => activeUnit.sectionIds.includes(section.id)) : lesson.sections || [];
+    const exerciseIndices = activeUnit ? activeUnit.exerciseIndices : (lesson.exercises || []).map((_, index) => index);
+    const completeUnitButton = () => `<button data-unit-complete="${esc(activeUnit.id)}" aria-pressed="${engine.unitDone(state, id, activeUnit.id)}" class="button-primary">${engine.unitDone(state, id, activeUnit.id) ? '本單元已讀完' : '本單元讀完'}</button>`;
+    const completeButton = () => activeUnit ? completeUnitButton() : `<button data-complete="${esc(id)}" aria-pressed="${Boolean(state.completed[id])}" class="${state.completed[id] ? '' : 'button-primary'}">${state.completed[id] ? '已讀完' : '標記讀完'}</button>`;
+    main.innerHTML = `<div class="reader-layout"><article class="reader"><header class="reader-header"><h1>${esc(lesson.title)}</h1><div class="reading-meta">${lesson.origin === 'original-extension' ? '<span>原創延伸講義</span> ' : ''}${lesson.minutes ? `約 ${esc(lesson.minutes)} 分鐘` : ''}${lesson.status === 'draft' ? '<span class="status-draft">待補</span>' : ''}</div></header>${prerequisites.length ? `<div class="lesson-prereqs"><span>先備知識</span>${prerequisites.map(item => `<a href="${lessonHref(item.id, currentRouteId)}">${esc(item.title)}</a>`).join('')}</div>` : ''}${sections.map(section => `<section id="section-${esc(section.id)}" data-section="${esc(section.id)}"><h2>${esc(section.title)}</h2>${sectionHtml(section,activeUnit)}</section>`).join('')}${exerciseIndices.length ? `<section id="section-exercises" data-section="exercises"><h2>練習 <small data-mastery-stat>${masteryText(lesson)}</small></h2>${exerciseIndices.map((index,position) => quizMarkup(lesson,index,false,false,position+1)).join('')}</section>` : ''}${related.length ? `<section id="section-related"><h2>接著讀</h2>${window.LectureGallery.list(related.map(item=>lessonCard(item,currentRouteId,{heading:3})),{label:'接著讀',className:'reader-gallery'})}</section>` : ''}<details class="source-notes" id="lesson-sources"><summary>來源與閱讀範圍</summary><ol>${(lesson.sources || []).map(source => `<li>${external(source.retrieved_url || source.resolved_url || source.url || source.pdf || '#', source.title || source.url)}${source.year ? `（${esc(source.year)}）` : ''}${source.read ? `<span class="source-read">${esc(source.read)}</span>` : ''}${source.pdf ? `<div><a href="${esc(source.pdf)}" target="_blank" rel="noopener">${source.kind === 'paper' ? '論文 PDF' : source.kind === 'assignment' ? '作業 PDF' : '投影片'}</a></div>` : ''}</li>`).join('')}</ol></details><div class="lesson-notes"><label for="lesson-note">我的筆記</label><textarea id="lesson-note" placeholder="寫下自己的理解、問題或實驗結果…" aria-describedby="note-status">${esc(state.notes[id] || '')}</textarea><span class="note-status" id="note-status" role="status"></span></div><div class="reader-end">${completeButton()}<a href="${href(readingRoute ? 'route' : 'topic', readingRoute?.id || subjectOf(lesson))}">${readingRoute ? '回到路線' : '回到主題'}</a></div><nav class="lesson-pagination" aria-label="上一篇與下一篇">${window.LectureGallery.list([previous?lessonCard(previous,currentRouteId,{heading:3,badge:'上一篇'}):'',next?lessonCard(next,currentRouteId,{heading:3,badge:'下一篇'}):''].filter(Boolean),{label:'上一篇與下一篇',className:'reader-gallery'})}</nav></article><aside class="toc" aria-label="本文內容"><p>本文內容</p><ol>${sections.map(section => `<li><a href="${lessonHref(id, currentRouteId, section.id)}" data-scroll="${esc(section.id)}">${esc(section.title)}</a></li>`).join('')}${exerciseIndices.length ? `<li><a href="${lessonHref(id, currentRouteId, 'exercises')}" data-scroll="exercises">練習</a></li>` : ''}</ol><div class="toc-progress"><span id="reading-bar"></span></div><small id="reading-progress"></small><div class="toc-actions">${completeButton()}<button data-scroll-notes>寫筆記</button></div></aside></div>`;
+    installReaderTools(lesson, units, activeUnit);
+    const reasoning=(window.REASONING_CASES||[]).find(item=>item.lessonId===lesson.id||(item.lessonIds||[]).includes(lesson.id));
+    if(reasoning)main.querySelector('.unit-toolbar')?.insertAdjacentHTML('beforeend',`<a href="#/reasoning?case=${encodeURIComponent(reasoning.id)}">推理實驗</a>`);
     const tocList = main.querySelector('.toc ol');
     if (tocList && sections.length) {
       const mobileToc = document.createElement('details');
       mobileToc.className = 'mobile-toc';
       mobileToc.innerHTML = '<summary>本文目錄</summary>' + tocList.outerHTML;
-      (main.querySelector('.lesson-prereqs') || main.querySelector('.reader-header')).after(mobileToc);
+      main.querySelector('.unit-toolbar').appendChild(mobileToc);
     }
     main.querySelectorAll('.reader table').forEach(table => {
       if (!table.parentElement.classList.contains('table-scroll')) {
@@ -1568,19 +1734,38 @@
     }
     const note = document.getElementById('lesson-note');
     note.addEventListener('input', () => {
-      state.notes[id] = note.value;
+      document.getElementById('note-status').textContent = '儲存中…';
+      engine.setLessonNote(state, id, note.value, Date.now(), editorId);
       clearTimeout(noteTimer);
       noteTimer = setTimeout(() => {
-        saveState();
+        const saved = saveState();
         const status = document.getElementById('note-status');
-        if (status) { status.textContent = '已儲存'; setTimeout(() => { if (status.isConnected) status.textContent = ''; }, 1800); }
+        if (status) status.textContent = saved ? '已儲存' : '儲存失敗，請匯出筆記';
       }, 300);
     });
+    const readerUrl = location.hash, readerRevision = renderRevision;
+    currentReaderUrl = readerUrl;
+    const positionKey = id + (currentUnitId ? '::' + currentUnitId : '');
+    const savedEntry = history.state?.readerPosition;
+    const initialResume = renderRevision === 1 && ['reload','back_forward'].includes(window.performance?.getEntriesByType?.('navigation')?.[0]?.type);
+    const restorePosition = savedEntry?.url === readerUrl && savedEntry.key === positionKey
+      ? savedEntry.y : initialResume ? state.positions[positionKey] : undefined;
     requestAnimationFrame(() => {
-      if (sectionId) document.getElementById(`section-${sectionId}`)?.closest('section[data-section]')?.scrollIntoView({block: 'start'});
-      else window.scrollTo(0, Number(state.positions[id]) || 0);
+      if (readerRevision !== renderRevision || !isReading || currentLesson?.id !== id || location.hash !== readerUrl) return;
+      const sources = sectionId === 'sources' ? document.getElementById('lesson-sources') : null;
+      if (sources) sources.open = true;
+      if (Number.isFinite(Number(restorePosition))) window.scrollTo(0, Number(restorePosition));
+      else if (sources) scrollToReaderSection(sources);
+      else if (sectionId) scrollToReaderSection(document.getElementById(`section-${sectionId}`));
+      else window.scrollTo(0, Number(state.positions[positionKey]) || 0);
+      history.replaceState({...history.state, readerPosition: {url:readerUrl, key:positionKey, y:Math.max(0, Math.round(window.scrollY))}}, '');
       updateReadingProgress();
     });
+  }
+  function scrollToReaderSection(target, behavior = 'auto') {
+    if (!target) return;
+    target.style.scrollMarginTop = (Math.ceil(document.querySelector('.topbar').getBoundingClientRect().height) + 12) + 'px';
+    target.scrollIntoView({behavior, block: 'start'});
   }
   function focusScrollableContent(root) {
     root.querySelectorAll('.katex-display, pre').forEach(region => {
@@ -1602,42 +1787,169 @@
     if (label) label.textContent = `閱讀位置 ${progress}%`;
   }
   function toggleComplete(id) {
-    state.completed[id] = !state.completed[id];
+    const completed=!state.completed[id];
+    engine.setLessonComplete(state,id,completed);
+    if(!completed) for(const unit of engine.unitsFor(byId.get(id))) engine.completeUnit(state,id,unit.id,Date.now(),false);
     saveState();
     main.querySelectorAll('[data-complete]').forEach(button => {
       button.textContent = state.completed[id] ? '已讀完' : '標記讀完';
       button.setAttribute('aria-pressed', String(Boolean(state.completed[id])));
       button.classList.toggle('button-primary', !state.completed[id]);
     });
+    syncCompletionUI();
     renderNavigation('topics');
   }
-  async function renderSearch(query = '') {
+  function highlighted(text, query) {
+    const terms = query.trim().split(/\s+/).filter(Boolean).sort((a,b) => b.length - a.length);
+    if (!terms.length) return esc(text);
+    const expression = new RegExp('(' + terms.map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+    return String(text || '').split(expression).map((part,index) => index % 2 ? '<mark>' + esc(part) + '</mark>' : esc(part)).join('');
+  }
+  async function renderSearch(query = '', type = 'all') {
     renderNavigation('topics'); setBreadcrumbs([{title: '搜尋'}]);
     if (document.activeElement !== searchInput) searchInput.value = query;
-    const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-    const expected = location.hash;
-    if (terms.length && !window.LESSON_SEARCH) {
-      main.innerHTML = '<div class="page"><p role="status">載入全文索引…</p></div>';
-      try { await ensureSearch(); }
-      catch {
-        if (location.hash === expected) main.innerHTML = '<div class="page"><h1>全文索引載入失敗</h1><p>請重新整理，或從全部講義選擇主題。</p><a href="#/topics">全部講義</a></div>';
-        return;
+    const revision = renderRevision, expected = location.hash;
+    const types = {all:'全部',text:'正文',formula:'公式',code:'程式碼',source:'來源'};
+    if (!types[type]) type = 'all';
+    const shell = results => `<div class="page search-page"><div class="section-topline"><h1>搜尋講義</h1><label class="search-type">範圍 <select id="search-type">${Object.entries(types).map(([key,label]) => `<option value="${key}"${key===type?' selected':''}>${label}</option>`).join('')}</select></label></div><div id="search-results" aria-live="polite">${results}</div></div>`;
+    const bindFilter = () => document.getElementById('search-type')?.addEventListener('change', event => { location.hash = '/search?q=' + encodeURIComponent(query) + '&type=' + event.target.value; });
+    if (!query.trim()) { main.innerHTML = shell('<p class="empty-state">輸入課名、概念、公式或程式碼。</p>'); bindFilter(); return; }
+    const preview = window.LectureSearch.preview(query, {type,limit:8});
+    main.innerHTML = shell('<p class="result-count" role="status">搜尋段落中…</p>' + searchResultsMarkup(Array.isArray(preview) ? preview : preview.results || [], query));
+    bindFilter();
+    let offset=0,shown=0;
+    async function loadPage(append=false) {
+      const button=document.getElementById('more-search');
+      if(button){button.disabled=true;button.textContent='載入中…';}
+      try {
+        const result = await window.LectureSearch.search(query, {type,offset,limit:40});
+        if (revision !== renderRevision || location.hash !== expected) return;
+        shown+=result.results.length;offset=result.nextOffset;
+        const count=`「${esc(query)}」${result.hasMore?'已顯示 ':''}${shown} 個結果`;
+        if(!append) {
+          document.getElementById('search-results').innerHTML=`<p class="result-count" id="search-count">${count}</p>${result.results.length?searchResultsMarkup(result.results,query):'<p class="empty-state">沒有相符段落。可換成完整名詞，或切換搜尋範圍。</p>'}${result.hasMore?'<button id="more-search" class="more-button">顯示更多</button>':''}`;
+          document.getElementById('more-search')?.addEventListener('click',()=>loadPage(true));
+        } else {
+          document.querySelector('#search-results .search-results').insertAdjacentHTML('beforeend',searchResultsMarkup(result.results,query,false));
+          document.getElementById('search-count').textContent=`「${query}」${result.hasMore?'已顯示 ':''}${shown} 個結果`;
+          if(result.hasMore){button.disabled=false;button.textContent='顯示更多';}else button.remove();
+        }
+      } catch(error) {
+        if(revision!==renderRevision||location.hash!==expected)return;
+        if(append&&button){button.disabled=false;button.textContent='重新載入下一頁';toast('下一頁載入失敗，已保留目前結果');}
+        else document.getElementById('search-results').innerHTML='<p class="empty-state">搜尋資料載入失敗。</p><button data-retry>重新載入</button>';
       }
-      if (location.hash !== expected) return;
     }
-    const scored = (terms.length ? lessons : []).map(lesson => {
-      const text = (window.LESSON_SEARCH?.[lesson.id] || lesson.searchText || [lesson.title, lesson.summary, ...(lesson.sections || []).map(section => stripHtml(section.html))].join(' ')).toLocaleLowerCase();
-      const title = lesson.title.toLocaleLowerCase();
-      return {lesson, match: terms.every(term => text.includes(term)), score: terms.reduce((score, term) => score + (title.includes(term) ? 4 : text.includes(term) ? 1 : 0), 0)};
-    }).filter(result => result.match).sort((a, b) => b.score - a.score);
-    main.innerHTML = `<div class="page"><h1>搜尋講義</h1>${terms.length ? `<p class="result-count">「${esc(query)}」找到 ${scored.length} 篇</p>${scored.length ? listLessons(scored.map(result => result.lesson)) : '<p class="empty-state">沒有相符講義。可以換成中文主題或英文名詞。</p>'}` : '<p class="empty-state">輸入課名、概念或正文中的關鍵字。</p>'}</div>`;
+    await loadPage();
   }
 
+function searchResultsMarkup(results, query, wrap=true) {
+    const rows=results.map(result=>{
+      const lesson=byId.get(result.lessonId), title=result.sectionTitle||result.title||lesson?.title||'';
+      return window.LectureGallery.card({id:result.lessonId,title,summary:result.snippet||lesson?.summary||'',
+        href:lessonHref(result.lessonId,'',result.sectionId||''),query,
+        meta:[title===lesson?.title?'':lesson?.title,{formula:'公式',code:'程式碼',source:'來源'}[result.type]||'正文'].filter(Boolean)});
+    });
+    return wrap?window.LectureGallery.list(rows,{label:'搜尋結果',className:'search-results'}):rows.join('');
+  }
   const familyLabels = {'GenAI-ML': '生成式 AI 與機器學習', 'Generative AI': '生成式 AI', 'Machine Learning': '機器學習', MLDS: '深度學習與應用', DLHLP: '語音與語言處理', 'Linear Algebra': '線性代數', Circuit: '電路學'};
   const courseName = course => `${familyLabels[course.family] || course.family || course.title} ${course.year || ''}${course.term === 'spring' ? ' 春' : course.term === 'fall' ? ' 秋' : ''}`;
   const categoriesForRow = row => /(?:HW|Homework)\s*\d+\s*(?:Released|Due)\b/i.test(row.title || '') || (row.categories || []).includes('announcement') ? ['announcement'] : row.categories || [];
   const rowsForCourse = id => (production.items || []).filter(row => (row.courses || []).includes(id));
-  const lessonsForRows = rows => unique(rows.flatMap(row => row.ready_lesson_ids || [])).map(id => byId.get(id)).filter(Boolean);
+  const lessonsForRows = rows => unique(rows.flatMap(row => row.entry_lesson_ids ?? row.ready_lesson_ids ?? [])).map(id => byId.get(id)).filter(Boolean);
+  function courseEntriesForRows(rows) {
+    const priority = ['announcement', 'assignment', 'tutorial', 'course-information', 'lecture', 'supplement'];
+    const homeworkNames = value => unique([...String(value || '').normalize('NFKC').replace(/%20/gi, ' ').matchAll(/(?:^|[\s/_.-])(?:HW|Homework)[\s_-]*(\d+)(?:-(\d+))?(?![a-z0-9])/gi)]
+      .map(match => 'HW' + Number(match[1]) + (match[2] ? '-' + Number(match[2]) : '')));
+    const sectionsByTopic = new Map(), sectionsByLesson = new Map();
+    const sourceName = row => String(row.title || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleLowerCase();
+    for (const row of rows) {
+      for (const [lessonId, section] of Object.entries(row.lesson_sections || {})) {
+        if (!section) continue;
+        const key = lessonId + '\n' + sourceName(row);
+        if (!sectionsByTopic.has(key)) sectionsByTopic.set(key, new Set());
+        if (!sectionsByLesson.has(lessonId)) sectionsByLesson.set(lessonId, new Set());
+        sectionsByTopic.get(key).add(section);
+        sectionsByLesson.get(lessonId).add(section);
+      }
+    }
+    return rows.flatMap(row => {
+      const rowKinds = categoriesForRow(row);
+      const rowKind = priority.find(kind => rowKinds.includes(kind)) || 'supplement';
+      const rowLessons = lessonsForRows([row]), links = row.links || [];
+      const originalTitle = (row.title || '').replace(/\([^()]*\)/g, group => group.slice(1, -1).split(/[\s,，/;；]+/).filter(Boolean).every(word => /^(?:link|pdf|pptx?|video|slides?)$/i.test(word)) ? '' : group).trim();
+      const describe = (lesson, related, options = {}) => {
+        const sourceNumbers = homeworkNames(related.map(link => [link.title, link.column, link.url].join(' ')).join(' '));
+        const sourceTitles = related.map(link => link.title || '').filter(title => /[A-Za-z0-9\u3400-\u9fff]/.test(title) && !/^(?:link|pdf|pptx?|video|slides?|code|here)$/i.test(title));
+        const primary = links[0]?.lesson_ids || [];
+        const ownRowTitle = !lesson || row.entry_lesson_ids?.includes(lesson.id) || primary.includes(lesson.id) || (rowLessons.length > 1 && !primary.length) || (rowLessons.length === 1 && !links.some(link => link.lesson_ids?.length));
+        const aliases = unique([ownRowTitle ? originalTitle : '', ...sourceTitles].filter(Boolean));
+        let kind = options.kind || rowKind;
+        const lessonTitle = lesson?.title || '';
+        if (!options.kind && lesson && kind !== 'announcement') {
+          if (related.some(link => link.role === 'course-information') || /(?:^|-)(?:course-guide|course-rules)(?:-|$)/i.test(lesson.id)) kind = 'course-information';
+          else if (related.some(link => link.role === 'assignment' || /\b(?:Homework|Assignment)\b|作業|功課/i.test([link.title, link.column].join(' ')))) kind = 'assignment';
+          else if (related.some(link => link.role === 'tutorial')) kind = 'tutorial';
+        }
+        const section = options.section || (lesson ? row.lesson_sections?.[lesson.id] || '' : '');
+        const sectionTitle = lesson ? row.lesson_section_titles?.[lesson.id] || '' : '';
+        const shortOriginal = originalTitle.replace(/\s*\(optional\)\s*$/i, '').trim();
+        const genericOriginal = /^(?:example(?:\s*\d+)?|proof(?:\s*\(part\s*[ivx\d]+\))?|review|例題?|複習)$/i.test(shortOriginal);
+        const repeatedTopic = lesson && (sectionsByTopic.get(lesson.id + '\n' + sourceName(row))?.size || 0) > 1;
+        const repeatedBook = lesson && (sectionsByLesson.get(lesson.id)?.size || 0) > 1;
+        const topicTitle = section && ['lecture', 'tutorial', 'supplement'].includes(kind)
+          ? (rowLessons.length === 1 && ownRowTitle
+            ? ((genericOriginal || repeatedTopic) ? sectionTitle : originalTitle)
+            : rowLessons.length > 1 && repeatedBook ? sectionTitle : '') : '';
+        const title = options.title || (kind === 'announcement' ? row.title : topicTitle || lessonTitle || row.title);
+        const rowAssignment = rowKinds.includes('assignment') || kind === 'announcement' ? [row.number, row.title].filter(Boolean).join(' ') : '';
+        const assignmentNumbers = unique([...homeworkNames(rowAssignment), ...sourceNumbers]);
+        const assignmentText = kind === 'assignment' || kind === 'announcement'
+          ? [assignmentNumbers.length ? assignmentNumbers.join(' ') : title, rowAssignment, ...aliases].filter(Boolean).join(' ') : '';
+        return {
+          row, lesson, kind, title,
+          section,
+          url: options.url || '', source: options.source,
+          summary: lesson ? (section ? '' : [originalTitle && originalTitle !== lessonTitle ? '原課列：' + originalTitle : '', lesson.summary].filter(Boolean).join(' · ')) : options.source ? '開啟原始作業' : '',
+          searchText: [title, lessonTitle, sectionTitle, ...(section ? [] : [lesson?.summary, ...(lesson?.keywords || [])]), row.number, row.date, ...aliases, ...assignmentNumbers].filter(Boolean).join(' '),
+          segmentText: [row.number, ...aliases].filter(Boolean).join(' '),
+          assignmentText
+        };
+      };
+      const entries = rowLessons.length ? rowLessons.flatMap(lesson => {
+        const related = links.filter(link => (link.lesson_ids || []).includes(lesson.id));
+        const separate = related.some(link => link.role !== 'assignment')
+          ? related.filter(link => link.role === 'assignment' && link.lesson_sections?.[lesson.id] && link.lesson_sections[lesson.id] !== row.lesson_sections?.[lesson.id]) : [];
+        const result = [describe(lesson, related.filter(link => !separate.includes(link)))];
+        const sections = new Set();
+        for (const link of separate) {
+          const section = link.lesson_sections[lesson.id];
+          if (sections.has(section)) continue;
+          sections.add(section);
+          result.push(describe(lesson, [link], {kind:'assignment', title:link.title, section}));
+        }
+        return result;
+      }) : [describe(null, links)];
+      if (rowKind !== 'assignment' && rowKind !== 'announcement') {
+        for (const link of links.filter(link => link.role === 'assignment' && !(link.lesson_ids || []).length)) {
+          entries.push(describe(null, [link], {kind:'assignment', title:link.title, url:link.url, source:link}));
+        }
+      }
+      return entries;
+    });
+  }
+  function courseEntryMatches(entry, query) {
+    const normalize = value => String(value || '').normalize('NFKC').replace(/\b(?:HW|Homework)\s*(\d+)/gi, (_, number) => 'hw' + Number(number)).replace(/\bChapter\s*(\d+)/gi, (_, number) => 'chapter' + Number(number)).toLocaleLowerCase();
+    const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
+    const text = normalize(entry.searchText);
+    return terms.every(term => {
+      if (/^hw\d+(?:-\d+)?$/.test(term)) return new RegExp('\\b' + term + '(?!\\d)').test(normalize(entry.assignmentText));
+      if (/^chapter\d+$/.test(term)) return new RegExp('\\b' + term + '(?![0-9])').test(text);
+      if (/^\d+(?:-\d+)+$/.test(term)) return new RegExp('(^|[^0-9.-])' + term + '(?![0-9.-])').test(normalize(entry.segmentText ?? entry.searchText));
+      return text.includes(term);
+    });
+  }
+  const compareCourses = (a,b) => getYear(b)-getYear(a) || ({fall:2,spring:1}[b.term]||0)-({fall:2,spring:1}[a.term]||0) || courseName(a).localeCompare(courseName(b));
   function renderCourses(parameters = new URLSearchParams()) {
     renderNavigation('courses'); setBreadcrumbs([{title: '歷年課程'}]);
     document.title = '歷年課程｜李宏毅・學習講義';
@@ -1646,79 +1958,89 @@
     main.innerHTML = `<div class="page discovery-page"><header class="discovery-header"><h1>歷年課程</h1><p>每門課的講義、作業、助教補充與原始教材放在一起。</p></header><form class="filter-bar course-filters" id="course-filter-form"><div><label for="course-family">課系</label><select id="course-family"><option value="">全部課系</option>${families.map(family => `<option value="${esc(family)}">${esc(familyLabels[family] || family)}</option>`).join('')}</select></div><div><label for="course-year">年度</label><select id="course-year"><option value="">全部年度</option>${years.map(year => `<option value="${year}">${year}</option>`).join('')}</select></div><div><label for="course-query">搜尋課程</label><input id="course-query" type="search" placeholder="課名或年度" value="${esc(parameters.get('q') || '')}"></div></form><p class="result-count" id="course-count" role="status"></p><div id="course-results"></div></div>`;
     const family = document.getElementById('course-family'), year = document.getElementById('course-year'), query = document.getElementById('course-query');
     family.value = parameters.get('family') || ''; year.value = parameters.get('year') || '';
+    const filterRevision = renderRevision;
     const update = () => {
+      if (filterRevision !== renderRevision || !query.isConnected) return;
       const terms = query.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
       const filtered = catalog.courses.filter(course => (!family.value || course.family === family.value) && (!year.value || String(getYear(course)) === year.value) && terms.every(term => [courseName(course), course.title].join(' ').toLocaleLowerCase().includes(term)));
       document.getElementById('course-count').textContent = `${filtered.length} 門課程`;
-      document.getElementById('course-results').innerHTML = filtered.length ? families.map(key => {
-        const courses = filtered.filter(course => course.family === key).sort((a,b) => getYear(b)-getYear(a) || String(b.term).localeCompare(String(a.term)));
-        return courses.length ? `<section class="course-family"><h2>${esc(familyLabels[key] || key)}</h2><ul class="course-grid" role="list">${courses.map(course => {
-          const rows = rowsForCourse(course.id); const count = lessonsForRows(rows).length;
-          const assignments = rows.filter(row => categoriesForRow(row).includes('assignment')).length;
-          const tutorials = rows.filter(row => categoriesForRow(row).includes('tutorial')).length;
-          return `<li><a class="course-card" href="${href('course', course.id)}"><div><h3>${course.year || ''}${course.term === 'spring' ? ' 春季' : course.term === 'fall' ? ' 秋季' : ''}</h3>${icon('right')}</div><p>${count} 篇講義</p><span>${assignments} 項作業 · ${tutorials} 項助教補充</span></a></li>`;
-        }).join('')}</ul></section>` : '';
-      }).join('') : '<p class="empty-state">沒有符合這個條件的課程。</p>';
+      const courses = filtered.sort(compareCourses);
+      document.getElementById('course-results').innerHTML = courses.length ? `<ul class="gallery-grid course-gallery" role="list">${courses.map(course => {
+        const rows = rowsForCourse(course.id), lessons = lessonsForRows(rows);
+        const entries = courseEntriesForRows(rows);
+        const assignments = entries.filter(entry => entry.kind === 'assignment').length;
+        const tutorials = entries.filter(entry => entry.kind === 'tutorial').length;
+        return window.LectureGallery.card({id:lessons[0]?.id,title:courseName(course),href:href('course',course.id),heading:2,meta:[`${lessons.length} 篇講義`,assignments ? `${assignments} 項作業` : '',tutorials ? `${tutorials} 項助教補充` : ''].filter(Boolean)});
+      }).join('')}</ul>` : '<p class="empty-state">沒有符合這個條件的課程。</p>';
       const params = new URLSearchParams();
       if (family.value) params.set('family', family.value);
       if (year.value) params.set('year', year.value);
       if (query.value) params.set('q', query.value);
       history.replaceState(null, '', '#/courses' + (params.size ? '?' + params.toString() : ''));
     };
-    let timer;
     family.addEventListener('change', update); year.addEventListener('change', update);
-    query.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(update, 150); });
-    document.getElementById('course-filter-form').addEventListener('submit', event => { event.preventDefault(); clearTimeout(timer); update(); });
+    query.addEventListener('input', () => { clearTimeout(filterTimer); filterTimer = setTimeout(update, 150); });
+    document.getElementById('course-filter-form').addEventListener('submit', event => { event.preventDefault(); clearTimeout(filterTimer); update(); });
     update();
   }
   function renderCourse(id, parameters = new URLSearchParams()) {
     const course = courseById.get(id);
     if (!course) { renderCourses(); return; }
-    const rows = rowsForCourse(id);
+    const rows = rowsForCourse(id), entries = courseEntriesForRows(rows);
     let selectedKind = parameters.get('kind') || '';
     const categories = [['', '全部'], ['lecture', '講課'], ['assignment', '作業'], ['tutorial', '助教補充'], ['supplement', '補充教材'], ['course-information', '課程說明'], ['announcement', '課務公告']];
-    const countKind = key => key ? rows.filter(row => categoriesForRow(row).includes(key)).length : rows.length;
+    const countKind = key => key ? entries.filter(entry => entry.kind === key).length : entries.length;
     const available = categories.filter(([key]) => countKind(key));
     renderNavigation('courses');
     setBreadcrumbs([{title: '歷年課程', url: '#/courses'}, {title: courseName(course)}]);
     document.title = `${courseName(course)}｜李宏毅・學習講義`;
-    main.innerHTML = `<div class="page course-page"><header class="discovery-header"><h1>${esc(courseName(course))}</h1><p>${lessonsForRows(rows).length} 篇講義 · ${rows.length} 項課程內容</p><div class="course-source-links">${external(course.url, '官方課程頁')}<a href="#/sources?type=materials&amp;course=${encodeURIComponent(id)}">投影片與素材 ${icon('right')}</a></div></header><div class="course-kind-filters" aria-label="課程內容篩選">${available.map(([key,label]) => `<button type="button" data-course-kind="${key}" aria-pressed="${key === selectedKind}">${label}<span>${countKind(key)}</span></button>`).join('')}</div><form id="course-row-search" class="course-row-search"><label for="course-row-query">搜尋這門課</label><input id="course-row-query" type="search" value="${esc(parameters.get('q') || '')}" placeholder="課題、HW 或關鍵字"></form><p class="result-count" id="course-row-count" role="status"></p><div id="course-rows"></div></div>`;
-    const query = document.getElementById('course-row-query');
-    const rowKind = row => ['announcement', 'assignment', 'tutorial', 'course-information', 'lecture', 'supplement'].find(kind => categoriesForRow(row).includes(kind)) || 'supplement';
+    main.innerHTML = `<div class="page course-page"><header class="discovery-header"><h1>${esc(courseName(course))}</h1></header><div class="course-kind-filters" aria-label="課程內容篩選">${available.map(([key,label]) => `<button type="button" data-course-kind="${key}" aria-pressed="${key === selectedKind}">${label}<span>${countKind(key)}</span></button>`).join('')}</div><form id="course-row-search" class="course-row-search"><select id="course-kind-select" class="course-kind-select" aria-label="課程內容篩選">${available.map(([key,label]) => `<option value="${key}">${label} ${countKind(key)}</option>`).join('')}</select><label for="course-row-query">搜尋這門課</label><input id="course-row-query" type="search" value="${esc(parameters.get('q') || '')}" placeholder="課題、HW 或關鍵字"></form><div class="course-results-bar"><p class="result-count" id="course-row-count" role="status"></p><details class="course-sources"><summary>來源</summary><div class="course-source-links">${external(course.url, '官方課程頁')}<a href="#/sources?type=materials&amp;course=${encodeURIComponent(id)}">投影片與素材 ${icon('right')}</a></div></details></div><div id="course-rows"></div></div>`;
+    const query = document.getElementById('course-row-query'), kindSelect = document.getElementById('course-kind-select');
+    const filterRevision = renderRevision;
     const update = () => {
-      const terms = query.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-      const filtered = rows.filter(row => (!selectedKind || categoriesForRow(row).includes(selectedKind)) && terms.every(term => [row.title, row.number, row.section, ...lessonsForRows([row]).map(lesson => lesson.title)].join(' ').toLocaleLowerCase().includes(term)));
-      document.getElementById('course-row-count').textContent = `${filtered.length} 項課程內容`;
+      if (filterRevision !== renderRevision || !query.isConnected) return;
+      const filtered = entries.filter(entry => (!selectedKind || entry.kind === selectedKind) && courseEntryMatches(entry, query.value));
       document.querySelectorAll('[data-course-kind]').forEach(button => button.setAttribute('aria-pressed', button.dataset.courseKind === selectedKind));
-      const groups = selectedKind ? [[selectedKind, categories.find(([key]) => key === selectedKind)?.[1] || '課程內容']] : categories.slice(1);
-      document.getElementById('course-rows').innerHTML = filtered.length ? groups.map(([key,label]) => {
-        const group = selectedKind ? filtered : filtered.filter(row => rowKind(row) === key);
-        return group.length ? `<section class="course-section"><h2>${label}</h2><ol class="course-row-list">${group.map((row,index) => {
-          const rowLessons = lessonsForRows([row]);
-          const links = unique((row.links || []).map(link => link.url)).filter(Boolean).map(url => (row.links || []).find(link => link.url === url));
-          return `<li><article><div class="course-row-heading"><span class="course-row-number">${esc(row.number || String(index + 1).padStart(2, '0'))}</span><div><h3>${esc(row.title)}</h3>${row.date ? `<p class="course-row-date">${esc(row.date)}</p>` : ''}</div></div>${rowLessons.length ? `<ul class="course-lesson-links">${rowLessons.map(lesson => `<li><a href="${lessonHref(lesson.id, '', row.lesson_sections?.[lesson.id] || '')}"><span>${esc(lesson.title)}</span>${state.completed[lesson.id] ? `<span class="complete-check" aria-label="已讀完">${icon('check')}</span>` : icon('right')}</a></li>`).join('')}</ul>` : `<p class="course-awaiting">${row.status === 'complete' ? '資料已收錄' : row.status === 'blocked' ? '待補原始教材' : '講義整理中'}</p>`}${links.length ? `<details class="course-originals"><summary>原始教材 <span>${links.length}</span></summary><ul>${links.map(link => `<li>${external(link.url, link.title || link.kind || '來源')}</li>`).join('')}</ul></details>` : ''}</article></li>`;
-        }).join('')}</ol></section>` : '';
-      }).join('') : '<p class="empty-state">沒有符合這個條件的課程內容。</p>';
+      kindSelect.value = selectedKind;
+      const listed = new Set();
+      const cards = filtered.map(entry => {
+        const {row, lesson, title, summary, kind} = entry;
+        const category = categories.find(([key]) => key === kind)?.[1];
+        if (lesson) {
+          listed.add(lesson.id);
+          return window.LectureGallery.card({
+            id:lesson.id,title,summary,
+            href:lessonHref(lesson.id,'',entry.section||''),
+            heading:2,query:query.value.trim(),badge:state.completed[lesson.id]?'已讀':'',
+            meta:[category,!entry.section && lesson.minutes ? `約 ${lesson.minutes} 分鐘` : '',row.number ? `原課 ${row.number}` : '',row.date].filter(Boolean)
+          });
+        }
+        const links = (row.links || []).filter(link => link.url);
+        const activity = !entry.source && row.status === 'blocked';
+        const url = activity ? 'docs/source-gaps.html#item-' + encodeURIComponent(row.id) : entry.url || links[0]?.url || course.url;
+        const cover = window.LectureGallery.sourceCover(entry.source || row);
+        return `<li class="gallery-item"><article class="gallery-card">${window.LectureGallery.coverMarkup(cover,{href:url,title})}<div class="gallery-body"><h2 class="gallery-title"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(title)}</a></h2><p class="gallery-summary">${activity ? '查看活動紀錄' : summary || (row.status==='complete'?'開啟原始教材':row.status==='blocked'?'待補原始教材':'講義整理中')}</p><div class="gallery-meta">${[category,row.number,row.date].filter(Boolean).map(text=>`<span>${esc(text)}</span>`).join('')}</div></div></article></li>`;
+      });
+      document.getElementById('course-row-count').textContent = `${listed.size} 篇講義 · ${filtered.length} 個課程入口`;
+      document.getElementById('course-rows').innerHTML = cards.length ? `<ul class="gallery-grid course-row-gallery" aria-label="課程講義">${cards.join('')}</ul>` : '<p class="empty-state">沒有符合這個條件的課程內容。</p>';
       const params = new URLSearchParams();
       if (selectedKind) params.set('kind', selectedKind);
       if (query.value) params.set('q', query.value);
       history.replaceState(null, '', href('course', id) + (params.size ? '?' + params.toString() : ''));
     };
-    let timer;
     document.querySelectorAll('[data-course-kind]').forEach(button => button.addEventListener('click', () => { selectedKind = button.dataset.courseKind; update(); }));
-    query.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(update, 150); });
-    document.getElementById('course-row-search').addEventListener('submit', event => { event.preventDefault(); clearTimeout(timer); update(); });
+    kindSelect.addEventListener('change', () => { selectedKind = kindSelect.value; update(); });
+    query.addEventListener('input', () => { clearTimeout(filterTimer); filterTimer = setTimeout(update, 150); });
+    document.getElementById('course-row-search').addEventListener('submit', event => { event.preventDefault(); clearTimeout(filterTimer); update(); });
     update();
   }
 
   let sourceView = {type: 'videos', year: '', course: '', query: '', limit: 80};
   function renderSources(parameters = new URLSearchParams()) {
-    for (const key of ['type', 'year', 'course']) if (parameters.has(key)) sourceView[key] = parameters.get(key);
-    if (parameters.has('q')) sourceView.query = parameters.get('q');
-    sourceView.limit = 80;
+    sourceView = {type:['videos','materials','courses'].includes(parameters.get('type')) ? parameters.get('type') : 'videos',year:parameters.get('year') || '',course:parameters.get('course') || '',query:parameters.get('q') || '',limit:80};
     renderNavigation('sources'); setBreadcrumbs([{title: '來源'}]);
     const years = unique((catalog.courses || []).map(course => getYear(course)).filter(Boolean)).sort((a, b) => b - a);
-    main.innerHTML = `<div class="page"><div class="section-topline"><h1>來源</h1><span class="count">${format((catalog.courses || []).length)} 門課程</span></div><div class="filter-bar"><label>類型<select id="source-type"><option value="videos">影片</option><option value="materials">投影片與素材</option><option value="courses">課程</option></select></label><label>年度<select id="source-year"><option value="">全部年度</option>${years.map(year => `<option value="${year}">${year}</option>`).join('')}</select></label><label>課程<select id="source-course"><option value="">全部課程</option>${(catalog.courses || []).map(course => `<option value="${esc(course.id)}">${esc(course.title || course.id)}</option>`).join('')}</select></label><label>搜尋來源<input id="source-query" type="search" placeholder="名稱或關鍵字…" value="${esc(sourceView.query)}"></label></div><div id="source-results"></div><details class="scope-details"><summary>收錄範圍與整理進度</summary><p>已收錄 ${production.summary?.total || (catalog.videos || []).length} 支影片、${(catalog.materials || []).length} 份素材；${ready.length} 篇主題講義可閱讀。</p><div id="source-scope"></div></details></div>`;
+    main.innerHTML = `<div class="page"><div class="section-topline"><h1>來源</h1><span class="count">${format((catalog.courses || []).length)} 門課程</span></div><div class="filter-bar"><label>類型<select id="source-type"><option value="videos">影片</option><option value="materials">投影片與素材</option><option value="courses">課程</option></select></label><label>年度<select id="source-year"><option value="">全部年度</option>${years.map(year => `<option value="${year}">${year}</option>`).join('')}</select></label><label>課程<select id="source-course"><option value="">全部課程</option>${[...(catalog.courses || [])].sort(compareCourses).map(course => `<option value="${esc(course.id)}">${esc(course.title || course.id)}</option>`).join('')}</select></label><label>搜尋來源<input id="source-query" type="search" placeholder="名稱或關鍵字…" value="${esc(sourceView.query)}"></label></div><div id="source-results"></div><details class="scope-details"><summary>收錄範圍與整理進度</summary><p>已收錄 ${production.summary?.total || (catalog.videos || []).length} 支影片、${(catalog.materials || []).length} 份素材；${ready.length} 篇主題講義可閱讀。</p><div id="source-scope"></div></details></div>`;
     document.getElementById('source-type').value = sourceView.type;
     document.getElementById('source-year').value = sourceView.year;
     document.getElementById('source-course').value = sourceView.course;
@@ -1743,6 +2065,11 @@
     }
     updateSourceResults();
   }
+  function sourceFormat(source) {
+    const labels = {pdf:'PDF',ppt:'PPT',pptx:'PPTX',ipynb:'Notebook',notebook:'Notebook','google-slides':'Google Slides','google-doc':'Google Docs',zip:'ZIP'};
+    const extension = ((source.url || source.local_path || '').match(/\.(pdf|pptx?|ipynb|zip)(?:[?#]|$)/i) || [])[1]?.toLowerCase();
+    return labels[extension] || labels[source.kind] || labels[source.type] || (/^https?:\/\/colab\.research\.google\.com\//i.test(source.url || '') ? 'Notebook' : '');
+  }
   function updateSourceResults() {
     let sources = sourceView.type === 'videos' ? [...(catalog.videos || []), ...(catalog.legacy_videos || [])] : catalog[sourceView.type] || [];
     const query = sourceView.query.trim().toLocaleLowerCase();
@@ -1753,14 +2080,21 @@
       if (!query) return true;
       return [source.display_title, source.title, source.video_id, source.url, ...courses.map(course => course.title)].join(' ').toLocaleLowerCase().includes(query);
     });
+    if (sourceView.type === 'courses') sources.sort(compareCourses);
     const target = document.getElementById('source-results');
-    target.innerHTML = `<p class="result-count">${format(sources.length)} 筆</p><ul class="source-list">${sources.slice(0, sourceView.limit).map(source => {
-      const courses = sourceView.type === 'courses' ? [] : sourceCourses(source);
-      const lessonsForSource = (source.lesson_ids || []).map(id => byId.get(id)).filter(Boolean);
-      const url = source.url || (source.video_id ? `https://www.youtube.com/watch?v=${source.video_id}` : '');
-      return `<li>${url ? `<a class="source-title" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(source.display_title || source.title || source.video_id || source.id)} ${icon('external')}</a>` : `<span class="source-title">${esc(source.display_title || source.title || source.id)}</span>`}<div class="source-details">${source.year ? `<span>${esc(source.year)}</span>` : ''}${courses.length ? `<span class="source-courses">${esc(courses.map(course => course.title || course.id).join('／'))}</span>` : ''}${source.page_count ? `<span>${source.page_count} 頁</span>` : ''}</div>${source.local_path || lessonsForSource.length ? `<div class="source-actions">${source.local_path ? `<a href="${esc(source.local_path)}" target="_blank" rel="noopener">本機檔案</a>` : ''}${lessonsForSource.map(lesson => `<a href="${href('lesson', lesson.id)}">${esc(lesson.title)}</a>`).join('')}</div>` : ''}</li>`;
-    }).join('')}</ul>${sources.length > sourceView.limit ? '<button class="more-button" id="more-sources">顯示更多</button>' : ''}${sources.length ? '' : '<p class="empty-state">沒有相符來源。</p>'}`;
+    target.innerHTML = `<p class="result-count">${format(sources.length)} 筆</p><ul class="gallery-grid source-gallery">${sources.slice(0,sourceView.limit).map(source=>{
+      const courses=sourceView.type==='courses'?[source]:sourceCourses(source);
+      const related=sourceView.type==='courses' ? lessonsForRows(rowsForCourse(source.id)) : (source.lesson_ids||[]).map(id=>byId.get(id)).filter(Boolean);
+      const cover=window.LectureGallery.sourceCover(source,related);
+      const pageCount=source.page_count||source.pages||(typeof source.slides==='number'?source.slides:0);
+      const url=sourceView.type==='courses'?href('course',source.id):(source.url||(source.video_id?`https://www.youtube.com/watch?v=${source.video_id}`:source.local_path||(related[0] ? lessonHref(related[0].id) : '')));
+      const title=source.display_title||source.title||source.video_id||source.id;
+      return `<li class="gallery-item"><article class="gallery-card source-card">${window.LectureGallery.coverMarkup(cover,{href:url,title})}<div class="gallery-body"><h2 class="gallery-title">${url?`<a href="${esc(url)}"${url.startsWith('http')?' target="_blank" rel="noopener noreferrer"':''}>${esc(title)}</a>`:esc(title)}</h2><div class="gallery-meta">${[sourceFormat(source),source.year,pageCount?pageCount+' 頁':'',courses.map(course=>courseName(course)).join('／')].filter(Boolean).map(text=>`<span>${esc(text)}</span>`).join('')}</div>${source.local_path?`<div class="source-actions"><a href="${esc(source.local_path)}" target="_blank" rel="noopener">本機檔案</a></div>`:''}${related.length?`<details class="source-related"><summary>相關講義 ${related.length}</summary><ul class="gallery-grid">${related.map(lesson=>window.LectureGallery.card({id:lesson.id,title:lesson.title,href:lessonHref(lesson.id),heading:3})).join('')}</ul></details>`:''}</div></article></li>`;
+    }).join('')}</ul>${sources.length>sourceView.limit?'<button class="more-button" id="more-sources">顯示更多</button>':''}${sources.length?'':'<p class="empty-state">沒有相符來源。</p>'}`;
     document.getElementById('more-sources')?.addEventListener('click', () => { sourceView.limit += 80; updateSourceResults(); });
+    const parameters = new URLSearchParams();
+    for (const key of ['type','year','course','query']) if (sourceView[key] && !(key==='type' && sourceView.type==='videos')) parameters.set(key==='query'?'q':key,sourceView[key]);
+    history.replaceState(null, '', '#/sources'+(parameters.size?'?'+parameters.toString():''));
   }
 
   const progressLabels = {complete: '圖文完成', partial: '部分整理', in_progress: '製作中', pending: '未製作', blocked: '素材待補'};
@@ -1861,7 +2195,7 @@
     const course = courseById.get(progressView.course);
     const target = document.getElementById('production-results');
     target.innerHTML = '<div class="production-results-top"><p class="result-count">' + format(filtered.length) + (progressView.mode === 'videos' ? ' 支影片' : ' 項內容') + '</p>' + (course?.url ? external(course.url, '官方課程頁') : '') + '</div>' +
-      '<ol class="production-list">' + filtered.slice(0, progressView.limit).map(row => progressRow(row)).join('') + '</ol>' +
+      '<ul class="gallery-grid production-gallery" aria-label="製作項目">' + filtered.slice(0, progressView.limit).map(row => progressRow(row)).join('') + '</ul>' +
       (filtered.length > progressView.limit ? '<button class="more-button" id="more-production">顯示更多（剩 ' + format(filtered.length - progressView.limit) + '）</button>' : '') +
       (filtered.length ? '' : '<p class="empty-state">' + (progressView.mode === 'items' && !(production.items || []).length ? '課程目錄尚未建置。' : '沒有符合篩選的項目。') + '</p>');
     document.getElementById('more-production')?.addEventListener('click', () => { progressView.limit += 60; updateProgressResults(); });
@@ -1890,81 +2224,448 @@
         (row.note ? '<p>' + esc(row.note) + '</p>' : '') +
         (row.remaining?.length ? '<p class="production-next">' + esc(row.remaining.join('；')) + '</p>' : '');
     }
-    return '<li class="production-row" data-production-id="' + esc(row.id) + '"><div class="production-row-head"><h2>' + esc(row.title) + '</h2><span class="production-status is-' + esc(row.status) + '">' + esc(progressLabels[row.status] || row.status) + '</span></div>' +
+    const url = availableLessons[0] ? lessonHref(availableLessons[0].id,'',row.lesson_sections?.[availableLessons[0].id] || '') : row.url || row.links?.find(link=>link.url)?.url || '';
+    const cover = window.LectureGallery.sourceCover(row,availableLessons);
+    return '<li class="gallery-item" data-production-id="' + esc(row.id) + '"><article class="gallery-card production-card">' + window.LectureGallery.coverMarkup(cover,{href:url,title}) + '<div class="gallery-body"><div class="production-row-head"><h2 class="gallery-title">' + (url ? '<a href="' + esc(url) + '"' + (/^https?:/.test(url) ? ' target="_blank" rel="noopener noreferrer"' : '') + '>' + esc(row.title) + '</a>' : esc(row.title)) + '</h2><span class="production-status is-' + esc(row.status) + '">' + esc(progressLabels[row.status] || row.status) + '</span></div>' +
       '<div class="production-row-meta"><span>' + esc(category) + '</span>' + (courses.length ? courses.map(course => '<a href="' + esc(progressUrl({course: course.id, year: '', query: ''})) + '">' + esc(course.title) + '</a>').join('') : '<span>頻道其他影片</span>') + '</div>' +
       (actions.length ? '<div class="production-row-actions">' + actions.join('') + '</div>' : '') +
-      (details ? '<details class="production-row-details"><summary>' + (item ? '教材與連結' : '素材與待補內容') + '</summary>' + details + '</details>' : '') + '</li>';
+      (details ? '<details class="production-row-details"><summary>' + (item ? '教材與連結' : '素材與待補內容') + '</summary>' + details + '</details>' : '') + '</div></article></li>';
   }
 
-  function renderNotes() {
-    renderNavigation('notes'); setBreadcrumbs([{title: '我的筆記'}]);
-    const notes = lessons.filter(lesson => String(state.notes[lesson.id] || '').trim());
-    main.innerHTML = `<div class="page"><h1>我的筆記</h1><div class="notes-toolbar"><button id="export-notes">匯出筆記與進度</button><button id="import-notes">匯入</button><input class="sr-only" id="notes-file" type="file" accept=".json,application/json" aria-label="選擇筆記檔案"></div>${notes.length ? `<ul class="notes-list">${notes.map(lesson => `<li><h2><a href="${href('lesson', lesson.id)}">${esc(lesson.title)}</a></h2><p>${esc(state.notes[lesson.id])}</p></li>`).join('')}</ul>` : '<p class="empty-state">還沒有筆記。每篇講義底部都可以書寫。</p>'}</div>`;
-    document.getElementById('export-notes').addEventListener('click', () => {
-      const blob = new Blob([JSON.stringify({version: 1, exportedAt: new Date().toISOString(), ...state}, null, 2)], {type: 'application/json'});
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a'); link.href = url; link.download = `hylee-notes-${new Date().toISOString().slice(0, 10)}.json`; link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+  function sectionHtml(section, unit) {
+    const fragment=unit?.sectionFragments?.find(fragment=>fragment.sectionId===section.id);
+    if(fragment)return fragment.html;
+    const range=unit?.sectionRanges?.find(range=>range.sectionId===section.id);
+    if(!range)return section.html||'';
+    const template=document.createElement('template');template.innerHTML=section.html||'';
+    const nodes=Array.from(template.content.childNodes).filter(node=>node.nodeType===1||(node.nodeType===3&&node.textContent.trim()));
+    const output=document.createElement('div');
+    for(const node of nodes.slice(range.start,range.end))output.appendChild(node.cloneNode(true));
+    return output.innerHTML;
+  }
+  function masteryText(lesson, unitId = currentLesson?.id === lesson.id ? currentUnitId : '') {
+    const unit = unitId && engine.unitsFor(lesson).find(item => item.id === unitId);
+    const scoped = unit ? {...lesson, exercises: unit.exerciseIndices.map(index => lesson.exercises?.[index]).filter(Boolean)} : lesson;
+    const summary = unit && !scoped.exercises.length
+      ? {total: 0, answered: 0, correct: 0, mastered: 0}
+      : engine.lessonMastery(state, scoped);
+    return `${unit ? '本單元' : '全篇'}已答 ${summary.answered}/${summary.total} · 最近答對 ${summary.correct} · 跨日答對 ${summary.mastered}`;
+  }
+  function mathIn(root) {
+    if (window.renderMathInElement) window.renderMathInElement(root, {
+      delimiters: [{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},{left:'\\(',right:'\\)',display:false}],
+      throwOnError:false, strict:'ignore'
     });
-    const fileInput = document.getElementById('notes-file');
-    document.getElementById('import-notes').addEventListener('click', () => fileInput.click());
-    fileInput.addEventListener('change', async () => {
-      const file = fileInput.files[0];
-      if (!file) return;
+    focusScrollableContent(root);
+  }
+  function answerMarkup(lesson, exercise, record) {
+    if (!record) return '';
+    const explanation = exercise.option_explanations?.[Number(record.selected)] || exercise.explanation || '';
+    const sectionId = exercise.section_id || exercise.section || '';
+    const validSection = lesson.sections?.some(section => section.id === sectionId);
+    const unit = currentLesson?.id === lesson.id && currentUnitId && engine.unitsFor(lesson).find(item => item.id === currentUnitId);
+    const targetSection = unit && !unit.sectionIds.includes(sectionId) ? '' : sectionId;
+    const readingHref = unit ? unitHref(lesson.id,unit.id,currentRouteId,targetSection) : lessonHref(lesson.id,currentRouteId,sectionId);
+    return `<div class="quiz-feedback ${record.correct ? 'correct' : 'incorrect'}"><p><strong>${record.correct ? '答對了。' : `正確答案：${esc(exercise.options[exercise.answer])}。`}</strong> ${esc(explanation).replace(/\r?\n/g,'<br>')}</p>${validSection ? `<a href="${readingHref}"${targetSection ? ` data-scroll="${esc(targetSection)}"` : ''}>${unit && !targetSection ? '回到本單元' : '回到相關段落'}</a>` : ''}</div><p class="quiz-saved">已作答 ${record.history.length} 次 · 下次複習 ${esc(record.due)}</p>`;
+  }
+  function quizHistoryItems(exercise, record) {
+    return record.history.slice(-8).reverse().map(attempt => `<li>${displayDate(attempt.at)} · ${attempt.correct ? '答對' : '答錯'} · ${esc(exercise.options[attempt.selected])}</li>`).join('');
+  }
+  function renderQuizRecord(container, lesson, exercise, record, saved = true) {
+    const pending = container.dataset.quizPending === 'true';
+    if (!pending) container.querySelectorAll('.quiz-options input').forEach(input => {
+      input.checked = record?.selected === Number(input.value);
+    });
+    const answer = container.querySelector('.quiz-answer');
+    answer.innerHTML = pending ? '' : answerMarkup(lesson,exercise,record) + (saved ? '' : '<p class="save-error">本次尚未儲存，請到我的筆記匯出。</p>');
+    container.querySelector('[data-check-quiz]').textContent = record && !pending ? '再次作答' : '送出答案';
+    let history = container.querySelector('.quiz-history');
+    if (record) {
+      if (!history) {
+        container.insertAdjacentHTML('beforeend','<details class="quiz-history"><summary></summary><ol></ol></details>');
+        history = container.querySelector('.quiz-history');
+      }
+      history.querySelector('summary').textContent = `作答紀錄（${record.history.length} 次）`;
+      history.querySelector('ol').innerHTML = quizHistoryItems(exercise,record);
+    } else if (history) history.remove();
+    if (record && !pending) mathIn(answer);
+  }
+  function syncQuizUI(previousAttempts) {
+    if (!currentLesson) return;
+    main.querySelectorAll('.quiz[data-quiz]').forEach(container => {
+      const exercise = currentLesson.exercises?.[Number(container.dataset.quiz)];
+      if (!exercise) return;
+      const key = engine.quizKey(currentLesson.id,exercise), record = state.attempts[key];
+      if (JSON.stringify(previousAttempts[key]) !== JSON.stringify(record)) renderQuizRecord(container,currentLesson,exercise,record);
+    });
+    main.querySelectorAll('[data-mastery-stat]').forEach(element => element.textContent = masteryText(currentLesson));
+  }
+  function practiceLesson(preferredId = state.lastLesson) {
+    const preferred = byId.get(preferredId);
+    const available = lesson => lesson && (Array.isArray(lesson.exercises) ? lesson.exercises.length > 0 : lesson.exerciseCount > 0);
+    if (available(preferred)) return preferred;
+    return [...(preferred?.related || []), ...(preferred?.prerequisites || [])].map(id => byId.get(id)).find(available)
+      || (preferred && ready.find(lesson => subjectOf(lesson) === subjectOf(preferred) && available(lesson)))
+      || coreLessons(state.preferences.route || 'foundations').find(available)
+      || ready.find(available);
+  }
+  function quizOptionOrder(lesson, exercise) {
+    const key = engine.quizKey(lesson.id, exercise);
+    const attempt = engine.day() + ':' + (state.attempts[key]?.history.length || 0);
+    const storageId = 'hylee-quiz-order:' + key;
+    let previous;
+    try { previous = JSON.parse(sessionStorage.getItem(storageId) || 'null'); } catch {}
+    if (previous?.attempt === attempt && previous.order?.length === exercise.options.length) return previous.order;
+    const order = exercise.options.map((_, index) => index);
+    for (let index = order.length - 1; index > 0; index--) {
+      const swap = Math.floor(Math.random() * (index + 1));
+      [order[index], order[swap]] = [order[swap], order[index]];
+    }
+    if (order.length > 1 && previous?.order?.every((value, index) => value === order[index])) order.push(order.shift());
+    try { sessionStorage.setItem(storageId, JSON.stringify({attempt, order})); } catch {}
+    return order;
+  }
+  function quizMarkup(lesson, index, fresh = false, standalone = false, number = index + 1) {
+    const exercise = lesson.exercises[index];
+    if (!exercise || !Array.isArray(exercise.options)) return '';
+    const record = state.attempts[engine.quizKey(lesson.id, exercise)];
+    return `<div class="quiz" data-quiz="${index}" role="group" aria-labelledby="quiz-question-${index}"><${standalone ? 'h1' : 'h3'} id="quiz-question-${index}"${standalone ? ' class="practice-question"' : ''}>${number}. ${esc(exercise.question)}</${standalone ? 'h1' : 'h3'}><div class="quiz-options">${quizOptionOrder(lesson,exercise).map(i => `<label><input type="radio" name="quiz-${index}" value="${i}"${!fresh && record?.selected === i ? ' checked' : ''}><span>${esc(exercise.options[i])}</span></label>`).join('')}</div><button data-check-quiz="${index}">${record && !fresh ? '再次作答' : '送出答案'}</button><div class="quiz-answer" aria-live="polite">${!fresh ? answerMarkup(lesson,exercise,record) : ''}</div>${record ? `<details class="quiz-history"><summary>作答紀錄（${record.history.length} 次）</summary><ol>${quizHistoryItems(exercise,record)}</ol></details>` : ''}</div>`;
+  }
+  function installReaderTools(lesson, units, activeUnit) {
+    const header = main.querySelector('.reader-header');
+    const practice = practiceLesson(lesson.id);
+    const practiceIndices = activeUnit ? activeUnit.exerciseIndices : (lesson.exercises || []).map((_,index) => index);
+    const primarySources = sourceLinks(lesson);
+    const sectionTitles=new Set((lesson.sections||[]).map(section=>section.title));
+    const objectives=(activeUnit ? activeUnit.objectives||[] : lesson.learning_objectives||[])
+      .filter(objective=>objective!==activeUnit?.title&&!sectionTitles.has(objective));
+    header.querySelector('.reading-meta').innerHTML = `${lesson.origin === 'original-extension' ? '<span>原創延伸講義</span>' : ''}<span>${activeUnit ? `本單元約 ${activeUnit.minutes} 分鐘` : `全文約 ${lesson.minutes} 分鐘`}</span><span>${esc(lesson.level || '')}</span><span data-mastery-stat>${masteryText(lesson)}</span>${primarySources ? `<details class="reader-sources"><summary>原始教材</summary><div class="source-links">${primarySources}</div></details>` : ''}`;
+    header.insertAdjacentHTML('beforeend', `<div class="unit-toolbar"><label class="sr-only" for="unit-select">閱讀單元</label><select id="unit-select"><option value="">完整講義 · ${units.length} 個單元</option>${units.map((unit,index) => `<option value="${esc(unit.id)}"${activeUnit?.id === unit.id ? ' selected' : ''}>${index+1}/${units.length} ${esc(unit.title)} · ${unit.minutes} 分${engine.unitDone(state,lesson.id,unit.id) ? ' ✓' : ''}</option>`).join('')}</select>${activeUnit ? `<a href="${lessonHref(lesson.id,currentRouteId,activeUnit.sectionIds[0] || '')}">完整講義</a>` : units.length ? `<a href="${unitHref(lesson.id,(units.find(unit=>!engine.unitDone(state,lesson.id,unit.id))||units[0]).id,currentRouteId)}">分次閱讀</a>` : ''}${practiceIndices.length ? `<a href="${practiceHref(lesson.id,practiceIndices[0],'new',{unitId:activeUnit?.id || '',routeId:currentRouteId})}">練習</a>` : activeUnit ? '<span>本單元為閱讀活動</span>' : `<span>本篇為心得活動</span>${practice ? `<a href="${practiceHref(practice.id,0,'new')}" title="${esc(practice.title)}">相關練習</a>` : ''}`}</div>${objectives.length ? `<ul class="unit-objectives">${objectives.map(objective=>`<li>${esc(objective)}</li>`).join('')}</ul>` : ''}`);
+    if(activeUnit?.taskHtml)header.insertAdjacentHTML('afterend',`<div class="unit-task">${activeUnit.taskHtml}</div>`);
+    document.getElementById('unit-select').addEventListener('change', event => {
+      location.hash = event.target.value ? unitHref(lesson.id,event.target.value,currentRouteId) : lessonHref(lesson.id,currentRouteId);
+    });
+    state.sectionLabels = state.sectionLabels || {};
+    for (const section of main.querySelectorAll('.reader > section[data-section]:not(#section-exercises)')) {
+      const id = section.dataset.section;
+      const title = section.querySelector('h2');
+      if (!title) continue;
+      state.sectionLabels[engine.sectionKey(lesson.id,id)] = title.textContent;
+      const heading = document.createElement('div'); heading.className = 'section-heading';
+      title.before(heading); heading.appendChild(title);
+      const key = engine.sectionKey(lesson.id,id);
+      const active = state.bookmarks[key]?.active;
+      const note = state.sectionNotes[key] || '';
+      heading.insertAdjacentHTML('beforeend', `<div class="section-tools"><button data-bookmark="${esc(id)}" aria-label="${active ? '取消書籤' : '加入書籤'}：${esc(title.textContent)}" aria-pressed="${Boolean(active)}" title="段落書籤">${active ? '★' : '☆'}</button><button data-section-note="${esc(id)}" aria-expanded="${Boolean(note)}" aria-controls="note-${esc(id)}">筆記${note ? ' •' : ''}</button></div>`);
+      const content = document.createElement('div'); content.className='section-content';
+      while (heading.nextSibling) content.appendChild(heading.nextSibling);
+      section.appendChild(content);
+      section.insertAdjacentHTML('beforeend', `<div class="section-note" id="note-${esc(id)}"${note ? '' : ' hidden'}><label for="note-text-${esc(id)}">${esc(title.textContent)} — 我的筆記</label><textarea id="note-text-${esc(id)}" data-note-section="${esc(id)}" placeholder="寫下這一段的理解或問題…">${esc(note)}</textarea><span class="note-status" role="status"></span></div>`);
+      applyHighlights(content,(state.highlights[key]||[]).filter(quote=>!quote.deleted));
+    }
+    main.insertAdjacentHTML('beforeend','<button id="save-highlight" class="selection-action" hidden>標記選取文字</button>');
+    document.getElementById('save-highlight').addEventListener('pointerdown', event=>event.preventDefault());
+    if (activeUnit) {
+      const next = units[units.findIndex(unit=>unit.id===activeUnit.id)+1];
+      const pager = main.querySelector('.lesson-pagination');
+      pager.setAttribute('aria-label','下一個閱讀單元');
+      pager.innerHTML = next ? window.LectureGallery.list([lessonCard(lesson,currentRouteId,{title:next.title,summary:(next.objectives||[]).join('；'),href:unitHref(lesson.id,next.id,currentRouteId),heading:3,badge:'下一單元',meta:[`約 ${next.minutes} 分鐘`]})],{label:'下一個閱讀單元',className:'reader-gallery'}) : '';
+    }
+    main.querySelectorAll('.quiz-answer').forEach(mathIn);
+  }
+  function applyHighlights(root, quotes) {
+    for (const quote of quotes) {
+      if(!quote.text)continue;
+      const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{acceptNode(node){return node.parentElement.closest('mark,script,style,textarea,.katex,.section-tools')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT;}});
+      const nodes=[];let text='',node,lastBlock=null;
+      while((node=walker.nextNode())) {
+        const block=node.parentElement.closest('p,li,div,h1,h2,h3,h4,h5,h6,td,th,pre,blockquote,figcaption,summary');
+        if(lastBlock&&block!==lastBlock&&text&&!/\s$/.test(text))text+=' ';
+        nodes.push({node,start:text.length,end:text.length+node.textContent.length});text+=node.textContent;lastBlock=block;
+      }
+      let normalized='';const positions=[];
+      for(let index=0;index<text.length;index++) {
+        const character=/\s/.test(text[index])?' ':text[index];
+        if(character===' '&&normalized.endsWith(' '))continue;
+        normalized+=character;positions.push(index);
+      }
+      const needle=quote.text.replace(/\s+/g,' ').trim(),at=normalized.indexOf(needle);
+      if(at<0)continue;
+      const start=positions[at],end=positions[at+needle.length-1]+1;
+      for(const item of nodes.filter(item=>item.end>start&&item.start<end).reverse()) {
+        const from=Math.max(0,start-item.start),to=Math.min(item.node.textContent.length,end-item.start);
+        if(from>=to)continue;
+        const range=document.createRange();range.setStart(item.node,from);range.setEnd(item.node,to);
+        const mark=document.createElement('mark');mark.className='saved-highlight';mark.title='已存到我的筆記';range.surroundContents(mark);
+      }
+    }
+  }
+  function selectedQuote() {
+    if (!isReading || !currentLesson) return null;
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+    const range=selection.getRangeAt(0), start=range.startContainer.nodeType===3?range.startContainer.parentElement:range.startContainer;
+    const end=range.endContainer.nodeType===3?range.endContainer.parentElement:range.endContainer;
+    const section=start.closest?.('section[data-section]');
+    if (!section || section.dataset.section === 'exercises' || section !== end.closest?.('section[data-section]') || !start.closest('.section-content') || !end.closest('.section-content')) return null;
+    const text=selection.toString().trim();
+    return text ? {lessonId:currentLesson.id,sectionId:section.dataset.section,text,range:range.cloneRange()} : null;
+  }
+  function reviewRecords(view='due') {
+    const records=Object.values(state.attempts).filter(record=>byId.has(record.lessonId));
+    if(view==='due') return engine.dueReviews(state,lessons);
+    if(view==='weak') return records.filter(record=>!record.correct).sort((a,b)=>b.lastAnsweredAt.localeCompare(a.lastAnsweredAt));
+    return records.sort((a,b)=>b.lastAnsweredAt.localeCompare(a.lastAnsweredAt));
+  }
+  async function renderReview(parameters = new URLSearchParams()) {
+    const revision = renderRevision, expected = location.hash;
+    const lesson = practiceLesson();
+    if (lesson && !Array.isArray(lesson.exercises)) main.innerHTML = '<div class="page"><h1>練習與複習</h1><p role="status">準備練習題…</p></div>';
+    await Promise.all([lesson ? ensureLesson(lesson.id) : Promise.resolve(), ensureMath()]);
+    if (revision !== renderRevision || location.hash !== expected) return;
+    renderNavigation('review'); setBreadcrumbs([{title:'練習與複習'}]);
+    const view=['due','weak','all'].includes(parameters.get('view')) ? parameters.get('view') : 'due';
+    const records=reviewRecords(view), all=reviewRecords('all'), due=reviewRecords('due'), weak=reviewRecords('weak');
+    if (!lesson) {
+      main.innerHTML = '<div class="page"><h1>練習與複習</h1><p>先選一篇講義開始學習。</p><a class="button-link" href="#/topics">瀏覽講義</a></div>';
+      return;
+    }
+    const future=all.filter(record=>record.due>engine.day()).sort((a,b)=>a.due.localeCompare(b.due))[0];
+    const nextUnanswered=(lesson.exercises||[]).findIndex(exercise=>!state.attempts[engine.quizKey(lesson.id,exercise)]);
+    main.innerHTML=`<div class="page review-page"><header class="today-header"><h1>練習與複習</h1><a class="button-link" href="${practiceHref(lesson.id,Math.max(0,nextUnanswered),'new')}">${lesson.id === state.lastLesson ? '練習目前講義' : '練習相關講義'} ${icon('right')}</a></header><nav class="view-tabs" aria-label="題目篩選">${[['due','今日到期',due.length],['weak','待加強',weak.length],['all','所有紀錄',all.length]].map(([id,title,count])=>`<a href="#/review?view=${id}"${id===view?' aria-current="page"':''}>${title} <span>${count}</span></a>`).join('')}</nav>${records.length ? `${window.LectureGallery.list(records.map(record=>({id:record.lessonId,title:record.question,href:practiceHref(record.lessonId,record.exerciseIndex,view),summary:byId.get(record.lessonId).title,meta:[record.correct?'上次答對':'上次答錯',`${record.history.length} 次作答`],badge:record.due<=engine.day()?'已到期':record.due})),{label:'複習題目'})}` : `<div class="empty-state"><p>${view==='weak'?'目前沒有待加強的題目。':view==='all'?'完成第一題，就會建立作答與複習紀錄。':'今天沒有到期題目。'}${view==='due'&&future?`下次複習：${esc(future.due)}。`:''}</p><a class="button-link button-primary" href="${practiceHref(lesson.id,Math.max(0,nextUnanswered),'new')}">開始練習</a></div>`}<details class="review-schedule"><summary>複習怎麼安排</summary><p>第一次作答後，隔天再回想。到期日答對後，間隔依序為 3、7、14、30、60 天；答錯會排到明天。同一天重答會留下紀錄，間隔維持不變。</p><p>「跨日答對」表示至少兩個到期日回想正確。閱讀進度與答題紀錄各自保存。</p></details></div>`;
+    mathIn(main);
+  }
+  function renderPractice(id, parameters) {
+    const lesson = byId.get(id), view = parameters.get('view') || 'new';
+    const activeUnit = lesson && view === 'new' ? engine.unitsFor(lesson).find(unit => unit.id === parameters.get('unit')) : null;
+    const routeId = view === 'new' && routeDefs.some(route => route.id === parameters.get('route') && (route.lessonIds.includes(id) || engine.prerequisiteOrder(lessons,route.lessonIds).ids.includes(id))) ? parameters.get('route') : '';
+    const readingHref = activeUnit ? unitHref(id,activeUnit.id,routeId) : lessonHref(id,routeId);
+    if (!lesson?.exercises?.length) {
+      const related = practiceLesson(id);
+      renderNavigation('review'); setBreadcrumbs([{title:'練習與複習',url:'#/review'},{title:lesson?.title || '選擇練習'}]);
+      main.innerHTML = `<div class="page practice-page"><h1>${lesson ? '這篇是心得活動' : '選擇練習講義'}</h1>${lesson ? `<p>${esc(lesson.title)}</p><a class="button-link" href="${readingHref}">閱讀與寫心得</a>` : ''}${related ? `<p>接著練習：${esc(related.title)}</p><a class="button-link button-primary" href="${practiceHref(related.id,0,'new')}">開始相關練習 ${icon('right')}</a>` : '<a class="button-link" href="#/topics">瀏覽講義</a>'}</div>`;
+      return;
+    }
+    const exerciseIndices = activeUnit ? activeUnit.exerciseIndices.filter(index => lesson.exercises[index]) : lesson.exercises.map((_,index) => index);
+    if (!exerciseIndices.length) {
+      renderNavigation('review'); setBreadcrumbs([{title:'練習與複習',url:'#/review'},{title:activeUnit.title}]);
+      main.innerHTML = `<div class="page practice-page"><h1>本單元為閱讀活動</h1><p>${esc(activeUnit.title)}</p><a class="button-link" href="${readingHref}">回到本單元</a></div>`;
+      return;
+    }
+    const requested = Number(parameters.get('exercise') || 0);
+    const index = exerciseIndices.includes(requested) ? requested : exerciseIndices[0];
+    const position = exerciseIndices.indexOf(index), exercise = lesson.exercises[index];
+    currentLesson = lesson; currentRouteId = routeId; currentUnitId = activeUnit?.id || ''; isReading = false;
+    renderNavigation('review'); setBreadcrumbs([{title:'練習與複習',url:'#/review'},{title:activeUnit?.title || lesson.title}]);
+    const queue = view === 'new' ? [] : reviewRecords(view);
+    const queueIndex = queue.findIndex(record => record.key === engine.quizKey(id,exercise));
+    const next = queue[queueIndex + 1], nextIndex = exerciseIndices[position + 1];
+    const hasNext = view === 'new' ? nextIndex !== undefined : Boolean(next);
+    const context = {unitId: activeUnit?.id || '', routeId};
+    const nextHref = view === 'new'
+      ? (hasNext ? practiceHref(id,nextIndex,'new',context) : activeUnit ? readingHref : '#/review')
+      : next ? practiceHref(next.lessonId,next.exerciseIndex,view) : '#/review';
+    const backHref = view === 'new' ? readingHref : lessonHref(id,'',exercise.section_id || exercise.section || '');
+    main.innerHTML = `<div class="page practice-page"><header class="practice-header"><a href="${backHref}">${esc(activeUnit?.title || lesson.title)}</a><span>${activeUnit ? '本單元 ' : ''}${position+1} / ${exerciseIndices.length}</span></header><article class="reader">${quizMarkup(lesson,index,true,true,position+1)}</article><nav class="practice-pager"><a href="${activeUnit ? readingHref : '#/review'}">${activeUnit ? '回到本單元' : '回到複習清單'}</a><a class="button-link" href="${nextHref}">${hasNext ? '下一題' : activeUnit ? '完成單元練習' : '完成這輪複習'} ${icon('right')}</a></nav><p class="result-count" data-mastery-stat>${masteryText(lesson)}</p></div>`;
+    mathIn(main);
+  }
+  function challengeNumericResult(challenge,values={}) {
+    const p=challenge.memoryBudget;
+    if(challenge.id!=='local-llm-memory'||!p)return null;
+    const gib=2**30,weights=bits=>p.parameters*bits/8;
+    const perToken=(heads,batch,bytes)=>2*p.layers*heads*p.headDimension*bytes*batch;
+    const total=(heads,batch,context)=>(weights(p.weightBits)+perToken(heads,batch,p.kvBytes)*context)/gib+p.reservedGiB;
+    const maxContext=(bits,bytes)=>Math.max(0,Math.floor(((p.capacityGiB-p.reservedGiB)*gib-weights(bits))/perToken(8,1,bytes)));
+    const fields=[
+      {id:'total_gqa',label:'8 KV heads · batch 1 · context 4096',unit:'GiB',answer:total(8,1,4096),tolerance:0.0000005,hint:'總預算包含權重、KV cache 與預留空間。這列 KV bytes = 2×'+p.layers+'×8×'+p.headDimension+'×'+p.kvBytes+'×4096×1；與權重 bytes 相加後除以 2³⁰，再加 '+p.reservedGiB+' GiB。'},
+      {id:'total_mha',label:'32 KV heads · batch 4 · context 16384',unit:'GiB',answer:total(32,4,16384),tolerance:0.0000005,hint:'這列 KV heads 與 batch 都變大：KV bytes = 2×'+p.layers+'×32×'+p.headDimension+'×'+p.kvBytes+'×16384×4。換成 GiB 後仍需加上權重與 '+p.reservedGiB+' GiB 預留。'},
+      {id:'context_base',label:'原設定最大 context',unit:'tokens',answer:maxContext(p.weightBits,p.kvBytes),integer:true,hint:'先從 '+p.capacityGiB+' GiB 扣除 '+p.reservedGiB+' GiB 預留與 '+p.parameters+'×'+p.weightBits+'/8 bytes 權重，再除以每 token 的 2×'+p.layers+'×8×'+p.headDimension+'×'+p.kvBytes+' bytes，最後向下取整。'},
+      {id:'context_weights8',label:'僅權重改為 8-bit',unit:'tokens',answer:maxContext(8,p.kvBytes),integer:true,hint:'只把權重改成 '+p.parameters+'×8/8 bytes；KV 仍每元素 '+p.kvBytes+' bytes。用剩餘 byte 預算除以每 token 的 KV bytes，最後向下取整。'},
+      {id:'context_kv1',label:'僅 KV 改為 1 byte',unit:'tokens',answer:maxContext(p.weightBits,1),integer:true,hint:'權重維持 '+p.weightBits+'-bit，只將 KV 每元素改為 1 byte。從原始 byte 預算重新計算，最後才向下取整，保留取整前的餘量。'}
+    ];
+    const results=fields.map(field=>{
+      const value=window.ReasoningLab.parseNumber(values[field.id],field);
+      const correct=value!==null&&(field.integer?Number.isInteger(value)&&value===field.answer:Math.abs(value-field.answer)<=field.tolerance+1e-12);
+      return {...field,value,correct};
+    });
+    return {parameters:p,results,count:results.filter(field=>field.correct).length,total:fields.length};
+  }
+  function challengeNumericFeedback(result,checked) {
+    if(!result||!checked)return '';
+    return '<strong>'+result.count+'/'+result.total+' 數值通過。</strong> '+(result.count===result.total?'兩列總預算與三個受控設定都一致。':result.results.filter(field=>!field.correct).map(field=>'<p><strong>'+esc(field.label)+'（'+esc(field.unit)+'）：</strong> '+(field.value===null?'請填入有效數值，可用小數、分數或全形數字。':field.integer&&!Number.isInteger(field.value)?'請填入整數 token。':'')+esc(field.hint)+'</p>').join(''));
+  }
+  function challengeNumericSummary(challenge,record) {
+    const result=challengeNumericResult(challenge,record.numericCheck?.values);
+    if(!result)return '';
+    return ' · 數值 '+(record.numericCheck?.checked?result.count+'/'+result.total:record.numericCheck?.attempts?'待復驗':'未核對');
+  }
+  function challengeNumericMarkup(challenge,record) {
+    const numeric=record.numericCheck||{},result=challengeNumericResult(challenge,numeric.values);
+    if(!result)return '';
+    const p=result.parameters,checked=Boolean(numeric.checked);
+    return '<div class="challenge-numeric"><h3>數值核對</h3><p>'+p.parameters.toLocaleString('en-US')+' 個參數 · '+p.layers+' 層 · head dimension '+p.headDimension+' · '+p.weightBits+'-bit 權重 · KV 每元素 '+p.kvBytes+' bytes · 容量 '+p.capacityGiB+' GiB。</p><p>兩列總 GiB 均含 '+p.reservedGiB+' GiB 預留；三個最大 context 固定 8 KV heads、batch 1，每次只改欄位指定的條件。</p><div class="reasoning-fields challenge-numeric-fields">'+result.results.map(field=>'<div class="reasoning-field"><label for="challenge-number-'+field.id+'">'+esc(field.label)+' <span>('+esc(field.unit)+')</span></label><input id="challenge-number-'+field.id+'" data-challenge-number="'+field.id+'" type="text" inputmode="'+(field.integer?'numeric':'decimal')+'" autocomplete="off" spellcheck="false" aria-describedby="challenge-number-help-'+field.id+'" aria-invalid="'+(checked&&!field.correct)+'" value="'+esc(numeric.values?.[field.id]??'')+'"><small id="challenge-number-help-'+field.id+'">'+(field.integer?'整數 tokens，需完全相同':'可保留 6 位小數 · 誤差 ≤ '+field.tolerance+' GiB')+'</small></div>').join('')+'</div><button type="button" class="button-link button-primary" data-challenge-verify>核對數值</button><div class="reasoning-feedback '+(checked?(result.count===result.total?'is-correct':'is-retry'):'')+'" data-challenge-feedback role="status" aria-live="polite">'+challengeNumericFeedback(result,checked)+'</div></div>';
+  }
+  async function renderChallenges(parameters=new URLSearchParams()) {
+    renderNavigation('map');setBreadcrumbs([{title:'實作挑戰'}]);
+    const revision=renderRevision;
+    if(!window.SKILL_CHALLENGES){main.innerHTML='<div class="page"><h1>實作挑戰</h1><p role="status">載入題目…</p></div>';await ensureData('data/skill-challenges.js');if(revision!==renderRevision)return;}
+    const routeId=parameters.get('route')||'';
+    const caseId=parameters.get('case')||'';
+    const challenges=window.SKILL_CHALLENGES.filter(item=>(!routeId||item.routeId===routeId)&&(!caseId||item.id===caseId));
+    if(!caseId){
+      main.innerHTML=`<div class="page challenges-page"><div class="section-topline"><h1>實作挑戰</h1><div class="inline-actions"><a href="#/reasoning${routeId?'?route='+encodeURIComponent(routeId):''}">推理實驗</a><label class="sr-only" for="challenge-route">挑戰路線</label><select id="challenge-route"><option value="">全部路線</option>${Object.keys(routeGuides).map(id=>`<option value="${id}"${id===routeId?' selected':''}>${esc(routeGuides[id].title)}</option>`).join('')}</select></div></div>${window.LectureGallery.list(challenges.map(challenge=>({id:challenge.lessonIds[0],title:challenge.title,summary:challenge.prompt,href:'#/challenges?case='+encodeURIComponent(challenge.id),meta:[`${challenge.minutes} 分鐘`,{code:'程式',math:'推導',experiment:'實驗'}[challenge.type]||challenge.type],badge:window.ChallengeChecks.summary(challenge,state.challenges?.[challenge.id]||{})})),{label:'實作挑戰'})}</div>`;
+      document.getElementById('challenge-route').addEventListener('change',event=>location.hash='/challenges'+(event.target.value?'?route='+encodeURIComponent(event.target.value):''));
+      return;
+    }
+    if(!challenges.length){main.innerHTML='<div class="page"><h1>選擇實作挑戰</h1><a href="#/challenges">返回挑戰圖庫</a></div>';return;}
+
+    main.innerHTML=`<div class="page challenges-page"><div class="section-topline"><h1>實作挑戰</h1><a href="#/challenges">全部挑戰</a><label class="sr-only" for="challenge-route">挑戰路線</label><select id="challenge-route"><option value="">全部路線</option>${Object.keys(routeGuides).map(id=>`<option value="${id}"${id===routeId?' selected':''}>${esc(routeGuides[id].title)}</option>`).join('')}</select></div>${challenges.map(challenge=>{
+      const record=state.challenges?.[challenge.id]||{checks:[],evidence:''};
+      const score=challenge.rubric.filter(item=>record.checks.includes(item.label)).reduce((sum,item)=>sum+item.points,0);
+      const total=challenge.rubric.reduce((sum,item)=>sum+item.points,0);
+      return `<article class="challenge" data-challenge="${esc(challenge.id)}"><div class="challenge-heading"><h2>${esc(challenge.title)}</h2><span>${esc({code:'程式',math:'推導',experiment:'實驗'}[challenge.type]||challenge.type)} · ${challenge.minutes} 分</span></div><p>${esc(challenge.prompt)}</p><ol>${challenge.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ol><h3>交付成果</h3><ul>${challenge.deliverables.map(item=>`<li>${esc(item)}</li>`).join('')}</ul><div class="challenge-links">${challenge.links.map(link=>`<a href="${esc(link.href)}" download>${esc(link.label)} ${icon('external')}</a>`).join('')}</div>${window.LectureGallery.list(challenge.lessonIds.map(id=>byId.get(id)).filter(Boolean).map(lesson=>lessonCard(lesson,'',{heading:3})),{label:'相關講義',className:'gallery-grid--compact'})}${window.ChallengeChecks.render(challenge,record)}<details class="challenge-rubric"><summary>自評規準 <span data-challenge-score>${score}/${total}${challengeNumericSummary(challenge,record)}</span></summary>${challengeNumericMarkup(challenge,record)}${challenge.rubric.map((item,index)=>`<label><input type="checkbox" data-challenge-check="${index}"${record.checks.includes(item.label)?' checked':''}><span>${esc(item.label)}</span><span>${item.points} 分</span></label>`).join('')}<label for="evidence-${esc(challenge.id)}">結果與證據</label><textarea id="evidence-${esc(challenge.id)}" data-challenge-evidence placeholder="貼上你的輸出、推導或結果，並記錄仍需改進的地方。">${esc(record.evidence)}</textarea><span class="note-status" role="status"></span></details></article>`;
+    }).join('')}</div>`;
+    document.getElementById('challenge-route').addEventListener('change',event=>location.hash='/challenges'+(event.target.value?'?route='+encodeURIComponent(event.target.value):''));
+    main.querySelectorAll('[data-challenge-verify]').forEach(button=>button.addEventListener('click',()=>saveChallenge(button.closest('[data-challenge]'),true)));
+    main.querySelectorAll('[data-transfer-verify]').forEach(button=>button.addEventListener('click',()=>saveChallenge(button.closest('[data-challenge]'),false,true)));
+    main.querySelectorAll('[data-transfer-next]').forEach(button=>button.addEventListener('click',()=>{
+      const container=button.closest('[data-challenge]');
+      saveChallenge(container);
+      const challenge=window.SKILL_CHALLENGES.find(item=>item.id===container.dataset.challenge);
+      state.challenges[challenge.id]={...window.ChallengeChecks.next(challenge,state.challenges[challenge.id]),at:new Date().toISOString()};
+      saveState();
+      renderChallenges(parameters).then(()=>main.querySelector('[data-transfer-input]')?.focus({preventScroll:true}));
+    }));
+  }
+  function saveChallenge(container,verifyNumbers=false,verifyTransfer=false) {
+    const challenge=window.SKILL_CHALLENGES.find(item=>item.id===container.dataset.challenge);
+    const checks=Array.from(container.querySelectorAll('[data-challenge-check]:checked')).map(input=>challenge.rubric[Number(input.dataset.challengeCheck)].label);
+    state.challenges=state.challenges||{};
+    const previous=state.challenges[challenge.id]||{};
+    let record={...previous,checks,evidence:container.querySelector('[data-challenge-evidence]').value,at:new Date().toISOString()};
+    const inputs=Array.from(container.querySelectorAll('[data-challenge-number]'));
+    if(inputs.length) {
+      const values=Object.fromEntries(inputs.map(input=>[input.dataset.challengeNumber,input.value]));
+      const before=previous.numericCheck||{};
+      const changed=inputs.some(input=>before.values?.[input.dataset.challengeNumber]!==input.value);
+      const checked=verifyNumbers||Boolean(before.checked&&!changed);
+      const result=challengeNumericResult(challenge,values);
+      record.numericCheck={values,checked,attempts:(before.attempts||0)+(verifyNumbers?1:0),results:checked?Object.fromEntries(result.results.map(field=>[field.id,field.correct])):{}};
+      const feedback=container.querySelector('[data-challenge-feedback]');
+      feedback.innerHTML=challengeNumericFeedback(result,checked);
+      feedback.className='reasoning-feedback '+(checked?(result.count===result.total?'is-correct':'is-retry'):'');
+      for(const field of result.results)container.querySelector('[data-challenge-number="'+field.id+'"]').setAttribute('aria-invalid',String(checked&&!field.correct));
+    }
+    record=window.ChallengeChecks.save(challenge,record,container,verifyTransfer);
+    state.challenges[challenge.id]=record;
+    const saved=saveState(),score=challenge.rubric.filter(item=>checks.includes(item.label)).reduce((sum,item)=>sum+item.points,0);
+    container.querySelector('[data-challenge-score]').textContent=score+'/'+challenge.rubric.reduce((sum,item)=>sum+item.points,0)+challengeNumericSummary(challenge,record);
+    container.querySelector('.note-status').textContent=saved?'已儲存':'儲存失敗，請匯出紀錄';
+  }
+  function noteEntries() {
+    const entries=[];
+    for(const [id,text] of Object.entries(state.notes)) if(typeof text==='string'&&text.trim()&&byId.has(id)) entries.push({kind:'note',lessonId:id,sectionId:'',title:byId.get(id).title,text});
+    for(const [key,text] of Object.entries(state.sectionNotes)) {
+      const [id,sectionId]=key.split('::');
+      if(typeof text==='string'&&text.trim()&&byId.has(id)) entries.push({kind:'note',lessonId:id,sectionId,title:state.sectionLabels?.[key]||byId.get(id).sections?.find(section=>section.id===sectionId)?.title||'段落筆記',text});
+    }
+    for(const values of Object.values(state.highlights)) for(const quote of values) if(!quote.deleted&&byId.has(quote.lessonId)) entries.push({kind:'quote',...quote,title:state.sectionLabels?.[engine.sectionKey(quote.lessonId,quote.sectionId)]||byId.get(quote.lessonId).sections?.find(section=>section.id===quote.sectionId)?.title||byId.get(quote.lessonId).title,sectionId:quote.sectionId||''});
+    for(const bookmark of Object.values(state.bookmarks)) if(bookmark.active&&byId.has(bookmark.lessonId)) entries.push({kind:'bookmark',...bookmark,text:'',title:bookmark.title||byId.get(bookmark.lessonId).title});
+    return entries;
+  }
+  function renderNotes(query='',kind='all') {
+    renderNavigation('notes');setBreadcrumbs([{title:'我的筆記'}]);
+    main.innerHTML=`<div class="page notes-page"><div class="section-topline"><h1>我的筆記</h1><div class="notes-toolbar"><button id="export-notes">匯出</button><button id="import-notes">匯入</button><input hidden id="notes-file" type="file" accept=".json,application/json" aria-label="選擇筆記檔案"></div></div><div class="notes-filters"><label class="sr-only" for="notes-query">搜尋我的筆記</label><input id="notes-query" type="search" placeholder="搜尋筆記、摘錄或書籤…" value="${esc(query)}"><label class="sr-only" for="notes-kind">筆記類型</label><select id="notes-kind">${[['all','全部'],['note','筆記'],['quote','摘錄'],['bookmark','書籤']].map(([id,name])=>`<option value="${id}"${id===kind?' selected':''}>${name}</option>`).join('')}</select></div><div id="note-conflicts"></div><p id="notes-count" class="result-count" role="status"></p><ul class="gallery-grid note-gallery" id="notes-results"></ul><p class="result-count">匯出包含筆記、摘錄、書籤、閱讀單元、作答、複習日期、實作與推理實驗紀錄。</p></div>`;
+    const update=()=>{
+      const conflicts=state.noteConflicts;
+      document.getElementById('note-conflicts').innerHTML=conflicts.length?`<section class="note-conflicts"><h2>選擇要保留的版本（${conflicts.length}）</h2>${conflicts.map((conflict,index)=>{const id=conflict.key.split('::')[0];return `<article><h3>${esc(byId.get(id)?.title||id)}</h3><div class="conflict-versions"><div><strong>目前版本</strong><p>${esc(conflict.local)||'（空白）'}</p></div><div><strong>匯入版本</strong><p>${esc(conflict.incoming)||'（空白）'}</p></div></div><div class="conflict-actions"><button data-conflict="${index}" data-choice="both">保留兩份</button><button data-conflict="${index}" data-choice="local">保留目前版本</button><button data-conflict="${index}" data-choice="incoming">保留匯入版本</button></div></article>`;}).join('')}</section>`:'';
+      const term=document.getElementById('notes-query').value.trim().toLocaleLowerCase(),filter=document.getElementById('notes-kind').value;
+      const filtered=noteEntries().filter(entry=>(filter==='all'||entry.kind===filter)&&[entry.title,entry.text,byId.get(entry.lessonId)?.title].join(' ').toLocaleLowerCase().includes(term));
+      document.getElementById('notes-count').textContent=filtered.length+' 則紀錄';
+      document.getElementById('notes-results').innerHTML=filtered.length?filtered.map(entry=>`<li class="gallery-item"><article class="gallery-card note-card">${galleryImage(entry.lessonId,lessonHref(entry.lessonId,'',entry.sectionId),entry.title)}<div class="gallery-body"><div class="note-entry-heading"><h2><a href="${lessonHref(entry.lessonId,'',entry.sectionId)}">${esc(entry.title)}</a></h2><span>${{note:'筆記',quote:'摘錄',bookmark:'書籤'}[entry.kind]}</span>${entry.kind==='quote'?`<button class="icon-button" data-remove-quote="${esc(entry.lessonId)}" data-section="${esc(entry.sectionId)}" data-quote="${esc(entry.text)}" aria-label="刪除摘錄">${icon('close')}</button>`:entry.kind==='bookmark'?`<button class="icon-button" data-remove-bookmark="${esc(entry.lessonId)}" data-section="${esc(entry.sectionId)}" aria-label="取消書籤">${icon('close')}</button>`:''}</div>${entry.sectionId&&entry.title!==byId.get(entry.lessonId).title?`<a class="note-lesson" href="${lessonHref(entry.lessonId,'',entry.sectionId)}">${esc(byId.get(entry.lessonId).title)}</a>`:''}${entry.text?`<p class="note-preview">${highlighted(entry.text,term)}</p>`:''}</div></article></li>`).join(''):'<li class="empty-state">還沒有符合條件的紀錄。閱讀時可在段落旁寫筆記、加書籤，或選取文字作摘錄。</li>';
+    };
+    document.getElementById('notes-query').addEventListener('input',update);document.getElementById('notes-kind').addEventListener('change',update);update();
+    document.getElementById('export-notes').addEventListener('click',()=>{
+      const blob=new Blob([JSON.stringify(exportLearningState(),null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');
+      link.href=url;link.download=`hylee-notes-${engine.day()}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    });
+    const input=document.getElementById('notes-file');
+    document.getElementById('import-notes').addEventListener('click',()=>input.click());
+    input.addEventListener('change',async()=>{
+      const file=input.files[0];if(!file)return;
       try {
-        if (file.size > 5 * 1024 * 1024) throw new Error('筆記檔案超過 5 MB。');
-        const imported = JSON.parse(await file.text());
-        if (imported.version !== 1 || !imported.notes || typeof imported.notes !== 'object') throw new Error('檔案格式不符。請選擇本講義匯出的 JSON。');
-        for (const [id, value] of Object.entries(imported.notes)) if (typeof value === 'string' && byId.has(id)) state.notes[id] = value;
-        for (const [id, value] of Object.entries(imported.completed || {})) if (typeof value === 'boolean' && byId.has(id)) state.completed[id] = value;
-        for (const [id, value] of Object.entries(imported.positions || {})) if (typeof value === 'number' && value >= 0 && byId.has(id)) state.positions[id] = value;
-        saveState(); renderNotes(); toast('筆記已匯入');
-      } catch (error) { toast(error.message || '無法讀取筆記檔案。'); }
+        const result=importLearningState(await file.text());state=result.state;
+        const saved=saveState();renderNotes();toast(saved?(result.conflicts.length?'已合併；請選擇衝突筆記要保留的版本':'紀錄已合併'):'已匯入，請匯出以保留這次紀錄');
+      } catch(error) {toast(error.message||'筆記檔案格式不符');}
     });
   }
   async function route() {
     clearTimeout(searchTimer);
+    clearTimeout(filterTimer);
+    clearTimeout(noteTimer);
     flushReading();
-    currentLesson = null;
-    currentRouteId = '';
+    const revision = ++renderRevision;
+    currentLesson = null; currentRouteId = ''; currentUnitId = ''; isReading = false; noteSelection = null;
     observer?.disconnect();
     const raw = location.hash.slice(1) || '/';
     const [path, queryString = ''] = raw.split('?');
     const [kind = '', rawId = ''] = path.replace(/^\//, '').split('/');
-    let id = '';
-    try { id = decodeURIComponent(rawId); } catch {}
+    let id = ''; try { id = decodeURIComponent(rawId); } catch {}
     const parameters = new URLSearchParams(queryString);
-    document.title = '李宏毅・學習講義';
-    document.body.classList.remove('sidebar-open');
-    syncSidebar();
-    if (kind === 'lesson') {
-      const expected = location.hash;
-      if (byId.has(id) && !Array.isArray(byId.get(id).sections)) {
-        renderNavigation('topics');
-        setBreadcrumbs([{title: '全部講義', url: '#/topics'}, {title: byId.get(id).title}]);
-        main.innerHTML = '<div class="page"><p role="status">載入講義…</p></div>';
-        try { await ensureLesson(id); }
-        catch {
-          if (location.hash === expected) main.innerHTML = '<div class="page"><h1>講義載入失敗</h1><p>請重新整理此頁。</p><a href="#/topics">全部講義</a></div>';
-          return;
+    const pageTitles = {'':'今日學習',map:'學習地圖',topics:'全部講義',topic:'主題講義',courses:'歷年課程',course:'課程',route:'學習路線',sources:'原始素材',progress:'製作進度',notes:'我的筆記',review:'練習與複習',practice:'練習',challenges:'實作挑戰',reasoning:'推理實驗',search:'搜尋講義'};
+    document.title = (pageTitles[kind] ? pageTitles[kind]+'｜' : '')+'李宏毅・學習講義';
+    document.body.classList.remove('sidebar-open'); syncSidebar();
+    try {
+      if (kind === 'lesson' || kind === 'practice') {
+        if (byId.has(id)) {
+          if (!Array.isArray(byId.get(id).sections)) main.innerHTML = '<div class="page"><p role="status">載入講義…</p></div>';
+          await Promise.all([ensureLesson(id),ensureMath(),kind === 'lesson' ? ensureLabs() : Promise.resolve()]);
+          if (revision !== renderRevision) return;
         }
-        if (location.hash !== expected) return;
+        if (kind === 'lesson') renderLesson(id,parameters.get('section')||'',parameters.get('route')||'',parameters.get('unit')||'');
+        else {renderPractice(id,parameters);window.scrollTo(0,0);}
+        return;
       }
-      renderLesson(id, parameters.get('section') || '', parameters.get('route') || '');
-    }
-    else {
+      if (['courses','course','progress'].includes(kind) && !window.PRODUCTION) {
+        main.innerHTML = '<div class="page"><p role="status">載入課程目錄…</p></div>';
+        await ensureProduction(); if (revision !== renderRevision) return;
+      }
+      if (kind === 'sources' && (!window.CATALOG || !window.PRODUCTION)) {
+        main.innerHTML = '<div class="page"><p role="status">載入原始素材…</p></div>';
+        await Promise.all([ensureCatalog(), ensureProduction()]); if (revision !== renderRevision) return;
+      }
       if (kind === 'topics') renderTopics();
-      else if (kind === 'topic') renderTopics(id, parameters);
+      else if (kind === 'topic') renderTopics(id,parameters);
       else if (kind === 'map') renderMap();
       else if (kind === 'courses') renderCourses(parameters);
-      else if (kind === 'course') renderCourse(id, parameters);
-      else if (kind === 'route') renderRoutePage(id);
+      else if (kind === 'course') renderCourse(id,parameters);
+      else if (kind === 'route') {
+        const next = coreLessons(id).find(lesson => !engine.lessonRead(state,lesson));
+        if (next && !Array.isArray(next.sections) && !engine.unitsFor(next).some(unit => !engine.unitDone(state,next.id,unit.id))) {
+          await ensureLesson(next.id);
+          if (revision !== renderRevision) return;
+        }
+        renderRoutePage(id);
+        const start = main.querySelector('.route-start');
+        const activities=`<a class="quiet-link" href="#/reasoning?route=${encodeURIComponent(id)}">推理實驗 ${icon('right')}</a><a class="quiet-link" href="#/challenges?route=${encodeURIComponent(id)}">實作挑戰 ${icon('right')}</a>`;
+        if(start) { const actions=document.createElement('div');actions.className='route-actions';start.before(actions);actions.append(start);actions.insertAdjacentHTML('beforeend',activities); }
+        else main.querySelector('.route-page .discovery-header')?.insertAdjacentHTML('afterend',`<div class="route-actions"><a class="button-link button-primary" href="#/reasoning?route=${encodeURIComponent(id)}">核心課已讀完 · 挑戰推理 ${icon('right')}</a><a class="quiet-link" href="#/challenges?route=${encodeURIComponent(id)}">實作挑戰 ${icon('right')}</a></div>`);
+      }
       else if (kind === 'sources') renderSources(parameters);
-      else if (kind === 'progress') renderProgress(parameters);
+      else if (kind === 'progress') {
+        renderProgress(parameters);
+        main.querySelector('h1')?.insertAdjacentHTML('afterend','<a class="source-gap-link" href="docs/source-gaps.html" target="_blank" rel="noopener">逐項來源缺件紀錄 ↗</a>');
+      }
       else if (kind === 'notes') renderNotes();
-      else if (kind === 'search') renderSearch(parameters.get('q') || '');
-      else renderHome();
-      window.scrollTo(0, 0);
+      else if (kind === 'review') await renderReview(parameters);
+      else if (kind === 'reasoning') { renderNavigation('reasoning');setBreadcrumbs([{title:'推理實驗'}]);document.title='推理實驗｜李宏毅・學習講義';window.ReasoningLab.render(main,{routeId:parameters.get('route')||'',caseId:parameters.get('case')||'',cover:id=>window.LectureGallery.cover(id)}); }
+      else if (kind === 'challenges') await renderChallenges(parameters);
+      else if (kind === 'search') await renderSearch(parameters.get('q')||'',parameters.get('type')||'all');
+      else await renderHome();
+      if (revision === renderRevision) window.scrollTo(0,0);
+    } catch (error) {
+      if (revision === renderRevision) main.innerHTML = '<div class="page"><h1>內容載入失敗</h1><p>重新載入這一頁即可繼續。</p><button data-retry>重新載入</button><a class="quiet-link" href="#/">今日學習</a></div>';
+      console.error(error);
     }
   }
   document.getElementById('open-sidebar').innerHTML = icon('menu');
@@ -1988,9 +2689,10 @@
   imageSizeButton.addEventListener('click', () => setImageNaturalSize(!imageViewport.classList.contains('is-natural')));
   document.getElementById('close-image').addEventListener('click', () => imageDialog.close());
   document.addEventListener('keydown', event => {
-    if (event.key === '/' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) { event.preventDefault(); searchInput.focus(); }
+    if (event.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName) && !document.activeElement.isContentEditable) { event.preventDefault(); searchInput.focus(); }
     if (event.key === 'Escape' && document.body.classList.contains('sidebar-open')) closeSidebar();
   });
+  document.querySelector('.skip-link').addEventListener('click', event => { event.preventDefault(); main.focus(); main.scrollIntoView({block:'start'}); });
   document.getElementById('global-search-form').addEventListener('submit', event => {
     event.preventDefault();
     location.hash = `/search?q=${encodeURIComponent(searchInput.value.trim())}`;
@@ -1998,22 +2700,141 @@
   searchInput.addEventListener('input', () => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
-      if (searchInput.value.trim()) {
-        flushReading(); currentLesson = null; currentRouteId = ''; observer?.disconnect();
-        history.replaceState(null, '', `#/search?q=${encodeURIComponent(searchInput.value.trim())}`);
-        renderSearch(searchInput.value.trim());
-        window.scrollTo(0, 0);
-      }
-    }, 220);
+      const hash = '#/search?q=' + encodeURIComponent(searchInput.value.trim());
+      if (!location.hash.startsWith('#/search')) location.hash = hash;
+      else { history.replaceState(null,'',hash); route(); }
+    },180);
   });
+  document.addEventListener('selectionchange', () => {
+    const button=document.getElementById('save-highlight');if(!button)return;
+    const quote=selectedQuote();
+    if(quote) {noteSelection=quote;button.hidden=false;}
+    else if(document.activeElement!==button) {noteSelection=null;button.hidden=true;}
+  });
+  main.addEventListener('input',event=>{
+    const note=event.target.closest('[data-note-section]');
+    if(note&&currentLesson) {
+      engine.setSectionNote(state,currentLesson.id,note.dataset.noteSection,note.value,Date.now(),editorId);
+      clearTimeout(noteTimer);noteTimer=setTimeout(()=>{
+        const saved=saveState();note.parentElement.querySelector('.note-status').textContent=saved?'已儲存':'儲存失敗，請匯出筆記';
+      },300);
+    }
+    const challengeInput=event.target.closest('[data-challenge-evidence], [data-challenge-number], [data-transfer-input]');
+    if(challengeInput) saveChallenge(challengeInput.closest('[data-challenge]'));
+  });
+  main.addEventListener('change',event=>{
+    if(event.target.matches('[data-challenge-check]')) saveChallenge(event.target.closest('[data-challenge]'));
+    if(event.target.matches('.quiz-options input')) {
+      const container=event.target.closest('.quiz');container.dataset.quizPending='true';container.querySelector('.quiz-answer').innerHTML='';
+      container.querySelector('[data-check-quiz]').textContent='送出答案';
+    }
+  });
+  function syncCompletionUI() {
+    if(!currentLesson)return;
+    const id=currentLesson.id, units=engine.unitsFor(currentLesson);
+    main.querySelectorAll('[data-complete]').forEach(button=>{
+      const completed=Boolean(state.completed[id]);
+      button.textContent=completed?'已讀完':'標記讀完';button.setAttribute('aria-pressed',String(completed));button.classList.toggle('button-primary',!completed);
+    });
+    main.querySelectorAll('[data-unit-complete]').forEach(button=>{
+      const completed=engine.unitDone(state,id,button.dataset.unitComplete);
+      button.textContent=completed?'本單元已讀完':'本單元讀完';button.setAttribute('aria-pressed',String(completed));
+    });
+    const select=document.getElementById('unit-select');
+    if(select) for(const [index,unit] of units.entries()) {
+      const option=Array.from(select.options).find(option=>option.value===unit.id);
+      if(option)option.textContent=`${index+1}/${units.length} ${unit.title} · ${unit.minutes} 分${engine.unitDone(state,id,unit.id)?' ✓':''}`;
+    }
+  }
+  function syncNoteInput(input, value) {
+    if(!input || input.value===value)return;
+    const active=document.activeElement===input, atEnd=input.selectionStart===input.value.length;
+    const start=input.selectionStart,end=input.selectionEnd;
+    input.value=value;
+    if(active) input.setSelectionRange(atEnd?value.length:Math.min(start,value.length),atEnd?value.length:Math.min(end,value.length));
+  }
+  window.addEventListener('storage',event=>{
+    if(event.key!==storageKey||!event.newValue)return;
+    const previousHighlights=state.highlights;
+    const conflicts=mergeExternal(event.newValue)||0;
+    if(conflicts||versionsNeedSave){const saved=saveState();if(conflicts&&saved)toast('另一分頁的筆記已保留，可到「我的筆記」選擇版本');}
+    if(isReading&&currentLesson) {
+      syncCompletionUI();
+      syncNoteInput(document.getElementById('lesson-note'),state.notes[currentLesson.id]||'');
+      main.querySelectorAll('[data-note-section]').forEach(input=>syncNoteInput(input,state.sectionNotes[engine.sectionKey(currentLesson.id,input.dataset.noteSection)]||''));
+      main.querySelectorAll('section[data-section] > .section-content').forEach(content=>{
+        const key=engine.sectionKey(currentLesson.id,content.parentElement.dataset.section);
+        const before=(previousHighlights[key]||[]).filter(quote=>!quote.deleted);
+        const quotes=(state.highlights[key]||[]).filter(quote=>!quote.deleted);
+        if(before.length===quotes.length&&quotes.every((quote,index)=>quote.text===before[index].text))return;
+        content.querySelectorAll('mark.saved-highlight').forEach(mark=>mark.replaceWith(...mark.childNodes));
+        applyHighlights(content,quotes);
+      });
+      main.querySelectorAll('[data-bookmark]').forEach(button=>{
+        const active=Boolean(state.bookmarks[engine.sectionKey(currentLesson.id,button.dataset.bookmark)]?.active);
+        button.setAttribute('aria-pressed',String(active));button.setAttribute('aria-label',(active?'取消書籤：':'加入書籤：')+button.closest('section').querySelector('h2').textContent);button.textContent=active?'★':'☆';
+      });
+      main.querySelectorAll('[data-mastery-stat]').forEach(element=>element.textContent=masteryText(currentLesson));
+    } else {
+      const hash=location.hash;
+      if(hash.startsWith('#/notes')){document.getElementById('notes-query')?.dispatchEvent(new Event('input'));return;}
+      if(document.activeElement?.matches('textarea,input,select'))return;
+      if(hash.startsWith('#/review'))renderReview(new URLSearchParams(hash.split('?')[1]||''));
+      else if(!hash||hash==='#/')renderHome();
+    }
+  });
+  document.addEventListener('click', event => {
+    if (isReading && event.target.closest('a[href^="#/"]') && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) flushReading();
+  }, {capture:true});
   main.addEventListener('click', event => {
     const complete = event.target.closest('[data-complete]');
     if (complete) { toggleComplete(complete.dataset.complete); return; }
+    if(event.target.closest('[data-retry]')){route();return;}
+    const budget=event.target.closest('[data-budget]');
+    if(budget){engine.setPreferences(state,{minutes:Number(budget.dataset.budget),route:document.getElementById('plan-route').value});saveState();renderHome();return;}
+    const finish=event.target.closest('[data-unit-complete]');
+    if(finish&&currentLesson){
+      const done=!engine.unitDone(state,currentLesson.id,finish.dataset.unitComplete);
+      engine.completeUnit(state,currentLesson.id,finish.dataset.unitComplete,Date.now(),done);
+      const units=engine.unitsFor(currentLesson);
+      engine.setLessonComplete(state,currentLesson.id,units.every(unit=>engine.unitDone(state,currentLesson.id,unit.id)));
+      const saved=saveState();
+      main.querySelectorAll('[data-unit-complete]').forEach(button=>{button.setAttribute('aria-pressed',String(done));button.textContent=done?'本單元已讀完':'本單元讀完';});
+      syncCompletionUI();
+      if(saved)toast(done?'單元進度已儲存':'已改為尚未讀完');
+      return;
+    }
+    const bookmark=event.target.closest('[data-bookmark]');
+    if(bookmark&&currentLesson){
+      const title=bookmark.closest('section').querySelector('h2').textContent;
+      const active=engine.toggleBookmark(state,currentLesson.id,bookmark.dataset.bookmark,title);
+      saveState();bookmark.setAttribute('aria-pressed',String(active));bookmark.setAttribute('aria-label',(active?'取消書籤：':'加入書籤：')+title);bookmark.textContent=active?'★':'☆';return;
+    }
+    const noteButton=event.target.closest('[data-section-note]');
+    if(noteButton){const target=document.getElementById(noteButton.getAttribute('aria-controls'));target.hidden=!target.hidden;noteButton.setAttribute('aria-expanded',String(!target.hidden));if(!target.hidden)target.querySelector('textarea').focus();return;}
+    if(event.target.closest('#save-highlight')&&noteSelection){
+      const quote=noteSelection;
+      engine.addHighlight(state,quote.lessonId,quote.sectionId,quote.text);
+      const saved=saveState();
+      const content=document.getElementById('section-'+quote.sectionId)?.querySelector('.section-content');
+      if(content)applyHighlights(content,[quote]);
+      window.getSelection()?.removeAllRanges();noteSelection=null;document.getElementById('save-highlight').hidden=true;
+      if(saved)toast('摘錄已儲存');return;
+    }
+    const conflict=event.target.closest('[data-conflict]');
+    if(conflict){engine.resolveConflict(state,Number(conflict.dataset.conflict),conflict.dataset.choice,Date.now(),editorId);saveState();renderNotes();return;}
+    const removeQuote=event.target.closest('[data-remove-quote]');
+    if(removeQuote){engine.removeHighlight(state,removeQuote.dataset.removeQuote,removeQuote.dataset.section,removeQuote.dataset.quote);saveState();renderNotes();return;}
+    const removeBookmark=event.target.closest('[data-remove-bookmark]');
+    if(removeBookmark){engine.toggleBookmark(state,removeBookmark.dataset.removeBookmark,removeBookmark.dataset.section);saveState();renderNotes();return;}
     const scroll = event.target.closest('[data-scroll]');
-    if (scroll) {
-      event.preventDefault();
-      document.getElementById(`section-${scroll.dataset.scroll}`)?.closest('section[data-section]')?.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start'});
-      history.replaceState(null, '', lessonHref(currentLesson.id, currentRouteId, scroll.dataset.scroll));
+    if (scroll && currentLesson) {
+      const target=document.getElementById('section-'+scroll.dataset.scroll);
+      if(target&&isReading){
+        event.preventDefault();scrollToReaderSection(target,matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth');
+        history.replaceState(null,'',lessonHref(currentLesson.id,currentRouteId,scroll.dataset.scroll)+(currentUnitId?'&unit='+encodeURIComponent(currentUnitId):''));
+        currentReaderUrl = location.hash;
+      }
       return;
     }
     if (event.target.closest('[data-scroll-notes]')) {
@@ -2022,27 +2843,14 @@
       return;
     }
     const checkQuiz = event.target.closest('[data-check-quiz]');
-    if (checkQuiz && currentLesson) {
-      const index = Number(checkQuiz.dataset.checkQuiz);
-      const question = currentLesson.exercises[index];
-      const container = checkQuiz.closest('.quiz');
-      const selected = container.querySelector('input:checked');
-      if (!selected) { toast('請先選擇答案'); return; }
-      const correct = Number(selected.value) === Number(question.answer);
-      const sectionId = question.section_id || question.section;
-      const relatedSection = currentLesson.sections.find(section => section.id === sectionId);
-      const sectionLink = relatedSection ? `<p><a data-scroll="${esc(relatedSection.id)}" href="${esc(lessonHref(currentLesson.id, currentRouteId, relatedSection.id))}">回到相關段落</a></p>` : '';
-      const optionExplanation = Array.isArray(question.option_explanations) ? question.option_explanations[Number(selected.value)] : '';
-      const feedbackExplanation = optionExplanation || question.explanation || '';
-      container.querySelector('.quiz-answer').innerHTML = `<div class="quiz-feedback ${correct ? 'correct' : 'incorrect'}"><p><strong>${correct ? '答對了。' : `正確答案：${esc(question.options[question.answer].replace(/。$/, ''))}。`}</strong> ${esc(feedbackExplanation).replace(/\r?\n/g, '<br>')}</p>${sectionLink}</div>`;
-      if (window.renderMathInElement) {
-        window.renderMathInElement(container.querySelector('.quiz-answer'), {
-          delimiters: [{left: '$', right: '$', display: true}, {left: '\\[', right: '\\]', display: true}, {left: '\\(', right: '\\)', display: false}],
-          throwOnError: false,
-          strict: 'ignore',
-        });
-      }
-      focusScrollableContent(container.querySelector('.quiz-answer'));
+    if(checkQuiz&&currentLesson){
+      const index=Number(checkQuiz.dataset.checkQuiz),exercise=currentLesson.exercises[index],container=checkQuiz.closest('.quiz'),selected=container.querySelector('input:checked');
+      if(!selected){toast('請先選擇答案');container.querySelector('input')?.focus();return;}
+      engine.recordAnswer(state,currentLesson,exercise,Number(selected.value));
+      const saved=saveState();
+      delete container.dataset.quizPending;
+      renderQuizRecord(container,currentLesson,exercise,state.attempts[engine.quizKey(currentLesson.id,exercise)],saved);
+      main.querySelectorAll('[data-mastery-stat]').forEach(element=>element.textContent=masteryText(currentLesson));
       return;
     }
     const imageLink = event.target.closest('.reader figure a');
@@ -2075,5 +2883,24 @@
   }, {passive: true});
   window.addEventListener('pagehide', () => { flushReading(); saveState(); });
   window.addEventListener('hashchange', route);
+  window.HyleeStudy = {
+    version: 2,
+    exportState: () => exportLearningState(),
+    importState: payload => {
+      const result=importLearningState(payload);state=result.state;
+      const saved=saveState();route();return {saved,conflicts:result.conflicts.length};
+    },
+    getProgress: () => {
+      const records=Object.values(state.attempts);
+      return {
+        readLessons:Object.values(state.completed).filter(Boolean).length,
+        completedUnits:Object.values(state.units).flatMap(units=>Object.values(units)).filter(unit=>unit===true||unit?.completed===true).length,
+        answered:records.length,correct:records.filter(record=>record.correct).length,
+        mastered:records.filter(record=>record.correct&&record.streak>=2).length,
+        due:engine.dueReviews(state,lessons).length,updatedAt:new Date().toISOString()
+      };
+    }
+  };
+  document.dispatchEvent(new CustomEvent('hylee:ready',{detail:{version:2}}));
   route();
 })();

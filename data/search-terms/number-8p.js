@@ -1,0 +1,1 @@
+window.LECTURE_SEARCH_TERMS["number-8p"] = "H4sIAAAAAAAACqtWsihQslIyyspR0gEy4w2BHJPkSj2zqlI9U710pVoAh0Gm6SEAAAA=";

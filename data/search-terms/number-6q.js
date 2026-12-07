@@ -1,0 +1,1 @@
+window.LECTURE_SEARCH_TERMS["number-6q"] = "H4sIAAAAAAAACqtWMitUslKyzDfXS0w3UtIBcuNB/LwCvUwIzxiIgCJ5iWVKtQAqI4c5LgAAAA==";

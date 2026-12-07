@@ -1,0 +1,1 @@
+window.LECTURE_SEARCH_TERMS["number-0q"] = "H4sIAAAAAAAACqtWMig0TE0xLs5VslIyzcrTS0xWqgUAfOBeRBUAAAA=";

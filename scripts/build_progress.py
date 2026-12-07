@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
@@ -41,6 +43,42 @@ def local_file(root, value):
         return path.is_file()
     except (ValueError, OSError):
         return False
+
+
+def local_files(root):
+    """Reuse directory metadata during one build while resolving link targets."""
+    root_path = Path(root).resolve()
+    directories = {}
+    checked = {}
+
+    def check(value):
+        if not isinstance(value, str) or not value or re.match(r'^[a-z]+:', value, re.I):
+            return False
+        if value in checked:
+            return checked[value]
+        try:
+            path = root_path / value
+            parent = path.parent
+            if parent not in directories:
+                resolved = parent.resolve()
+                resolved.relative_to(root_path)
+                with os.scandir(resolved) as entries:
+                    names = {os.path.normcase(entry.name): entry.is_symlink()
+                             for entry in entries if entry.is_file()}
+                directories[parent] = (resolved, names)
+            resolved, names = directories[parent]
+            name = os.path.normcase(path.name)
+            exists = name in names
+            if exists and names[name]:
+                target = (resolved / path.name).resolve()
+                target.relative_to(root_path)
+                exists = target.is_file()
+            checked[value] = exists
+        except (ValueError, OSError):
+            checked[value] = False
+        return checked[value]
+
+    return check
 
 
 def source_video_id(url):
@@ -110,8 +148,9 @@ def production_records(root, warnings):
     records = {'videos': {}, 'items': {}}
     paths = [root / 'sources/production.json']
     paths.extend(sorted((root / 'sources/production').glob('*.json')))
-    for path in paths:
-        data = load_json(path, {})
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        documents = list(pool.map(lambda path: load_json(path, {}), paths))
+    for path, data in zip(paths, documents):
         for group in records:
             incoming = data.get(group, {})
             if not isinstance(incoming, dict):
@@ -129,9 +168,13 @@ def production_records(root, warnings):
 
 def build_progress(root, catalog, lessons):
     root = Path(root)
+    has_file = local_files(root)
     warnings = []
     records = production_records(root, warnings)
     lesson_map = {lesson['id']: lesson for lesson in lessons}
+    section_titles = {lesson['id']: {section['id']: section.get('title', '')
+                                     for section in lesson.get('sections', [])}
+                      for lesson in lessons}
     ready_ids = {identifier for identifier, lesson in lesson_map.items() if lesson.get('status') == 'ready'}
     images_by_lesson = {}
     by_video = {}
@@ -156,11 +199,11 @@ def build_progress(root, catalog, lessons):
         linked = ordered(explicit_ids if record.get('status') == 'complete' and explicit_ids else linked + explicit_ids)
         ready_linked = [item for item in linked if item in ready_ids]
         read = record.get('source_read', {})
-        source_complete = read.get('complete') is True and local_file(root, read.get('path'))
+        source_complete = read.get('complete') is True and has_file(read.get('path'))
         frames = record.get('frames', [])
         frame_paths = ordered(frame.get('path') if isinstance(frame, dict) else frame for frame in frames)
         images = set().union(*(images_by_lesson.get(item, set()) for item in ready_linked))
-        valid_frames = [path for path in frame_paths if local_file(root, path) and path in images]
+        valid_frames = [path for path in frame_paths if has_file(path) and path in images]
         missing = list(record.get('remaining', []))
         if not ready_linked:
             missing.append('尚未編寫講義')
@@ -208,9 +251,9 @@ def build_progress(root, catalog, lessons):
         transcript_records = source.get('transcripts', [])
         subtitle_records = [record for record in transcript_records if record.get('source_type') != 'local_asr']
         local_asr_records = [record for record in transcript_records if record.get('source_type') == 'local_asr']
-        subtitle_available = any(local_file(root, record.get('json_path')) or local_file(root, record.get('vtt_path'))
+        subtitle_available = any(has_file(record.get('json_path')) or has_file(record.get('vtt_path'))
                                  for record in subtitle_records)
-        local_asr_available = any(record.get('status') == 'transcribed' and local_file(root, record.get('json_path'))
+        local_asr_available = any(record.get('status') == 'transcribed' and has_file(record.get('json_path'))
                                   for record in local_asr_records)
         media_type = source.get('media_type') or ('youtube' if source_video_id(source.get('url', '')) or re.fullmatch(r'[A-Za-z0-9_-]{11}', identifier or '') else 'legacy-video')
         categories = infer_kinds(source)
@@ -282,7 +325,12 @@ def build_progress(root, catalog, lessons):
             url = link.get('url', '')
             if url not in seen_links and re.match(r'^https?://', url):
                 seen_links.add(url)
-                links.append({key: link.get(key, '') for key in ('url', 'title', 'kind', 'column', 'role', 'source', 'pdf_path', 'page', 'context')})
+                entry = {key: link.get(key, '') for key in ('url', 'title', 'kind', 'column', 'role', 'source', 'pdf_path', 'page', 'context')}
+                linked_lessons = link.get('lesson_ids', by_url.get(url, []) + by_video.get(source_video_id(url), []))
+                entry['lesson_ids'] = [lesson_id for lesson_id in ordered(linked_lessons)
+                                       if lesson_id in progress['ready_lesson_ids']]
+                entry['lesson_sections'] = link.get('lesson_sections', {})
+                links.append(entry)
         items.append({
             'id': identifier, 'title': source.get('title') or identifier,
             'courses': [course_id] if course_id else [], 'years': [course['year']] if course.get('year') else [],
@@ -291,6 +339,12 @@ def build_progress(root, catalog, lessons):
             'url': source.get('source_url') or course.get('url', ''),
             'video_ids': video_ids, 'material_ids': material_ids, 'links': links,
             'lesson_sections': source.get('lesson_sections', {}),
+            'lesson_section_titles': {lesson_id: section_titles.get(lesson_id, {}).get(section_id, '')
+                                     for lesson_id, section_id in source.get('lesson_sections', {}).items()
+                                     if section_id},
+            **({'entry_lesson_ids': [lesson_id for lesson_id in source['entry_lesson_ids']
+                                    if lesson_id in progress['ready_lesson_ids']]}
+               if 'entry_lesson_ids' in source else {}),
             'legacy_video_urls': source.get('legacy_video_urls', []),
             'availability': source.get('availability', 'linked'),
             **progress,

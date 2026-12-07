@@ -17,6 +17,16 @@
 
 ## 執行環境與啟動
 
+### 從 Git 取得教材時
+
+在專案根目錄執行以下命令，從隨附的完整離線包復原 Caffe 的 Python dependencies、編譯程式及 Python bindings：
+
+```powershell
+python -c "from zipfile import ZipFile; z=ZipFile('assets/labs/caffe_fall_2015/caffe-fall-2015-full-lab.zip'); roots=tuple('assets/labs/caffe_fall_2015/runtime/'+name+'/' for name in ('python-deps','build','source')); z.extractall('.', [name for name in z.namelist() if name.startswith(roots)])"
+```
+
+`runtime/environment.json` 與授權文件保留在教材內。上述三個執行環境子目錄由離線包展開；完整離線包已包含它們，直接解壓整包後可接續下方啟動步驟。
+
 Notebook 主程式使用一般 Python、NumPy、pandas 與 Matplotlib。數值計算則由 `caffe_runtime.py` 啟動隨附的 2015 Caffe CPU build。
 
 - Caffe runtime：Ubuntu 22.04 x86_64、`/usr/bin/python3.10`，系統提供 Python 3.10 shared library 與 glibc。

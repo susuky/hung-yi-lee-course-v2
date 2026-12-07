@@ -1,0 +1,1 @@
+window.LECTURE_SEARCH_TERMS["number-7c"] = "H4sIAAAAAAAACqtWMk9WslJKs0zUMyzVs8w2VtIBiiSnmhonp1kamJqbm5gYmZsbmhsZJBqbGyQbJ5sbGQPVm5dnK9UCAL8kvIs8AAAA";
