@@ -1,1 +1,0 @@
-window.LECTURE_SEARCH_TERMS["number-0g"] = "H4sIAAAAAAAACqtWMkhXslJKSixVqgUAjdV85gwAAAA=";

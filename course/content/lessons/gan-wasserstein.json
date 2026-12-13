@@ -1,0 +1,1418 @@
+{
+  "id": "gan-wasserstein",
+  "title": "從 WGAN 到 EBGAN：分數、距離與重建能量",
+  "topic": "影像生成",
+  "summary": "從最佳判別器與 JS 平臺，走到搬運計畫、Lipschitz critic、GP／LP／DRAGAN，再用 LSGAN、EBGAN 與 Loss-Sensitive 的完整手算看懂分數、能量與 margin。",
+  "level": "進階",
+  "minutes": 305,
+  "prerequisites": [
+    "gan"
+  ],
+  "routes": [
+    "generation",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "keywords": [
+    "GAN",
+    "WGAN",
+    "Wasserstein distance",
+    "optimal transport",
+    "JS divergence",
+    "critic",
+    "Lipschitz",
+    "gradient penalty",
+    "spectral normalization",
+    "f-GAN",
+    "Least Squares GAN",
+    "LSGAN",
+    "EBGAN",
+    "energy",
+    "margin",
+    "Loss-Sensitive GAN",
+    "DRAGAN",
+    "WGAN-LP"
+  ],
+  "related": [
+    "gan-f-divergence-2018",
+    "gan",
+    "gan-workshop",
+    "gradient-optimization",
+    "normalization",
+    "svd-low-rank",
+    "imitation-learning",
+    "text-style-transfer-2020",
+    "more-autoencoder-2019",
+    "gan-quick-review-2019",
+    "gan-attention-scaling-ta-2020"
+  ],
+  "order": 77.2,
+  "updated": "2026-11-24",
+  "sections": [
+    {
+      "id": "samples-to-distance",
+      "title": "只有兩批樣本，也想知道兩個分布差多少",
+      "html": "<span id=\"section-sample-only\"></span><span id=\"section-distributions\"></span><span id=\"section-why-distance\"></span><p>生成器把一批樣本從很遠的地方搬到真實資料旁邊，訓練目標最好能立刻給它回饋。Wasserstein GAN（WGAN）的出發點就在這裡：用「還要搬多遠」衡量兩個分布的差異，讓生成器在尚未碰到真實資料的區域時，也有方向可走。</p><p><a href=\"#/lesson/gan\">基本篇</a>已把 D/G 的交替更新算完。現在往後追一步：D 為什麼能提供有用的方向？如果把 D 訓練得非常好，它的最佳目標值，到底反映哪一種分布差異？</p><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-000177.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-000177.webp\" alt=\"簡單分布經 G 變成生成分布，目標是靠近資料分布\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>橘色分布可直接抽樣，G 把它變成綠色的生成分布；右側藍色是真實資料分布。訓練希望兩邊的樣本位置與出現比例逐漸對齊。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=177s\" target=\"_blank\" rel=\"noopener\">原片 2:57</a>）</figcaption></figure><p>手上通常有資料集，可以抽真實樣本；也能抽 \\(z\\)，透過 G 產生假樣本。寫出完整的高維機率密度很困難，但兩邊的平均分數可以用樣本估計：</p><p>\\[\\mathbb E_{x\\sim P}[h(x)]\\approx\\frac1m\\sum_{i=1}^m h(x_i).\\]</p><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-000416.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-000416.webp\" alt=\"資料集抽樣與透過 G 抽樣的兩條路徑\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>上排從資料庫抽真圖，下排抽向量後經 G 得到假圖。後面的目標函數只要能用這兩組樣本平均計算，就有機會直接訓練。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=416s\" target=\"_blank\" rel=\"noopener\">原片 6:56</a>）</figcaption></figure><p>以下先用有限個位置，把每一項機率加總寫明白。令真實分布為 \\(p_i\\)、生成分布為 \\(q_i\\)，每邊都加總為 1；所有 log 使用自然對數。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "mle-kl-basic2018",
+      "title": "十筆資料做 MLE：最優解先跟著眼前的頻率走",
+      "html": "<p>2018 課程從 maximum likelihood estimation（MLE）進入 GAN：如果模型能算出每筆資料的機率，就調整參數，讓觀察到的整批資料更容易出現。先把這件事算成只有 A、B、C 三類的小問題。</p><figure><a href=\"assets/frames/DMA4MrNieWo/frame-000410.webp\"><img src=\"assets/frames/DMA4MrNieWo/frame-000410.webp\" alt=\"投影片先從真實分布取出樣本，再把各樣本在模型中的機率相乘，作為 likelihood。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>給定觀察到的資料，模型參數決定每個 \\(P_G(x^i;\\theta)\\)，likelihood 將這些值相乘。 <a href=\"https://www.youtube.com/watch?v=DMA4MrNieWo&amp;t=410s\" target=\"_blank\" rel=\"noopener\">6:50</a></figcaption></figure><p>指定母體為 \\(P=(0.6,0.3,0.1)\\)。眼前的十筆觀察恰好包含 5 個 A、4 個 B、1 個 C。若模型給的機率是 \\(Q=(q_A,q_B,q_C)\\)，這筆有固定順序的資料，其 likelihood 是：</p><p>\\[L(Q)=q_A^5q_B^4q_C.\\]</p><p>若紀錄的是各類次數，multinomial likelihood 會再乘上一個排列係數；該係數對每個 \\(Q\\) 都相同，最優位置不變。為了方便計算，把乘積取 log，再加負號，得到負對數概似 NLL：</p><p>\\[\\operatorname{NLL}(Q)=-5\\log q_A-4\\log q_B-\\log q_C.\\]</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一批 5、4、1 筆資料，三個候選模型\"><table><caption>同一批 5、4、1 筆資料，三個候選模型</caption><thead><tr><th scope=\"col\">模型 Q</th><th scope=\"col\">likelihood</th><th scope=\"col\">總 NLL</th><th scope=\"col\">平均 NLL</th></tr></thead><tbody><tr><th scope=\"row\">母體 (0.6, 0.3, 0.1)</th><td>0.0000629856</td><td>9.67260443</td><td>0.96726044</td></tr><tr><th scope=\"row\">觀察頻率 (0.5, 0.4, 0.1)</th><td>0.0000800000</td><td>9.43348392</td><td>0.94334839</td></tr><tr><th scope=\"row\">均勻 (1/3, 1/3, 1/3)</th><td>0.0000169351</td><td>10.98612289</td><td>1.09861229</td></tr></tbody></table></div><p>MLE 在這十筆資料上偏好觀察頻率。把 \\(\\sum_i n_i\\log q_i\\) 加上 \\(\\sum_iq_i=1\\) 的限制來求極值，條件為 \\(n_i/q_i=\\lambda\\)。由 \\(q_i=n_i/\\lambda\\) 加總可得 \\(\\lambda=N\\)，所以最優解就是 \\(\\hat p_i=n_i/N\\)。</p><figure><a href=\"assets/frames/DMA4MrNieWo/frame-000489.webp\"><img src=\"assets/frames/DMA4MrNieWo/frame-000489.webp\" alt=\"MLE 推導從各筆機率乘積，改寫成 log 機率總和，再以母體期望近似。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>圖上的 argmax 可以省去共同的 \\(1/N\\)；若要比較數值，請把有限資料的總和先除以 \\(N\\)，再對照母體期望。 <a href=\"https://www.youtube.com/watch?v=DMA4MrNieWo&amp;t=489s\" target=\"_blank\" rel=\"noopener\">8:09</a></figcaption></figure><p>在這個有限類別例子，觀察頻率 \\(\\hat P=(0.5,0.4,0.1)\\) 本身就是一個分布。平均 NLL 可以精確拆成：</p><p>\\[\\begin{aligned}-\\sum_i\\hat p_i\\log q_i&=H(\\hat P)+\\mathrm{KL}(\\hat P\\Vert Q),\\\\H(\\hat P)&=-\\sum_i\\hat p_i\\log\\hat p_i.\\end{aligned}\\]</p><p>其中 \\(H(\\hat P)=0.94334839\\) 固定不動，所以最小化這批資料的平均 NLL，就是最小化 \\(\\mathrm{KL}(\\hat P\\Vert Q)\\)。若有母體期望，則得到 \\(H(P)+\\mathrm{KL}(P\\Vert Q)\\)。兩者的最優位置可以直接從下表看出：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"有限觀察與母體，使用的左側分布不同\"><table><caption>有限觀察與母體，使用的左側分布不同</caption><thead><tr><th scope=\"col\">候選 Q</th><th scope=\"col\">KL(觀察頻率 ∥ Q)</th><th scope=\"col\">KL(母體 P ∥ Q)</th></tr></thead><tbody><tr><th scope=\"row\">母體 P</th><td>0.02391205</td><td>0</td></tr><tr><th scope=\"row\">觀察頻率</th><td>0</td><td>0.02308831</td></tr><tr><th scope=\"row\">均勻分布</th><td>0.15526390</td><td>0.20066656</td></tr></tbody></table></div><figure><a href=\"assets/figures/gan-basic-theory-2018/01-finite-sample-mle.png\"><img src=\"assets/figures/gan-basic-theory-2018/01-finite-sample-mle.png\" alt=\"左圖比較母體比例與十筆觀察頻率；右圖顯示以觀察頻率與母體為左側分布時，KL 的最小值出現在不同候選模型。\" width=\"1800\" height=\"750\" loading=\"lazy\" decoding=\"async\"></a><figcaption>自製十筆資料計算。這批資料的 MLE 落在橘色頻率；母體 KL 則在真正的 \\(P\\) 取得零。</figcaption></figure><figure><a href=\"assets/frames/DMA4MrNieWo/frame-000635.webp\"><img src=\"assets/frames/DMA4MrNieWo/frame-000635.webp\" alt=\"投影片在期望 log 概似中減去與模型參數無關的資料熵項，得到最小化 KL Pdata 對 PG。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原片這一步換成母體期望後，減去的是對 \\(\\theta\\) 固定的項，因此 argmax 可改寫為 \\(\\arg\\min_\\theta\\mathrm{KL}(P_{\\rm data}\\Vert P_G)\\)。 <a href=\"https://www.youtube.com/watch?v=DMA4MrNieWo&amp;t=635s\" target=\"_blank\" rel=\"noopener\">10:35</a></figcaption></figure><p>這段推導給了一條很實用的閱讀路線：看訓練資料時，用有限樣本平均；談理想分布目標時，用母體期望。接著的 GAN 讓我們透過兩邊的樣本來建立比較，並依所選目標得到 JS 或其他 divergence。<a href=\"#/lesson/gan-f-divergence-2018\">f-GAN 篇</a>繼續把這些選擇寫成同一套變分式。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "classification-objective",
+      "title": "先把分類目標寫成一個可最大化的數",
+      "html": "<span id=\"section-binary-objective\"></span><p>固定 G，讓 D 區分真實樣本與生成樣本。兩個來源各自取平均，D 的最大化目標為</p><p>\\[V(D,G)=\\sum_i p_i\\log D_i+\\sum_i q_i\\log(1-D_i),\\]</p><p>其中 \\(D_i\\) 是 D 對位置 \\(i\\) 的真實來源機率。真圖希望 \\(D_i\\) 高，假圖希望 \\(D_i\\) 低；它就是基本篇 D loss 取負號後的版本。</p><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-000688.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-000688.webp\" alt=\"D 的最大化目標等價於最小化二元交叉熵\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>藍星來自真實資料，橘星來自 G。畫面下方把最大化 log likelihood 與最小化 cross entropy 連起來，方便對照程式裡的正負號。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=688s\" target=\"_blank\" rel=\"noopener\">原片 11:28</a>）</figcaption></figure><p>理論裡允許 D 為每個位置自由選一個值，於是每一項 \\(p_i\\log D_i+q_i\\log(1-D_i)\\) 可以分開解。這正是下一步最佳 D 的來源。</p><p>這裡的最小化損失是 \\(L_D=-V\\)，採「真圖平均＋假圖平均」。若將等量真、假樣本合併後只算一次平均 BCE，損失與梯度都會再除以 2；對照程式和學習率時，把這個倍率一起帶進去。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "optimal-discriminator",
+      "title": "最佳 D 的密度比，從微分就算得出來",
+      "html": "<span id=\"section-finite-d-example\"></span><span id=\"section-optimal-d\"></span><p>先看 \\(p_i,q_i&gt;0\\) 的一個位置，將 \\(d=D_i\\) 暫時看成單一變數：</p><p>\\[v_i(d)=p_i\\log d+q_i\\log(1-d).\\]</p><p>令一階導數為 0：</p><p>\\[\\frac{p_i}{d}-\\frac{q_i}{1-d}=0\\ \\Longrightarrow\\ p_i(1-d)=q_i d\\ \\Longrightarrow\\ D_i^*=\\frac{p_i}{p_i+q_i}.\\]</p><p>二階導數為 \\(-p_i/d^2-q_i/(1-d)^2&lt;0\\)，所以這個位置確實是最大值。若只有真實資料有質量，最佳值在 \\(D_i=1\\)；只有生成資料有質量，最佳值在 \\(D_i=0\\)。兩邊都沒有質量的位置，對目標的貢獻為 0。</p><p>用三類例子 \\(p=(0.2,0.5,0.3)\\)、\\(q=(0.6,0.1,0.3)\\)：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"三個位置的最佳判別器\"><table style=\"min-width:560px\"><thead><tr><th>位置</th><th>\\(p_i\\)</th><th>\\(q_i\\)</th><th>\\(D_i^*\\)</th></tr></thead><tbody><tr><td>A</td><td>0.2</td><td>0.6</td><td>0.25</td></tr><tr><td>B</td><td>0.5</td><td>0.1</td><td>5/6 ≈ 0.833333</td></tr><tr><td>C</td><td>0.3</td><td>0.3</td><td>0.5</td></tr></tbody></table></div><p>A 在生成資料中太多，所以 D 給低分；B 在生成資料中太少，所以 D 給高分。這個解採兩個來源等權；若真實先驗為 \\(\\alpha\\)，就把分子換成 \\(\\alpha p_i\\)，分母換成 \\(\\alpha p_i+(1-\\alpha)q_i\\)。推導可對照<a href=\"sources/papers/gan-1406.2661v1.pdf#page=4\">原論文 Proposition 1</a>。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "unequal-priors-basic2018",
+      "title": "真假混成一批取平均時，3:1 會把最佳分數推到哪裡？",
+      "html": "<p>原片問答採用等量真假樣本，例如各 256 筆。若改成 300 筆真資料、100 筆假資料，再把 400 筆的 BCE 一起平均，來源先驗就變成 \\(\\alpha=0.75\\)。這個比例會直接進入最佳判別器。</p><figure><a href=\"assets/frames/DMA4MrNieWo/frame-003550.webp\"><img src=\"assets/frames/DMA4MrNieWo/frame-003550.webp\" alt=\"投影片把真資料的 log D 平均與生成資料的 log 一減 D 平均相加，兩組各自除以 m。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>課堂的目標把真假兩組各自取平均，兩組係數相同。實作時要看 loss 的 reduction，才能知道自己採用的來源權重。 <a href=\"https://www.youtube.com/watch?v=DMA4MrNieWo&amp;t=3550s\" target=\"_blank\" rel=\"noopener\">59:10</a></figcaption></figure><p>令 \\(\\alpha\\) 是合併 batch 中真資料的比例。把 pooled BCE 加負號，寫成要最大化的目標：</p><p>\\[\\begin{aligned}J_\\alpha(D)={}&\\alpha\\,\\mathbb E_P[\\log D(X)]\\\\&+(1-\\alpha)\\,\\mathbb E_Q[\\log(1-D(X))].\\end{aligned}\\]</p><p>對每個 \\(x\\) 微分時，真、假的局部質量分別是 \\(\\alpha p(x)\\) 與 \\((1-\\alpha)q(x)\\)。所以：</p><p>\\[D^*_\\alpha(x)=\\frac{\\alpha p(x)}{\\alpha p(x)+(1-\\alpha)q(x)}.\\]</p><p>沿用<a href=\"#/lesson/gan?section=relative-score-basic2018\">三類別相對分數的例子</a>，300 筆真資料給 A、B、C 的計數為 180、90、30；100 筆假資料的計數為 59、40、1。每一類的最佳來源機率，就是真實計數除以總計數：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一組 P、Q，改變來源比例後的 D*\"><table><caption>同一組 P、Q，改變來源比例後的 D*</caption><thead><tr><th scope=\"col\">類別</th><th scope=\"col\">真 / 假計數</th><th scope=\"col\">真假各半</th><th scope=\"col\">合併批次 3:1</th></tr></thead><tbody><tr><th scope=\"row\">A</th><td>180 / 59</td><td>0.504202</td><td>180/239＝0.753138</td></tr><tr><th scope=\"row\">B</th><td>90 / 40</td><td>0.428571</td><td>90/130＝0.692308</td></tr><tr><th scope=\"row\">C</th><td>30 / 1</td><td>0.909091</td><td>30/31＝0.967742</td></tr></tbody></table></div><p>這個批次在最優 D 下的 pooled BCE 是 0.54556740。若程式先對 300 筆真資料的 BCE 取平均、對 100 筆假資料的 BCE 取平均，再把兩個平均相加，最小化的損失就是 \\(-V\\)；組別樣本數改變，兩組的係數仍相同。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"兩種平均方式對應的目標\"><table><caption>兩種平均方式對應的目標</caption><thead><tr><th scope=\"col\">程式怎麼平均</th><th scope=\"col\">真假係數</th><th scope=\"col\">最佳來源分數</th></tr></thead><tbody><tr><th scope=\"row\">400 筆合在一起 mean</th><td>0.75、0.25</td><td>\\(0.75p/(0.75p+0.25q)\\)</td></tr><tr><th scope=\"row\">real mean＋fake mean</th><td>1、1</td><td>\\(p/(p+q)\\)</td></tr></tbody></table></div><p><strong>若 \\(P=Q\\)，3:1 pooled 目標的最佳輸出就是 0.75。</strong>用 0.5 當分類門檻，所有樣本都被判成真，來源 accuracy 為 75%；真樣本召回率是 1、假樣本召回率是 0，兩者平均的 balanced accuracy 為 50%。這時 pooled BCE 為：</p><p>\\[\\begin{aligned}H_{\\rm b}(0.75)&=-0.75\\log0.75\\\\&\\quad-0.25\\log0.25\\\\&\\approx0.56233514.\\end{aligned}\\]</p><p>JS 的關係也會跟著權重改變。令 \\(M_\\alpha=\\alpha P+(1-\\alpha)Q\\)，定義</p><p>\\[\\begin{aligned}\\mathrm{JS}_\\alpha(P,Q)={}&\\alpha\\,\\mathrm{KL}(P\\Vert M_\\alpha)\\\\&+(1-\\alpha)\\,\\mathrm{KL}(Q\\Vert M_\\alpha).\\end{aligned}\\]</p><p>把 \\(D_\\alpha^*\\) 代回，可得：</p><p>\\[\\max_DJ_\\alpha(D)=-H_{\\rm b}(\\alpha)+\\mathrm{JS}_\\alpha(P,Q).\\]</p><p>本例在 \\(\\alpha=0.75\\) 時，右側是 \\(-0.56233514+0.01676775=-0.54556740\\)。在 \\(\\alpha=0.5\\) 時，課堂的 \\(V=2J_{1/2}\\)，便回到 \\(-\\log4+2\\mathrm{JS}\\)。</p><p>若要從帶有來源先驗的分數讀回密度比，補上先驗 odds：</p><p>\\[\\frac{p(x)}{q(x)}=\\frac{1-\\alpha}{\\alpha}\\frac{D_\\alpha^*(x)}{1-D_\\alpha^*(x)}.\\]</p><p>以 C 為例，\\(D^*=30/31\\)，後驗 odds 為 30；再乘上 \\(1/3\\)，就回到密度比 10。這樣換 batch 比例時，每個分數的意義也能一起換算。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "js-value",
+      "title": "把最佳 D 代回去，JS 就浮出來了",
+      "html": "<span id=\"section-js-connection\"></span><p>先定義兩個分布的中間值 \\(m_i=(p_i+q_i)/2\\)。則 \\(D_i^*=p_i/(2m_i)\\)，而 \\(1-D_i^*=q_i/(2m_i)\\)。代回目標：</p><p>\\[\\begin{aligned}V(D^*,G)&=\\sum_i p_i\\log\\frac{p_i}{2m_i}+\\sum_i q_i\\log\\frac{q_i}{2m_i}\\\\&=-2\\log2+\\sum_i p_i\\log\\frac{p_i}{m_i}+\\sum_i q_i\\log\\frac{q_i}{m_i}\\\\&=-\\log4+2\\operatorname{JS}(P,Q).\\end{aligned}\\]</p><p>這裡採用標準定義：</p><p>\\[\\operatorname{JS}(P,Q)=\\tfrac12\\operatorname{KL}(P\\|M)+\\tfrac12\\operatorname{KL}(Q\\|M),\\qquad M=\\tfrac12(P+Q).\\]</p><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-000734.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-000734.webp\" alt=\"課堂將最大化後的 D 目標連到 JS divergence\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>紅框圈的是對 D 最大化後的數值。正文補出常數 \\(-\\log4\\) 與係數 2，讓這個關係可以直接代數驗算。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=734s\" target=\"_blank\" rel=\"noopener\">原片 12:14</a>）</figcaption></figure><p>上一節的三類資料有 \\(m=(0.4,0.3,0.3)\\)。逐項相加：</p><p>\\[\\begin{aligned}\\operatorname{KL}(P\\|M)&=0.2\\log(0.2/0.4)+0.5\\log(0.5/0.3)=0.116783376,\\\\\\operatorname{KL}(Q\\|M)&=0.6\\log(0.6/0.4)+0.1\\log(0.1/0.3)=0.133417836.\\end{aligned}\\]</p><p>C 的比例相同，所以該項是 \\(0.3\\log1=0\\)。平均兩個 KL 得到 \\(\\operatorname{JS}=0.125100606\\)，再算 \\(-\\log4+2\\operatorname{JS}=-1.136093149\\)，正好等於把三個最佳 D 代回去的數值。</p><p>當 \\(P=Q\\)，JS 為 0，最佳目標值是 \\(-\\log4\\)；這是原始 GAN minimax 的理論最低點。完整證明位於<a href=\"sources/papers/gan-1406.2661v1.pdf#page=5\">原論文 Theorem 1</a>。</p><p>因此，兩分布相同且 D 最佳時，兩批平均相加的 BCE 是 \\(\\log4\\approx1.386294\\)；把等量真、假合併後平均，則是 \\(\\log2\\approx0.693147\\)。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "js-proof-basic2018",
+      "title": "原片的三個推導畫面：自由選 D、補上 2，再讀出 JS",
+      "html": "<p>這一節把原片的三個完整狀態接到前面的<a href=\"#/lesson/gan-wasserstein?section=optimal-discriminator\">最佳 D</a>與<a href=\"#/lesson/gan-wasserstein?section=js-value\">JS 目標</a>。看式子時，先保留兩個設定：真假來源等權重，以及推導允許各個位置的 \\(D(x)\\) 自由選擇。</p><figure><a href=\"assets/frames/DMA4MrNieWo/frame-001810.webp\"><img src=\"assets/frames/DMA4MrNieWo/frame-001810.webp\" alt=\"將兩個期望合成同一個積分後，投影片明列 D(x) 可以是任意函數，並把問題拆成每個 x 的最佳分數。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這個假設讓不同 \\(x\\) 的問題可以逐點解。有限網路的輸出則由同一組參數相連，實際能到達的函數集合由模型決定。 <a href=\"https://www.youtube.com/watch?v=DMA4MrNieWo&amp;t=1810s\" target=\"_blank\" rel=\"noopener\">30:10</a></figcaption></figure><p>在 \\(p(x)+q(x)\\gt0\\) 的位置，解為 \\(D^*(x)=p(x)/(p(x)+q(x))\\)；兩邊都沒有質量的位置，對目標沒有貢獻。這個範圍也寫在原論文 <a href=\"sources/papers/gan-1406.2661v1.pdf#page=4\">p.4 Proposition 1</a>。</p><figure><a href=\"assets/frames/DMA4MrNieWo/frame-002109.webp\"><img src=\"assets/frames/DMA4MrNieWo/frame-002109.webp\" alt=\"把最佳 D 代回後，兩個積分的分母各補上除以二，並在左下補出兩倍 log 二分之一。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>要把分母認成混合分布 \\(M=(P+Q)/2\\)，每一項都多出一個 \\(-\\log2\\)。真假分布各自總質量為 1，所以合計是 \\(-2\\log2\\)。 <a href=\"https://www.youtube.com/watch?v=DMA4MrNieWo&amp;t=2109s\" target=\"_blank\" rel=\"noopener\">35:09</a></figcaption></figure><p>例如第一項可這樣拆：</p><p>\\[\\begin{aligned}\\log\\frac{p(x)}{p(x)+q(x)}&=\\log\\frac{p(x)}{m(x)}-\\log2,\\\\\\mathbb E_P\\log\\frac{p(X)}{m(X)}&=\\mathrm{KL}(P\\Vert M).\\end{aligned}\\]</p><p>第二項同樣得到 \\(\\mathrm{KL}(Q\\Vert M)-\\log2\\)。</p><figure><a href=\"assets/frames/DMA4MrNieWo/frame-002210.webp\"><img src=\"assets/frames/DMA4MrNieWo/frame-002210.webp\" alt=\"最終公式是負二倍 log 二，加上 KL Pdata 對混合分布與 KL PG 對混合分布，最後寫成負二倍 log 二加二倍 JS。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>保留常數與係數後，最大目標值是 \\(-\\log4+2\\mathrm{JS}(P,Q)\\)。原片後段用「就是 JS」描述時，指的是這個相同最優方向的關係。 <a href=\"https://www.youtube.com/watch?v=DMA4MrNieWo&amp;t=2210s\" target=\"_blank\" rel=\"noopener\">36:50</a></figcaption></figure><p>因此，\\(P=Q\\) 時 JS 為零，\\(V(D^*)=-\\log4\\approx-1.38629436\\)。若程式把真假兩組混成一個平衡 batch 再取平均，BCE 是 \\(-V/2=\\log2\\approx0.69314718\\)。看到訓練 log 時，先把這個平均係數對上，就能把數值接回推導。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "max-before-min",
+      "title": "先讓 D 找到差異，G 再讓差異變小",
+      "html": "<span id=\"section-minimax\"></span><p>整個理想目標因此寫成 \\(\\min_G\\max_D V(D,G)\\)。內層 max 讓 D 對當前 G 找出最有區分力的分數；外層 min 再調整 G，讓這個最佳分類目標下降。</p><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-000861.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-000861.webp\" alt=\"兩種分布混在一起或分開時，最佳分類目標的差異\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>上方兩種顏色混在一起，最佳 D 較難分清；下方兩邊分開，最佳 D 較容易分清。比較的量是各自訓練好 D 後的目標值。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=861s\" target=\"_blank\" rel=\"noopener\">原片 14:21</a>）</figcaption></figure><p>同一組三類資料，若直接用常數 \\(D_i=0.2\\)，得到</p><p>\\[V=\\log0.2+\\log0.8=-1.832581464.\\]</p><p>把這個值硬套進 \\((V+\\log4)/2\\)，會得到 \\(-0.223143551\\)，而剛才真正的 JS 是 \\(0.125100606\\)。原因在等號的條件：</p><p>\\[V(D,G)\\le V(D^*,G),\\qquad \\frac{V(D,G)+\\log4}{2}\\le\\operatorname{JS}(P,Q).\\]</p><p>這個比較使用同一組確切分布期望；D 越接近最佳，下界才越緊。在圖片實驗裡，mini-batch 平均另外帶有抽樣波動，因此會保存 critic 訓練狀態與樣本結果一起判讀。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "upper-envelope-basic2018",
+      "title": "先比每個 G 遇到的最強 D，再看最高曲線的斜率",
+      "html": "<p>原片連續用了兩種圖來解釋 min-max。第一種圖固定 G，橫軸是 D；第二種圖固定幾個 D，橫軸換成 G 的參數。把橫軸一起讀，兩段就會接得很順。</p><figure><a href=\"assets/frames/DMA4MrNieWo/frame-002472.webp\"><img src=\"assets/frames/DMA4MrNieWo/frame-002472.webp\" alt=\"三個面板分別固定 G1、G2、G3；各自的 D 曲線最高點都標成紅點。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每個 G 都先找自己的最佳 D。三個紅點是各自的 \\(\\max_DV(G,D)\\)，接下來才比較這三個高度。 <a href=\"https://www.youtube.com/watch?v=DMA4MrNieWo&amp;t=2472s\" target=\"_blank\" rel=\"noopener\">41:12</a></figcaption></figure><figure><a href=\"assets/frames/DMA4MrNieWo/frame-002638.webp\"><img src=\"assets/frames/DMA4MrNieWo/frame-002638.webp\" alt=\"在三個 G 的最高點中，G3 的高度最低，因此投影片用綠框選出 G3。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>G 的外層選擇是 min：讓最佳 D 能達到的值盡量小。圖中因此選 G₃。 <a href=\"https://www.youtube.com/watch?v=DMA4MrNieWo&amp;t=2638s\" target=\"_blank\" rel=\"noopener\">43:58</a></figcaption></figure><p>現在改看「對 G 做一步梯度更新」。令 \\(f_i(\\theta)=V(G_\\theta,D_i)\\)，每條曲線固定一個 D，\\(F(\\theta)=\\max_i f_i(\\theta)\\) 則取它們最高的部分。當某個位置由單一曲線取得最大值，附近也維持由它領先，\\(F\\) 在這裡的斜率就等於該曲線的斜率。</p><figure><a href=\"assets/frames/DMA4MrNieWo/frame-002946.webp\"><img src=\"assets/frames/DMA4MrNieWo/frame-002946.webp\" alt=\"最高曲線的示意圖中，起點位在 f1 領先的區域，黃箭頭沿負斜率往右移。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>在左側，最高的是 \\(f_1\\)，因此這一步使用 \\(f_1'\\)。注意：這張圖的橫軸已換成 G 的參數位置。 <a href=\"https://www.youtube.com/watch?v=DMA4MrNieWo&amp;t=2946s\" target=\"_blank\" rel=\"noopener\">49:06</a></figcaption></figure><figure><a href=\"assets/frames/DMA4MrNieWo/frame-002984.webp\"><img src=\"assets/frames/DMA4MrNieWo/frame-002984.webp\" alt=\"黃箭頭跨過第一個曲線交點，新的紅點落在 f2 領先的區域。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>到新位置後，最高曲線換成 \\(f_2\\)。下一步要重新辨認當前的最大分支，或在連續的 D 空間中重新改善 D。 <a href=\"https://www.youtube.com/watch?v=DMA4MrNieWo&amp;t=2984s\" target=\"_blank\" rel=\"noopener\">49:44</a></figcaption></figure><p>交點則要看各分支的斜率。最簡單的例子是 \\(F(t)=\\max(t,-t)=|t|\\)：\\(t\\lt0\\) 時斜率是 −1，\\(t\\gt0\\) 時斜率是 1，零點左右斜率不同，因此零點沒有通常意義下的單一導數。這也是讀「max 的導數等於最高那條的導數」時，要一起保留的條件。</p><p>連續參數的最優 D 如何帶回 G 的梯度，已在<a href=\"#/lesson/gan-wasserstein?section=differentiate-through-critic\">對最佳 critic 微分</a>寫出連鎖法則。下面再把「這一步走多遠」算出來，讓局部的斜率與實際更新後的值接在一起。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "differentiate-through-critic",
+      "title": "G 更新時固定 D，怎麼接上外層目標的導數",
+      "html": "<p>在最佳 D 位於內部且可微的有限例子裡，令 \\(F(\\theta)=V(D^*(\\theta),\\theta)\\)。鏈鎖律給出</p><p>\\[\\nabla_\\theta F=\\partial_\\theta V+\\left(\\frac{\\partial D^*}{\\partial\\theta}\\right)^\\top\\nabla_D V.\\]</p><p>最佳 D 已滿足 \\(\\nabla_D V=0\\)，所以第二項消失。計算當下的外層導數時，便可以<strong>固定已最佳化的 D，再對 G 微分</strong>。這是 envelope theorem 在這裡的具體形狀。</p><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-000947.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-000947.webp\" alt=\"GAN 外層最小化包住內層最大化\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>橘色框先把 D 的最佳目標值視為 G 的函數，再由 G 改變這個值。正文用鏈鎖律說明固定最佳 D 的一階導數從哪裡來。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=947s\" target=\"_blank\" rel=\"noopener\">原片 15:47</a>）</figcaption></figure><p>共用程式將 \\(q=\\operatorname{softmax}(\\theta)\\)，用上一節的 \\(p,q\\) 比較兩種微分：一路把解析 \\(D^*(\\theta)\\) 代回去，或先固定當前最佳 D。兩者都得到</p><p>\\[\\nabla_\\theta V(D^*,G)=(0.163228363,-0.123203012,-0.040025351).\\]</p><p>基本篇採用的 non-saturating 目標則是 \\(-\\sum_i q_i\\log D_i\\)。固定當前 D 後，它對 logits 的梯度為</p><p>\\[q_i\\left(c_i-\\sum_jq_jc_j\\right),\\qquad c_i=-\\log D_i,\\]</p><p>本例得到</p><p>\\[(0.197004861,-0.087563137,-0.109441724).\\]</p><p>兩組方向都會改變生成比例；公式與數字明確區分了 minimax 外層值與實作中常用的 non-saturating 更新。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "finite-generator-step-basic2018",
+      "title": "舊 D 的目標一路下降，跨大步後的 JS 卻可能上升",
+      "html": "<p>原片把 G 從 \\(G_0\\) 移到 \\(G_1\\) 後，特別比較兩個點：舊 \\(D_0^*\\) 在新 G 下的值，以及重新找出的 \\(D_1^*\\) 所能達到的值。官方 PPTX 第 18 頁的備註也把這個疑問留了下來。用兩個結果 A、B，就能把它算清楚。</p><figure><a href=\"assets/frames/DMA4MrNieWo/frame-003315.webp\"><img src=\"assets/frames/DMA4MrNieWo/frame-003315.webp\" alt=\"左圖是 G0 的最佳 D0，右圖中舊 D0 的值變小，但新峰頂 D1 的值較高，投影片提醒不要一次更新 G 太多。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>關鍵在右圖的兩個紅點：降低 \\(V(G_1,D_0^*)\\) 之後，重新取 max 得到的 \\(V(G_1,D_1^*)\\) 可能往上跳。 <a href=\"https://www.youtube.com/watch?v=DMA4MrNieWo&amp;t=3315s\" target=\"_blank\" rel=\"noopener\">55:15</a></figcaption></figure><p>指定真實分布 \\(P=(0.5,0.5)\\)，生成器起點 \\(Q_0=(0.4,0.6)\\)。用一個 logit 控制 A 的機率：</p><p>\\[\\begin{aligned}q_A(\\theta)&=\\sigma(\\theta),\\\\q_B(\\theta)&=1-\\sigma(\\theta),\\\\\\theta_0&=\\log(2/3)\\approx-0.40546511.\\end{aligned}\\]</p><p>在這個起點，把 D 解到最優，有 \\(D_0=(5/9,5/11)\\)。現在固定這組 D，只讓 G 走一步。真資料項對 \\(\\theta\\) 固定，假資料項的導數為：</p><p>\\[\\begin{aligned}g_0&=q_A(1-q_A)\\log\\frac{1-D_{0,A}}{1-D_{0,B}}\\\\&=0.24\\log\\frac{4/9}{6/11}\\\\&=0.24\\log\\frac{22}{27}\\\\&\\approx-0.049150659.\\end{aligned}\\]</p><p>梯度為負，因此 \\(\\theta_1=\\theta_0-\\eta g_0\\) 會增加 A 的生成機率。每個步長都從同一個起點出發，結果如下：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"固定 D₀，對同一個 θ₀ 各走一步\"><table><caption>固定 D₀，對同一個 θ₀ 各走一步</caption><thead><tr><th scope=\"col\">學習率 η</th><th scope=\"col\">更新後 Q(A)</th><th scope=\"col\">舊 D₀ 的 V</th><th scope=\"col\">重新取 max 的 V</th><th scope=\"col\">更新後 JS</th></tr></thead><tbody><tr><th scope=\"row\">0</th><td>0.40000000</td><td>−1.37617558</td><td>−1.37617558</td><td>0.00505939</td></tr><tr><th scope=\"row\">1</th><td>0.41185203</td><td>−1.37860281</td><td>−1.37845287</td><td>0.00392074</td></tr><tr><th scope=\"row\">8.24943380</th><td>0.50000000</td><td>−1.39665502</td><td>−1.38629436</td><td>0</td></tr><tr><th scope=\"row\">10</th><td>0.52149711</td><td>−1.40105751</td><td>−1.38583199</td><td>0.00023119</td></tr><tr><th scope=\"row\">20</th><td>0.64050302</td><td>−1.42542926</td><td>−1.36608197</td><td>0.01010619</td></tr></tbody></table></div><p>學習率 10 把 A 從 0.4 推到約 0.5215，接近目標 0.5；學習率 20 則推到約 0.6405，已經跨得太遠。舊 D 比較喜歡 A，因此沿著這條固定曲線，增加 A 的機率會持續降低 G 的目標。重新訓練 D 後，過量的 A 成為新的差異，真正的 minimax 值與 JS 也跟著改變。</p><figure><a href=\"assets/figures/gan-basic-theory-2018/04-finite-generator-step.png\"><img src=\"assets/figures/gan-basic-theory-2018/04-finite-generator-step.png\" alt=\"左圖的舊 D 目標隨 Q(A) 增加而下降，重新最佳化 D 的曲線則在 Q(A)=0.5 最低；右圖學習率20的JS高於初始值。\" width=\"1800\" height=\"750\" loading=\"lazy\" decoding=\"async\"></a><figcaption>自製兩類別計算。兩條曲線在起點 \\(Q(A)=0.4\\) 的值與斜率相同；跨到新位置後，中間的垂直距離就是舊 D 距離新最優 D 的目標差。</figcaption></figure><p>這個小例子還能精確算出步長邊界。要讓 \\(\\theta_1=0\\)、剛好到 \\(Q(A)=0.5\\)，需要 \\(\\eta=\\theta_0/g_0\\approx8.24943380\\)。走兩倍的步長 16.49886761，會到 \\(Q(A)=0.6\\)；由於目標是左右對稱的 \\(P=(0.5,0.5)\\)，這時 JS 恰好回到起點的值。介於 0 與這個邊界之間的正步長，會讓本例的 JS 小於起點；再往外走，JS 開始高於起點。</p><p>「兩條曲線在起點斜率相同」可由 autograd 對兩種寫法直接重算，兩者都約為 −0.049150659。這個局部性也對上原論文 <a href=\"sources/papers/gan-1406.2661v1.pdf#page=5\">p.5</a> 的討論：其分布空間的收斂推導採取足夠小的更新。實作時，G 步長與 D 跟上新分布的程度，就成了同一個訓練節奏的兩部分。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "other-divergences",
+      "title": "換一種分布差異，也會換一種判別目標",
+      "html": "<p>課堂接著列出 KL、reverse KL、total variation、JS 等選項。它們對「某些位置機率太多、某些位置機率太少」的計價方式不同，所以對抗式訓練也可以從其他 divergence 出發。</p><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-001017.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-001017.webp\" alt=\"f-GAN 課堂表格列出多種 divergence 與對應函數\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>左欄是分布差異的名稱，中間是密度形式，右側是構成該差異的函數。表格說明對抗式估計可以對應一整族目標；下面轉向會使用位置距離的 Wasserstein。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=1017s\" target=\"_blank\" rel=\"noopener\">原片 16:57</a>）</figcaption></figure><p><a href=\"https://arxiv.org/abs/1606.00709\" target=\"_blank\" rel=\"noopener\">f-GAN</a> 將這件事整理成 variational divergence estimation：選定要比較的 divergence，再設計可用兩邊樣本估計的對抗目標。選哪一種目標，會影響最佳 critic 的意義與 G 收到的梯度。</p><p>接下來看一個更直接的問題：兩堆樣本只是逐漸靠近，這種進步能不能反映成連續變化的數字？</p>",
+      "kicker": ""
+    },
+    {
+      "id": "supports-and-samples",
+      "title": "高維空間裡，兩邊可以靠很近卻幾乎不重疊",
+      "html": "<span id=\"section-support\"></span><p>把一張 \\(64\\times64\\times3\\) 圖片攤平，所在空間有 12,288 個座標；若 G 只接 100 維 latent，它在可微位置的 Jacobian 形狀是 \\(12288\\times100\\)，局部 rank 至多 100。這提供一個直覺：生成圖可能集中在高維空間裡一片很薄的結構上。</p><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-001287.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-001287.webp\" alt=\"高維空間中的低維分布，以及有限抽樣後可分開的兩批點\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>上方紅藍曲線示意低維支撐；下方的母體區域雖有重疊，抽出的有限樣本可以被一條複雜分界線分開。這兩個圖分別說明支撐幾何與抽樣的影響。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=1287s\" target=\"_blank\" rel=\"noopener\">原片 21:27</a>）</figcaption></figure><p>在課堂的流形模型裡，真實分布與生成分布若集中在不同的薄片上，兩片的交集可能承載零機率質量。另一種情況是有限樣本：從連續分布獨立抽兩批資料，樣本位置幾乎不會完全相同；若分類器能記住所有點，訓練資料也很容易被完全分開。</p><p>下一節就把這種「兩邊沒有共同機率質量」壓縮成兩個點，直接算出 JS 的變化。</p><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-000172.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-000172.webp\" alt=\"上方以紅藍兩條低維流形說明支撐；下方以兩片重疊區域與有限抽樣點說明可分開的樣本。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>2018 原片把兩個理由並排：資料所在的低維結構，以及實際拿到的有限點集。兩個問題各自對應上文的條件。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=172s\" target=\"_blank\" rel=\"noopener\">2:52</a></figcaption></figure>",
+      "kicker": ""
+    },
+    {
+      "id": "js-plateau",
+      "title": "兩個點從相距 2 變成 0.1，JS 為什麼完全不動",
+      "html": "<p>真實資料永遠位於 0，生成資料永遠位於 \\(\\theta\\)。用 \\(\\delta_a\\) 表示所有質量都放在 \\(a\\) 的分布，所以 \\(P=\\delta_0\\)、\\(Q_\\theta=\\delta_\\theta\\)。</p><p>當 \\(\\theta\\ne0\\)，中間分布 \\(M=(P+Q_\\theta)/2\\) 在兩個位置各放一半。從 P 看，原本的質量 1 除以 M 的質量 \\(1/2\\)，因此</p><p>\\[\\operatorname{KL}(P\\|M)=\\log2,\\qquad\\operatorname{KL}(Q_\\theta\\|M)=\\log2,\\]</p><p>所以 \\(\\operatorname{JS}(P,Q_\\theta)=\\log2\\approx0.693147\\)。這個答案對 \\(\\theta=2,1,0.1\\) 都相同；直到 \\(\\theta=0\\)，兩個分布重合，JS 才變成 0。</p><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-001378.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-001378.webp\" alt=\"兩個分布逐漸靠近時，JS 在不重疊階段保持 log2\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>綠箭頭顯示位置距離縮短；下方 JS 卻維持相同值。這裡關心的是沿途逐步靠近時，訓練目標能否辨認這項改善。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=1378s\" target=\"_blank\" rel=\"noopener\">原片 22:58</a>）</figcaption></figure><p>對理想的最佳分類器而言，兩個不同點都能被完全分對，最佳 \\(V\\) 一直是 0；位置靠近這件事沒有改變其最佳分類難度。基本篇實際執行使用的是有限容量 D 與 non-saturating 更新，那條實際函數的斜率仍會提供移動方向。這裡則在追問：能否直接選一個會隨位置連續變化的分布距離？</p><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-000428.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-000428.webp\" alt=\"藍色生成點持續靠近紅色真資料點，重合前 JS 都標為 log 2，重合後變成零。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>兩個點持續靠近而尚未重合時，JS 固定為 log 2；距離差異在這條目標上沒有逐步反映。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=428s\" target=\"_blank\" rel=\"noopener\">7:08</a></figcaption></figure>",
+      "kicker": ""
+    },
+    {
+      "id": "lsgan-objective-2018",
+      "title": "LSGAN：把「真或假」改成有目標值的回歸",
+      "html": "<p>2018 這支影片先停在一個很實際的困擾：D 訓練得太充分，假圖附近可能已是一片平坦的低分區；D 更新得太少，G 又拿不到有用的判斷。老師回憶早期做 GAN 時，常得一邊看生成圖，一邊猜下一輪該讓 D 多學還是少學。接著提出的 <strong>Least Squares GAN，以下簡稱 LSGAN</strong>，把 D 的工作改成平方誤差回歸。</p><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-000520.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-000520.webp\" alt=\"假資料位於 sigmoid 評分線的平坦低分區；右半部尚未畫出回歸線。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖的藍點附近幾乎沒有斜率。這是老師用來引出 LSGAN 的情境；接著的動畫才把右側回歸線補上。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=520s\" target=\"_blank\" rel=\"noopener\">8:40</a></figcaption></figure><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-000648.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-000648.webp\" alt=\"LSGAN 動畫補上向右上升的紅色回歸線，真資料的目標分數為 1，假資料的目標為 0。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>右圖用一條斜線示意回歸。實作時改的是輸出頭與 loss，D 前面的網路仍可有多層非線性。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=648s\" target=\"_blank\" rel=\"noopener\">10:48</a></figcaption></figure><p>把 D 的最後一層 sigmoid 拿掉，輸出一個實數 \\(s(x)\\)。用 \\(a\\) 表示假圖目標、\\(b\\) 表示真圖目標、\\(c\\) 表示 G 想追的目標，兩邊各自最小化：</p><div class=\"formula\">\\[L_D=\\tfrac12\\mathbb E_{x\\sim P}(s(x)-b)^2+\\tfrac12\\mathbb E_{z}(s(G(z))-a)^2,\\qquad L_G=\\tfrac12\\mathbb E_z(s(G(z))-c)^2.\\]</div><p>課堂用<strong>真圖 1、假圖 0，G 追 1</strong>，也就是 \\((a,b,c)=(0,1,1)\\)。最後輸出沒有 sigmoid，數值可以超過 1 或小於 0；平方 loss 會把它往指定的 target 拉。對一張假圖的分數 \\(s\\)，G 的導數是</p><div class=\"formula\">\\[\\frac{\\partial L_G}{\\partial s}=s-1.\\]</div><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"LSGAN 的 G 如何追目標分數\"><table><caption>LSGAN 的 G 如何追目標分數</caption><thead><tr><th scope=\"col\">目前假圖分數</th><th scope=\"col\">對分數的導數</th><th scope=\"col\">梯度下降的方向</th></tr></thead><tbody><tr><th scope=\"row\">0</th><td>−1</td><td>提高分數，靠近 1</td></tr><tr><th scope=\"row\">1</th><td>0</td><td>這個分數已到達 G 的回歸目標</td></tr><tr><th scope=\"row\">2</th><td>+1</td><td>降低分數，回到 1</td></tr></tbody></table></div><p>WGAN 的 \\(L_G=-s\\) 則有 \\(\\partial L_G/\\partial s=-1\\)，分數越高越好。這個對照會影響你讀 log 的方式：LSGAN 要看距離 target 還有多少，WGAN 要連同 critic 的尺度與真假分差一起看。</p><p>還有一個有趣的細節。固定 G，在同一位置令真、假密度為 \\(p,q\\)，LSGAN 的 D 逐點最小化 \\(\\tfrac12p(s-1)^2+\\tfrac12qs^2\\)。微分後是 \\(p(s-1)+qs=0\\)，所以當 \\(p+q&gt;0\\)，</p><div class=\"formula\">\\[s^*(x)=\\frac{p(x)}{p(x)+q(x)}.\\]</div><p>這和前面二元交叉熵的最佳 D 有相同的數值；訓練中的 loss 曲線及 G 接到的梯度，則依各自公式決定。原論文也分析 \\((a,b,c)=(-1,1,0)\\)；本節與後面的計算固定用課堂的 \\((0,1,1)\\)。公式與兩種標籤設定見<a href=\"sources/papers/gan-en2021-lsgan-v3.pdf#page=6\">LSGAN 原論文第 6–8 頁</a>。</p><p>10:50 左右老師說，當年作業可以選 LSGAN、WGAN 或 WGAN-GP，做完後比較實驗結果。那段要求的重點是實際做比較並說明觀察，結果有沒有勝過原本版本都可以討論。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "lsgan-step-2018",
+      "title": "一輪 LSGAN：D 修斜率，G 再沿著新斜率移動",
+      "html": "<p>拿一個真點 \\(r=2\\)、一個假點 \\(g=0.5\\)，讓 D 是 \\(s(x)=wx+b\\)，起點 \\(w=0.4,b=0.1\\)。D 和 G 的學習率都取 \\(0.1\\)，把 \\(g\\) 本身當成 G 可學的參數，就能逐項看見更新方向。</p><p>先更新 D，暫時固定假點。真點分數 \\(s_r=0.9\\)，假點分數 \\(s_g=0.3\\)，所以</p><div class=\"formula\">\\[L_D=\\tfrac12(0.9-1)^2+\\tfrac12(0.3-0)^2=0.05.\\]</div><p>真點對 \\(w\\) 的貢獻是 \\((0.9-1)\\times2=-0.2\\)，假點的貢獻是 \\((0.3-0)\\times0.5=0.15\\)。加起來得到</p><div class=\"formula\">\\[\\frac{\\partial L_D}{\\partial w}=-0.05,\\qquad \\frac{\\partial L_D}{\\partial b}=(-0.1)+0.3=0.2.\\]</div><p>做一次梯度下降，\\(w'=0.4-0.1(-0.05)=0.405\\)，\\(b'=0.1-0.1(0.2)=0.08\\)。此時真、假分數分別為 \\(0.89,0.2825\\)，D 的 loss 降到 \\(0.045953125\\)。真圖那一項略變大，假圖那一項降得更多，總和仍往下。</p><p>接著固定新的 D，更新 G。G 追的是分數 1：</p><div class=\"formula\">\\[L_G=\\tfrac12(0.2825-1)^2=0.257403125,\\qquad \\frac{\\partial L_G}{\\partial g}=(0.2825-1)\\times0.405=-0.2905875.\\]</div><p>因此 \\(g'=0.5-0.1(-0.2905875)=0.52905875\\)。它向右移了一點，新分數為 \\(0.29426879375\\)，G loss 降到約 \\(0.2490282677\\)。這裡的鏈式法則有兩段：分數離 1 多遠，以及 D 在假點的斜率多大。</p><figure><a href=\"assets/figures/gan-energy-2018/lsgan-step.png\"><img src=\"assets/figures/gan-energy-2018/lsgan-step.png\" alt=\"左圖呈現一輪 LSGAN 的評分線與假點位置；右圖比較 LSGAN 與 WGAN 的 G loss 對分數的導數。\" width=\"1920\" height=\"704\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖的圓點表示 D 更新前的真、假分數；方點表示依序更新 D、G 後的假分數。右圖中，LSGAN 的導數在分數 1 穿過零：低於 1 時往上拉，高於 1 時往下拉；WGAN 的導數固定為 −1。</figcaption></figure><p>打開後面的 Notebook，把假點改成 \\(1.5\\)，便能重算另一個起點。當假分數低於 1，更新後 D 若是負斜率，G 就會向左移；決定移動方向的是整條 \\((s_g-1)\\,\\partial s_g/\\partial g\\)，把新的斜率和假分數一起代入，就能算出下一步。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "earth-mover",
+      "title": "Wasserstein 把問題改成：這些機率要搬多遠",
+      "html": "<p>將 P 看成一堆土，Q 看成要填滿的目標位置。每搬一小份質量，就付出「質量 × 距離」的成本。找出總成本最小的搬法，就是 Wasserstein-1 distance。</p><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-001667.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-001667.webp\" alt=\"把 P 的質量搬到 Q，需要支付水平距離 d\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>這裡只有一堆質量與一個目標，所有質量都要搬同一段距離 d，所以平均搬運距離就是 d。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=1667s\" target=\"_blank\" rel=\"noopener\">原片 27:47</a>）</figcaption></figure><p>有限資料裡，令 \\(x_i\\) 是 P 的位置、\\(y_j\\) 是 Q 的位置，\\(p_i,q_j\\) 是各位置的質量。\\(\\pi_{ij}\\) 表示從 \\(x_i\\) 搬到 \\(y_j\\) 的那一份：</p><p>\\[W_1(P,Q)=\\min_\\pi\\sum_{i,j}\\pi_{ij}\\|x_i-y_j\\|,\\]</p><p>同時滿足</p><p>\\[\\pi_{ij}\\ge0,\\qquad\\sum_j\\pi_{ij}=p_i,\\qquad\\sum_i\\pi_{ij}=q_j.\\]</p><p>前一個和確保每個出發點的土都搬完，後一個和確保每個目的地剛好收到需要的量。兩邊總質量都是 1，於是總成本也是按質量加權的平均距離。</p><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-000943.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-000943.webp\" alt=\"土堆的兩個分布並列，右側用顏色顯示各部分質量搬往不同位置的計畫。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每一塊土都帶著搬運量和距離；Wasserstein 在符合質量限制的方案中，挑總成本最低的一個。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=943s\" target=\"_blank\" rel=\"noopener\">15:43</a></figcaption></figure>",
+      "kicker": ""
+    },
+    {
+      "id": "distance-gives-a-path",
+      "title": "每一小步靠近，都能反映到距離上",
+      "html": "<span id=\"section-continuous-progress\"></span><p>回到 \\(\\delta_0\\) 與 \\(\\delta_\\theta\\)，唯一搬法就是把全部質量從 0 搬到 \\(\\theta\\)：</p><p>\\[W_1(\\delta_0,\\delta_\\theta)=|\\theta|.\\]</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"兩個點逐漸靠近時的兩種差異\"><table style=\"min-width:560px\"><thead><tr><th>\\(\\theta\\)</th><th>JS</th><th>Wasserstein-1</th></tr></thead><tbody><tr><td>2</td><td>0.693147</td><td>2</td></tr><tr><td>1</td><td>0.693147</td><td>1</td></tr><tr><td>0.1</td><td>0.693147</td><td>0.1</td></tr><tr><td>0</td><td>0</td><td>0</td></tr></tbody></table></div><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-001847.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-001847.webp\" alt=\"JS 與 Wasserstein 對逐步靠近的分布給出不同數值\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>從第一組到第二組，JS 都是 \\(\\log2\\)；Wasserstein 則從較長的 \\(d_0\\) 變成較短的 \\(d_1\\)。距離把中途的改善保留下來。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=1847s\" target=\"_blank\" rel=\"noopener\">原片 30:47</a>）</figcaption></figure><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-002019.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-002019.webp\" alt=\"課堂以不同複雜度的感光構造說明逐步改善的比喻\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>課堂用由簡到繁的感光構造作比喻：離目標還遠時，也希望每一小步的改善都能反映在評量上。上方分布移動圖接回這一節的距離例子。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=2019s\" target=\"_blank\" rel=\"noopener\">原片 33:39</a>）</figcaption></figure><p>Wasserstein 的數值帶著所選資料距離的尺度。若把所有一維座標乘上 10，搬運距離也乘上 10。比較 critic 數值時，輸入正規化與使用的距離要一起固定。這個例子與原論文的平行支撐集討論，可對照<a href=\"sources/papers/wgan-arjovsky17a.pdf#page=3\">WGAN Example 1</a>。</p><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-001355.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-001355.webp\" alt=\"點質量從距離 d0 靠近到 d50，JS 維持 log 2，Wasserstein 則由 d0 變成 d50；右上方是眼睛演化示意。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>老師用眼睛逐步演化的圖，類比微小改善也能累積回饋。下方的點質量例子直接展示距離變短時，Wasserstein 如何跟著下降。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=1355s\" target=\"_blank\" rel=\"noopener\">22:35</a></figcaption></figure>",
+      "kicker": ""
+    },
+    {
+      "id": "transport-plan",
+      "title": "四個位置、兩種搬法，先把成本全部算出來",
+      "html": "<p>令 P 在 0 與 2 各有一半質量，Q 在 1 與 3 各有一半。兩種很直覺的搬法是：0 搬到 1、2 搬到 3；或 0 搬到 3、2 搬到 1。</p><figure><a href=\"assets/diagrams/gan/transport-plans.svg\"><img src=\"assets/diagrams/gan/transport-plans.svg\" alt=\"兩種運輸計畫的總成本分別為1與2\" loading=\"lazy\" width=\"710\" height=\"278\"></a><figcaption>每支箭頭攜帶 1/2 的質量，成本使用橫軸位置差。左邊總成本為 0.5×1+0.5×1=1；右邊為 0.5×3+0.5×1=2。上下兩列只用來區分 P 與 Q。</figcaption></figure><p>把所有位置距離放進矩陣：</p><p>\\[C=\\begin{bmatrix}|0-1|&|0-3|\\\\|2-1|&|2-3|\\end{bmatrix}=\\begin{bmatrix}1&3\\\\1&1\\end{bmatrix}.\\]</p><p>任何符合兩邊各半條件的搬法，都能寫成</p><p>\\[\\pi(a)=\\begin{bmatrix}a&\\tfrac12-a\\\\\\tfrac12-a&a\\end{bmatrix},\\qquad0\\le a\\le\\tfrac12.\\]</p><p>逐格乘上成本再相加：</p><p>\\[a+3(\\tfrac12-a)+(\\tfrac12-a)+a=2-2a.\\]</p><p>\\(a\\) 越大，成本越小。取 \\(a=1/2\\)，得到左圖搬法與最小成本 1。這次已把所有可行搬法都涵蓋，所以得到的是確切最小值。</p><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-001796.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-001796.webp\" alt=\"相同兩個直方圖可以有多種搬運計畫\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>上排的土可以分配到不同目的地。畫面最後一句把定義補齊：Wasserstein 採用平均搬運距離最小的那個計畫。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=1796s\" target=\"_blank\" rel=\"noopener\">原片 29:56</a>）</figcaption></figure><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-001048.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-001048.webp\" alt=\"搬運計畫畫成矩陣，黃色框線圈出一列與一欄，旁邊分別擺來源與目的分布。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>矩陣的一格表示一對位置之間搬多少質量。每列、每欄的加總，回到 P、Q 兩個分布所要求的量。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=1048s\" target=\"_blank\" rel=\"noopener\">17:28</a></figcaption></figure><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-001126.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-001126.webp\" alt=\"搬運矩陣右側補上每格搬運量乘位置距離的總成本，以及對所有合法計畫取最小值。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>動畫先給矩陣，再加上成本式與最小化。前面的四位置算例，就是把這張圖逐格換成數字。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=1126s\" target=\"_blank\" rel=\"noopener\">18:46</a></figcaption></figure>",
+      "kicker": ""
+    },
+    {
+      "id": "unequal-mass",
+      "title": "目的地要的量不一樣，就把一堆土拆開",
+      "html": "<p>換成 P 在 0、4 各有 \\(0.5\\)，Q 在 1 有 \\(0.25\\)、在 2 有 \\(0.75\\)。這次某一堆土需要拆成兩份：</p><p>\\[\\pi=\\begin{bmatrix}0.25&0.25\\\\0&0.5\\end{bmatrix}.\\]</p><p>第一列表示從 0 搬出 \\(0.25+0.25=0.5\\)；第二列從 4 搬出 \\(0.5\\)。兩欄總量分別是 \\(0.25\\)、\\(0.75\\)，正好填滿 Q。成本為</p><p>\\[0.25|0-1|+0.25|0-2|+0.5|4-2|=0.25+0.5+1=1.75.\\]</p><p>在一維裡，還能用累積分布函數 \\(F_P(x)=P(X\\le x)\\) 檢查這個答案：</p><p>\\[W_1(P,Q)=\\int_{-\\infty}^{\\infty}|F_P(x)-F_Q(x)|\\,dx.\\]</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"不等質量分布的 CDF 面積\"><table style=\"min-width:600px\"><thead><tr><th>區間</th><th>累積質量差的絕對值</th><th>區間長度</th><th>面積</th></tr></thead><tbody><tr><td>0 到 1</td><td>0.5</td><td>1</td><td>0.5</td></tr><tr><td>1 到 2</td><td>0.25</td><td>1</td><td>0.25</td></tr><tr><td>2 到 4</td><td>0.5</td><td>2</td><td>1</td></tr></tbody></table></div><p>相加也是 1.75。直覺上，在任意位置切一條線，左右兩邊若多出一些質量，至少得把這些質量搬過這條線。對所有切線位置積分，就累積成搬運成本。下一節再用 critic 給出第三種核對。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "dual-critic",
+      "title": "換成一條評分線，為什麼能算到同一個最小成本",
+      "html": "<span id=\"section-dual-example\"></span><span id=\"section-critic-dual\"></span><p>現在選一個實值函數 \\(f\\)，要求任意兩點的分數差不超過位置距離：</p><p>\\[|f(x)-f(y)|\\le\\|x-y\\|.\\]</p><p>這叫 <strong>1-Lipschitz</strong>。對任意可行搬運計畫 \\(\\pi\\)，兩邊的平均分數差可以展開：</p><p>\\[\\begin{aligned}\\mathbb E_P[f]-\\mathbb E_Q[f]&=\\sum_{i,j}\\pi_{ij}[f(x_i)-f(y_j)]\\\\&\\le\\sum_{i,j}\\pi_{ij}\\|x_i-y_j\\|.\\end{aligned}\\]</p><p>所以每一條合格評分線，都給出搬運成本的一個下界。Kantorovich–Rubinstein duality 進一步給出：在這些有限分布，以及一般具有限一階矩的設定下，將所有合格 \\(f\\) 的下界取到最高，就等於 W1：</p><p>\\[W_1(P,Q)=\\sup_{\\|f\\|_{\\rm Lip}\\le1}\\bigl\\{\\mathbb E_P[f]-\\mathbb E_Q[f]\\bigr\\}.\\]</p><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-002149.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-002149.webp\" alt=\"WGAN 用受 1-Lipschitz 限制的 D 最大化真實與生成的平均分數差\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>畫面左下的限制決定哪些評分函數可以參加最大化。藍箭頭提高真實平均分，向下箭頭降低生成平均分；兩者的差連到搬運距離。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=2149s\" target=\"_blank\" rel=\"noopener\">原片 35:49</a>）</figcaption></figure><p>第一個例子選 \\(f(x)=-x\\)。P 的平均分是 \\((-0-2)/2=-1\\)，Q 是 \\((-1-3)/2=-2\\)，分差為 1，正好追上已知最小搬運成本。</p><p>第二個例子選 \\(f(x)=|x-2|-2\\)。在 P 的兩個位置 0、4，分數都是 0；在 Q 的 1、2，分數是 \\(-1,-2\\)。因此</p><p>\\[\\mathbb E_P[f]-\\mathbb E_Q[f]=0-[0.25(-1)+0.75(-2)]=1.75.\\]</p><p>這條函數的斜率絕對值為 1，符合限制，又達到前面那個搬法的成本。上、下兩邊對到同一個數，就把最優性一起證明了。原始 WGAN 的 dual 與梯度定位見<a href=\"sources/papers/wgan-arjovsky17a.pdf#page=4\">第 4 頁式 (2) 與 Theorem 3</a>。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "critic-scale",
+      "title": "拿掉斜率限制，critic 只要把分數放大就贏了",
+      "html": "<span id=\"section-lipschitz\"></span><p>真實點是 0、生成點是 2，令 \\(f(x)=-ax+b\\)。平均分數差為</p><p>\\[f(0)-f(2)=b-(-2a+b)=2a.\\]</p><p>如果 \\(a\\) 可以任意大，這個目標也會任意大。設成 \\(a=1,3,10\\)，分差分別是 \\(2,6,20\\)，而資料位置從頭到尾沒動。</p><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-002324.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-002324.webp\" alt=\"critic 對兩邊的分數差可被放大，必須限制函數變化速度\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>紅線把真實點往高分、生成點往低分拉。1-Lipschitz 限制的是兩點之間分數能變多快，讓平均分差跟資料距離使用同一個尺度。投影片第 46 頁最後一句的 forces 應讀作 prevents：平滑限制防止分數差無限放大。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=2324s\" target=\"_blank\" rel=\"noopener\">原片 38:44</a>）</figcaption></figure><p>對這條直線，1-Lipschitz 等價於 \\(|a|\\le1\\)。最佳 \\(a=1\\)，分差就是 2。截距 \\(b\\) 則會相消：\\(f(x)=-x\\) 和 \\(f(x)=-x+100\\) 都給相同分差。真正有意義的是兩邊的平均差，以及函數對輸入的斜率。</p><p>WGAN 因此把這個網路稱作 <strong>critic</strong>，輸出使用實數分數。它的目標是受限制的平均分差；後面的更新不使用 sigmoid 與真假 BCE。</p><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-001678.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-001678.webp\" alt=\"1-Lipschitz 定義下，綠線平緩、藍線急遽起伏，輸出差以輸入距離為界。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>平緩的是綠線。K=1 表示任兩點的輸出差不超過輸入距離；本篇的線性 critic 算例用斜率直接檢查這個條件。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=1678s\" target=\"_blank\" rel=\"noopener\">27:58</a></figcaption></figure>",
+      "kicker": ""
+    },
+    {
+      "id": "wgan-gradient",
+      "title": "critic 固定後，G 就沿著它的斜率搬樣本",
+      "html": "<span id=\"section-loss-signs\"></span><p>用 \\(f_w\\) 表示 critic，以便和基本篇的 sigmoid 判別器區分。兩邊都採梯度下降時，最簡單的 WGAN 目標是</p><p>\\[L_C=\\mathbb E_z[f_w(G_\\theta(z))]-\\mathbb E_x[f_w(x)],\\qquad L_G=-\\mathbb E_z[f_w(G_\\theta(z))].\\]</p><p>critic 下降 \\(L_C\\)，等於提高真實平均分、降低生成平均分。G 下降 \\(L_G\\)，則沿著固定 critic 的高分方向移動：</p><p>\\[\\nabla_\\theta L_G=-\\mathbb E_z\\left[J_{G_\\theta}(z)^\\top\\nabla_x f_w(x)\\big|_{x=G_\\theta(z)}\\right].\\]</p><p>真實點是 0、生成點 \\(G_\\theta=\\theta=2\\) 時，最佳 1-Lipschitz critic 可取 \\(f(x)=-x\\)。因此 \\(L_G=\\theta\\)、梯度是 1；學習率 0.1 的一步把 \\(\\theta\\) 從 2 移到 1.9，W1 也從 2 降到 1.9。</p><p>若生成點位於負半軸，合適的最佳 critic 則可取 \\(f(x)=x\\)，G 梯度為 −1，讓樣本往右靠近 0。移動方向由當前兩個分布與 critic 的形狀共同決定。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "weight-clipping",
+      "title": "原始 WGAN：更新後，把參數裁回固定盒子",
+      "html": "<p>原始 WGAN 用一個直接的方法限制 critic：每做完一次 critic 更新，就將所有參數裁到 \\([-c,c]\\) 範圍。圖上的規則是超過上界就設為 \\(c\\)，低於下界就設為 \\(-c\\)。</p><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-002394.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-002394.webp\" alt=\"原始 WGAN 將更新後的權重裁在負 c 到 c 之間\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>被裁的是網路參數。每次 critic 更新後回到同一個參數盒子，便把固定架構可實現的函數變化幅度限制在一個範圍。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=2394s\" target=\"_blank\" rel=\"noopener\">原片 39:54</a>）</figcaption></figure><p><a href=\"sources/papers/wgan-arjovsky17a.pdf#page=4\">原論文 Algorithm 1</a> 的預設實驗使用 \\(c=0.01\\)、RMSProp、學習率 \\(0.00005\\)、batch 64、每輪 5 次 critic 更新，再做 1 次 G 更新。讀自己的程式時，先對齊「每次 critic step 後裁切」這個位置。</p><p>對固定深度、固定尺寸與 Lipschitz activation，限制參數範圍會導出某個有限的 Lipschitz 常數 \\(K\\)。若對全部 K-Lipschitz 函數取最大值，得到的是 \\(K W_1\\)；實際網路則在其架構可表達的函數族中找高分差。下一個矩陣把這個尺度算得很具體。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "clipped-matrix",
+      "title": "每格都是 0.1，整層仍可把長度放大兩倍",
+      "html": "<p>考慮 \\(20\\times20\\) 矩陣，全部元素都是 \\(0.1\\)：</p><p>\\[W=0.1\\,\\mathbf1\\mathbf1^\\top.\\]</p><p>輸入取單位向量 \\(v=\\mathbf1/\\sqrt{20}\\)。每個輸出座標都是 \\(0.1\\sqrt{20}\\)，所以輸出長度為</p><p>\\[\\|Wv\\|_2=\\sqrt{20}\\,(0.1\\sqrt{20})=2.\\]</p><p>這個 rank-1 矩陣的最大奇異值也正是 2；兩層相同線性映射串接，\\(\\|W^2\\|_2=4\\)。逐格的 0.1 和整體函數的斜率，是透過矩陣尺寸與組合方式連起來的。</p><p>因此比較 weight clipping 設定時，連同層數、寬度、activation 與 \\(c\\) 一起記錄。若想直接從線性層的最大放大倍率著手，後面會接到 spectral normalization；矩陣的奇異值背景可接 <a href=\"#/lesson/svd-low-rank\">SVD</a>。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "gradient-penalty",
+      "title": "改成在兩邊樣本之間，直接量 critic 的斜率",
+      "html": "<p>WGAN-GP 在真圖與生成圖之間抽一個位置。令 \\(t\\sim U[0,1]\\)，</p><p>\\[\\hat x=t x+(1-t)\\tilde x,\\qquad\\tilde x=G_\\theta(z).\\]</p><p>接著計算 critic 對輸入的梯度長度，加入</p><p>\\[L_C=\\mathbb E[f(\\tilde x)]-\\mathbb E[f(x)]+\\lambda\\mathbb E_{\\hat x}\\left(\\|\\nabla_{\\hat x}f(\\hat x)\\|_2-1\\right)^2.\\]</p><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-002445.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-002445.webp\" alt=\"在真實與生成樣本之間抽點，將梯度長度推向1\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>藍點與橘點分別來自兩邊樣本，黑點是線段上的插值。Penalty 在抽到的黑點量測梯度長度，再將偏離 1 的程度納入 critic loss。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=2445s\" target=\"_blank\" rel=\"noopener\">原片 40:45</a>）</figcaption></figure><p>1-Lipschitz 的限制是變化率至多 1。WGAN-GP 論文進一步分析：在其可微與最佳運輸配對的條件下，最佳 critic 沿對應路徑的梯度長度為 1。實作採獨立抽出的真、假樣本配對，再在連線上取樣，以這些位置的軟性 penalty 引導訓練。</p><p>讀<a href=\"sources/papers/wgan-gp-1704.00028v3.pdf#page=4\">原論文式 (3) 與 Algorithm 1</a>時，將三件事放在一起：抽哪些 \\(\\hat x\\)、\\(\\lambda\\) 多大、以及每個樣本使用哪個輸入範數。原文預設 \\(\\lambda=10\\)，但 penalty 和資料項仍是在同一個 loss 裡做取捨。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "finite-penalty",
+      "title": "λ=10 時，最佳斜率真的會停在1嗎？算一次就知道",
+      "html": "<span id=\"section-gp-soft-constraint\"></span><p>沿用真實點 0、生成點 2，選 critic \\(f(x)=-ax\\)，其中 \\(a\\ge0\\)。所有插值位置的梯度長度都是 \\(a\\)，所以要最大化的「分差減 penalty」變成</p><p>\\[J(a)=2a-10(a-1)^2.\\]</p><p>微分並設為 0：</p><p>\\[J'(a)=2-20(a-1)=0\\ \\Longrightarrow\\ a^*=1.1.\\]</p><p>因此梯度長度是 1.1，原始 critic 分差是 2.2，penalty 是 \\(10(0.1)^2=0.1\\)，扣掉 penalty 後的目標值是 \\(2.2-0.1=2.1\\)。這對分布的真正 W1 是 2。</p><figure><a href=\"assets/diagrams/gan/distance-and-penalty.svg\"><img src=\"assets/diagrams/gan/distance-and-penalty.svg\" alt=\"兩個點的 JS 和 W1，以及有限 gradient penalty 的最佳斜率\" loading=\"lazy\" width=\"708\" height=\"300\"></a><figcaption>左圖保留前面算過的 JS plateau 與 \\(|\\theta|\\)。右圖是 \\(2a-10(a-1)^2\\)，最高點在 \\(a=1.1\\)；虛線 \\(a=1\\) 顯示資料項與有限 penalty 共同決定的偏移。</figcaption></figure><p>這些數字對應三個不同的紀錄欄位：兩邊平均分差、gradient penalty、包含 penalty 的 critic loss。保存時分開列，才能看出模型是靠分差改善，還是主要在調整斜率。</p><p>若固定這個 critic 更新 G，\\(L_G=1.1\\theta\\)，梯度為 1.1。學習率 0.1 的一步將 \\(\\theta=2\\) 移到 1.89。Penalty 改變了當前學到的斜率，也跟著改變 G 的步子。</p><p>也可以直接改 \\(\\lambda\\) 看尺度怎麼變。最大化 \\(2a-\\lambda(a-1)^2\\) 得到 \\(a^*=1+1/\\lambda\\)：\\(\\lambda=1,10,100\\) 時，最佳斜率依序是 \\(2,1.1,1.01\\)。依序算出原始分差、penalty 和 G 的一步更新，就能對照約束強度帶來的變化。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "gp-lp-en2021",
+      "title": "GP 把斜率推向 1；LP 從超過 1 的地方開始罰",
+      "html": "<p>英文版下集在片尾介紹 gradient penalty。前面已用線性 critic 算出有限懲罰下的最佳斜率；現在再加一個比較：如果只懲罰超過 1 的梯度，目標函數會怎麼變？這是 <a href=\"sources/papers/gan-en2021-wgan-lp-v2.pdf#page=6\">Petzka 等人的 WGAN-LP，p.6 Eq.8</a>。</p><figure><a href=\"assets/frames/kFhv1I_fbZI/frame-002380.webp\"><img src=\"assets/frames/kFhv1I_fbZI/frame-002380.webp\" alt=\"投影片列出 weight clipping 與 gradient penalty，後者在真實和生成分布之間標示多個取樣位置。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>GP 在抽到的位置量 critic 對輸入的梯度，再把梯度長度推近 1。下面的 LP 比較是沿原論文補上的推導。 <a href=\"https://www.youtube.com/watch?v=kFhv1I_fbZI&amp;t=2380s\" target=\"_blank\" rel=\"noopener\">39:40</a></figcaption></figure><p>令 \\(r=\\|\\nabla_{\\hat x}f(\\hat x)\\|_2\\)，兩種懲罰的差別集中在 \\(r&lt;1\\) 時：</p><p>\\[\\begin{aligned}R_{\\rm GP}&=\\mathbb E_{\\hat x}(r-1)^2,\\\\R_{\\rm LP}&=\\mathbb E_{\\hat x}\\big[\\max(0,r-1)^2\\big].\\end{aligned}\\]</p><p>GP 對過小、過大的梯度都收費；LP 在 \\(0\\le r\\le1\\) 的範圍內收費為零。原論文 p.4–5 討論了單位梯度與最優搬運配對、可微分條件的關係；實作從真圖、假圖獨立取樣連線時，使用的是可計算的正則項。</p><p>直接選一個能完整算完的 critic：\\(f_a(x)=-ax\\)，限定 \\(a\\ge0\\)。真實資料在 0，生成資料在 \\(\\Delta\\ge0\\)，取懲罰權重 \\(\\lambda&gt;0\\)，critic 要最小化</p><p>\\[\\begin{aligned}L_{\\rm GP}(a)&=-\\Delta a+\\lambda(a-1)^2,\\\\L_{\\rm LP}(a)&=-\\Delta a+\\lambda\\max(0,a-1)^2.\\end{aligned}\\]</p><h3>兩個分布已經重合：Δ＝0</h3><p>此時真圖與假圖的平均分差都是 0，只剩正則項。GP 在 \\(a=1\\) 取得最小值；LP 的最小值則涵蓋整段 \\(a\\in[0,1]\\)，包括平坦 critic \\(a=0\\)。</p><p>從 \\(a=0.4\\)、\\(\\lambda=10\\) 出發，學習率取 0.02：GP 的導數是 \\(20(0.4-1)=-12\\)，一步更新到 0.64；LP 的導數是 0，就留在 0.4。兩種懲罰對相同斜率有不同偏好，程式直接呈現這個差別。</p><h3>真圖在 0、假圖在 2：Δ＝2</h3><p>分差項現在鼓勵 critic 增加 \\(a\\)。從同一個 0.4 出發，GP 的導數為 \\(-2-12=-14\\)，一步到 0.68；LP 在 \\(a&lt;1\\) 時只有分差項的導數 −2，一步到 0.44：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"λ＝10、學習率 0.02 的第一步\"><table><caption>λ＝10、學習率 0.02 的第一步</caption><thead><tr><th scope=\"col\">資料位置</th><th scope=\"col\">方法</th><th scope=\"col\">更新前 L</th><th scope=\"col\">∂L/∂a</th><th scope=\"col\">更新後 a</th><th scope=\"col\">更新後 L</th></tr></thead><tbody><tr><th scope=\"row\">兩邊都在 0</th><td>GP</td><td>3.6</td><td>−12</td><td>0.64</td><td>1.296</td></tr><tr><th scope=\"row\">兩邊都在 0</th><td>LP</td><td>0</td><td>0</td><td>0.4</td><td>0</td></tr><tr><th scope=\"row\">真圖 0、假圖 2</th><td>GP</td><td>2.8</td><td>−14</td><td>0.68</td><td>−0.336</td></tr><tr><th scope=\"row\">真圖 0、假圖 2</th><td>LP</td><td>−0.8</td><td>−2</td><td>0.44</td><td>−0.88</td></tr></tbody></table></div><p>在 \\(\\Delta=2\\) 的設定，兩者最後都偏好 \\(a&gt;1\\)。此區間的目標相同，令導數為零：</p><p>\\[\\begin{aligned}-2+2\\lambda(a-1)&=0,\\\\a^*&=1+\\frac1\\lambda.\\end{aligned}\\]</p><p>\\(\\lambda=10\\) 得到 \\(a^*=1.1\\)，分差為 2.2，加權懲罰為 0.1，總 critic loss 為 −2.1。這也接回<a href=\"#/lesson/gan-wasserstein?section=finite-penalty\">前面的有限 GP 算例</a>：把限制改成有限權重的懲罰後，最佳點會在分差收益與懲罰之間折衷。</p><figure><a href=\"assets/figures/gan-english2021/03-gp-versus-lp.png\"><img src=\"assets/figures/gan-english2021/03-gp-versus-lp.png\" alt=\"左圖兩個分布重合時，GP 在 a 等於一最低，LP 在零到一整段最低；右圖真圖零、假圖二時，兩者在 a 等於一點一共同最低。\" width=\"1800\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>自製線性 critic 計算，\\(\\lambda=10\\)。淺色區域標出 \\(0\\le a\\le1\\)。左圖能看出正則項的偏好；右圖加入分差項，兩條曲線的最低點都移到 1.1。</figcaption></figure><p>動手實作時可把 \\(\\lambda\\) 改成 1、10、100，對應最優斜率 2、1.1、1.01。也可把 \\(\\Delta\\) 設成 0，觀察 LP 保留整段最小值的樣子。<a href=\"experiments/gan_english2021_follow_along.ipynb\">Notebook 第 13–16 格</a>包含四種情況的第一步及 60 步結果。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "penalty-animation-2018",
+      "title": "投影片改了哪個符號：單側懲罰、LP 與 GP",
+      "html": "<p>2018 影片在 30:46 之後，把 Lipschitz 條件一步步換成能加入 loss 的項。先令 \\(r=\\|\\nabla_xD(x)\\|_2\\)。若要 \\(r\\le1\\)，最直接想到的是：超過 1 的部分才扣分。因此動畫先寫出 \\(\\max(0,r-1)\\)，再處理要在哪些 \\(x\\) 上計算。</p><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-001949.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-001949.webp\" alt=\"投影片以輸入梯度範數限制 Lipschitz，並把超出 1 的部分寫成 max 懲罰。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這一步先把「斜率不超過 1」翻成一個單側、未平方的懲罰。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=1949s\" target=\"_blank\" rel=\"noopener\">32:29</a></figcaption></figure><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-002028.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-002028.webp\" alt=\"critic 的平均真分數減平均假分數，扣掉在 penalty 分布上的梯度懲罰期望。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>全空間的限制接著改成抽樣點上的期望，才有每個 minibatch 可以算的版本。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=2028s\" target=\"_blank\" rel=\"noopener\">33:48</a></figcaption></figure><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-002246.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-002246.webp\" alt=\"畫面將 max(0,梯度範數−1) 劃掉，改成 (梯度範數−1) 的平方。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>37:26 的動畫改了兩件事：平方，以及兩側都罰。梯度小於 1 時，GP 也會把它往 1 拉。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=2246s\" target=\"_blank\" rel=\"noopener\">37:26</a></figcaption></figure><p>這三個式子可以一起算，差異就很清楚。表中只列 penalty 本身，尚未乘 \\(\\lambda\\)；critic 最大化目標時扣掉它，寫成最小化 loss 時則加上它。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"三種梯度懲罰的實際數值\"><table><caption>三種梯度懲罰的實際數值</caption><thead><tr><th scope=\"col\">梯度範數 r</th><th scope=\"col\">課堂中途式：\\(\\max(0,r-1)\\)</th><th scope=\"col\">WGAN-LP：\\([\\max(0,r-1)]^2\\)</th><th scope=\"col\">WGAN-GP：\\((r-1)^2\\)</th></tr></thead><tbody><tr><th scope=\"row\">0.5</th><td>0</td><td>0</td><td>0.25</td></tr><tr><th scope=\"row\">1</th><td>0</td><td>0</td><td>0</td></tr><tr><th scope=\"row\">1.5</th><td>0.5</td><td>0.25</td><td>0.25</td></tr><tr><th scope=\"row\">2</th><td>1</td><td>1</td><td>1</td></tr></tbody></table></div><p>看 \\(r=1.5\\) 能看出有沒有平方；看 \\(r=0.5\\) 則能看出會不會懲罰小於 1 的梯度。WGAN-LP 的平方單側形式見<a href=\"sources/papers/gan-en2021-wgan-lp-v2.pdf#page=6\">原論文第 6 頁 Equation 8</a>。影片 37 分鐘被劃掉的中途式，採的是未平方版本。</p><p>未平方與平方也會改變最佳解。沿用一維線性 critic \\(D_a(x)=ax\\)，取 \\(a\\ge0,\\lambda&gt;0\\)，真、假點相距 \\(d=2&gt;0\\)，並把座標方向選成真點分數較高。未平方單側的最大化目標是</p><div class=\"formula\">\\[J(a)=2a-\\lambda\\max(0,a-1)=\\begin{cases}2a,&amp;0\\le a\\le1,\\\\ (2-\\lambda)a+\\lambda,&amp;a&gt;1.\\end{cases}\\]</div><p>\\(\\lambda=10\\) 時，右半段斜率為 \\(-8\\)，最大值在 \\(a=1\\)；\\(\\lambda=2\\) 時，所有 \\(a\\ge1\\) 的目標都等於 2；\\(\\lambda=1\\) 時，右半段仍以斜率 1 上升，目標沒有有限的最大值。這裡可以直接用 \\(d-\\lambda\\) 判斷尾端會往哪裡走。</p><p>改成平方 LP，當 \\(a&gt;1\\) 時 \\(J(a)=2a-\\lambda(a-1)^2\\)，解 \\(2-2\\lambda(a-1)=0\\)，得到 \\(a^*=1+1/\\lambda\\)。\\(\\lambda=10\\) 時是 \\(1.1\\)，最大值 \\(2.1\\)。這組 \\(d&gt;0\\) 的算例，GP 的最佳解也落在相同位置；小於 1 那一側的曲線仍依上表各自不同。</p><figure><a href=\"assets/figures/gan-energy-2018/penalty-forms.png\"><img src=\"assets/figures/gan-energy-2018/penalty-forms.png\" alt=\"左側比較三種 penalty 隨梯度範數的曲線；右側比較未平方單側 penalty 在三個權重下的線性 critic 目標。\" width=\"1920\" height=\"704\" loading=\"lazy\" decoding=\"async\"></a><figcaption>Notebook 同時保留 penalty 的值、對斜率的導數，以及最佳斜率的計算。可把距離 2 改成 4，觀察未平方懲罰何時壓得住持續增大的分差。</figcaption></figure><p>老師在動畫後追問：既然只想限制不超過 1，為什麼連小於 1 都要罰？接著提到 WGAN-GP 論文的實驗比較，兩側版本在其實驗中收斂得更快。理解這段時，可以把<strong>約束想表達什麼</strong>與<strong>這個訓練設定採用哪條 penalty 曲線</strong>一起放回上表看。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "penalty-sampling-2018",
+      "title": "抽哪一條線：任意插值、最佳搬運與最近鄰",
+      "html": "<p>WGAN-GP 實作時，先獨立抽真圖 \\(x\\) 與假圖 \\(g=G(z)\\)，再抽 \\(\\epsilon\\sim U[0,1]\\)，取</p><div class=\"formula\">\\[\\hat x=\\epsilon x+(1-\\epsilon)g.\\]</div><p>在每個 minibatch 中，\\(\\hat x\\) 會散落於真假樣本之間的線段。公式中的 \\(\\mathbb E_{\\hat x}\\) 就由這些點估計。老師用兩片顏色區域與黑色連線說明：要把無限多位置的梯度條件變成可訓練的項，得選一個能抽樣的位置分布。</p><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-002079.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-002079.webp\" alt=\"紅色真資料區域與黃色生成資料區域之間畫出黑色連線，線段周圍標成 penalty 取樣區域。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>WGAN-GP 在真假樣本連線上抽插值點，再量 D 對輸入的梯度。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=2079s\" target=\"_blank\" rel=\"noopener\">34:39</a></figcaption></figure><p>38 分鐘左右，老師接著問：若假點的附近就有真點，為什麼還要把它連到很遠的另一個真點？這個問題指出了取樣位置的選擇。沿<strong>最佳運輸 coupling</strong> 推導出的線段性質，和實作中<strong>獨立抽一對真、假點</strong>所得到的線段，對應到不同的配對方式；WGAN-LP 原論文第 4–5 頁正是從這裡分析 GP。</p><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-002324.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-002324.webp\" alt=\"投影片對兩側平方 penalty 加上質疑，圖中保留任意真假連線與附近資料點。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>老師用「朝附近紅點走」說明他的直覺。把它寫成搬運方案時，還要讓每個位置收到、送出的總量符合分布。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=2324s\" target=\"_blank\" rel=\"noopener\">38:44</a></figcaption></figure><p>用四個點來算。真分布在 \\(0,10\\) 各放 \\(0.5\\) 質量，假分布在 \\(1,2\\) 各放 \\(0.5\\)。列為真位置、欄為假位置，單位搬運成本是</p><div class=\"formula\">\\[C=\\begin{pmatrix}1&amp;2\\\\9&amp;8\\end{pmatrix},\\qquad \\pi(t)=\\begin{pmatrix}t&amp;0.5-t\\\\0.5-t&amp;t\\end{pmatrix},\\quad0\\le t\\le0.5.\\]</div><p>這個 \\(\\pi(t)\\) 的每列、每欄加總都等於 \\(0.5\\)。總成本是 \\(t+2(0.5-t)+9(0.5-t)+8t=5.5-2t\\)，所以最佳值在 \\(t=0.5\\)，成本 \\(4.5\\)。獨立抽樣則每一對的機率都是 \\(0.25\\)，對應 \\(t=0.25\\)，平均成本是 \\(5\\)。</p><p>如果讓每個假點都找最近真點，\\(1\\) 和 \\(2\\) 都會選 \\(0\\)，配對矩陣變成 \\(\\begin{pmatrix}0.5&amp;0.5\\\\0&amp;0\\end{pmatrix}\\)。這時兩列質量成了 \\(1,0\\)：位置 0 收到太多，位置 10 完全沒收到。要完成運輸，還得把質量重新分配。前面的<a href=\"#/lesson/gan-wasserstein?section=unequal-mass\">質量不相等的搬運例子</a>也可以用同樣方式檢查。</p><p>讀 GP 時因此可以分成兩個具體問題：你的程式實際在哪裡抽點？這些點上的 penalty 又把梯度往哪裡拉？前者看 \\(\\hat x\\) 的取法，後者看上一節的三條曲線。原論文對 optimal coupling 的討論見<a href=\"sources/papers/gan-en2021-wgan-lp-v2.pdf#page=4\">第 4–5 頁</a>。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "dragan-2018",
+      "title": "DRAGAN：把要量梯度的位置放在真資料附近",
+      "html": "<p>老師在 39:05 後把話題轉到真資料周圍：如果 D 在訓練樣本旁突然變得很陡，就在那一帶加上平滑的要求。老師接著提到 CT-GAN 與 DRAGAN；前面的 CT-GAN 段落已把兩次 dropout 輸出的 consistency term 算過，這裡補 DRAGAN 的位置選法。</p><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-002370.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-002370.webp\" alt=\"WGAN-GP 圖顯示真假資料間的插值區域，游標指向左側紅色真資料區。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>老師接著把正則項的位置移到真資料附近，口頭介紹 CT-GAN 與 DRAGAN；畫面沿用前面的 GP 圖。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=2370s\" target=\"_blank\" rel=\"noopener\">39:30</a></figcaption></figure><p><a href=\"sources/papers/gan2018-dragan-v5.pdf#page=5\">DRAGAN 原論文第 5–6 頁</a>使用真樣本 \\(x\\) 加上局部噪音 \\(\\delta\\)，在 \\(\\tilde x=x+\\delta\\) 量梯度。論文實驗採用的 penalty 寫成</p><div class=\"formula\">\\[R_{\\mathrm{DRAGAN}}=\\lambda\\,\\mathbb E_{x\\sim P,\\,\\delta}\\left(\\|\\nabla_xD(x+\\delta)\\|_2-k\\right)^2,\\qquad \\delta\\sim\\mathcal N(0,cI).\\]</div><p>\\(c\\) 決定附近的尺度，\\(k\\) 是梯度範數要靠近的值。這裡原論文把它加在 vanilla GAN 的判別器目標上；WGAN-GP 則搭配 Wasserstein 的真假分差。兩者選取樣位置的方法可以一起看，訓練目標依各自公式保留。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同樣談平滑，實際抽樣與計算的位置\"><table><caption>同樣談平滑，實際抽樣與計算的位置</caption><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">資料位置或隨機性</th><th scope=\"col\">額外計算</th></tr></thead><tbody><tr><th scope=\"row\">WGAN-GP</th><td>真假樣本間 \\(\\hat x=\\epsilon x+(1-\\epsilon)g\\)</td><td>\\((\\|\\nabla_{\\hat x}D\\|_2-1)^2\\)</td></tr><tr><th scope=\"row\">DRAGAN</th><td>真樣本附近 \\(x+\\delta\\)</td><td>\\((\\|\\nabla_xD(x+\\delta)\\|_2-k)^2\\)</td></tr><tr><th scope=\"row\">CT-GAN</th><td>同一真樣本的兩次 dropout 前向</td><td>比較 D 輸出與中間特徵的差；原式見 CT-GAN 節</td></tr></tbody></table></div><figure><a href=\"assets/figures/gan-energy-2018/penalty-locations.png\"><img src=\"assets/figures/gan-energy-2018/penalty-locations.png\" alt=\"相同二維真資料下，左側顯示真假插值抽樣，右側顯示真資料加局部高斯噪音的抽樣。\" width=\"1920\" height=\"704\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這張數值圖表只比較位置。Notebook 的局部噪音標準差預設為 0.15，可改成 0 或 0.5，看附近區域如何改變。</figcaption></figure><p>試著把 Notebook 的 <code>noise_std</code> 改成 0：所有 DRAGAN 取樣點都回到各自的真樣本上。調大它，取樣範圍就往外擴。WGAN-GP 那一欄則由真、假點的相對位置決定；假點還很遠時，線段也會更長。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "gp-autograd",
+      "title": "gradient penalty 還要再對參數微分一次",
+      "html": "<span id=\"section-gp-code\"></span><p>令 \\(f_w(x)=wx\\)，目前 \\(w=-0.3\\)。在任何抽到的 \\(\\hat x\\)，\\(\\nabla_x f_w=w\\)，所以 \\(\\lambda=10\\) 的 penalty 是</p><p>\\[10(|w|-1)^2=10(0.3-1)^2=4.9.\\]</p><p>對 \\(w\\) 再微分：</p><p>\\[\\frac{d}{dw}10(|w|-1)^2=20(|w|-1)\\operatorname{sign}(w)=14.\\]</p><p>資料項是 \\(f_w(2)-f_w(0)=2w\\)，導數為 2；合起來的 critic 梯度就是 16。PyTorch 的 <code>create_graph=True</code> 讓第一次「對輸入求導」仍保留可再對參數微分的圖。</p><pre><code class=\"language-python\">import torch\ntorch.set_default_dtype(torch.float64)\n\nw = torch.tensor(-0.3, requires_grad=True)\nx = torch.tensor([[0.4], [1.6]], requires_grad=True)\nscore = w * x\ngx = torch.autograd.grad(score.sum(), x, create_graph=True)[0]\ngp = 10 * ((gx.norm(2, dim=1) - 1) ** 2).mean()\ndgp = torch.autograd.grad(gp, w, retain_graph=True)[0]\ntotal_grad = torch.autograd.grad(2 * w + gp, w)[0]\nprint(&quot;GP, dGP/dw, total:&quot;, gp.item(), dgp.item(), total_grad.item())\n\nw2 = torch.tensor(-0.3, requires_grad=True)\nx2 = torch.tensor([[0.4], [1.6]], requires_grad=True)\ngx2 = torch.autograd.grad((w2 * x2).sum(), x2, create_graph=False)[0]\ngp2 = 10 * ((gx2.norm(2, dim=1) - 1) ** 2).mean()\ndetached_grad = torch.autograd.grad(2 * w2 + gp2, w2)[0]\nprint(&quot;Without gradient graph:&quot;, detached_grad.item())\n</code></pre><p>輸出依序是 \\(4.9,14,16\\)，以及沒有保留輸入梯度計算圖時的 2。後一個 2 完全來自資料項。這個小例子讓 penalty 的數值和它實際傳回的參數梯度都能被看見。</p><p>影像張量通常是 \\([B,C,H,W]\\)。求得每張圖的輸入梯度後，先攤成 \\([B,CHW]\\)，沿第二維計算 L2 norm，再對 B 張平均。D 更新的假圖先 detach；插值 \\(\\hat x\\) 本身則開啟輸入梯度。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "ctgan-en2021",
+      "title": "CT-GAN：同一張真圖，經過兩次 dropout 後差多少",
+      "html": "<p>英文版下集在 40:04–40:19 提到「Improved the Improved WGAN」。對應的原論文是 Wei 等人的 <a href=\"sources/papers/gan-en2021-ctgan-v1.pdf#page=1\"><em>Improving the Improved Training of Wasserstein GANs: A Consistency Term and Its Dual Effect</em></a>，通常簡稱 CT-GAN。它在 GP 之外，加上一項很具體的比較：<strong>同一個真實樣本，經過兩次帶 dropout 的判別器，結果是否接近？</strong></p><p>取真實圖片 \\(x\\)，在 D 的隱藏層使用 dropout。兩次 forward pass 抽到的遮罩不同，得到兩個分數 \\(D_{m'}(x)\\)、\\(D_{m''}(x)\\)，以及倒數第二層的兩個表示 \\(h_{m'}(x)\\)、\\(h_{m''}(x)\\)。這裡用 \\(m',m''\\) 明寫兩次隨機遮罩；原文把這種擾動描述成兩個虛擬鄰近樣本。</p><p><a href=\"sources/papers/gan-en2021-ctgan-v1.pdf#page=4\">原文 p.4 Eq.5</a>的實作項可寫成：</p><p>\\[\\begin{aligned}d_{\\rm score}&=|D_{m'}(x)-D_{m''}(x)|,\\\\d_{\\rm feature}&=\\|h_{m'}(x)-h_{m''}(x)\\|_2,\\\\\\operatorname{CT}&=\\mathbb E_{x,m',m''}\\max\\big(0,\\\\&\\qquad d_{\\rm score}+0.1d_{\\rm feature}-M'\\big).\\end{aligned}\\]</p><p>括號內先把分數差與表示距離相加，再減去容許邊界 \\(M'\\)，最後取正部。此式外面沒有再平方。論文實驗把 \\(M'\\) 設為 0；架構中的 hidden dropout 可在<a href=\"sources/papers/gan-en2021-ctgan-v1.pdf#page=12\">p.12 表 6–8</a>看到。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"CT 裡每一項在看什麼\"><table><caption>CT 裡每一項在看什麼</caption><thead><tr><th scope=\"col\">量</th><th scope=\"col\">實際比較</th><th scope=\"col\">為什麼兩項都保留</th></tr></thead><tbody><tr><th scope=\"row\">\\(d_{\\rm score}\\)</th><td>兩次 scalar 分數的絕對差</td><td>同一真圖經隨機擾動後，判別結果是否穩定</td></tr><tr><th scope=\"row\">\\(d_{\\rm feature}\\)</th><td>倒數第二層向量的 L2 距離</td><td>兩個表示可能不同，最後的 scalar 分數卻剛好相同</td></tr><tr><th scope=\"row\">\\(M'\\)</th><td>允許的總差距</td><td>括號內扣掉它後，正部才會產生懲罰</td></tr></tbody></table></div><p>原文 p.3 先從兩個輸入之間的 Lipschitz 比值出發；實作採用隱藏層 dropout，虛擬樣本間的實際輸入距離沒有直接量到，因此把該尺度併入 \\(M'\\)。上面的式子就是後續程式要計算的形式。</p><p>完整 critic 目標保留 WGAN 的分差和 GP，再加上 CT。依原文 p.4 Eq.6 的權重：</p><p>\\[\\begin{aligned}L_D={}&\\mathbb E_{\\tilde x\\sim Q}[D(\\tilde x)]-\\mathbb E_{x\\sim P}[D(x)]\\\\&+10\\,\\mathbb E_{\\hat x}\\big(\\|\\nabla_{\\hat x}D(\\hat x)\\|_2-1\\big)^2\\\\&+2\\,\\operatorname{CT}.\\end{aligned}\\]</p><p>G 的目標仍是 \\(L_G=-\\mathbb E_z[D(G(z))]\\)。GP 在真圖與假圖之間的插值位置量輸入梯度；CT 在真實資料上比較兩次隨機 forward pass 的分數與表示。讀程式時，可以各自列印這兩項，看更新主要在降低哪一種差異。</p><p>下一節把 \\(2\\operatorname{CT}\\) 單獨拿出來，做一次兩參數更新。這樣能直接看見新加入的項如何移動表示。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "ctgan-step-en2021",
+      "title": "兩個參數、兩張遮罩，把 CT 的一步更新算完",
+      "html": "<p>設真實輸入 \\(x=1\\)，隱藏表示 \\(h_w(x)=(w_1x,w_2x)\\)，最後把兩個座標相加當分數。初始權重是 \\(w=(0.8,0.2)\\)。取 dropout 機率 0.5，保留的座標乘 2；這一步固定使用兩張遮罩：</p><p>\\[m'=(2,0),\\qquad m''=(0,2).\\]</p><p>因此兩次表示與分數分別為</p><p>\\[\\begin{aligned}h'&=(1.6,0),& D'&=1.6,\\\\h''&=(0,0.4),& D''&=0.4.\\end{aligned}\\]</p><p>把數字代回 CT，取 \\(M'=0\\)：</p><p>\\[\\begin{aligned}d_{\\rm score}&=|1.6-0.4|=1.2,\\\\d_{\\rm feature}&=\\sqrt{1.6^2+0.4^2}\\\\&=\\sqrt{2.72}\\approx1.64924225,\\\\\\operatorname{CT}&=1.2+0.1\\sqrt{2.72}\\\\&\\approx1.36492423.\\end{aligned}\\]</p><p>接著只對完整目標中的 \\(2\\operatorname{CT}\\) 做一步更新。在目前 \\(w_1&gt;w_2&gt;0\\)、正部已啟動的區域，可以把它寫成：</p><p>\\[\\begin{aligned}r&=\\sqrt{w_1^2+w_2^2},\\\\\\operatorname{CT}(w)&=2(w_1-w_2)+0.2r,\\\\\\nabla_w(2\\operatorname{CT})&=\\begin{pmatrix}4+\\frac{0.4w_1}{r}\\\\-4+\\frac{0.4w_2}{r}\\end{pmatrix}.\\end{aligned}\\]</p><p>梯度約為 \\((4.38805700,-3.90298575)\\)。學習率取 0.05：</p><p>\\[\\begin{aligned}w^{\\rm new}_1&=0.8-0.05(4.38805700)\\\\&\\approx0.58059715,\\\\w^{\\rm new}_2&=0.2-0.05(-3.90298575)\\\\&\\approx0.39514929.\\end{aligned}\\]</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一組遮罩，更新前後重新 forward\"><table><caption>同一組遮罩，更新前後重新 forward</caption><thead><tr><th scope=\"col\">量</th><th scope=\"col\">更新前</th><th scope=\"col\">更新後</th></tr></thead><tbody><tr><th scope=\"row\">第一張遮罩的表示</th><td>(1.6, 0)</td><td>(1.16119430, 0)</td></tr><tr><th scope=\"row\">第二張遮罩的表示</th><td>(0, 0.4)</td><td>(0, 0.79029857)</td></tr><tr><th scope=\"row\">分數差</th><td>1.2</td><td>0.37089572</td></tr><tr><th scope=\"row\">表示距離</th><td>1.64924225</td><td>1.40461526</td></tr><tr><th scope=\"row\">CT</th><td>1.36492423</td><td>0.51135725</td></tr><tr><th scope=\"row\">本步更新的 2CT</th><td>2.72984845</td><td>1.02271450</td></tr></tbody></table></div><figure><a href=\"assets/figures/gan-english2021/04-dropout-consistency.png\"><img src=\"assets/figures/gan-english2021/04-dropout-consistency.png\" alt=\"左圖同一輸入經兩個固定 dropout 遮罩，兩個隱藏表示在更新後靠近；右圖列出分數距離、零點一倍表示距離與 CT 的更新前後數值。\" width=\"1800\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>自製兩參數計算。橘色是更新前，藍色是更新後。這一步使用 \\(2\\operatorname{CT}\\) 的梯度，兩個表示的連線縮短，兩個 scalar 分數也靠近。</figcaption></figure><h3>兩個分數一樣，表示還可能不同</h3><p>再把權重改成 \\((0.5,0.5)\\)，沿用同一組遮罩。兩個表示變成 \\((1,0)\\) 與 \\((0,1)\\)，最後加總都得到 1，因此分數差為 0。但表示距離為 \\(\\sqrt2\\)，CT 還有 \\(0.1\\sqrt2\\approx0.14142136\\)。</p><p>這時每個遮罩分支對 \\(x\\) 的分數斜率也恰好為 1，各自的 GP 都是 0。CT 的表示項則繼續比較兩個隱藏向量；這就是它另外量到的差異。</p><h3>自己改一次容許邊界</h3><p>回到初始權重 \\((0.8,0.2)\\)。若 \\(M'=0.2\\)，CT 變成約 1.16492423，因為正部仍啟動，這一點的梯度相同。若 \\(M'=1.5\\)，總差距 1.36492423 低於邊界，CT 變為 0，這一項的梯度也為 0。可以在<a href=\"experiments/gan_english2021_follow_along.ipynb\">Notebook 第 17–24 格</a>直接改數字重算。</p><p>要重現本節的一步更新，在專案根目錄執行：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"CT 一步更新的重算程式\"><code>from experiments.gan_english2021 import consistency_example\n\nr = consistency_example()\nprint(r[\"gradient\"])\nprint(r[\"weight_after\"])\nprint(r[\"loss_before\"], r[\"loss_after\"])\n# [4.388057000058133, -3.9029857499854668]\n# [0.5805971499970934, 0.39514928749927336]\n# 2.7298484500494133 1.0227145027999613\n</code></pre><p>四組實驗都收在<a href=\"experiments/gan_english2021.py\">同一份 Python 程式</a>，逐步輸出保存在<a href=\"experiments/output/gan-english2021/results.json\">結果檔</a>。本節固定了兩張 dropout 遮罩，便於對照每一個數字；原方法則在訓練批次中持續抽樣。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "per-example-gradient",
+      "title": "為什麼 GP critic 會特別在意 BatchNorm",
+      "html": "<p>上節用 <code>score.sum()</code> 對整批輸入求導。如果每張圖獨立算分，\\(f(x_i)\\) 只依賴 \\(x_i\\)，第 \\(j\\) 張圖的梯度就是 \\(\\partial f(x_j)/\\partial x_j\\)。</p><p>訓練模式的 BatchNorm 會用同一批樣本的平均與變異數，於是第 \\(i\\) 張分數也依賴其他 \\(x_j\\)。這時得到的是</p><p>\\[\\frac{\\partial\\sum_i f_i(x_1,\\ldots,x_B)}{\\partial x_j}=\\sum_i\\frac{\\partial f_i}{\\partial x_j}.\\]</p><p>Penalty 的目標因此跟批內其他樣本一起改變。<a href=\"sources/papers/wgan-gp-1704.00028v3.pdf#page=5\">WGAN-GP 第 5 頁</a>採用逐樣本函數的設定，在 critic 移除 BatchNorm，並指出 LayerNorm 可保留這種逐樣本關係。想追 running statistics 與 train/eval 的細節，可以接 <a href=\"#/lesson/normalization\">Normalization</a>；GAN 訓練迴圈中的實際對照放在 <a href=\"#/lesson/gan-workshop\">HW6</a>。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "spectral-normalization",
+      "title": "直接控制線性層最會放大的一個方向",
+      "html": "<span id=\"section-spectral-norm\"></span><p>線性層 \\(Wx\\) 的最大長度放大率是最大奇異值 \\(\\sigma_{\\max}(W)\\)。Spectral normalization 以此重新縮放：</p><p>\\[\\bar W=\\frac{W}{\\sigma_{\\max}(W)}.\\]</p><p>例如 \\(W=\\operatorname{diag}(3,4)\\)，最大奇異值為 4，正規化後</p><p>\\[\\bar W=\\begin{bmatrix}0.75&0\\\\0&1\\end{bmatrix},\\qquad\\|\\bar W\\|_2=1.\\]</p><figure><a href=\"assets/frames/jNY1WBb8l4U/frame-002498.webp\"><img src=\"assets/frames/jNY1WBb8l4U/frame-002498.webp\" alt=\"課堂將 weight clipping、gradient penalty、spectral normalization 列在一起\" loading=\"lazy\" width=\"1280\" height=\"960\"></a><figcaption>前兩個方法分別處理參數範圍與抽樣位置的梯度。Spectral normalization 從每層線性映射的最大放大率著手；整個網路的限制還要沿組合方式推算。（<a href=\"https://www.youtube.com/watch?v=jNY1WBb8l4U&amp;t=2498s\" target=\"_blank\" rel=\"noopener\">原片 41:38</a>）</figcaption></figure><p>若每個完整線性算子的 norm 都至多 1，activation 也是 1-Lipschitz，普通逐層串接的 Lipschitz 上界就是這些常數的乘積。上面的 \\(\\bar W\\) 連用兩層，\\(\\|\\bar W^2\\|_2=1\\)。</p><p>若加上 residual 路徑，函數變成 \\(x+\\bar Wx\\)，矩陣是 \\(I+\\bar W=\\operatorname{diag}(1.75,2)\\)，最大放大率為 2。這時直接按相加後的映射檢查，才能掌握整個 block 的尺度。</p><p>實作常用 power iteration 近似最大奇異值，反覆更新左右向量，再估計 \\(u^\\top Wv\\)。原論文也把卷積權重攤成矩陣做正規化；完整空間卷積的放大率還會受 stride、padding 與重疊位置影響。這個差異的實際小矩陣例子接到 <a href=\"#/lesson/gan-workshop\">HW6 GAN 實作</a>。來源見<a href=\"sources/papers/spectral-normalization-1802.05957v1.pdf#page=3\">原論文第 3–5 頁</a>及<a href=\"sources/papers/spectral-normalization-1802.05957v1.pdf#page=15\">第 15 頁 power iteration</a>。</p><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-002485.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-002485.webp\" alt=\"spectral normalization 展示中的狗圖網格，畫面標示 Shih-Tzu 到 Blenheim spaniel。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>41:25 的展示播放不同狗類之間的生成變化。譜正規化的計算方式，以及網路各層、分支的條件，見本節前面的推導。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=2485s\" target=\"_blank\" rel=\"noopener\">41:25</a></figcaption></figure>",
+      "kicker": ""
+    },
+    {
+      "id": "three-constraints",
+      "title": "三種做法分別動到哪個位置",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"三種 critic 約束的作用位置\"><table style=\"min-width:690px\"><thead><tr><th>做法</th><th>直接處理的量</th><th>訓練時的位置</th><th>本篇可回算的數字</th></tr></thead><tbody><tr><td>Weight clipping</td><td>每個參數的上下界</td><td>每次 critic step 後裁切</td><td>20×20、每格0.1，operator norm為2</td></tr><tr><td>Gradient penalty</td><td>抽到的插值點之輸入梯度長度</td><td>加進 critic loss，再對參數微分</td><td>λ=10 的直線例子，最佳斜率1.1</td></tr><tr><td>Spectral normalization</td><td>線性映射的最大奇異值</td><td>以正規化後的權重做前向計算</td><td>diag(3,4) 除以4，norm為1</td></tr></tbody></table></div><p>這三項計算讓調參有明確的觀察位置：clip 查看裁切範圍與網路尺度；GP 保存分差、penalty 和輸入梯度長度；SN 查看所正規化的線性映射與整個 block 的組合方式。</p><p>原始 WGAN 和 WGAN-GP 的論文使用不同 optimizer 與超參數。影像作業比較時，先把資料、訓練預算、每輪更新次數與評估輸入固定，再逐項改變設計。<a href=\"#/lesson/gan-workshop\">HW6</a>把 BCE、WGAN-clip 與 WGAN-GP 三條訓練流程接到實際影像模型，並用另外一個算子例子檢查 spectral normalization。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "wgan-changes-2018",
+      "title": "把 GAN 程式改成 WGAN，四個位置一起換",
+      "html": "<p>41:43–43:56，老師把原本 GAN 的演算法逐塊蓋成 WGAN。讀這個動畫時，可以盯住四個地方：<strong>D 的真假分差、輸出頭、斜率限制，以及 G 的目標</strong>。</p><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-002567.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-002567.webp\" alt=\"演算法的 D 更新區塊改成真樣本平均分數減生成樣本平均分數。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>第一個改動是 D 的目標：真分數減假分數。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=2567s\" target=\"_blank\" rel=\"noopener\">42:47</a></figcaption></figure><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-002598.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-002598.webp\" alt=\"WGAN 演算法加上 D 輸出不使用 sigmoid，以及 weight clipping 或 gradient penalty 的註記。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>輸出頭改為實數評分，並用選定的方法控制 critic 的變化幅度。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=2598s\" target=\"_blank\" rel=\"noopener\">43:18</a></figcaption></figure><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-002629.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-002629.webp\" alt=\"完整 WGAN 動畫顯示 D 最大化真分數減假分數，G 最小化負的假分數平均。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>最後把 G 的 log 目標換成負的 D 分數。畫面上的兩個負號決定 D 與 G 各自往哪裡更新。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=2629s\" target=\"_blank\" rel=\"noopener\">43:49</a></figcaption></figure><p>以下是一個完整的 D step 加 G step。先備好 real、G、D 與兩個 optimizer，latent_dim 設為 G 的輸入維度；real 的形狀為 (B, d) 或 (B, C, H, W)，D 對每個樣本輸出一個實數分數。程式統一採最小化方向：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"WGAN Python 程式碼\"><code>import torch\n\ndef gradient_penalty(D, real, fake):\n    alpha_shape = (real.shape[0],) + (1,) * (real.ndim - 1)\n    alpha = torch.rand(alpha_shape, device=real.device, dtype=real.dtype)\n    mixed = (alpha * real + (1 - alpha) * fake).requires_grad_(True)\n    scores = D(mixed)\n    gradients = torch.autograd.grad(\n        scores, mixed, grad_outputs=torch.ones_like(scores),\n        create_graph=True\n    )[0]\n    return (gradients.flatten(1).norm(2, dim=1) - 1).square().mean()\n\nbatch_size = real.shape[0]\nlambda_gp = 10.0\n\n# D step：G 產生樣本後，固定這批假樣本的位置\nD.requires_grad_(True)\noptimizer_D.zero_grad(set_to_none=True)\nz = torch.randn(batch_size, latent_dim, device=real.device, dtype=real.dtype)\nfake_for_D = G(z).detach()\npenalty = gradient_penalty(D, real, fake_for_D)\nloss_D = D(fake_for_D).mean() - D(real).mean() + lambda_gp * penalty\nloss_D.backward()\noptimizer_D.step()\n\n# G step：固定 D 的參數，保留 D 對輸入的梯度\nD.requires_grad_(False)\noptimizer_G.zero_grad(set_to_none=True)\nz_new = torch.randn(batch_size, latent_dim, device=real.device, dtype=real.dtype)\nfake_for_G = G(z_new)\nloss_G = -D(fake_for_G).mean()\nloss_G.backward()\noptimizer_G.step()\n\n# 下一個 D step 前，恢復 D 參數的梯度\nD.requires_grad_(True)</code></pre><p>D step 先清除 D 的梯度，當步用真假插值計算 GP；create_graph=True 保留 penalty 對 D 參數的反向路徑。G step 凍結 D 參數並清除 G 的梯度，D 對輸入的運算仍參與反向傳播。這個 GP 的第二次微分，可接回本篇的<a href=\"#/lesson/gan-wasserstein?section=gp-autograd\">純量算例</a>。若使用原始 weight clipping 版本，D 更新後把參數裁回區間，這時沒有上面那個 GP 項。原始 WGAN 的 RMSProp、學習率與更新次數已列在<a href=\"#/lesson/gan-wasserstein?section=weight-clipping\">weight clipping 節</a>。</p><p>原片口述在 42:43 與 43:30 左右省略了負號，完整動畫如上。用最小化式檢查最直接：D 想讓假圖分數下降，G 想讓假圖分數上升。這就是同一個 <code>D(fake)</code> 在兩個 loss 裡帶相反號的原因。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "inner-updates",
+      "title": "每次都把 D 訓練到最優嗎？實際流程怎麼接",
+      "html": "<p>理論的 \\(\\max_D\\) 要找出當前 G 對應的最佳評分函數。程式通常採有限次內層更新，並沿用上一輪 D／critic 的權重作為新起點；G 每次只移動一小步，舊評分函數便提供一個可繼續調整的位置。</p><p>原始 GAN 的 Algorithm 1 反覆更新同一組 D 參數，WGAN 也沿用同一個 critic。每輪重新抽當前 G 的樣本，再做預先設定的更新次數。理論等號的對應方式是「內層問題解到什麼程度」，起始權重則是求解這個問題的實作選擇。</p><p>片尾問答把這個細節提出來。閱讀時可以用兩個量接回公式：第一，critic 對當前真假樣本的分差是否還在明顯變化；第二，G 更新後，原本的 critic 是否仍提供可用方向。兩個小模型的有限次交替更新，已在<a href=\"#/lesson/gan\">基本篇</a>保存完整數值軌跡。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "warmstart-basic2018",
+      "title": "G 只改了一點，D 從上一次的解繼續調整",
+      "html": "<p>片尾問答問到：每一輪 G 改變後，D 要重新開始訓練嗎？原始演算法會保留同一組 D 參數，再用當前 G 的樣本繼續更新。這個做法在原論文 <a href=\"sources/papers/gan-1406.2661v1.pdf#page=3\">p.3</a> 就有說明：G 慢慢改變時，讓 D 維持在當前最優解附近。</p><figure><a href=\"assets/frames/DMA4MrNieWo/frame-003917.webp\"><img src=\"assets/frames/DMA4MrNieWo/frame-003917.webp\" alt=\"完整演算法把 D 的 k 次更新框成藍色，接著把 G 的一次更新框成紅色；G 更新時真資料項被劃掉。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原片的 \\(k\\) 是每輪 D 更新次數。原論文 <a href=\"sources/papers/gan-1406.2661v1.pdf#page=4\">p.4 Algorithm 1</a> 的實驗使用 \\(k=1\\)；課上提到的 3、5 等數字是可調的更新安排。 <a href=\"https://www.youtube.com/watch?v=DMA4MrNieWo&amp;t=3917s\" target=\"_blank\" rel=\"noopener\">65:17</a></figcaption></figure><p>先指定三個類別，真實分布固定為 \\(P=(0.6,0.3,0.1)\\)。生成器只把一點質量從 B 移到 A：</p><p>\\[\\begin{aligned}Q_{\\rm old}&=(0.1,0.6,0.3),\\\\Q_{\\rm new}&=(0.11,0.59,0.3).\\end{aligned}\\]</p><p>每類各有一個可調 logit \\(a_i\\)，令 \\(D_i=\\sigma(a_i)\\)。這樣可以把每個位置的最佳 D 精確表示出來。比較兩個起點：沿用舊最優 logit \\(a_i=\\log(p_i/q_{{\\rm old},i})\\)，或把三個 logit 都設成零。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"新舊分布與兩個 D 起點\"><table><caption>新舊分布與兩個 D 起點</caption><thead><tr><th scope=\"col\">類別</th><th scope=\"col\">舊最優 D</th><th scope=\"col\">全零 logit 的 D</th><th scope=\"col\">新最優 D</th></tr></thead><tbody><tr><th scope=\"row\">A</th><td>0.85714286</td><td>0.5</td><td>0.84507042</td></tr><tr><th scope=\"row\">B</th><td>0.33333333</td><td>0.5</td><td>0.33707865</td></tr><tr><th scope=\"row\">C</th><td>0.25</td><td>0.5</td><td>0.25</td></tr></tbody></table></div><p>對新的平衡目標 \\(V\\) 做 gradient ascent，每個 logit 的導數可化成：</p><p>\\[\\begin{aligned}\\frac{\\partial V}{\\partial a_i}&=p_i(1-D_i)-q_{{\\rm new},i}D_i\\\\&=p_i-(p_i+q_{{\\rm new},i})D_i.\\end{aligned}\\]</p><p>沿用舊解時，第一步的三個梯度約為 \\((-0.00857143,\\ 0.00333333,\\ 0)\\)。A 的新假資料變多，D 稍微下降；B 的新假資料變少，D 稍微上升；C 的質量沒變，這個座標已在新最優位置。</p><p>兩種起點都使用完整分布期望、相同學習率 1。以三個座標最大的 \\(|D_i-D_i^*|\\) 作為誤差：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一個新目標，兩種起點的最大機率誤差\"><table><caption>同一個新目標，兩種起點的最大機率誤差</caption><thead><tr><th scope=\"col\">D 更新次數</th><th scope=\"col\">沿用舊解</th><th scope=\"col\">全零 logit 起點</th></tr></thead><tbody><tr><th scope=\"row\">0</th><td>0.01207243</td><td>0.34507042</td></tr><tr><th scope=\"row\">1</th><td>0.01101966</td><td>0.28412497</td></tr><tr><th scope=\"row\">5</th><td>0.00761076</td><td>0.14890106</td></tr><tr><th scope=\"row\">20</th><td>0.00182067</td><td>0.03742429</td></tr><tr><th scope=\"row\">27</th><td>0.00092428</td><td>0.02082499</td></tr><tr><th scope=\"row\">60</th><td>0.00003712</td><td>0.00151056</td></tr><tr><th scope=\"row\">66</th><td>0.00002068</td><td>0.00094474</td></tr></tbody></table></div><p>判準若設成最大誤差小於 0.001，沿用舊解在第 27 次更新通過，全零起點在第 66 次通過。這裡把分布、步長與誤差條件都固定，便能直接看出兩個起點帶來的差別。</p><figure><a href=\"assets/figures/gan-basic-theory-2018/05-warmstart-critic.png\"><img src=\"assets/figures/gan-basic-theory-2018/05-warmstart-critic.png\" alt=\"左圖沿用舊解的最大機率誤差比重設起點更早低於0.001；右圖兩種方式的最大化目標都逐漸靠近相同最優值。\" width=\"1800\" height=\"750\" loading=\"lazy\" decoding=\"async\"></a><figcaption>自製三類別計算。左圖保留 200 次更新，右圖放大前 60 次；沿用的參數只需調整新分布帶來的差距。</figcaption></figure><p>若要追問「保留舊參數」與「保留舊假樣本」各自改了什麼，可以接著讀<a href=\"#/lesson/gan-wasserstein?section=old-fake-replay\">舊假樣本的混合分布</a>。本節沿用參數，但每一步都對 \\(Q_{\\rm new}\\) 計算目標；replay 則把訓練負例改成新舊分布的混合。片尾 78:57–80:04 正好提出了後面這個做法。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "old-fake-replay",
+      "title": "把舊假圖混進來，D 現在學的是哪個分布",
+      "html": "<span id=\"section-tail-questions\"></span><p>片尾還問到：D 可否使用先前 G 產生的圖片？若混入 replay，先把實際負例來源寫出來。設舊假圖占 \\(\\rho\\)，那麼 D 看到的負例分布是</p><p>\\[Q_{\\rm mix}=(1-\\rho)Q_{\\rm current}+\\rho Q_{\\rm old}.\\]</p><p>用兩類例子：真實 \\(P=(0.5,0.5)\\)，當前 G 為 \\((0.1,0.9)\\)，舊 G 為 \\((0.9,0.1)\\)。只用當前假圖時，最佳 D 是 \\((5/6,5/14)\\)。若新舊各半，\\(Q_{\\rm mix}=(0.5,0.5)\\)，這個混合分類問題的最佳 D 就是 \\((0.5,0.5)\\)。</p><p>舊樣本會改變當前分類問題。使用 replay 時，把混合比例、資料來源與 G 更新時採用的假圖來源一併保存；評估生成結果時則直接從當前 G 重新抽樣。這樣每個分數都能對回它實際比較的兩個分布。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "run-the-numbers",
+      "title": "自己改機率與搬法，重新對一次等號",
+      "html": "<span id=\"section-try-calculation\"></span><p>下面片段可獨立執行。先改 \\(p,q\\)，比較最佳 D、直接代回的 V，以及由 JS 重建的 V；再改運輸計畫中的 \\(a\\)，看 row/column 質量如何維持、成本如何改變。</p><pre><code class=\"language-python\">import math\n\np = [0.2, 0.5, 0.3]\nq = [0.6, 0.1, 0.3]\nm = [(x + y) / 2 for x, y in zip(p, q, strict=True)]\nd = [x / (x + y) if x + y else 0.5\n     for x, y in zip(p, q, strict=True)]\ndef kl(a, b):\n    return sum(x * math.log(x / y)\n               for x, y in zip(a, b, strict=True) if x &gt; 0)\njs = (kl(p, m) + kl(q, m)) / 2\nv = sum(x * math.log(s) for x, s in zip(p, d) if x &gt; 0)\nv += sum(x * math.log(1 - s) for x, s in zip(q, d) if x &gt; 0)\nprint(&quot;D*:&quot;, d)\nprint(&quot;JS, V, reconstructed V:&quot;, js, v, -math.log(4) + 2 * js)\n\ncost = [[1, 3], [1, 1]]\nfor a in (0, 0.125, 0.25, 0.375, 0.5):\n    plan = [[a, 0.5 - a], [0.5 - a, a]]\n    total = sum(plan[i][j] * cost[i][j]\n                for i in range(2) for j in range(2))\n    print(&quot;a, plan, cost:&quot;, a, plan, total)\n\nreal = [0.5, 0.5]\ncurrent, old = [0.1, 0.9], [0.9, 0.1]\nfor rho in (0, 0.5, 1):\n    mix = [(1-rho)*x + rho*y for x, y in zip(current, old)]\n    d_mix = [x/(x+y) for x, y in zip(real, mix)]\n    print(&quot;replay fraction, Q_mix, D*:&quot;, rho, mix, d_mix)\n</code></pre><p>基準輸出 JS 為 \\(0.1251006059\\)，兩種 V 都是 \\(-1.1360931494\\)；五個搬法的成本依序為 \\(2,1.75,1.5,1.25,1\\)。新舊各半時，最後一段會印出 \\(Q_{\\rm mix}=(0.5,0.5)\\) 與 \\(D^*=(0.5,0.5)\\)。</p><p>修改機率時讓每組非負且加總為 1；修改 \\(a\\) 時維持 \\(0\\le a\\le0.5\\)。這些條件正是前面數學裡的可行範圍。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "read-a-critic-log",
+      "title": "把分差、penalty 與 loss 分開讀",
+      "html": "<span id=\"section-read-curves\"></span><p>一份 WGAN-GP 紀錄可以同時列出：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"critic 分差與 penalty 的分開紀錄\"><table style=\"min-width:630px\"><thead><tr><th>欄位</th><th>計算</th><th>直線例子的值</th></tr></thead><tbody><tr><td>原始平均分差</td><td>\\(\\mathbb E[f(x)]-\\mathbb E[f(\\tilde x)]\\)</td><td>2.2</td></tr><tr><td>Gradient penalty</td><td>\\(\\lambda\\mathbb E(\\|\\nabla f\\|_2-1)^2\\)</td><td>0.1</td></tr><tr><td>最小化 critic loss</td><td>負分差 + penalty</td><td>−2.1</td></tr><tr><td>同一對分布的確切 W1</td><td>最小搬運成本</td><td>2</td></tr></tbody></table></div><p>當 penalty 突然增加，先看輸入梯度長度的分布；當原始分差改變，連同 critic 的更新程度與約束尺度一起讀；當生成圖改善，就回頭看這段期間 G 收到的方向和步幅。這四個量在手算例子裡都已明確，所以對到實驗時比較容易找到變動的來源。</p><p>完整的數值與圖在<a href=\"experiments/math_gan_examples.py\">共用程式</a>、<a href=\"experiments/output/gan/results.json\">執行結果</a>。影像資料、DCGAN 形狀、BCE／clip／GP 三條訓練流程、固定 noise 與檔案輸出，接著讀 <a href=\"#/lesson/gan-workshop\">HW6 GAN 實作</a>。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "ebgan-energy-2018",
+      "title": "EBGAN：讓 autoencoder 用重建誤差評分",
+      "html": "<p>WGAN 剛才用一個輸出實數的 critic 評分。44 分鐘起，老師換了另一種 D：讓輸入先經過 encoder，再由 decoder 重建，最後比較重建圖和輸入圖。G 仍然負責把 \\(z\\) 變成圖，改變的是 D 怎麼給分。</p><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-002676.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-002676.webp\" alt=\"輸入圖經 encoder、decoder 得到重建圖；Generator 維持相同，Discriminator 使用 autoencoder。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先把 D 換成 autoencoder，讓它重建輸入圖；下一個動畫再加上重建差與負號。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=2676s\" target=\"_blank\" rel=\"noopener\">44:36</a></figcaption></figure><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-002722.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-002722.webp\" alt=\"重建誤差旁加上負號，轉成越接近零越好的 discriminator 分數。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>課堂畫面用負的重建誤差當分數。後面寫 loss 時改用正的能量 E，方向比較好追。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=2722s\" target=\"_blank\" rel=\"noopener\">45:22</a></figcaption></figure><p>令 autoencoder 為 \\(A_\\theta(x)=\\mathrm{Dec}_\\theta(\\mathrm{Enc}_\\theta(x))\\)，把非負的重建誤差記成能量 \\(E_\\theta(x)\\)。例如使用平方和：</p><div class=\"formula\">\\[E_\\theta(x)=\\|A_\\theta(x)-x\\|_2^2\\ge0,\\qquad s_\\theta(x)=-E_\\theta(x)\\le0.\\]</div><p>同一張圖若重建能量是 \\(0.1\\)，課堂的分數就是 \\(-0.1\\)；另一張圖能量 \\(2\\)，分數就是 \\(-2\\)。因此<strong>低能量、高分數</strong>是在描述同一個結果。完美重建時，能量為 0，分數也到達 0。</p><p>EBGAN 原論文以非負 energy 定義遊戲，autoencoder 是其中一個具體設計；<a href=\"sources/papers/gan2018-ebgan-v4.pdf#page=4\">第 4 頁的重建式</a>寫成 L2 norm，實作也會依重建損失選擇不同尺度。本篇手算與 Notebook 固定使用<strong>平方誤差</strong>，讓每一步的導數都能直接重算。</p><p>這個設計把「評分」變成一項有很多輸出位置的重建工作。老師說 AE 很嚴格，是在強調它得把內容逐步重建回來；訓練真正比較的數字，仍是你選定的 \\(E_\\theta(x)\\)。接下來就看 D 如何讓真圖能量低、假圖能量高。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "ebgan-pretraining-2018",
+      "title": "先用真圖預訓練，AE 學到了什麼起點？",
+      "html": "<p>老師在 46:45 左右提出一個做法：先只用真圖訓練 autoencoder，再開始 GAN 的交替更新。早期 G 產生的假圖可能非常容易分辨；先做重建，能讓 D 從「已經練過怎麼重建真資料」的狀態開始。</p><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-002750.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-002750.webp\" alt=\"投影片加入 autoencoder 可先用真圖預訓練的 Benefit，下面保留負重建誤差的計分圖。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這裡接上老師的真資料預訓練建議：先把真圖重建的能力練起來，再加入對抗樣本。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=2750s\" target=\"_blank\" rel=\"noopener\">45:50</a></figcaption></figure><p>拿最小的重建器 \\(A_c(x)=c\\) 來看。它只會輸出一個可學常數，能量是 \\(E_c(x)=(x-c)^2\\)。真點 \\(x=1\\)，起點 \\(c=0.3\\)，則</p><div class=\"formula\">\\[L_{\\mathrm{pre}}=(1-0.3)^2=0.49,\\quad \\frac{\\partial L_{\\mathrm{pre}}}{\\partial c}=2(c-1)=-1.4.\\]</div><p>學習率 \\(0.1\\) 時，\\(c'=0.3-0.1(-1.4)=0.44\\)，重建誤差變成 \\((1-0.44)^2=0.3136\\)。D 的重建中心往真點靠近了，這就是預訓練在這個小模型裡做的事。</p><p>如果 AE 容量很大，還可能學成 \\(A(x)=x\\)：每個輸入原封不動送出去，所有 \\(E(x)\\) 都等於 0。這時真、假樣本得到相同能量。<a href=\"sources/papers/gan2018-ebgan-v4.pdf#page=4\">EBGAN 原論文 §2.3.1</a>因此討論 bottleneck 與 regularization，讓模型得選擇哪些區域重建得好；開始對抗訓練後，生成的樣本再提供要推高能量的位置。</p><p>這也接回<a href=\"#/lesson/more-autoencoder-2019\">More Autoencoder</a>：重建能力和表示方式會隨架構、限制與訓練資料改變。在 EBGAN 裡，我們把這種重建地形拿來當 G 的移動依據。下一節的 margin 決定 D 在假圖上要把地形抬到哪裡。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "ebgan-margin-2018",
+      "title": "Margin：假圖已經夠差時，D 就停下那一項",
+      "html": "<p>老師用一句很直白的話帶出問題：重建很難，破壞很容易。如果一直獎勵 D 把假圖重建得更差，能量可以越拉越高，D 便把力氣花在持續破壞上。EBGAN 加入一個正數 \\(m\\)，當假圖能量已達到門檻，D 就停止為那張假圖加碼。</p><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-002850.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-002850.webp\" alt=\"EBGAN 的負能量曲線在真資料附近較高，生成資料附近被向下推。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先看沒有停止條件的方向：真圖分數往 0 拉，假圖分數持續往負方向推。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=2850s\" target=\"_blank\" rel=\"noopener\">47:30</a></figcaption></figure><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-002918.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-002918.webp\" alt=\"負能量分數圖標出 0 與向下距離 m，假資料區域的分數到 −m 後不必繼續下降。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>圖上的縱軸是 s=−E。從 0 往下 m 的位置就是 s=−m，也就是正能量 E=m。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=2918s\" target=\"_blank\" rel=\"noopener\">48:38</a></figcaption></figure><p><a href=\"sources/papers/gan2018-ebgan-v4.pdf#page=2\">原論文 Equations 1–2</a>用正能量寫得很直接，對一個真、假配對：</p><div class=\"formula\">\\[L_D=E_\\theta(x)+[m-E_\\theta(G(z))]_+,\\qquad L_G=E_\\theta(G(z)),\\qquad [u]_+=\\max(0,u).\\]</div><p>D 最小化 \\(L_D\\)。真圖項一直希望 \\(E_\\theta(x)\\) 下降；假圖項則分成兩種情況：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"EBGAN 的 margin 在控制哪個更新\"><table><caption>EBGAN 的 margin 在控制哪個更新</caption><thead><tr><th scope=\"col\">假圖能量</th><th scope=\"col\">D 的假圖項</th><th scope=\"col\">D 對假圖能量的導數</th><th scope=\"col\">G 的目標</th></tr></thead><tbody><tr><th scope=\"row\">\\(E_g&lt;m\\)</th><td>\\(m-E_g\\)</td><td>−1：推高假圖能量</td><td>\\(L_G=E_g\\)：降低假圖能量</td></tr><tr><th scope=\"row\">\\(E_g&gt;m\\)</th><td>0</td><td>0：這一項停止施力</td><td>\\(L_G=E_g\\)：繼續降低假圖能量</td></tr><tr><th scope=\"row\">\\(E_g=m\\)</th><td>0（折點）</td><td>本篇計算選 0 的次梯度</td><td>\\(L_G=E_g\\)：公式保持相同</td></tr></tbody></table></div><p>把第一列改寫成課堂分數，就是 \\(s_g&gt;-m\\) 時 D 還會把假圖分數壓低，\\(s_g\\le-m\\) 時這個壓低動作停止。<strong>Margin 的開關在 D 的假圖項；G 每次仍沿著自己的能量往下走。</strong>因此你會看到一張已經越過 D 門檻的假圖，在 G 更新時繼續改變。</p><p>\\(m\\) 要和能量用相同尺度。若一張圖有 \\(N\\) 個輸出元素，原本用平方和，後來改成每個元素的平均平方誤差，能量會除以 \\(N\\)；要保留相同的啟動門檻，\\(m\\) 也除以 \\(N\\)。若再把平方誤差改成 L2 norm，就依新的能量定義重新選門檻。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "ebgan-step-2018",
+      "title": "一輪 EBGAN：先抬高假點，再讓 G 往低處走",
+      "html": "<p>沿用常數重建器 \\(A_c(x)=c\\)、能量 \\(E_c(x)=(x-c)^2\\)，取真點 \\(r=1\\)、假點 \\(g=1.5\\)、\\(c=1\\)、margin \\(m=0.5\\)，兩邊學習率都是 \\(0.1\\)。所有數字都只用這一條拋物線。</p><p><strong>D step。</strong>起初 \\(E_r=0\\)、\\(E_g=0.25\\)，假圖還沒達到 \\(m\\)，所以 \\(L_D=0+(0.5-0.25)=0.25\\)。固定假點時，</p><div class=\"formula\">\\[\\frac{\\partial L_D}{\\partial c}=2(c-r)-2(c-g)=0-(-1)=1,\\qquad c'=1-0.1(1)=0.9.\\]</div><p>重建中心向左移，真點能量成了 \\(0.01\\)，假點能量成了 \\(0.36\\)。新的 D loss 是 \\(0.01+(0.5-0.36)=0.15\\)，比原來小。和 LSGAN 一樣，共用參數的兩項可以互相折衷：D 接受真圖誤差略升，換到假圖項更大的改善。</p><p><strong>G step。</strong>現在固定 \\(c'=0.9\\)，G 最小化 \\((g-0.9)^2\\)。導數 \\(2(1.5-0.9)=1.2\\)，因此</p><div class=\"formula\">\\[g'=1.5-0.1(1.2)=1.38,\\qquad L_G'= (1.38-0.9)^2=0.2304.\\]</div><p>假點往重建中心靠近，G 的 loss 從 \\(0.36\\) 降到 \\(0.2304\\)。此時若再算 D 的 loss，會得到 \\(0.01+(0.5-0.2304)=0.2796\\)：G 剛把 D 想拉開的距離縮回來，下一輪 D 又有新的工作。</p><figure><a href=\"assets/figures/gan-energy-2018/ebgan-margin-step.png\"><img src=\"assets/figures/gan-energy-2018/ebgan-margin-step.png\" alt=\"左圖顯示 EBGAN 的平方能量曲線與一輪 D、G 更新；右圖比較 margin=0.5 下 D 的假圖項與 G 目標。\" width=\"1920\" height=\"704\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖中，D 先把重建中心從 1 移到 0.9，G 再從 1.5 移到 1.38。右圖的藍線只表示 D 的假樣本項：到 E=0.5 後歸零；橘線是 G 的目標，持續希望能量下降。</figcaption></figure><p>把 margin 改成 \\(0.2\\)，初始假能量 \\(0.25\\) 已超過門檻，D 假圖項關閉。真點又已完美重建，所以 D 的 \\(c\\) 留在 1。G 仍有導數 \\(2(1.5-1)=1\\)，因此走到 \\(1.4\\)，能量降成 \\(0.16\\)。下一輪它又落回 margin 內，D 假圖項會重新啟動。</p><p>再把假點拉遠到 3，保留 \\(m=0.5,c=1\\)：假能量 \\(4\\) 已很高，D 假圖項關閉；G 的導數卻是 4，更新到 \\(2.6\\)，能量從 4 降到 \\(2.56\\)。這兩個改值例子能直接看出 D 與 G 各自讀哪個 loss。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "ebgan-gradient-paths-2018",
+      "title": "G 的重建梯度有兩條路，兩條都要留下",
+      "html": "<p>把 EBGAN 寫成程式時，有一個地方值得慢一點看。一般 AE 訓練把輸入圖當固定資料；現在輪到 G 更新，輸入 \\(g=G(z)\\) 本身正在改變。在</p><div class=\"formula\">\\[E(g)=\\|A(g)-g\\|_2^2\\]</div><p>裡，\\(g\\) 出現兩次：一次先經 AE 得到 \\(A(g)\\)，另一次直接作為重建比較的目標。令殘差 \\(r=A(g)-g\\)，對向量 \\(g\\) 的梯度是</p><div class=\"formula\">\\[\\nabla_gE=2(J_A(g)-I)^\\top r.\\]</div><p>\\(J_A(g)\\) 是 AE 對輸入的 Jacobian；\\(-I\\) 則來自直接相減的那個 \\(g\\)。更新 G 時，凍結的是 AE 的參數，這兩條<strong>對輸入</strong>的路徑都保留。</p><p>用 \\(A(x)=0.2x+0.8\\)、\\(g=1.5\\) 來算。重建值為 \\(1.1\\)，殘差 \\(-0.4\\)，能量 \\(0.16\\)。正確導數是</p><div class=\"formula\">\\[\\frac{dE}{dg}=2(-0.4)(0.2-1)=0.64.\\]</div><p>若把比較目標寫成 <code>g.detach()</code>，直接路徑的 \\(-1\\) 會消失，得到 \\(2(-0.4)(0.2)=-0.16\\)。這組數字的方向因此反了。學習率 \\(0.1\\) 時，完整梯度讓 \\(g\\) 走到 \\(1.436\\)，真實能量降到 \\(0.12166144\\)；漏掉直接路徑時走到 \\(1.516\\)，真實能量反而升到 \\(0.17040384\\)。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"EBGAN 生成器更新 Python 程式碼\"><code># G step：AE 參數固定，輸入的兩條路徑都保留\nfor parameter in AE.parameters():\n    parameter.requires_grad_(False)\n\noptimizer_G.zero_grad()\nfake = G(z)\nreconstructed = AE(fake)\nenergy_per_image = (reconstructed - fake).square().flatten(1).sum(1)\nloss_G = energy_per_image.mean()\nloss_G.backward()\noptimizer_G.step()\n\n# 下一個 D step 前再讓 AE 參數參與更新\nfor parameter in AE.parameters():\n    parameter.requires_grad_(True)</code></pre><p>這裡每張圖先把所有元素的平方誤差加總，再做 batch 平均。D step 則先取得 <code>fake = G(z).detach()</code>，固定這批假圖，更新 AE 的參數。跟著每一步問「這回要動誰的參數？」就能決定 detach 放在哪裡。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "ebgan-full-lecture-observation",
+      "title": "高分區域長在哪裡，會影響 G 走去哪裡",
+      "html": "<p>完整課堂多花了一點時間比較兩種評分地形。一般 D 在已見真圖的附近給高分，也可能因為網路的 generalization，在其他位置給出高分；G 就有機會沿梯度走到那些地方。若那裡是合理的新影像，模型便生成了資料集外仍有用的變化。</p><figure><a href=\"assets/frames/iSTH6RjfsGg/frame-005000.webp\"><img src=\"assets/frames/iSTH6RjfsGg/frame-005000.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"EBGAN 以受限 autoencoder 形成低能量區域的課堂示意\"></a><figcaption>縱向畫的是分數 s=−E，越接近 0 越好。真圖附近的重建較好，兩側生成圖受到朝高分區域移動的訊號。 <a href=\"https://www.youtube.com/watch?v=iSTH6RjfsGg&amp;t=5000s\">原片 01:23:20</a>。</figcaption></figure><p>老師接著用容量受限、帶有 bottleneck 的 autoencoder 作對照：模型得學會把真圖重建回來，這項要求會塑造能量地形。若訓練資料附近重建得好，遠處重建差，G 就更集中地朝這個區域走。這裡的曲線是解釋架構偏好的示意；實際高分區域要看 AE 的容量、regularization 與訓練結果。</p><p>講者也補上自己的試作經驗：先把 AE 用真圖預訓練好，再開始訓練 G，很快就能看見人臉形狀；同一組實驗中，生成的人臉外觀較單一。把這個觀察接到實驗上，就同時記錄「多久開始產生可辨識影像」與「固定樣本集有多少種外觀」，比較初始化方式如何改變收斂與多樣性。這也正好接到下一段的多模型與 ensemble 動機。</p>"
+    },
+    {
+      "id": "loss-sensitive-margin-2018",
+      "title": "Loss-Sensitive GAN：真假差多少，就要求多大的能量差",
+      "html": "<p>影片最後提出另一種 margin：一張假圖已經很接近真圖，和一張差很多的假圖，可以要求不同的分數距離。課堂把它稱為 <strong>Loss-Sensitive GAN</strong>，投影片也縮寫成 LSGAN；本篇用完整名稱稱呼它，前面的 LSGAN 固定指 Least Squares GAN。</p><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-002973.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-002973.webp\" alt=\"Loss-Sensitive GAN 的對照圖，把一張較接近真圖的生成圖與另一張較差的生成圖並列。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先看兩張假圖的差異：老師希望評分差距能反映它們離真圖有多遠。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=2973s\" target=\"_blank\" rel=\"noopener\">49:33</a></figcaption></figure><figure><a href=\"assets/frames/3JP-xuBJsyc/frame-002995.webp\"><img src=\"assets/frames/3JP-xuBJsyc/frame-002995.webp\" alt=\"右側用長短紅箭頭表示真圖 x 與兩張假圖 x′、x″ 所需的分數差，較近的 x″ 對應較短箭頭。\" width=\"640\" height=\"480\" loading=\"lazy\" decoding=\"async\"></a><figcaption>短箭頭對應右邊的 x″，應讀成 Δ(x,x″)；原投影片這個短箭頭的標籤仍印成 Δ(x,x′)。 <a href=\"https://www.youtube.com/watch?v=3JP-xuBJsyc&amp;t=2995s\" target=\"_blank\" rel=\"noopener\">49:55</a></figcaption></figure><p>原論文學的是非負的 loss network \\(L_\\theta(x)\\)。為了和剛才的 EBGAN 接起來，以下繼續用能量記號 \\(E_\\theta(x)\\)；後面的手算也沿用平方重建能量，方便比較兩種 margin。一般目標的定義則直接作用在學到的非負 loss 上。</p><p>令 \\(\\Delta(x,g)\\ge0\\) 表示真、假這一對樣本的距離。希望能量滿足</p><div class=\"formula\">\\[E_\\theta(g)-E_\\theta(x)\\ge\\Delta(x,g).\\]</div><p>假圖距離真圖越遠，要求的能量差越大；很接近時，要求的差距就比較小。把不足的差額寫成 hinge，<a href=\"sources/papers/gan2018-loss-sensitive-v6.pdf#page=4\">原論文第 4–5 頁</a>的 D、G 目標為</p><div class=\"formula\">\\[L_D=\\mathbb E_xE_\\theta(x)+\\lambda\\mathbb E_{x,z}\\big[\\Delta(x,G(z))+E_\\theta(x)-E_\\theta(G(z))\\big]_+,\\qquad L_G=\\mathbb E_zE_\\theta(G(z)).\\]</div><p>D 一邊降低真圖能量，一邊補足每一對的差距。G 則降低自己的能量。每次更新 D 時，樣本位置固定，\\(\\Delta\\) 對 D 的參數是常數；輪到 G 時，用上式的 \\(L_G\\)，其中沒有 \\(\\Delta\\) 項。G 改變了位置，<strong>下一輪 D 再用新樣本重算 \\(\\Delta\\)</strong>。</p><p>例如取真點 \\(r=1\\)、重建中心 \\(c=0.9\\)，用 \\(E_c(t)=(t-c)^2\\)、\\(\\Delta(r,g)=|r-g|\\)：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一真點配上三個假點，要求的 margin 跟著變\"><table><caption>同一真點配上三個假點，要求的 margin 跟著變</caption><thead><tr><th scope=\"col\">假點 g</th><th scope=\"col\">要求的 Δ</th><th scope=\"col\">目前能量差 E(g)−E(r)</th><th scope=\"col\">還差多少：hinge</th></tr></thead><tbody><tr><th scope=\"row\">1.1</th><td>0.1</td><td>0.04−0.01=0.03</td><td>0.07</td></tr><tr><th scope=\"row\">1.5</th><td>0.5</td><td>0.36−0.01=0.35</td><td>0.15</td></tr><tr><th scope=\"row\">3</th><td>2</td><td>4.41−0.01=4.40</td><td>0</td></tr></tbody></table></div><figure><a href=\"assets/figures/gan-energy-2018/reconstruction-and-adaptive-margin.png\"><img src=\"assets/figures/gan-energy-2018/reconstruction-and-adaptive-margin.png\" alt=\"左圖比較保留兩條重建梯度路徑與 detach 目標後的移動；右圖比較三個假點所需的距離 margin 與目前能量差。\" width=\"1920\" height=\"704\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖接上一節：保留兩條路徑後能量下降，detach 目標的橘點則往上走。右圖中，橘柱是要求的 Δ，藍柱是目前能量差；藍柱低於橘柱時，hinge 還有剩餘。</figcaption></figure><p>這裡的 \\(\\Delta\\) 取決於你選的 metric 與尺度。Notebook 用一維絕對距離，並保留可修改的距離倍率；把它放大，等於要求同一對樣本拉出更大的能量差。EBGAN 的固定 \\(m\\) 則只拿假圖能量和門檻比較，公式裡沒有這個逐對距離。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "loss-sensitive-step-2018",
+      "title": "一輪 Loss-Sensitive GAN：G 移動後，距離也要重算",
+      "html": "<p>取真點 \\(r=1\\)、假點 \\(g=1.5\\)、重建中心 \\(c=0.9\\)，能量 \\(E_c(t)=(t-c)^2\\)，距離 \\(\\Delta=|r-g|\\)，\\(\\lambda=2\\)，兩邊學習率都為 \\(0.1\\)。起初</p><div class=\"formula\">\\[E_r=0.01,\\quad E_g=0.36,\\quad\\Delta=0.5,\\quad h=\\Delta+E_r-E_g=0.15.\\]</div><p>Hinge 啟動，所以 \\(L_D=0.01+2(0.15)=0.31\\)。D 更新時固定真、假點，對 \\(c\\) 微分：</p><div class=\"formula\">\\[\\frac{\\partial L_D}{\\partial c}=2(c-r)+2\\{2(c-r)-2(c-g)\\}=-0.2+2[-0.2-(-1.2)]=1.8.\\]</div><p>因此 \\(c'=0.9-0.1(1.8)=0.72\\)。新能量為 \\(E_r'=0.0784\\)、\\(E_g'=0.6084\\)，差距 \\(0.53\\) 已超過要求的 \\(0.5\\)，hinge 歸零，D loss 降到 \\(0.0784\\)。</p><p>G 接著最小化 \\((g-0.72)^2\\)。它的導數是 \\(2(1.5-0.72)=1.56\\)，所以 \\(g'=1.5-0.1(1.56)=1.344\\)，能量降為</p><div class=\"formula\">\\[E_g''=(1.344-0.72)^2=0.389376.\\]</div><p>下一輪再看這對樣本時，距離已經是 \\(\\Delta'=|1-1.344|=0.344\\)。因此新的 hinge 為</p><div class=\"formula\">\\[h'=0.344+0.0784-0.389376=0.033024,\\qquad L_D'=0.0784+2(0.033024)=0.144448.\\]</div><p>這一小段很能說明交替更新：D 剛把能量差拉夠，G 又把假點拉回低能量區；同時假點更接近真點，下一輪要求的 margin 也縮小了。Notebook 會把這些量分開印出，可以逐項看出哪一個改變了。</p><p>試著把 \\(\\lambda\\) 改成 \\(0.1\\)。D 導數變成 \\(-0.2+0.1(1)= -0.1\\)，中心走到 \\(0.91\\)；G 再走到 \\(1.382\\)，新距離為 \\(0.382\\)。真圖重建項與配對 hinge 的相對權重變了，同一組樣本就會走出不同的更新。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "gan-objectives-2018",
+      "title": "四種目標並排，看 G 究竟在追什麼",
+      "html": "<p>到這裡，影片出現了幾種「D 給一個數字，G 想把它改好」的做法。直接把數字的意思與 loss 放在一起，就能判斷每一種更新在做什麼。下表省略期望符號，用一個真點 \\(x\\) 與假點 \\(g\\) 表示，全部採最小化 loss 的方向。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"LSGAN、WGAN、EBGAN 與 Loss-Sensitive GAN 的目標\"><table><caption>LSGAN、WGAN、EBGAN 與 Loss-Sensitive GAN 的目標</caption><thead><tr><th scope=\"col\">方法與輸出</th><th scope=\"col\">D 最小化</th><th scope=\"col\">G 最小化</th><th scope=\"col\">讀數字時看什麼</th></tr></thead><tbody><tr><th scope=\"row\">Least Squares GAN：實數分數 s</th><td>\\(\\tfrac12(s(x)-1)^2+\\tfrac12s(g)^2\\)</td><td>\\(\\tfrac12(s(g)-1)^2\\)</td><td>真圖追 1、假圖追 0；G 追 1，超過 1 會往回拉</td></tr><tr><th scope=\"row\">WGAN：受 Lipschitz 條件限制的 critic 分數 D</th><td>\\(D(g)-D(x)\\)，另依方法加入約束或 penalty</td><td>\\(-D(g)\\)</td><td>G 追高分，D 的真假分差與尺度一起讀</td></tr><tr><th scope=\"row\">EBGAN：非負重建能量 E</th><td>\\(E(x)+[m-E(g)]_+\\)</td><td>\\(E(g)\\)</td><td>D 的假圖能量達 m 後，該項停止施力</td></tr><tr><th scope=\"row\">Loss-Sensitive GAN：非負 loss／能量 E</th><td>\\(E(x)+\\lambda[\\Delta(x,g)+E(x)-E(g)]_+\\)</td><td>\\(E(g)\\)</td><td>逐對比較目前能量差與距離 Δ</td></tr></tbody></table></div><p>程式裡同樣叫 <code>loss_D</code> 的數字，可能是回歸誤差、負的 critic 分差，或重建能量加 hinge。讀訓練結果時先展開那一行公式，再看每個分量：哪一項下降、哪個 margin 啟動、G 更新後真假位置如何改變。前面幾組手算把這些分量都保留下來，方便拿來和自己的 log 對照。</p><p>真正傳回 G 參數的導數還會乘上 \\(\\partial G_\\phi(z)/\\partial\\phi\\)。本篇把假點 \\(g\\) 當成直接可學參數，是為了把 D 提供的方向看清楚；換成影像生成器時，就沿同一條鏈式法則繼續傳回每一層。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "gan-energy-lab-2018",
+      "title": "跟著改：把分數、margin 與抽樣位置一起算完",
+      "html": "<p>這組計算集中在一份 Notebook：<a href=\"experiments/gan_energy_2018_follow_along.ipynb\" download>下載可修改並附輸出結果的程式筆記</a>。共 22 格，其中 14 格是程式，保留實際輸出。函式定義直接放在 Notebook 內，依序執行後就能改各節的參數。另有<a href=\"experiments/gan_energy_2018.py\" download>Python 原始程式</a>與<a href=\"experiments/output/gan-energy-2018/results.json\">完整數值結果</a>。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"改一個參數，先猜，再重算\"><table><caption>改一個參數，先猜，再重算</caption><thead><tr><th scope=\"col\">計算函式</th><th scope=\"col\">可以改的地方</th><th scope=\"col\">預設結果與值得觀察的量</th></tr></thead><tbody><tr><th scope=\"row\">lsgan_step</th><td>真、假點；w、b；D/G 學習率</td><td>D loss 0.05→0.045953125；G 假點 0.5→0.52905875</td></tr><tr><th scope=\"row\">penalty_values／linear_penalty_optimum</th><td>梯度範數；真假距離；λ</td><td>比較未平方單側、平方 LP、雙側 GP；d=2、λ=10 時平方最優斜率 1.1</td></tr><tr><th scope=\"row\">transport_pairing</th><td>兩個真位置、兩個假位置；每個質量維持 0.5</td><td>成本矩陣、線性成本式、最佳配對、獨立配對與最近點方案一起更新</td></tr><tr><th scope=\"row\">sampling_locations</th><td>局部噪音標準差</td><td>0.15 是圖中的預設；改成 0，DRAGAN 位置回到真點</td></tr><tr><th scope=\"row\">pretraining_step／ebgan_step</th><td>重建中心；真、假點；margin</td><td>預訓練 c：0.3→0.44；EBGAN 預設 c：1→0.9，g：1.5→1.38</td></tr><tr><th scope=\"row\">reconstruction_paths</th><td>AE 斜率與偏置；假點位置</td><td>保留雙路梯度 0.64；detach 比較目標後變成 −0.16</td></tr><tr><th scope=\"row\">loss_sensitive_step／adaptive_margin_table</th><td>λ；假點；距離倍率</td><td>預設 c：0.9→0.72，g：1.5→1.344，下一輪 Δ=0.344</td></tr></tbody></table></div><p>可以從這四個改值練起：</p><ol><li><strong>把 WGAN 算例的距離從 2 改成 4。</strong>未平方 penalty 的尾端斜率變成 \\(4-\\lambda\\)；\\(\\lambda=2\\) 時持續上升。平方 LP 在 \\(\\lambda=10\\) 時解出 \\(a^*=1+4/20=1.2\\)。</li><li><strong>把 EBGAN 的 margin 從 0.5 改成 0.2。</strong>D 的重建中心留在 1，G 仍從 1.5 移到 1.4；下一輪假能量 0.16 又進入 margin。</li><li><strong>把重建器改成 \\(A(x)=0.8x+0.2\\)。</strong>在 \\(x=1.5\\) 時殘差為 \\(-0.1\\)，完整導數 \\(2(-0.1)(0.8-1)=0.04\\)，只留 AE 路徑的導數是 \\(-0.16\\)。直接相減的路徑依然有影響。</li><li><strong>把 Loss-Sensitive 的假點改成 1.1。</strong>其餘預設保留，\\(\\Delta=0.1,E_g=0.04,E_r=0.01\\)，hinge 為 0.07；D 中心更新到 0.88，G 更新到 1.056，新的距離為 0.056。</li></ol><p>運輸那一格也可以只交換兩個假點的排列：<code>fake=(2, 1)</code>。最佳計畫會從對角線改到反對角線，成本仍是 4.5；線性成本式會跟著變成 \\(4.5+2t\\)，因此選 \\(t=0\\)。座標本身相同、欄順序改了，程式就應把配對矩陣一起改好。</p><p>若要在專案中重建預設結果與五張圖，執行：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"PowerShell 執行指令\"><code>python experiments\\gan_energy_2018.py</code></pre><p>這個指令會重建預設 Notebook。自己試參數時，直接修改 Notebook 裡相對應的格子並重新執行，便能保留你的實驗版本。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "wgan-en2021-map",
+      "title": "英文版下集：從分類目標走到 Wasserstein 與正則項",
+      "html": "<p>第二支長約 40 分 34 秒，對應<a href=\"sources/pdf/ml2021-gan-v10.pdf#page=31\">官方投影片第 31–47 頁</a>。核心推導已逐式放在本篇；下表提供完整影片順序，再用原片圖對照幾個動畫轉折。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"英文版下集的完整閱讀路線\"><table><caption>英文版下集的完整閱讀路線</caption><thead><tr><th scope=\"col\">原片時間</th><th scope=\"col\">這段在處理什麼</th><th scope=\"col\">接著讀</th></tr></thead><tbody><tr><th scope=\"row\">0:00–0:52</th><td>從生成樣本回到分布目標</td><td><a href=\"#/lesson/gan-wasserstein?section=samples-to-distance\">兩批樣本與分布距離</a></td></tr><tr><th scope=\"row\">0:52–4:07</th><td>G 把先驗轉成生成分布</td><td><a href=\"#/lesson/gan-wasserstein?section=samples-to-distance\">樣本平均的形式</a></td></tr><tr><th scope=\"row\">4:07–6:25</th><td>未知密度時，仍能從兩邊抽樣</td><td><a href=\"#/lesson/gan-wasserstein?section=classification-objective\">可用樣本計算的目標</a></td></tr><tr><th scope=\"row\">6:25–10:18</th><td>D 的 log 目標與二元分類</td><td><a href=\"#/lesson/gan-wasserstein?section=classification-objective\">分類目標與符號</a></td></tr><tr><th scope=\"row\">10:18–13:21</th><td>最佳 D、JS 與 D 的表達能力</td><td><a href=\"#/lesson/gan-wasserstein?section=optimal-discriminator\">密度比</a>；<a href=\"#/lesson/gan-wasserstein?section=js-value\">代回後的常數與倍數</a></td></tr><tr><th scope=\"row\">13:21–14:48</th><td>先 max D，再 min G</td><td><a href=\"#/lesson/gan-wasserstein?section=max-before-min\">內外層目標</a>；<a href=\"#/lesson/gan-wasserstein?section=differentiate-through-critic\">固定 critic 的外層導數</a></td></tr><tr><th scope=\"row\">14:48–16:34</th><td>其他 divergence 與過場</td><td><a href=\"#/lesson/gan-wasserstein?section=other-divergences\">其他分布差異</a></td></tr><tr><th scope=\"row\">16:34–20:09</th><td>高維流形與有限樣本分離</td><td><a href=\"#/lesson/gan-wasserstein?section=supports-and-samples\">母體分布與有限點集</a></td></tr><tr><th scope=\"row\">20:09–24:59</th><td>不重疊分布的 JS 平臺與 D 記住資料</td><td><a href=\"#/lesson/gan-wasserstein?section=js-plateau\">兩點的 JS 計算</a></td></tr><tr><th scope=\"row\">24:59–28:54</th><td>土堆、搬運方案與最小成本</td><td><a href=\"#/lesson/gan-wasserstein?section=earth-mover\">搬運的定義</a>；<a href=\"#/lesson/gan-wasserstein?section=transport-plan\">四個位置算成本</a></td></tr><tr><th scope=\"row\">28:54–33:09</th><td>Wasserstein 隨距離改變；課堂類比</td><td><a href=\"#/lesson/gan-wasserstein?section=distance-gives-a-path\">距離如何給方向</a></td></tr><tr><th scope=\"row\">33:09–34:56</th><td>把搬運問題改寫成 critic 平均分差</td><td><a href=\"#/lesson/gan-wasserstein?section=dual-critic\">對偶評分線</a></td></tr><tr><th scope=\"row\">34:56–38:10</th><td>限制斜率與分數差</td><td><a href=\"#/lesson/gan-wasserstein?section=critic-scale\">critic 的尺度</a></td></tr><tr><th scope=\"row\">38:10–39:16</th><td>weight clipping</td><td><a href=\"#/lesson/gan-wasserstein?section=weight-clipping\">裁切參數</a>；<a href=\"#/lesson/gan-wasserstein?section=clipped-matrix\">矩陣放大率的算例</a></td></tr><tr><th scope=\"row\">39:16–40:04</th><td>gradient penalty</td><td><a href=\"#/lesson/gan-wasserstein?section=gradient-penalty\">量輸入梯度</a>；<a href=\"#/lesson/gan-wasserstein?section=gp-lp-en2021\">GP 與 LP 計算</a></td></tr><tr><th scope=\"row\">40:04–40:19</th><td>口頭提及 CT-GAN 延伸</td><td><a href=\"#/lesson/gan-wasserstein?section=ctgan-en2021\">原論文的 CT</a>；<a href=\"#/lesson/gan-wasserstein?section=ctgan-step-en2021\">兩參數更新</a></td></tr><tr><th scope=\"row\">40:19–40:34</th><td>spectral normalization</td><td><a href=\"#/lesson/gan-wasserstein?section=spectral-normalization\">線性層範數與組合條件</a></td></tr></tbody></table></div><details><summary>從「想縮小分布差異」走到可計算的分類目標</summary><figure><a href=\"assets/frames/kFhv1I_fbZI/frame-000144.webp\"><img src=\"assets/frames/kFhv1I_fbZI/frame-000144.webp\" alt=\"Generator 把簡單分布變成生成分布，旁邊以 argmin G 的 divergence 寫出目標。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先指定想讓生成分布靠近資料分布，再找一個能從樣本計算的訓練方式。G 的參數改變，整個生成分布也會跟著改變。 <a href=\"https://www.youtube.com/watch?v=kFhv1I_fbZI&amp;t=144s\" target=\"_blank\" rel=\"noopener\">2:24</a></figcaption></figure><figure><a href=\"assets/frames/kFhv1I_fbZI/frame-000369.webp\"><img src=\"assets/frames/kFhv1I_fbZI/frame-000369.webp\" alt=\"上排從資料庫取得真實圖，下排從 z 經 Generator 取得生成圖，兩邊各形成可抽樣的集合。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>密度函數不好直接寫出來時，兩邊仍可各自抽一批樣本。後面的期望值就用這些樣本的平均近似。 <a href=\"https://www.youtube.com/watch?v=kFhv1I_fbZI&amp;t=369s\" target=\"_blank\" rel=\"noopener\">6:09</a></figcaption></figure><figure><a href=\"assets/frames/kFhv1I_fbZI/frame-000610.webp\"><img src=\"assets/frames/kFhv1I_fbZI/frame-000610.webp\" alt=\"判別器的真圖 log D 加上假圖 log 一減 D，被改寫成二元分類的 cross-entropy 形式。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>D 最大化 \\(\\mathbb E_P\\log D+\\mathbb E_Q\\log(1-D)\\)。真圖的 D 要高、假圖的 D 要低；因此假圖那項的 \\(1-D\\) 要高。 <a href=\"https://www.youtube.com/watch?v=kFhv1I_fbZI&amp;t=610s\" target=\"_blank\" rel=\"noopener\">10:10</a></figcaption></figure><figure><a href=\"assets/frames/kFhv1I_fbZI/frame-000653.webp\"><img src=\"assets/frames/kFhv1I_fbZI/frame-000653.webp\" alt=\"投影片在判別器目標下方標出 max V 與 JS divergence 的關聯。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>在允許逐點最佳化 D 的理想情況，精確關係是 \\(\\max_DV=-\\log4+2\\operatorname{JS}(P\\|Q)\\)。常數與倍數在正文已逐項展開。 <a href=\"https://www.youtube.com/watch?v=kFhv1I_fbZI&amp;t=653s\" target=\"_blank\" rel=\"noopener\">10:53</a></figcaption></figure><figure><a href=\"assets/frames/kFhv1I_fbZI/frame-000744.webp\"><img src=\"assets/frames/kFhv1I_fbZI/frame-000744.webp\" alt=\"資料分布與生成分布接近，投影片旁標示判別目標的最佳值較小。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>分布接近時，最佳分類器較難穩定分開兩個來源，最佳 V 也降低。可用前面的三位置機率表實際算出它降低多少。 <a href=\"https://www.youtube.com/watch?v=kFhv1I_fbZI&amp;t=744s\" target=\"_blank\" rel=\"noopener\">12:24</a></figcaption></figure><figure><a href=\"assets/frames/kFhv1I_fbZI/frame-000863.webp\"><img src=\"assets/frames/kFhv1I_fbZI/frame-000863.webp\" alt=\"投影片寫出對 Generator 取 min、對 Discriminator 取 max 的巢狀目標。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這個寫法先描述最佳 D 下的外層目標。實際訓練用有限次 D 更新與 G 更新交替近似，可接回內外層目標的推導。 <a href=\"https://www.youtube.com/watch?v=kFhv1I_fbZI&amp;t=863s\" target=\"_blank\" rel=\"noopener\">14:23</a></figcaption></figure><p>8:27–8:31 的 creator 字幕把 \\(1-D(\\mathrm{fake})\\) 說成要變小；畫面公式及 8:44 之後的解釋，對應的是 \\(D(\\mathrm{fake})\\) 變小。依上面的 log 目標即可直接判斷方向。</p></details><details><summary>兩種「可分開」的情況，接著換成搬運距離</summary><figure><a href=\"assets/frames/kFhv1I_fbZI/frame-001188.webp\"><img src=\"assets/frames/kFhv1I_fbZI/frame-001188.webp\" alt=\"上半部兩條低維流形位於高維空間，下半部顯示從分布抽樣後的有限點集與分界。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>上半部討論分布支撐，下半部討論有限訓練點。判別器記住一組點，與母體分布本身的關係，要依各自設定分析。 <a href=\"https://www.youtube.com/watch?v=kFhv1I_fbZI&amp;t=1188s\" target=\"_blank\" rel=\"noopener\">19:48</a></figcaption></figure><figure><a href=\"assets/frames/kFhv1I_fbZI/frame-001388.webp\"><img src=\"assets/frames/kFhv1I_fbZI/frame-001388.webp\" alt=\"兩個不重疊分布的 JS 示意圖旁寫出 divergence 平臺，以及分類器可達高訓練正確率的說明。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>兩個相異的點質量分布持續靠近而尚未重合時，JS 固定是 \\(\\log2\\)。對有限點集，若模型能把這些點分開，訓練正確率也可能飽和；正文的算例明列這些條件。 <a href=\"https://www.youtube.com/watch?v=kFhv1I_fbZI&amp;t=1388s\" target=\"_blank\" rel=\"noopener\">23:08</a></figcaption></figure><figure><a href=\"assets/frames/kFhv1I_fbZI/frame-001587.webp\"><img src=\"assets/frames/kFhv1I_fbZI/frame-001587.webp\" alt=\"生成分布與資料分布畫成兩堆土，中間用箭頭標出搬移方向與距離。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>Wasserstein 距離同時記錄要搬的量和搬多遠。兩堆土靠近時，搬運成本會跟著改變。 <a href=\"https://www.youtube.com/watch?v=kFhv1I_fbZI&amp;t=1587s\" target=\"_blank\" rel=\"noopener\">26:27</a></figcaption></figure><figure><a href=\"assets/frames/kFhv1I_fbZI/frame-001704.webp\"><img src=\"assets/frames/kFhv1I_fbZI/frame-001704.webp\" alt=\"兩種不同的土堆搬運方案並列，投影片說明 Wasserstein 選擇最小搬運成本。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先列合法方案，再比較成本。若每個位置需要的質量不同，一個來源位置也可以把質量分送到多個目的地。 <a href=\"https://www.youtube.com/watch?v=kFhv1I_fbZI&amp;t=1704s\" target=\"_blank\" rel=\"noopener\">28:24</a></figcaption></figure><figure><a href=\"assets/frames/kFhv1I_fbZI/frame-001785.webp\"><img src=\"assets/frames/kFhv1I_fbZI/frame-001785.webp\" alt=\"同一組由遠到近的點分布，中排 JS 在重合前維持 log 2，下排 Wasserstein 隨距離降低。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>這個對照直接接到兩個點質量的數字：距離從 2 減到 0.1，W₁ 也從 2 減到 0.1，JS 在兩點尚未重合時維持相同值。 <a href=\"https://www.youtube.com/watch?v=kFhv1I_fbZI&amp;t=1785s\" target=\"_blank\" rel=\"noopener\">29:45</a></figcaption></figure><p>30:24–33:07 的眼睛演化是課堂用來說明「小幅變化也能累積回饋」的類比。距離如何改變的數學，使用本篇點質量與搬運成本的例子即可重算。</p></details><details><summary>從任意放大分數，走到控制 critic 的斜率</summary><figure><a href=\"assets/frames/kFhv1I_fbZI/frame-002176.webp\"><img src=\"assets/frames/kFhv1I_fbZI/frame-002176.webp\" alt=\"Wasserstein 的平均分差公式下方，真實與生成分布被一條急升急降的分數線隔開，旁邊標示正負無窮。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>若允許任意放大斜率，critic 可以把兩邊的分差越拉越大。Lipschitz 條件用輸入距離限制分數差；整條函數一起加常數，平均分差則保持不變。 <a href=\"https://www.youtube.com/watch?v=kFhv1I_fbZI&amp;t=2176s\" target=\"_blank\" rel=\"noopener\">36:16</a></figcaption></figure><figure><a href=\"assets/frames/kFhv1I_fbZI/frame-002335.webp\"><img src=\"assets/frames/kFhv1I_fbZI/frame-002335.webp\" alt=\"投影片首先列出 weight clipping，說明更新後將過大或過小的權重裁回範圍。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>權重裁切直接作用在參數。要了解它如何影響輸入到輸出的放大率，可看本篇每格都是 0.1 的矩陣算例。 <a href=\"https://www.youtube.com/watch?v=kFhv1I_fbZI&amp;t=2335s\" target=\"_blank\" rel=\"noopener\">38:55</a></figcaption></figure><figure><a href=\"assets/frames/kFhv1I_fbZI/frame-002430.webp\"><img src=\"assets/frames/kFhv1I_fbZI/frame-002430.webp\" alt=\"同一頁完整列出 weight clipping、gradient penalty 和 spectral normalization 三種做法。\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\"></a><figcaption>三者分別改參數範圍、加入輸入梯度懲罰、正規化線性層的範數。整個網路的界限還要沿各層與分支的組合計算，正文附有矩陣和殘差分支的例子。 <a href=\"https://www.youtube.com/watch?v=kFhv1I_fbZI&amp;t=2430s\" target=\"_blank\" rel=\"noopener\">40:30</a></figcaption></figure><p>官方第 46 頁的句子把平滑限制寫成會「迫使」分數到正負無窮；依同頁公式，這裡應讀成限制任意擴大的分數差。第 47 頁介紹 spectral normalization 時，則可接到本篇的層範數、啟動函數與殘差分支條件。</p></details><p>原片實際長度為 2434.147846 秒；creator 字幕最後延伸到 2434.25 秒，超出約 0.102 秒。完整文字保存在<a href=\"sources/transcripts/kFhv1I_fbZI.en-US.json\">本機逐段字幕</a>。片尾口頭提到的 CT-GAN 已在前兩節補成原式與計算；LP 則是另沿原論文加入的 GP 對照。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "wgan-ebgan-2018-map",
+      "title": "2018 原片路線：從 JS 平臺一路走到能量與 margin",
+      "html": "<p>原片長 50 分 7 秒左右，使用<a href=\"sources/pdf/ml2020-wgan-v2.pdf\">官方 21 頁投影片</a>。下表按原片順序接回本篇正文：重複的推導直接接到前面的完整算例，這支片新增的 LSGAN、penalty 動畫、DRAGAN、EBGAN 與 Loss-Sensitive GAN 都已各自展開。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"WGAN、EBGAN 原片的完整閱讀路線\"><table><caption>WGAN、EBGAN 原片的完整閱讀路線</caption><thead><tr><th scope=\"col\">原片時間</th><th scope=\"col\">這段的問題與例子</th><th scope=\"col\">對應講義</th></tr></thead><tbody><tr><th scope=\"row\">0:00–0:38</th><td>從 f-GAN 接回訓練時的困難</td><td><a href=\"#/lesson/gan-wasserstein?section=other-divergences\">其他分布差異</a></td></tr><tr><th scope=\"row\">0:38–3:04</th><td>高維空間中的低維支撐；有限樣本可分開</td><td><a href=\"#/lesson/gan-wasserstein?section=supports-and-samples\">支撐與抽樣點</a></td></tr><tr><th scope=\"row\">3:04–7:38</th><td>JS 在分布還未重疊時的平臺</td><td><a href=\"#/lesson/gan-wasserstein?section=js-plateau\">兩個點質量算 JS</a></td></tr><tr><th scope=\"row\">7:38–10:01</th><td>假點附近的平坦分數；D 更新強度難拿捏</td><td><a href=\"#/lesson/gan-wasserstein?section=lsgan-objective-2018\">LSGAN 的出發點</a></td></tr><tr><th scope=\"row\">10:01–11:24</th><td>改線性輸出與回歸；作業可比較三種 GAN</td><td><a href=\"#/lesson/gan-wasserstein?section=lsgan-objective-2018\">LSGAN 公式</a>；<a href=\"#/lesson/gan-wasserstein?section=lsgan-step-2018\">D/G 手算</a></td></tr><tr><th scope=\"row\">11:24–15:45</th><td>搬土、不同方案與最小平均成本</td><td><a href=\"#/lesson/gan-wasserstein?section=earth-mover\">搬運距離</a></td></tr><tr><th scope=\"row\">15:45–19:17</th><td>用矩陣表示計畫、列欄質量與成本加總</td><td><a href=\"#/lesson/gan-wasserstein?section=transport-plan\">搬運矩陣</a>；<a href=\"#/lesson/gan-wasserstein?section=unequal-mass\">質量限制</a></td></tr><tr><th scope=\"row\">19:17–22:46</th><td>Wasserstein 隨靠近而變；眼睛演化的類比</td><td><a href=\"#/lesson/gan-wasserstein?section=distance-gives-a-path\">小幅移動的回饋</a></td></tr><tr><th scope=\"row\">22:46–28:13</th><td>平均真分數減假分數；1-Lipschitz 與曲線尺度</td><td><a href=\"#/lesson/gan-wasserstein?section=dual-critic\">critic 對偶式</a>；<a href=\"#/lesson/gan-wasserstein?section=critic-scale\">尺度限制</a></td></tr><tr><th scope=\"row\">28:13–30:46</th><td>weight clipping 與更新後裁切</td><td><a href=\"#/lesson/gan-wasserstein?section=weight-clipping\">參數裁切</a>；<a href=\"#/lesson/gan-wasserstein?section=clipped-matrix\">矩陣放大率</a></td></tr><tr><th scope=\"row\">30:46–33:24</th><td>梯度限制、未平方單側 penalty、抽樣期望</td><td><a href=\"#/lesson/gan-wasserstein?section=penalty-animation-2018\">三種 penalty 逐式比較</a></td></tr><tr><th scope=\"row\">33:24–36:55</th><td>真假連線上的 interpolation</td><td><a href=\"#/lesson/gan-wasserstein?section=penalty-sampling-2018\">取樣與搬運配對</a></td></tr><tr><th scope=\"row\">36:55–39:05</th><td>改成雙側平方 GP；為何量遠方連線</td><td><a href=\"#/lesson/gan-wasserstein?section=penalty-animation-2018\">動畫改了什麼</a>；<a href=\"#/lesson/gan-wasserstein?section=penalty-sampling-2018\">最近點與質量</a></td></tr><tr><th scope=\"row\">39:05–40:18</th><td>真資料附近的 CT-GAN 與 DRAGAN</td><td><a href=\"#/lesson/gan-wasserstein?section=ctgan-en2021\">CT 原式</a>；<a href=\"#/lesson/gan-wasserstein?section=dragan-2018\">DRAGAN 的取樣位置</a></td></tr><tr><th scope=\"row\">40:18–41:43</th><td>spectral normalization 與狗圖生成展示</td><td><a href=\"#/lesson/gan-wasserstein?section=spectral-normalization\">層範數、串接與展示</a></td></tr><tr><th scope=\"row\">41:43–43:56</th><td>原始 GAN 演算法逐塊改為 WGAN</td><td><a href=\"#/lesson/gan-wasserstein?section=wgan-changes-2018\">四個程式位置</a></td></tr><tr><th scope=\"row\">43:56–45:38</th><td>autoencoder 評分；重建誤差與負分數</td><td><a href=\"#/lesson/gan-wasserstein?section=ebgan-energy-2018\">能量的定義</a></td></tr><tr><th scope=\"row\">45:38–47:12</th><td>AE 的重建工作與真圖預訓練</td><td><a href=\"#/lesson/gan-wasserstein?section=ebgan-pretraining-2018\">預訓練與 identity 例子</a></td></tr><tr><th scope=\"row\">47:12–48:43</th><td>破壞比重建容易；margin 讓 D 假圖項停下</td><td><a href=\"#/lesson/gan-wasserstein?section=ebgan-margin-2018\">margin</a>；<a href=\"#/lesson/gan-wasserstein?section=ebgan-step-2018\">更新一步</a></td></tr><tr><th scope=\"row\">48:43–50:07</th><td>依真假距離調整 margin，接 Loss-Sensitive GAN</td><td><a href=\"#/lesson/gan-wasserstein?section=loss-sensitive-margin-2018\">逐對距離</a>；<a href=\"#/lesson/gan-wasserstein?section=loss-sensitive-step-2018\">更新與重算 Δ</a></td></tr></tbody></table></div><p>原片在 27:16 左右先說 \\(K=0\\)，接著立即更正為 \\(K=1\\)；Lipschitz 圖中平緩的是綠線，起伏劇烈的是藍線。投影片第 10 頁的「forces」那句，依同頁公式與口頭說明，意思是用限制防止分差任意放大。其餘兩處會影響計算的畫面細節，已放在相應段落：WGAN 的負號與 Loss-Sensitive 短箭頭的 \\(x''\\) 標籤。</p><p>文字來源保留在<a href=\"sources/transcripts/3JP-xuBJsyc.zh-TW.json\">完整 creator 字幕</a>；650–685、2258–2276、2399–2419、2465–2505 秒這四段空檔，使用<a href=\"sources/transcripts/3JP-xuBJsyc.caption-gaps.asr.json\">Whisper 補錄文字</a>接上。21 頁 PDF、21 張原始 PPTX 及 9 段非空講者 notes 也一起對照，動畫的公式變化則以本篇原片畫面呈現。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "official-gan-lecture-4-version",
+      "title": "From A to Z 的影片位置與閱讀路線",
+      "html": "<p>作者頻道的 <a href=\"https://www.youtube.com/watch?v=dFwesaqC_Wo\">GAN Lecture 4: From A to Z</a> 從 GAN 更新演算法開始，依序走過 loss、架構、表徵、跨域轉換與評估。下表把這支影片裡與本篇相關的畫面，接回完整講解。</p><table><thead><tr><th>影片位置</th><th>這段畫面</th><th>原稿相關頁</th><th>完整講解</th></tr></thead><tbody><tr><td><a href=\"https://www.youtube.com/watch?v=dFwesaqC_Wo&amp;t=1750s\">29:10–33:20</a></td><td>Why Earth Mover&#x27;s Distance；Disjoint supports</td><td><a href=\"sources/pdf/mlds2017-fall-all-kinds-gan.pdf#page=21\">21、22</a></td><td><a href=\"#lesson/gan-wasserstein?section=js-plateau\">兩個點從相距 2 變成 0.1，JS 為什麼完全不動</a></td></tr><tr><td><a href=\"https://www.youtube.com/watch?v=dFwesaqC_Wo&amp;t=2000s\">33:20–37:30</a></td><td>Why Earth Mover&#x27;s Distance；Back to the GAN framework</td><td><a href=\"sources/pdf/mlds2017-fall-all-kinds-gan.pdf#page=22\">22、23</a></td><td><a href=\"#lesson/gan-wasserstein?section=js-plateau\">兩個點從相距 2 變成 0.1，JS 為什麼完全不動</a><br><a href=\"#lesson/gan-wasserstein?section=dual-critic\">換成一條評分線，為什麼能算到同一個最小成本</a></td></tr><tr><td><a href=\"https://www.youtube.com/watch?v=dFwesaqC_Wo&amp;t=2250s\">37:30–41:40</a></td><td>Lipschitz constraint；Two point masses；Weight clipping</td><td><a href=\"sources/pdf/mlds2017-fall-all-kinds-gan.pdf#page=23\">23、24、25</a></td><td><a href=\"#lesson/gan-wasserstein?section=dual-critic\">換成一條評分線，為什麼能算到同一個最小成本</a><br><a href=\"#lesson/gan-wasserstein?section=critic-scale\">拿掉斜率限制，critic 只要把分數放大就贏了</a><br><a href=\"#lesson/gan-wasserstein?section=weight-clipping\">原始 WGAN：更新後，把參數裁回固定盒子</a></td></tr><tr><td><a href=\"https://www.youtube.com/watch?v=dFwesaqC_Wo&amp;t=3250s\">54:10–58:20</a></td><td>Gradient penalty；Architecture comparisons；Energy-based GAN</td><td><a href=\"sources/pdf/mlds2017-fall-all-kinds-gan.pdf#page=31\">31、32、33、34、35</a></td><td><a href=\"#lesson/gan-wasserstein?section=ebgan-energy-2018\">EBGAN：讓 autoencoder 用重建誤差評分</a></td></tr><tr><td><a href=\"https://www.youtube.com/watch?v=dFwesaqC_Wo&amp;t=3500s\">58:20–1:02:30</a></td><td>Autoencoder discriminator；Energy curves and margin</td><td><a href=\"sources/pdf/mlds2017-fall-all-kinds-gan.pdf#page=35\">35、36</a></td><td><a href=\"#lesson/gan-wasserstein?section=ebgan-energy-2018\">EBGAN：讓 autoencoder 用重建誤差評分</a><br><a href=\"#lesson/gan-wasserstein?section=ebgan-margin-2018\">Margin：假圖已經夠差時，D 就停下那一項</a></td></tr><tr><td><a href=\"https://www.youtube.com/watch?v=dFwesaqC_Wo&amp;t=3750s\">1:02:30–1:06:40</a></td><td>EBGAN energy landscape；PatchGAN；StackGAN</td><td><a href=\"sources/pdf/mlds2017-fall-all-kinds-gan.pdf#page=36\">36、37、38、39、40</a></td><td><a href=\"#lesson/gan-wasserstein?section=ebgan-full-lecture-observation\">高分區域長在哪裡，會影響 G 走去哪裡</a></td></tr></tbody></table><p>這支長 2:13:53 的錄影，和 2018 年 1 月 4 日長 2:32:48 的完整課堂有不同節奏。新版開頭從更新演算法進入；StarGAN 介紹共用 G 後快速翻過詳細圖；最後的最近鄰頁則有羊圖平移的完整說明。本文把兩版的解釋接在一起，並以原稿和原論文展開圖中的步驟。</p><h3>沿著整堂課接著讀</h3><table><thead><tr><th>想接著弄懂的問題</th><th>完整講義</th></tr></thead><tbody><tr><td>更換 divergence 後，G 與 D 的目標怎麼變？</td><td><a href=\"#lesson/improved-gan-2017\">GAN 怎麼改才有方向？從 f-divergence、Wasserstein 到梯度懲罰與影像轉換</a></td></tr><tr><td>距離、critic 梯度、clipping、GP 與 energy 怎麼接？</td><td><a href=\"#lesson/gan-wasserstein\">從 WGAN 到 EBGAN：分數、距離與重建能量</a></td></tr><tr><td>多尺度、多個生成器與看向未來的 D，各改哪一步？</td><td><a href=\"#lesson/gan-stacking-ensemble-2018\">GAN 怎麼分工與往前想：StackGAN、Progressive GAN、GAP 與 Unrolled GAN</a></td></tr><tr><td>怎麼讓 code 變得可解釋、可反推或不帶 domain 線索？</td><td><a href=\"#lesson/gan-representation-learning-2018\">GAN 也能學表示：從 InfoGAN 控制數字，到拆開聲音裡的內容與說話者</a></td></tr><tr><td>兩堆未配對資料，怎麼保住內容並改變外觀？</td><td><a href=\"#lesson/gan-unsupervised-conditional-2018\">沒有配對答案，怎麼把照片變成另一種樣子</a></td></tr><tr><td>Likelihood、畫質、多樣性與近鄰各在量什麼？</td><td><a href=\"#lesson/gan-evaluation-2017\">GAN 畫得好，分數也會好嗎？把 likelihood、Inception Score 與漏掉的樣本算清楚</a></td></tr><tr><td>條件生成怎麼評估，FID 與實驗預算怎麼讀？</td><td><a href=\"#lesson/gan-evaluation-conditional\">GAN 的圖片好在哪裡？從 IS、FID 到照條件生成</a></td></tr><tr><td>把 IS、FID、記憶、重複樣本與各種 GAN 名稱接起來。</td><td><a href=\"#lesson/gan-evaluation-2018\">GAN 評估：漂亮的圖、漏掉的人臉與生日悖論</a></td></tr></tbody></table><p>四支影片的時間、原稿頁與版本差異見 <a href=\"sources/notes/20261123-gan-introduction-2017-full-video-version-index.json\">完整來源索引</a>。</p><h3>這段口述接在哪裡</h3><p>選擇想回看的講解，便能直接跳到原片與對應段落。</p><table><thead><tr><th>口述片段</th><th>講解內容</th><th>接著讀</th></tr></thead><tbody><tr><td><a href=\"https://www.youtube.com/watch?v=dFwesaqC_Wo&amp;t=1440s\">24:00–30:05</a></td><td>點質量的 Earth Mover distance 等於兩點距離。<br>同一對分布有多種搬運計畫；按搬運量與距離計算成本，再取最小者。<br>著色土塊追蹤來源，接到三個生成器逐步接近資料的比較。</td><td><a href=\"#lesson/gan-wasserstein?section=transport-plan\">四個位置、兩種搬法，先把成本全部算出來</a></td></tr><tr><td><a href=\"https://www.youtube.com/watch?v=dFwesaqC_Wo&amp;t=1800s\">30:00–36:05</a></td><td>支撐分離時 JS 維持 log 2，Wasserstein 隨平移距離變化。<br>眼睛演化是課堂用來說明「中間改善要有回饋」的比喻。<br>Wasserstein 轉成兩個 critic 期望值之差，並加入 1-Lipschitz 限制。</td><td><a href=\"#lesson/gan-wasserstein?section=js-plateau\">兩個點從相距 2 變成 0.1，JS 為什麼完全不動</a><br><a href=\"#lesson/gan-wasserstein?section=distance-gives-a-path\">每一小步靠近，都能反映到距離上</a><br><a href=\"#lesson/gan-wasserstein?section=dual-critic\">換成一條評分線，為什麼能算到同一個最小成本</a></td></tr><tr><td><a href=\"https://www.youtube.com/watch?v=dFwesaqC_Wo&amp;t=2160s\">36:00–42:05</a></td><td>Lipschitz 的輸入與輸出距離限制；輸出差可到 d，整體加常數不影響結果。<br>拿掉斜率限制後，分數可任意放大。<br>WGAN 的 weight clipping 是實際採用的參數限制；它與精確的 1-Lipschitz 條件之間有差距。</td><td><a href=\"#lesson/gan-wasserstein?section=dual-critic\">換成一條評分線，為什麼能算到同一個最小成本</a><br><a href=\"#lesson/gan-wasserstein?section=critic-scale\">拿掉斜率限制，critic 只要把分數放大就贏了</a><br><a href=\"#lesson/gan-wasserstein?section=weight-clipping\">原始 WGAN：更新後，把參數裁回固定盒子</a><br><a href=\"#lesson/gan-wasserstein?section=clipped-matrix\">每格都是 0.1，整層仍可把長度放大兩倍</a></td></tr><tr><td><a href=\"https://www.youtube.com/watch?v=dFwesaqC_Wo&amp;t=2520s\">42:00–48:05</a></td><td>從原 GAN 換成 critic 分差與 clipping，G 的目標也相應改變。<br>高維分布與有限樣本不重合的觀察；WGAN 曲線和生成圖片一起看。<br>從輸入梯度範數連到 Lipschitz 限制。</td><td><a href=\"#lesson/gan-wasserstein?section=supports-and-samples\">高維空間裡，兩邊可以靠很近卻幾乎不重疊</a></td></tr><tr><td><a href=\"https://www.youtube.com/watch?v=dFwesaqC_Wo&amp;t=2880s\">48:00–54:05</a></td><td>先從只罰大於 1 的梯度出發，接可調 λ 的懲罰項。<br>全空間條件改為從 p_penalty 抽樣；真假圖之間隨機插值。<br>DRAGAN 改變抽樣區域；講者解釋生成器往真資料移動時，兩者之間的區域值得量梯度。</td><td><a href=\"#lesson/gan-wasserstein?section=finite-penalty\">λ=10 時，最佳斜率真的會停在1嗎？算一次就知道</a><br><a href=\"#lesson/gan-wasserstein?section=dragan-2018\">DRAGAN：把要量梯度的位置放在真資料附近</a></td></tr><tr><td><a href=\"https://www.youtube.com/watch?v=dFwesaqC_Wo&amp;t=3240s\">54:00–1:00:05</a></td><td>平方 GP 把梯度範數推向 1；最佳 critic 的理論條件與原論文的實驗選擇。<br>DCGAN、Least Squares GAN、WGAN、WGAN-GP 在極端架構上的比較，含 101 層例。<br>休息後轉 EBGAN：autoencoder 重建誤差作正能量，課堂分數是負能量。</td><td><a href=\"#lesson/gan-wasserstein?section=ebgan-energy-2018\">EBGAN：讓 autoencoder 用重建誤差評分</a></td></tr><tr><td><a href=\"https://www.youtube.com/watch?v=dFwesaqC_Wo&amp;t=3600s\">1:00:00–1:06:05</a></td><td>真圖降能量，假圖升能量；margin 讓已足夠差的假圖停止加碼。<br>AE 先用真圖做重建預訓練，再加入對抗更新。<br>PatchGAN 的局部視野、patch 大小與 PixelGAN 只看單點顏色。</td><td><a href=\"#lesson/gan-wasserstein?section=ebgan-margin-2018\">Margin：假圖已經夠差時，D 就停下那一項</a><br><a href=\"#lesson/gan-wasserstein?section=ebgan-pretraining-2018\">先用真圖預訓練，AE 學到了什麼起點？</a></td></tr></tbody></table><p><a href=\"assets/labs/gan_2017_versions/gan-2017-recordings-full-lab.zip\" download>下載十篇完整講義與 Notebook</a></p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "真實質量 p=0.2、生成質量 q=0.6，兩個來源等權。最佳 D 是？",
+      "options": [
+        "0.75",
+        "0.25",
+        "0.5"
+      ],
+      "answer": 1,
+      "explanation": "D*=p/(p+q)=0.2/0.8=0.25。"
+    },
+    {
+      "question": "採本篇標準 JS 定義，最佳 D 代回原始 GAN 目標後等於？",
+      "options": [
+        "\\(-\\log2+\\operatorname{JS}\\)",
+        "\\(\\log4-2\\operatorname{JS}\\)",
+        "\\(-\\log4+2\\operatorname{JS}\\)"
+      ],
+      "answer": 2,
+      "explanation": "將 p/(p+q) 寫成 p/(2m)，兩邊各帶出 −log2，剩下兩個 KL 相加等於 2JS。"
+    },
+    {
+      "question": "常數 D=0.2 對三類例子得到負的「(V+log4)/2」。應如何讀這個數？",
+      "options": [
+        "它是尚未最大化 D 時的一個下界值",
+        "JS 的真正值必定為負",
+        "兩個分布已完全相同"
+      ],
+      "answer": 0,
+      "explanation": "同一組確切期望下，V(D,G)≤max_D V，所以轉換後只是 JS 下界。該例真正 JS=0.1251006059。"
+    },
+    {
+      "question": "P=δ₀、Q=δ₀.₁，兩個位置不同。JS 與 W1 分別為？",
+      "options": [
+        "0.1 與0.1",
+        "0 與0.1",
+        "log2 與0.1"
+      ],
+      "answer": 2,
+      "explanation": "JS 比較兩個不重疊的單點分布，值為 log2；全部質量搬0.1，因此 W1=0.1。"
+    },
+    {
+      "question": "P 在0、2各半，Q在1、3各半。0→3、2→1的搬法成本是多少？",
+      "options": [
+        "1",
+        "2",
+        "4"
+      ],
+      "answer": 1,
+      "explanation": "每路各搬0.5質量，成本0.5×3+0.5×1=2。"
+    },
+    {
+      "question": "同一例子所有計畫成本為2−2a，0≤a≤0.5。最小值是多少？",
+      "options": [
+        "1",
+        "0",
+        "2"
+      ],
+      "answer": 0,
+      "explanation": "成本隨a增加而下降；a=0.5時為1，對應0→1、2→3。"
+    },
+    {
+      "question": "P在0、4各0.5；Q在1有0.25、在2有0.75。本篇搬法的成本是？",
+      "options": [
+        "1.25",
+        "1.75",
+        "2.25"
+      ],
+      "answer": 1,
+      "explanation": "0→1搬0.25、0→2搬0.25、4→2搬0.5，成本0.25×1+0.25×2+0.5×2=1.75。"
+    },
+    {
+      "question": "一維 W1 的 CDF 公式，積分的量是哪個？",
+      "options": [
+        "\\(F_P+F_Q\\)",
+        "\\((F_P-F_Q)^2\\)",
+        "絕對差 \\(|F_P-F_Q|\\)"
+      ],
+      "answer": 2,
+      "explanation": "W1=∫|F_P(x)−F_Q(x)|dx；每個切線位置的累積質量差，對應至少要搬過該切線的量。"
+    },
+    {
+      "question": "P在0、2各半，Q在1、3各半，f(x)=−x。平均分差是？",
+      "options": [
+        "−1",
+        "0",
+        "1"
+      ],
+      "answer": 2,
+      "explanation": "E_P f=−1，E_Q f=−2，所以真實減生成等於1，追上最小搬運成本。"
+    },
+    {
+      "question": "將 critic f(x) 換成 f(x)+100，兩邊都是總質量1。平均分差如何變？",
+      "options": [
+        "保持不變",
+        "增加100",
+        "增加200"
+      ],
+      "answer": 0,
+      "explanation": "兩邊期望各增加100，相減後抵消。"
+    },
+    {
+      "question": "20×20矩陣每格都是0.1，其最大奇異值為？",
+      "options": [
+        "0.1",
+        "2",
+        "1"
+      ],
+      "answer": 1,
+      "explanation": "W=0.1·11ᵀ，最大奇異值為0.1×||1||²=0.1×20=2。"
+    },
+    {
+      "question": "真實0、生成2、critic f(x)=−ax，λ=10。最大化2a−10(a−1)²的最佳a是？",
+      "options": [
+        "1.1",
+        "1",
+        "0.9"
+      ],
+      "answer": 0,
+      "explanation": "導數2−20(a−1)=0，得到a=1.1。"
+    },
+    {
+      "question": "上述最佳a=1.1時，原始分差、penalty、扣除 penalty 後的目標值依序為？",
+      "options": [
+        "2、0、2",
+        "2.1、0.1、2.2",
+        "2.2、0.1、2.1"
+      ],
+      "answer": 2,
+      "explanation": "分差2a=2.2，penalty10×0.1²=0.1，相減得到2.1。真正W1為2。"
+    },
+    {
+      "question": "w=−0.3，penalty=10(|w|−1)²，資料項=2w。完整critic梯度是多少？",
+      "options": [
+        "2",
+        "16",
+        "14"
+      ],
+      "answer": 1,
+      "explanation": "penalty導數為20(−0.7)(−1)=14，再加資料項導數2，得到16。"
+    },
+    {
+      "question": "GP 中 create_graph=True 保存的是哪一條需要再微分的關係？",
+      "options": [
+        "輸入梯度對 critic 參數的依賴",
+        "假圖到 G 參數的依賴",
+        "把前後兩次 optimizer.step 的梯度自動累加"
+      ],
+      "answer": 0,
+      "explanation": "先求∇ₓf，再將其長度加入loss，最後仍要對w求導，因此要保留∇ₓf與w的計算關係。"
+    },
+    {
+      "question": "critic 使用訓練模式 BatchNorm 時，對 score.sum() 求輸入 x_j 的梯度會包含？",
+      "options": [
+        "只有分數 f_j 對 x_j 的偏導",
+        "所有分數對 x_j 的偏導加總",
+        "只有其他樣本 i≠j 的分數對 x_j 的偏導"
+      ],
+      "answer": 1,
+      "explanation": "批次統計讓不同樣本彼此相依，因此是Σ_i ∂f_i/∂x_j。逐樣本GP設定會特別處理這種關係。"
+    },
+    {
+      "question": "W=diag(3,4)，以最大奇異值正規化後得到？",
+      "options": [
+        "diag(1,1)",
+        "diag(3,1)",
+        "diag(0.75,1)"
+      ],
+      "answer": 2,
+      "explanation": "最大奇異值為4，整個矩陣除以4，得到diag(0.75,1)。"
+    },
+    {
+      "question": "上述正規化矩陣加入identity residual，I+W̄的operator norm為？",
+      "options": [
+        "2",
+        "1",
+        "0.75"
+      ],
+      "answer": 0,
+      "explanation": "I+W̄=diag(1.75,2)，最大奇異值為2。"
+    },
+    {
+      "question": "真實(0.5,0.5)，當前G(0.1,0.9)，舊G(0.9,0.1)。新舊假圖各半時，最佳D為？",
+      "options": [
+        "(5/6,5/14)",
+        "(0.5,0.5)",
+        "(0.1,0.9)"
+      ],
+      "answer": 1,
+      "explanation": "混合負例分布剛好(0.5,0.5)，與真實分布相同，等權分類的最佳D為(0.5,0.5)。"
+    },
+    {
+      "question": "固定 critic f(x)=−1.1x，G輸出θ=2，使用L_G=−f(θ)、學習率0.1。更新後θ是多少？",
+      "options": [
+        "2.11",
+        "1.9",
+        "1.89"
+      ],
+      "answer": 2,
+      "explanation": "L_G=1.1θ，梯度1.1；θ'=2−0.1×1.1=1.89。"
+    },
+    {
+      "question": "真、假分布完全相同，但分類loss按真圖80%、假圖20%加權，最佳D是多少？",
+      "options": [
+        "0.2",
+        "0.5",
+        "0.8"
+      ],
+      "answer": 2,
+      "explanation": "此時D反映類別先驗：0.8p/(0.8p+0.2p)=0.8。"
+    },
+    {
+      "question": "兩批平均相加的BCE，在真、假分布相同且D最佳時是多少？",
+      "options": [
+        "0",
+        "log 2",
+        "log 4"
+      ],
+      "answer": 2,
+      "explanation": "真圖與假圖各有−log(0.5)，相加為log 4。若把等量兩類合併再平均，才得到log 2。"
+    },
+    {
+      "question": "真點0、假點2，GP係數從10提高為100，f(x)=−ax的最佳a會是多少？",
+      "options": [
+        "1.01",
+        "1.1",
+        "2"
+      ],
+      "answer": 0,
+      "explanation": "最大化2a−λ(a−1)²，最佳a=1+1/λ。λ=100得到1.01。"
+    },
+    {
+      "question": "梯度長度 r=0.4 時，未加權的 GP 與 LP 分別是多少？",
+      "options": [
+        "GP=0，LP=0.36",
+        "GP=LP=0.36",
+        "GP=0.36，LP=0"
+      ],
+      "answer": 2,
+      "explanation": "GP=(0.4−1)²=0.36；LP=max(0,0.4−1)²=0。"
+    },
+    {
+      "question": "在 f_a(x)=−ax、a≥0、兩個分布都位於0的例子，LP 的最小值出現在哪裡？",
+      "options": [
+        "整段a∈[0,1]",
+        "只有a=0",
+        "只有a=1"
+      ],
+      "answer": 0,
+      "explanation": "分差項為零，而且a不超過1時LP懲罰也為零，因此整段都是最小值。"
+    },
+    {
+      "question": "同樣是兩邊都在0，a=0.4、λ=10、學習率0.02。GP 一步後 a 為？",
+      "options": [
+        "0.4",
+        "0.64",
+        "0.68"
+      ],
+      "answer": 1,
+      "explanation": "導數20(a−1)=−12，更新0.4−0.02×(−12)=0.64。0.68是另加入Δ=2分差項的情況。"
+    },
+    {
+      "question": "真圖在0、假圖在2，a=0.4時LP尚未啟動，學習率0.02的一步更新是？",
+      "options": [
+        "a=0.4",
+        "a=0.44",
+        "a=0.36"
+      ],
+      "answer": 1,
+      "explanation": "此時critic loss為−2a，導數−2，更新0.4+0.04=0.44。"
+    },
+    {
+      "question": "真圖0、假圖2，λ=10 的線性 critic 在 GP 或 LP 目標下，最佳 a 是？",
+      "options": [
+        "0.9",
+        "1",
+        "1.1"
+      ],
+      "answer": 2,
+      "explanation": "在a>1區域，導數為−2+20(a−1)，令它為零得到1.1。"
+    },
+    {
+      "question": "a=1.1 時，兩個點的平均分差與加權懲罰分別是？",
+      "options": [
+        "2.2與0.1",
+        "2與0",
+        "2.1與0.2"
+      ],
+      "answer": 0,
+      "explanation": "分差2a=2.2，加權懲罰10(1.1−1)²=0.1，所以要最小化的總loss為−2.1。"
+    },
+    {
+      "question": "把相同Δ=2的例子改成λ=100，最佳斜率變成？",
+      "options": [
+        "1.1",
+        "100",
+        "1.01"
+      ],
+      "answer": 2,
+      "explanation": "a*=1+1/λ，代入100得到1.01。"
+    },
+    {
+      "question": "CT-GAN 原文的兩次隨機 forward pass，使用哪種輸入安排？",
+      "options": [
+        "兩張任意不同的真實圖片",
+        "同一個真實樣本，兩次hidden dropout",
+        "一張真圖、一張假圖"
+      ],
+      "answer": 1,
+      "explanation": "CT在同一真實x上比較不同dropout遮罩得到的分數與倒數第二層表示。"
+    },
+    {
+      "question": "d_score=1.2、d_feature=√2.72、M′=0，原式CT是多少？",
+      "options": [
+        "1.2+0.1√2.72",
+        "(1.2+0.1√2.72)²",
+        "1.2+√2.72"
+      ],
+      "answer": 0,
+      "explanation": "Eq.5把分數差與0.1倍表示距離相加、減margin再取正部，外面沒有再平方。"
+    },
+    {
+      "question": "本篇固定遮罩(2,0)、(0,2)，x=1、w=(0.8,0.2)，兩個hidden表示是？",
+      "options": [
+        "(0.8,0)與(0,0.2)",
+        "(1.6,0.4)與(1.6,0.4)",
+        "(1.6,0)與(0,0.4)"
+      ],
+      "answer": 2,
+      "explanation": "inverted dropout在保留的座標乘2，另一座標置零，因此得到這兩個向量。"
+    },
+    {
+      "question": "本例2CT的梯度約(4.388057,−3.902986)，學習率0.05，從(0.8,0.2)更新後約為？",
+      "options": [
+        "(1.019403,0.004851)",
+        "(0.580597,0.395149)",
+        "(0.580597,0.004851)"
+      ],
+      "answer": 1,
+      "explanation": "沿負梯度更新，第一個參數減少約0.219403，第二個參數因梯度為負而增加約0.195149。"
+    },
+    {
+      "question": "權重改成(0.5,0.5)，兩個遮罩的scalar分數都為1。M′=0時CT仍有多少？",
+      "options": [
+        "0.1√2",
+        "0",
+        "√2"
+      ],
+      "answer": 0,
+      "explanation": "兩個hidden向量是(1,0)與(0,1)，分數差為零，但表示距離為√2，因此CT=0.1√2。"
+    },
+    {
+      "question": "同一個(0.5,0.5)例子，每個遮罩分支對x的分數斜率都是1。各分支GP為多少？",
+      "options": [
+        "0",
+        "0.1√2",
+        "1"
+      ],
+      "answer": 0,
+      "explanation": "GP=(|∂D/∂x|−1)²，每個分支斜率恰好1，因此GP為0；CT表示項仍在比較兩個hidden向量。"
+    },
+    {
+      "question": "初始w=(0.8,0.2)的總差距約1.364924，若M′改成1.5，這一點的CT及其梯度如何？",
+      "options": [
+        "CT=1.364924，梯度不變",
+        "CT=0，這一項梯度為0",
+        "CT=−0.135076，梯度反向"
+      ],
+      "answer": 1,
+      "explanation": "扣掉1.5後為負，正部max(0,·)在此處輸出0，局部導數也為0。"
+    },
+    {
+      "question": "十筆觀察中 A、B、C 各有5、4、1筆。三個候選Q中，哪個在這批資料有最高 likelihood？",
+      "options": [
+        "(0.5,0.4,0.1)",
+        "(0.6,0.3,0.1)",
+        "(1/3,1/3,1/3)"
+      ],
+      "answer": 0,
+      "explanation": "MLE在這個不受限制的三類別模型中取q_i=n_i/N；觀察頻率的likelihood為0.00008，高於另外兩個候選。"
+    },
+    {
+      "question": "同一批資料在 Q=(0.5,0.4,0.1) 的總 NLL 約9.43348392。平均 NLL 是多少？",
+      "options": [
+        "9.43348392",
+        "94.3348392",
+        "0.943348392"
+      ],
+      "answer": 2,
+      "explanation": "對10筆資料取平均就是除以10，得到0.943348392；argmax位置不受這個共同倍數影響，數值比較則要保留。"
+    },
+    {
+      "question": "有限類別例子的平均 NLL 等於 H(P̂)+KL(P̂∥Q)。調整 Q 時，哪一項保持不變？",
+      "options": [
+        "每個q_i",
+        "KL(P̂∥Q)",
+        "觀察頻率的熵 H(P̂)"
+      ],
+      "answer": 2,
+      "explanation": "資料計數固定時，P̂固定，因此H(P̂)固定。最小化平均NLL的變動部分就是KL(P̂∥Q)。"
+    },
+    {
+      "question": "指定母體 P=(0.6,0.3,0.1)，觀察頻率 P̂=(0.5,0.4,0.1)。母體 KL(P∥Q) 在哪個 Q 取到0？",
+      "options": [
+        "Q=P̂",
+        "Q=P",
+        "Q均勻"
+      ],
+      "answer": 1,
+      "explanation": "KL(P∥Q)在Q=P時為0；有限資料MLE使用的是P̂，因此兩個問題的最優位置在這個例子中不同。"
+    },
+    {
+      "question": "300筆真資料與100筆假資料合併後，對400筆BCE取平均，真資料的來源權重α是多少？",
+      "options": [
+        "0.75",
+        "3",
+        "0.5"
+      ],
+      "answer": 0,
+      "explanation": "真資料占300/400=0.75，假資料占0.25，這兩個權重會進入pooled目標與最佳D。"
+    },
+    {
+      "question": "C 類在合併批次中有30筆真資料、1筆假資料。以來源BCE求最佳D(C)，答案是？",
+      "options": [
+        "1/31",
+        "30/31",
+        "0.5"
+      ],
+      "answer": 1,
+      "explanation": "最佳來源機率是局部真資料計數除以總計數，所以是30/(30+1)。"
+    },
+    {
+      "question": "P=Q，真:假=3:1，而且BCE對合併批次取平均。最佳D、來源accuracy與balanced accuracy是？",
+      "options": [
+        "0.5、50%、50%",
+        "0.75、75%、75%",
+        "0.75、75%、50%"
+      ],
+      "answer": 2,
+      "explanation": "最佳D等於來源先驗0.75；用0.5門檻時全判真，整體accuracy75%。真召回率1、假召回率0，平均為50%。"
+    },
+    {
+      "question": "α=0.75 時，從最佳來源分數的 odds D*/(1−D*) 讀回 p/q，要再乘上多少？",
+      "options": [
+        "1/3",
+        "0.75",
+        "3"
+      ],
+      "answer": 0,
+      "explanation": "由D*=αp/[αp+(1−α)q]可得p/q=((1−α)/α)×odds；0.25/0.75=1/3。"
+    },
+    {
+      "question": "真假批次大小不同，但程式把 real BCE mean 與 fake BCE mean 相加。最佳 D 對應哪個式子？",
+      "options": [
+        "p/(p+q)",
+        "0.75p/(0.75p+0.25q)必定成立",
+        "真實計數除以生成計數"
+      ],
+      "answer": 0,
+      "explanation": "兩組先各自平均再相加，各組期望係數均為1；最佳D回到平衡目標的p/(p+q)。"
+    },
+    {
+      "question": "平衡原始GAN中，最佳 D 已代回且 P=Q。V 的值是多少？",
+      "options": [
+        "0",
+        "log2",
+        "−log4"
+      ],
+      "answer": 2,
+      "explanation": "精確關係為max_D V=−log4+2JS，匹配分布的JS為0，所以V=−log4。平衡batch的平均BCE才是log2。"
+    },
+    {
+      "question": "三個 G 的圖各自標出最佳 D 的紅色峰頂。G 的外層 min 應比較什麼？",
+      "options": [
+        "每張圖任選一個低谷",
+        "三個最高點，選其中最低的",
+        "三張圖的橫軸長度"
+      ],
+      "answer": 1,
+      "explanation": "內層先對每個G找max_D V，外層再在這些最大值中取min；原片示意因此選G3。"
+    },
+    {
+      "question": "F(t)=max(t,−t)=|t|。t=0 處的左右導數為何？",
+      "options": [
+        "兩邊都是0",
+        "左−1、右1，因此沒有通常的單一導數",
+        "左1、右−1"
+      ],
+      "answer": 1,
+      "explanation": "負半軸的活動分支是−t，正半軸是t；零點兩者相交而斜率不同，形成折角。"
+    },
+    {
+      "question": "兩類別例子的初始 G 梯度 g₀≈−0.049150659。正學習率的梯度下降會先把 Q(A) 往哪裡推？",
+      "options": [
+        "往下推",
+        "保持0.4",
+        "往上推"
+      ],
+      "answer": 2,
+      "explanation": "θ₁=θ₀−ηg₀，g₀為負所以θ增加，sigmoid也隨之增加，Q(A)從0.4往上走。"
+    },
+    {
+      "question": "同一起點使用η=10，Q(A)約0.521497。更新後JS約為多少？",
+      "options": [
+        "0.00023119",
+        "0.00505939",
+        "0.01010619"
+      ],
+      "answer": 0,
+      "explanation": "這一步接近目標0.5，重新以最佳D計算得到JS≈0.00023119；0.00505939是起點，0.01010619是η=20。"
+    },
+    {
+      "question": "η=20 把 Q(A)推到約0.640503。舊D目標與重新最佳化後的JS各怎麼變？",
+      "options": [
+        "兩者都下降",
+        "舊D目標下降，JS比起點上升",
+        "舊D目標上升，JS下降"
+      ],
+      "answer": 1,
+      "explanation": "舊D偏好A，因此固定D的V降到約−1.425429；新分布的A過量，重新計算JS約0.010106，高於起點0.005059。"
+    },
+    {
+      "question": "θ₀≈−0.405465108、g₀≈−0.049150659。要一次到θ=0、Q(A)=0.5，η約是多少？",
+      "options": [
+        "0.40546511",
+        "16.49886761",
+        "8.24943380"
+      ],
+      "answer": 2,
+      "explanation": "由0=θ₀−ηg₀可得η=θ₀/g₀≈8.24943380。"
+    },
+    {
+      "question": "在對稱目標P=(0.5,0.5)中，起點Q(A)=0.4。哪個更新位置具有相同的JS？",
+      "options": [
+        "Q(A)=0.5",
+        "Q(A)=0.64",
+        "Q(A)=0.6"
+      ],
+      "answer": 2,
+      "explanation": "把A、B交換後，Q=(0.6,0.4)與起點具有相同JS；本例到達這點的η約16.49886761。"
+    },
+    {
+      "question": "D_i=sigmoid(a_i)，使用新分布Q_new最大化平衡V時，對a_i的梯度是？",
+      "options": [
+        "p_i−(p_i+q_new,i)D_i",
+        "D_i−p_i",
+        "q_new,i−p_i"
+      ],
+      "answer": 0,
+      "explanation": "真資料的log sigmoid導數貢獻p_i(1−D_i)，假資料貢獻−q_new,i D_i，合併得到此式。"
+    },
+    {
+      "question": "暖啟動例子中C類的真實與生成質量都沒變，沿用舊最優D時，C座標第一步梯度為何？",
+      "options": [
+        "一定為1",
+        "為0",
+        "等於其他兩座標平均"
+      ],
+      "answer": 1,
+      "explanation": "C的新舊最佳D皆為0.25；p_C−(p_C+q_C)D_C=0.1−0.4×0.25=0。"
+    },
+    {
+      "question": "指定的暖啟動計算以三類中最大的機率誤差小於0.001為判準。沿用舊解與全零logit起點各在第幾次更新通過？",
+      "options": [
+        "27與66",
+        "66與27",
+        "1與1"
+      ],
+      "answer": 0,
+      "explanation": "兩者使用同一新分布與學習率1；保存的逐步結果顯示，沿用起點第27步約0.00092428，全零起點第66步約0.00094474。"
+    },
+    {
+      "question": "LSGAN 把最後的 sigmoid 換成 linear output，整個 D 的函數形狀會如何？",
+      "options": [
+        "整個 D 必須只剩一條直線",
+        "輸出不經 sigmoid，前面的網路仍可包含非線性",
+        "每層都只能輸出 0 或 1"
+      ],
+      "answer": 1,
+      "explanation": "linear output 指最後的實數輸出頭。中間層仍可有非線性啟動函數。課堂右側用斜線示意回歸，實際 D 的形狀由整個網路決定；LSGAN 還要搭配平方回歸 loss。"
+    },
+    {
+      "question": "本篇 Least Squares GAN 用假圖標籤 a=0、真圖標籤 b=1。G 的目標 c 設為多少？",
+      "options": [
+        "0",
+        "0.5",
+        "1"
+      ],
+      "answer": 2,
+      "explanation": "本篇與課堂使用 (a,b,c)=(0,1,1)。D 將真圖往 1、假圖往 0 回歸；G 則最小化 ½(s(fake)−1)²，追真圖目標 1。原論文另外分析過 (−1,1,0)，使用時要整組標籤一起對照。"
+    },
+    {
+      "question": "LSGAN 的 G loss 是 ½(s−1)²，當假圖分數 s=2 時，對 s 的導數和梯度下降方向是什麼？",
+      "options": [
+        "+1，分數往下靠近 1",
+        "−1，分數繼續往上",
+        "+2，分數往下靠近 0"
+      ],
+      "answer": 0,
+      "explanation": "導數是 s−1，代入 2 得到 +1。梯度下降減掉正值，所以往 1 靠近。WGAN 的 G loss=−s 對分數導數固定為 −1，則會繼續提高分數。"
+    },
+    {
+      "question": "LSGAN 手算 r=2、g=0.5、s(x)=0.4x+0.1。D 對 w、b 的梯度分別是多少？",
+      "options": [
+        "(0.05,−0.2)",
+        "(−0.05,0.2)",
+        "(−0.2,0.15)"
+      ],
+      "answer": 1,
+      "explanation": "真、假分數為 0.9、0.3。dw=(0.9−1)×2+(0.3−0)×0.5=−0.2+0.15=−0.05；db=(0.9−1)+0.3=0.2。學習率 0.1 時更新為 w=0.405、b=0.08。"
+    },
+    {
+      "question": "接上一題，D 更新後 w=0.405、b=0.08，假點仍是 0.5。G 對假點位置的梯度是多少？",
+      "options": [
+        "−0.7175",
+        "0.2905875",
+        "−0.2905875"
+      ],
+      "answer": 2,
+      "explanation": "新假分數為 0.405×0.5+0.08=0.2825。對位置的導數需乘 D 的斜率：(0.2825−1)×0.405=−0.2905875。學習率 0.1 時，g 走到 0.52905875。"
+    },
+    {
+      "question": "梯度範數 r=1.5 時，未平方單側、平方 LP、雙側 GP 的 penalty 依序是多少？",
+      "options": [
+        "0.5、0.25、0.25",
+        "0.5、0.5、0.25",
+        "0、0、0.25"
+      ],
+      "answer": 0,
+      "explanation": "max(0,1.5−1)=0.5；平方 LP 將它平方成 0.25；GP=(1.5−1)²=0.25。r=1.5 這個數字能看出有沒有平方，r=2 時三者都等於 1。"
+    },
+    {
+      "question": "梯度範數 r=0.5 時，未平方單側、平方 LP、雙側 GP 的 penalty 依序是多少？",
+      "options": [
+        "0.5、0.25、0.25",
+        "0、0、0.25",
+        "0、0.25、0.25"
+      ],
+      "answer": 1,
+      "explanation": "r 小於 1，前兩個單側式的 max 都回傳 0；GP 仍是 (0.5−1)²=0.25，所以會對小於 1 的梯度施力，往 1 拉。"
+    },
+    {
+      "question": "令 a≥0，critic 目標 J(a)=2a−λ max(0,a−1)。當 λ=1 時，a>1 那一段會怎樣？",
+      "options": [
+        "最大值固定在 a=1",
+        "所有 a≥1 的值都相同",
+        "J(a)=a+1，持續上升"
+      ],
+      "answer": 2,
+      "explanation": "展開右半段得到 (2−λ)a+λ。λ=1 時尾端斜率為 1，因此沒有有限最大值；λ=2 時才形成平臺，λ>2 時最佳值在 a=1。"
+    },
+    {
+      "question": "真點 0、10 各有 0.5 質量，假點 1、2 各有 0.5。若每個假點都找最近真點，哪裡出了問題？",
+      "options": [
+        "真位置 0、10 收到的質量變成 1、0，和要求的 0.5、0.5 不符",
+        "距離必須改用平方才能成立",
+        "最近真點應該都是 10"
+      ],
+      "answer": 0,
+      "explanation": "假點 1、2 都靠近真點 0，最近鄰方案為 [[0.5,0.5],[0,0]]。列和變成 1、0，因此還要重新分配質量。合法方案 π(t) 的每列、每欄都等於 0.5；這例的最佳成本是 4.5。"
+    },
+    {
+      "question": "本篇 DRAGAN 的取樣位置是哪裡？",
+      "options": [
+        "每張假圖與所有真圖的中點",
+        "真樣本加上局部噪音 x+δ",
+        "每一層權重矩陣的最大奇異向量"
+      ],
+      "answer": 1,
+      "explanation": "DRAGAN 在真資料附近的 x+δ 計算輸入梯度 penalty。WGAN-GP 的位置則來自真假插值 εx+(1−ε)g。Notebook 把 noise_std 改為 0 時，DRAGAN 取樣點回到真樣本上。"
+    },
+    {
+      "question": "程式使用最小化 optimizer 時，WGAN 的 G loss 應寫成哪一個？",
+      "options": [
+        "D(fake).mean()",
+        "log(1−D(fake)).mean()",
+        "−D(fake).mean()"
+      ],
+      "answer": 2,
+      "explanation": "G 希望生成樣本獲得更高 critic 分數，因此最小化負分數。D 的最小化式包含 +D(fake)−D(real)，G 的式子包含 −D(fake)，兩邊對假分數的方向相反。"
+    },
+    {
+      "question": "EBGAN 用 E(x)≥0 表示重建能量，課堂分數為 s(x)=−E(x)。E=0.1 對應什麼分數？",
+      "options": [
+        "−0.1",
+        "0.1",
+        "0.9"
+      ],
+      "answer": 0,
+      "explanation": "直接取負號得到 −0.1。能量越低，負能量分數越接近 0；畫面分數到 −m，對應能量到 m。"
+    },
+    {
+      "question": "EBGAN 中某張假圖的 E(fake)>m，D 的假圖 hinge 已關閉。G 更新時會使用哪個目標？",
+      "options": [
+        "G 同時停止，loss 固定為 0",
+        "G 仍最小化 E(fake)",
+        "G 改成最大化 E(fake)"
+      ],
+      "answer": 1,
+      "explanation": "D 的假圖項為 [m−E(fake)]₊，越過門檻後為 0；G 的式子一直是 E(fake)。例如 c=1、fake=3、m=0.5 時，D 假圖項關閉，G 的導數仍為 4。"
+    },
+    {
+      "question": "EBGAN 手算 E_c(x)=(x−c)²、r=1、g=1.5、c=1、m=0.5，D 學習率 0.1。新 c 是多少？",
+      "options": [
+        "1.1",
+        "1",
+        "0.9"
+      ],
+      "answer": 2,
+      "explanation": "假能量 0.25<m，hinge 啟動。dL_D/dc=2(c−r)−2(c−g)=0−(−1)=1，所以 c'=1−0.1×1=0.9。D loss 從 0.25 降到 0.15。"
+    },
+    {
+      "question": "接上一題，固定更新後的 c=0.9，G 從 1.5 用學習率 0.1 走一步，假點變成多少？",
+      "options": [
+        "1.38",
+        "1.62",
+        "1.4"
+      ],
+      "answer": 0,
+      "explanation": "G 的 loss=(g−0.9)²，導數 2(1.5−0.9)=1.2，因此 g'=1.5−0.1×1.2=1.38，能量降成 0.2304。"
+    },
+    {
+      "question": "把同一組 EBGAN 的 margin 改成 0.2，其餘初始值仍為 r=1、g=1.5、c=1。D、G 各一步後是什麼？",
+      "options": [
+        "c=0.9、g=1.38",
+        "c=1、g=1.4",
+        "c=1、g=1.5"
+      ],
+      "answer": 1,
+      "explanation": "初始 E(fake)=0.25≥0.2，D 假圖項關閉；真點已完美重建，所以 c 留在 1。G 導數仍為 1，走到 1.4，能量 0.16 又低於 margin，下一輪 D 假圖項會啟動。"
+    },
+    {
+      "question": "A(x)=0.2x+0.8，g=1.5，E=(A(g)−g)²。保留兩條輸入路徑、以及把比較目標 g detach，導數依序是多少？",
+      "options": [
+        "−0.16、0.64",
+        "0.64、0.16",
+        "0.64、−0.16"
+      ],
+      "answer": 2,
+      "explanation": "殘差 r=1.1−1.5=−0.4。完整導數為 2r(A'−1)=2(−0.4)(−0.8)=0.64；detach 比較目標後只剩 2rA'=2(−0.4)(0.2)=−0.16。凍結 AE 參數時，兩條對輸入的路徑都要留下。"
+    },
+    {
+      "question": "如果 EBGAN 的 AE 學成 A(x)=x，能量 E(x)=||A(x)−x||² 會怎樣？",
+      "options": [
+        "所有輸入都得到 0，真、假樣本的能量相同",
+        "只有真資料得到 0",
+        "假資料的能量自動變成 m"
+      ],
+      "answer": 0,
+      "explanation": "代入 identity 後，殘差對每個 x 都是 0。原論文因此討論 bottleneck、regularization 與生成的對抗樣本，讓模型選擇哪些區域重建得好、哪些位置能量要提高。"
+    },
+    {
+      "question": "Loss-Sensitive GAN 的 pair hinge [Δ(x,g)+E(x)−E(g)]₊ 在什麼條件下歸零？",
+      "options": [
+        "E(g)≥Δ(x,g)",
+        "E(g)−E(x)≥Δ(x,g)",
+        "E(x)−E(g)≥Δ(x,g)"
+      ],
+      "answer": 1,
+      "explanation": "讓括號內≤0，移項即 E(g)−E(x)≥Δ(x,g)。要求的是真假能量差。EBGAN 的固定 margin 則比較 E(g) 是否達到 m。"
+    },
+    {
+      "question": "Loss-Sensitive 手算 r=1、g=1.5、c=0.9、λ=2、Δ=|r−g|、學習率0.1。D 一步後 c 是多少？",
+      "options": [
+        "0.88",
+        "0.91",
+        "0.72"
+      ],
+      "answer": 2,
+      "explanation": "Er=0.01、Eg=0.36、Δ=0.5，hinge=0.15。導數為 −0.2+2[−0.2−(−1.2)]=1.8，所以 c'=0.9−0.18=0.72。新的能量差為 0.6084−0.0784=0.53，已超過所需的 0.5。"
+    },
+    {
+      "question": "接上一題，G 走到 1.344，c 留在 0.72。下一輪 D 的 Δ 與 hinge 是多少？",
+      "options": [
+        "Δ=0.344、hinge=0.033024",
+        "Δ=0.5、hinge=0.189024",
+        "Δ=0.344、hinge=0"
+      ],
+      "answer": 0,
+      "explanation": "新距離為 |1−1.344|=0.344；真能量仍0.0784，假能量為(1.344−0.72)²=0.389376，所以 hinge=0.344+0.0784−0.389376=0.033024。G 的新位置使距離也一起改變。"
+    },
+    {
+      "question": "一張圖有 N 個元素，EBGAN 能量由平方和改成平均平方誤差。若要保留相同的 hinge 啟動門檻，margin 應怎麼改？",
+      "options": [
+        "乘 N",
+        "除以 N",
+        "保持不變"
+      ],
+      "answer": 1,
+      "explanation": "新能量是 E/N，要讓 E/N<m' 和原來 E<m 對應相同樣本，取 m'=m/N。這是在保持門檻的判準；重建項的數值與梯度也縮小了 N 倍，若比較更新幅度，還要把所用學習率一起代入。"
+    }
+  ],
+  "sources": [
+    {
+      "id": "jNY1WBb8l4U",
+      "title": "ML 2021：GAN 的理論與 Wasserstein GAN",
+      "url": "https://www.youtube.com/watch?v=jNY1WBb8l4U",
+      "year": 2021,
+      "kind": "video",
+      "read": "完整閱讀 1,099 段創作者字幕（1.89–2504.85 秒），另核讀 2480–2799.978 秒的片尾補充轉錄，最後語音至 2798.72 秒。涵蓋 divergence、最佳 D、minimax、JS 不重疊案例、Wasserstein 搬運、critic 約束、clip/GP/SN，以及片尾舊假圖與 D 更新問答；尾段字幕時間漂移另記於來源紀錄。"
+    },
+    {
+      "id": "ml2021-gan-v10",
+      "title": "ML 2021 GAN 投影片",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2021-course-data/gan_v10.pdf",
+      "pdf": "sources/pdf/ml2021-gan-v10.pdf",
+      "year": 2021,
+      "kind": "slides",
+      "read": "全文 95 頁；本篇對應第 31–47 頁；第 1–30 頁在 GAN 基本篇，第 48 頁起保留為後續講次來源脈絡；第 46 頁 forces 的筆誤在原片畫面圖說校正。"
+    },
+    {
+      "id": "gan-original-2014",
+      "title": "Generative Adversarial Networks",
+      "url": "https://arxiv.org/pdf/1406.2661v1",
+      "pdf": "sources/papers/gan-1406.2661v1.pdf",
+      "year": 2014,
+      "kind": "paper",
+      "read": "完整讀第 1–5 頁；本篇對照 Proposition 1、Theorem 1、最佳 D 與 JS 的關係，以及第 3 節的兩種 G 目標和 Algorithm 1。"
+    },
+    {
+      "id": "wgan-original-2017",
+      "title": "Wasserstein Generative Adversarial Networks",
+      "url": "https://proceedings.mlr.press/v70/arjovsky17a/arjovsky17a.pdf",
+      "pdf": "sources/papers/wgan-arjovsky17a.pdf",
+      "year": 2017,
+      "kind": "paper",
+      "read": "完整讀第 1–7 頁：平行支撐集 Example 1、W1 與拓樸、Kantorovich–Rubinstein dual、K-Lipschitz 尺度、Algorithm 1 與 critic 曲線。"
+    },
+    {
+      "id": "wgan-gp-2017",
+      "title": "Improved Training of Wasserstein GANs",
+      "url": "https://arxiv.org/pdf/1704.00028v3",
+      "pdf": "sources/papers/wgan-gp-1704.00028v3.pdf",
+      "year": 2017,
+      "kind": "paper",
+      "read": "完整讀第 1–6 頁：最佳 critic 梯度的條件、線段取樣 penalty、有限 λ、Algorithm 1、critic 的 batch normalization 問題與 layer normalization。"
+    },
+    {
+      "id": "spectral-normalization-2018",
+      "title": "Spectral Normalization for Generative Adversarial Networks",
+      "url": "https://arxiv.org/pdf/1802.05957v1",
+      "pdf": "sources/papers/spectral-normalization-1802.05957v1.pdf",
+      "year": 2018,
+      "kind": "paper",
+      "read": "完整讀第 1–5 與第 15 頁：operator norm、逐層 Lipschitz 上界、卷積 flatten 的實作註解及 power iteration。"
+    },
+    {
+      "id": "fgan-2016",
+      "title": "f-GAN：Variational Divergence Minimization",
+      "url": "https://arxiv.org/abs/1606.00709",
+      "year": 2016,
+      "kind": "paper",
+      "read": "閱讀原論文摘要，對照 f-divergence 的一般化定位；連接主課第 37 頁的 divergence 表格。"
+    },
+    {
+      "id": "kFhv1I_fbZI",
+      "title": "[ML 2021 (English version)] Lecture 15: Generative Adversarial Network (GAN) (2/4)",
+      "url": "https://www.youtube.com/watch?v=kFhv1I_fbZI",
+      "year": 2021,
+      "kind": "video",
+      "transcript": "sources/transcripts/kFhv1I_fbZI.en-US.json",
+      "read": "完整閱讀 1,060 段創作者 en-US 字幕（cue 索引 0–1059）；最後字幕至 2434.25 秒，影片長 2434.148 秒。23 個候選原幀均以原尺寸檢視，完整時間對照見 wgan-en2021-map。"
+    },
+    {
+      "id": "gan-en2021-wgan-lp-v2",
+      "title": "On the regularization of Wasserstein GANs — v2",
+      "url": "https://arxiv.org/abs/1709.08894v2",
+      "year": 2018,
+      "kind": "paper",
+      "local_path": "sources/papers/gan-en2021-wgan-lp-v2.pdf",
+      "read": "全文24頁；p4–6原尺寸對照，取Eq8單側懲罰，保留最優配對與可微分條件；作為另加的GP比較。"
+    },
+    {
+      "id": "gan-en2021-ctgan-v1",
+      "title": "Improving the Improved Training of Wasserstein GANs: A Consistency Term and Its Dual Effect — v1",
+      "url": "https://arxiv.org/abs/1803.01541v1",
+      "year": 2018,
+      "kind": "paper",
+      "local_path": "sources/papers/gan-en2021-ctgan-v1.pdf",
+      "read": "全文17頁；p3、p4、p12原尺寸對照；對回原片2404–完整課程影片；口述論文，補Eq5無外部平方的hidden-dropout CT、Eq6 GP+CT完整目標及兩參數計算。"
+    },
+    {
+      "id": "DMA4MrNieWo",
+      "title": "GAN Lecture 4 (2018): Basic Theory",
+      "url": "https://www.youtube.com/watch?v=DMA4MrNieWo",
+      "year": 2018,
+      "kind": "video",
+      "transcript": "sources/transcripts/DMA4MrNieWo.zh-TW.json",
+      "read": "creator zh-TW課程字幕，0–完整課程影片；媒體完整課程影片；全片含動畫及片尾問答的路線見gan-basic2018-source-map。"
+    },
+    {
+      "id": "ml2020-gantheory-v2",
+      "title": "2018 MLDS — GANtheory (v2) 官方投影片",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/GANtheory%20(v2).pdf",
+      "year": 2018,
+      "kind": "slides",
+      "local_path": "sources/pdf/ml2020-gantheory-v2.pdf",
+      "read": "已完整閱讀 PDF 21 頁、PPTX 21 張投影片與 5 份非空備註。原始課程 URL 與授課年份為 2018；素材 ID 沿用既有目錄。"
+    },
+    {
+      "id": "gan-1406.2661v1",
+      "title": "Generative Adversarial Nets — arXiv v1",
+      "url": "https://arxiv.org/abs/1406.2661v1",
+      "year": 2014,
+      "kind": "paper",
+      "local_path": "sources/papers/gan-1406.2661v1.pdf",
+      "read": "全文9頁含references；p3/4/5/8另以原頁圖檢視；對照慢變G與沿用D、Algorithm1原實驗k=1、分布空間的小步長條件，以及p8 discriminator features的半監督研究方向。"
+    },
+    {
+      "id": "3JP-xuBJsyc",
+      "title": "GAN Lecture 6 (2018): WGAN, EBGAN",
+      "url": "https://www.youtube.com/watch?v=3JP-xuBJsyc",
+      "year": 2018,
+      "kind": "video",
+      "transcript": "sources/transcripts/3JP-xuBJsyc.zh-TW.json",
+      "read": "creator課程字幕及4段空檔的6段Whisper補錄（合計完整課程影片；）；實際媒體完整課程影片；全片路線與動畫轉折見wgan-ebgan-2018-map。"
+    },
+    {
+      "id": "ml2020-wgan-v2",
+      "title": "2018 MLDS — WGAN (v2) 官方投影片",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/WGAN%20(v2).pdf",
+      "year": 2018,
+      "kind": "slides",
+      "local_path": "sources/pdf/ml2020-wgan-v2.pdf",
+      "read": "共 21 頁；檔案ID沿用既有catalog，課程與原始URL為2018。"
+    },
+    {
+      "id": "mlds2018-wgan-v2-pptx",
+      "title": "2018 MLDS — WGAN (v2) 原始PPTX與講者notes",
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/MLDS_2018/Lecture/WGAN%20%28v2%29.pptx",
+      "year": 2018,
+      "kind": "slides",
+      "local_path": "sources/pptx/mlds2018-wgan-v2.pptx",
+      "read": "21張投影片與9段非空notes，並對照原片動畫。"
+    },
+    {
+      "id": "gan-en2021-lsgan-v3",
+      "title": "Least Squares Generative Adversarial Networks — v3",
+      "url": "https://arxiv.org/abs/1611.04076v3",
+      "year": 2017,
+      "kind": "paper",
+      "local_path": "sources/papers/gan-en2021-lsgan-v3.pdf",
+      "read": "第6–8頁：平方回歸、a/b/c標籤設定、最佳D、實驗採用0/1/1。"
+    },
+    {
+      "id": "gan2018-ebgan-v4",
+      "title": "Energy-based Generative Adversarial Network — v4",
+      "url": "https://arxiv.org/abs/1609.03126v4",
+      "year": 2017,
+      "kind": "paper",
+      "local_path": "sources/papers/gan2018-ebgan-v4.pdf",
+      "read": "第2–4頁：非負energy、D/G loss與margin、AE重建器、identity與bottleneck/regularization。"
+    },
+    {
+      "id": "gan2018-loss-sensitive-v6",
+      "title": "Loss-Sensitive Generative Adversarial Networks on Lipschitz Densities — v6",
+      "url": "https://arxiv.org/abs/1701.06264v6",
+      "year": 2018,
+      "kind": "paper",
+      "local_path": "sources/papers/gan2018-loss-sensitive-v6.pdf",
+      "read": "第3–5頁：學到的非負loss、逐對距離margin、hinge與G最小化loss的目標。"
+    },
+    {
+      "id": "gan2018-dragan-v5",
+      "title": "On Convergence and Stability of GANs — v5 (DRAGAN)",
+      "url": "https://arxiv.org/abs/1705.07215v5",
+      "year": 2017,
+      "kind": "paper",
+      "local_path": "sources/papers/gan2018-dragan-v5.pdf",
+      "read": "第5–6頁：真資料附近的局部噪音取樣、實驗採用的雙側平方梯度penalty與vanilla GAN基礎目標。"
+    },
+    {
+      "id": "mlds2017-fall-allkinds-full-video",
+      "title": "ADLxMLDS Lecture 12: All kinds of GANs（2018-01-04 完整課堂）",
+      "url": "https://www.youtube.com/watch?v=iSTH6RjfsGg",
+      "year": 2018,
+      "kind": "video",
+      "read": "完整 0–9168.166893 秒；26 段 OpenAI Audio API gpt-transcribe 音訊轉錄全部逐段閱讀，段間 5 秒重疊。20 秒間隔的 459 張基線候選幀與 115 個密集補抽時間點合計 570 張不同原幀，全部候選接觸表與入文原幀已檢視。全堂對應見 sources/notes/20261121-fall2017-allkinds-full-coverage.json。"
+    },
+    {
+      "id": "mlds2017-fall-allkinds-full-slides",
+      "title": "Fall 2017 ADLxMLDS：More GAN（Jan 4 / Jan 8）",
+      "url": "https://www.csie.ntu.edu.tw/~yvchen/f106-adl/doc/180104+180108_MoreGAN.pdf",
+      "pdf": "sources/pdf/mlds2017-fall-all-kinds-gan.pdf",
+      "year": 2018,
+      "kind": "slides",
+      "read": "原始 87 頁 PDF 的全文與圖像全部閱讀；影像與錄影動畫相互對照，原片內容排序與 PDF 不同處保留於 coverage。"
+    },
+    {
+      "id": "20261123-gan-introduction-2017-full-dFwesaqC_Wo",
+      "title": "GAN Lecture 4 (2017): From A to Z",
+      "url": "https://www.youtube.com/watch?v=dFwesaqC_Wo",
+      "kind": "video",
+      "year": 2018,
+      "read": "官方 player metadata 與全部 33 張預覽表逐張閱讀；公開同場鏡像音訊 8033.128413 秒已由 OpenAI Audio API gpt-transcribe 轉成 23 段並全文讀回，與全片預覽主題順序對照。精確口述片段見 sources/notes/20261123-gan-introduction-2017-full-g4-oral-reading.json；原有 1 月 4 日完整錄影與各篇原論文閱讀仍保留。",
+      "catalog_id": "dFwesaqC_Wo"
+    },
+    {
+      "id": "20261123-gan-introduction-2017-full-public-mirror-dFwesaqC_Wo",
+      "title": "GAN Lecture 4 (2017): From A to Z｜公開課程鏡像第 4 集",
+      "url": "https://www.bilibili.com/video/BV1J4411L7pk/?p=4",
+      "kind": "video",
+      "year": 2019,
+      "read": "鏡像頁列出原作者 2017/2018 播放清單；第 4 集標題、8033.128 秒時長與全片內容對應作者頻道 dFwesaqC_Wo。保存完整 AAC 音訊，23 段 gpt-transcribe 逐段全文讀完。音訊來源與官方影片入口分別記錄於 sources/notes/20261123-gan-introduction-2017-full-public-mirror-acquisition.json。"
+    },
+    {
+      "id": "ml2021-gan-v10-pptx",
+      "title": "GAN 原始投影片、講者備註與內嵌演示",
+      "year": 2021,
+      "kind": "slides",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2021-course-data/gan_v10.pptx",
+      "pptx": "sources/pptx/ml2021-gan-v10-pptx.pptx",
+      "local_path": "sources/pptx/ml2021-gan-v10-pptx.pptx",
+      "pdf": "sources/pdf/ml2021-gan-v10-pptx-native.pdf",
+      "text_path": "sources/text/ml2021-gan-v10-pptx.json",
+      "read": "已讀原始 95 張投影片的全文、數學物件與全部原頁圖像，以及 58 份講者備註（42 份含實質內容）。14 個內嵌媒體逐項核對：StyleGAN 10 秒原片、GAN 發音與 12 組聲音／生成圖配對；原音已保留。首頁 TA Survey 介紹 DiffAugment、CR 與 TransGAN。 本篇對應第 31–49 張：分布目標、Wasserstein、正則項與訓練建議。",
+      "source_read_complete": true,
+      "reader": "assets/readers/20261124-ml2021-embedded-pptx-sources.html#ml2021-gan-v10-pptx-page-1",
+      "reading_record": "sources/notes/20261124-ml2021-embedded-reading.json",
+      "source_read": {
+        "status": "complete",
+        "complete": true,
+        "path": "sources/notes/20261124-ml2021-embedded-reading.json",
+        "scope": "已讀原始 95 張投影片的全文、數學物件與全部原頁圖像，以及 58 份講者備註（42 份含實質內容）。14 個內嵌媒體逐項核對：StyleGAN 10 秒原片、GAN 發音與 12 組聲音／生成圖配對；原音已保留。首頁 TA Survey 介紹 DiffAugment、CR 與 TransGAN。 本篇對應第 31–49 張：分布目標、Wasserstein、正則項與訓練建議。",
+        "page_count": 95,
+        "notes_read": true,
+        "embedded_media_read": true
+      }
+    }
+  ],
+  "subtitle": ""
+}

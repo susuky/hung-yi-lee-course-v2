@@ -1,0 +1,730 @@
+{
+  "id": "voice-conversion-disentanglement-2020",
+  "title": "Voice Conversion：把一句話的內容和音色拆開，重組成另一個聲音",
+  "topic": "語音與語言",
+  "summary": "沿著 26 張原課關鍵幀，讀懂 non-parallel voice conversion、內容與說話者編碼、IN 與 AdaIN；實際訓練兩個各 820 參數的模型，看到重建更準的模型，為什麼換音色反而失敗。",
+  "level": "進階",
+  "minutes": 115,
+  "prerequisites": [
+    "cnn"
+  ],
+  "routes": [
+    "speech",
+    "generation",
+    "train-small-model",
+    "foundations"
+  ],
+  "status": "ready",
+  "updated": "2026-11-14",
+  "keywords": [
+    "voice conversion",
+    "語音轉換",
+    "feature disentanglement",
+    "speaker embedding",
+    "instance normalization",
+    "AdaIN",
+    "autoencoder",
+    "one-shot",
+    "Lombard"
+  ],
+  "related": [
+    "neural-vocoders-2020",
+    "speech-generation",
+    "voice-conversion-workshop-2020"
+  ],
+  "sources": [
+    {
+      "id": "Jj6blc8UijY",
+      "title": "DLHLP 2020 Voice Conversion (1/2) — Feature Disentangle",
+      "kind": "video",
+      "year": 2020,
+      "url": "https://www.youtube.com/watch?v=Jj6blc8UijY",
+      "read": "完整閱讀 93 段 medium 本機 ASR（0–2675.31 秒）；影片 2677.098231 秒。42 張候選幀檢視五張 contact sheets，26 張以 960×720 原尺寸閱讀並採用。"
+    },
+    {
+      "id": "dlhlp2020-voice-conversion-v3",
+      "title": "Voice Conversion 官方投影片 v3",
+      "kind": "slides",
+      "year": 2020,
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/DLHLP20/Voice%20Conversion%20(v3).pdf",
+      "pdf": "sources/pdf/dlhlp2020-voice-conversion-v3.pdf",
+      "read": "完整閱讀 43 頁 PDF 文字；本片涵蓋第 1–25 頁，圖與公式對照原片。第 26 頁起是第二支影片後續內容。"
+    },
+    {
+      "id": "dlhlp2020-official-course",
+      "title": "DLHLP 2020 官方課程目錄",
+      "kind": "course",
+      "year": 2020,
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/dlhlp/2020-spring.php",
+      "read": "核對 3/25 Speech Generation and Transformation 的 Voice Conversion 1/2、2/2 與 HW2 來源。"
+    },
+    {
+      "id": "disentangled-vc-2018",
+      "title": "Multi-target Voice Conversion without Parallel Data by Adversarially Learning Disentangled Audio Representations",
+      "kind": "paper",
+      "year": 2018,
+      "url": "https://arxiv.org/pdf/1804.02812",
+      "pdf": "sources/papers/vc2020-disentangled2018.pdf",
+      "read": "完整閱讀第 1–5 頁，核對重建、對抗 speaker classifier、兩階段訓練與資料條件。"
+    },
+    {
+      "id": "one-shot-vc-2019",
+      "title": "One-shot Voice Conversion by Separating Speaker and Content Representations with Instance Normalization",
+      "kind": "paper",
+      "year": 2019,
+      "url": "https://arxiv.org/pdf/1904.05742",
+      "pdf": "sources/papers/vc2020-one-shot2019.pdf",
+      "read": "完整閱讀第 1–5 頁，核對 IN/AdaIN、VAE 固定 posterior variance、資料與 Table 1 的 .375/.658/.746。"
+    },
+    {
+      "id": "adaptive-vc-code",
+      "title": "課程連結實作：adaptive_voice_conversion",
+      "kind": "code",
+      "year": 2019,
+      "url": "https://github.com/jjery2243542/adaptive_voice_conversion",
+      "read": "閱讀 README、model.py、solver.py、config.yaml、inference.py；核對目前實作與論文的 posterior、dropout、normalization、KL annealing 差異。2026-11-14 擷取。"
+    },
+    {
+      "id": "bogihsu-vc-code",
+      "title": "HW2 連結實作：BogiHsu/Voice-Conversion",
+      "kind": "code",
+      "year": 2020,
+      "url": "https://github.com/BogiHsu/Voice-Conversion",
+      "read": "閱讀 README、模型、訓練、轉換與資料切分核心；五張 speaker embedding 表與純 AE 工作流程另於作業講義展開。2026-11-14 擷取。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "same-words-new-voice",
+      "title": "同一句話，換一個人說",
+      "html": "<p>拿一段「明天早上九點開會」的錄音，保留這句話，把聲音改成另一位說話者。這就是 voice conversion 的基本任務。輸入已經帶著發音、停頓與語調；模型要學會哪些東西跟著句子走，哪些可以由目標聲音重新決定。</p><p>把聲音切成短時間窗，每個窗抽出 \\(d\\) 維聲學特徵，就得到 \\(x\\in\\mathbb{R}^{d\\times T}\\)。轉換器輸出 \\(\\hat{x}\\in\\mathbb{R}^{d\\times T'}\\)，再交給 vocoder 變成波形。這堂課追的是中間那一步：<strong>內容留下來，說話方式怎麼換？</strong></p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-000015.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-000015.webp\" width=\"960\" height=\"720\" loading=\"eager\" decoding=\"async\" alt=\"語音轉換把來源特徵 d×T 轉成目標特徵 d×T′\"></a><figcaption>橫軸是時間、縱軸是聲學特徵；輸出長度 T′ 可以跟輸入 T 不同。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=15s\" target=\"_blank\" rel=\"noopener\">原片 0:15</a></figcaption></figure><p>後半段會用兩個各 820 參數的小模型做實驗。你會看到：有一個模型能把輸入重建得非常準，換了參考聲音卻幾乎不動；另一個重建誤差稍高，反而完成了轉換。這個差別，正好把「特徵解纏」要解決的事攤開來看。</p>"
+    },
+    {
+      "id": "speaker-and-singing",
+      "title": "換聲音，可以接在哪裡？",
+      "html": "<p>最直接的應用是換說話者。文字轉語音系統也能先用既有的聲音讀出一句話，再用 voice conversion 改成目標音色。歌聲轉換沿用相同想法，只是內容裡多了旋律、拉長的母音與唱法。</p><p>因此，開始做系統時要先寫清楚「這次想留下什麼」：配音希望字句與節奏對得上；歌聲換音色希望旋律保留；口音轉換則可能連部分發音方式都要改。這份選擇會決定你的內容表示應該容許哪些變化。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-000210.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-000210.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"原課投影片列出同一句話的不同聲音效果、聲音身分轉換與 personalized TTS\"></a><figcaption>聲音身分轉換能為現有 TTS 提供個人化音色，句子內容沿用來源。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=210s\" target=\"_blank\" rel=\"noopener\">原片 3:30</a></figcaption></figure><p>課堂也提到聲音去識別化：保留語句內容，改變可辨認身分的聲音線索。這類任務可以同時觀察轉換後的字詞辨識與說話者辨識；兩個指標各自對應要留下與要改變的資訊。<a href=\"sources/pdf/dlhlp2020-voice-conversion-v3.pdf#page=4\" target=\"_blank\" rel=\"noopener\">官方投影片第 4 頁</a></p>"
+    },
+    {
+      "id": "voice-style",
+      "title": "同一個人，也有不同說話方式",
+      "html": "<p>語音轉換也可以處理情緒、耳語、清楚發音、歌唱技巧，以及吵雜環境中的說話方式。課堂用 Normal 與 Lombard speech 示範：人在噪音裡為了讓別人聽清楚，會改變發聲方式。這讓「音色」更像一組可調的聲音條件，而不是只放一個人名。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-000470.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-000470.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"原投影片的情緒、Lombard、耳語與歌唱技巧轉換，以及 Normal 和 Lombard 播放按鈕\"></a><figcaption>Normal 與 Lombard 的對照把轉換目標從「誰在說」擴展到「怎麼說」。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=470s\" target=\"_blank\" rel=\"noopener\">原片 7:50</a></figcaption></figure><p>下面保留原課 7:10–7:42 的 32 秒聲音示範。先聽整句的發聲方式與能量，再回想：若只把波形整段乘上一個常數，哪些聲音特徵仍然不會跟著改？</p><audio controls preload=\"none\" aria-label=\"原課 Normal 與 Lombard 聲音示範\" style=\"width:100%;max-width:40rem\"><source src=\"assets/audio/voice-conversion-2020/lecture-normal-lombard.mp3\" type=\"audio/mpeg\"></audio><p><a href=\"assets/audio/voice-conversion-2020/lecture-normal-lombard.mp3\" download>下載原課聲音片段</a> · <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=430s\" target=\"_blank\" rel=\"noopener\">回原片 7:10</a></p>"
+    },
+    {
+      "id": "intelligibility",
+      "title": "內容要留下多少，由用途決定",
+      "html": "<p>課堂接著談到 intelligibility 與 accent conversion：改善聽得懂的程度、轉換口音。口音轉換的目標是保留同一位說話者的音色身分，改變發音模式。這些任務裡，某些聲學差異正是需要修改的對象。若你的內容編碼連每一個細小發音習慣都原封不動保留，後面的 decoder 就很難改掉它。</p><p>一個實用的寫法是把目標拆成三欄：字詞內容、目標聲音、自然度。以「明天早上九點開會」為例，字詞要對，聲音要接近目標，連接處與停頓要自然。三欄各準備固定測試句，後面才看得出哪個改動有幫助。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-000660.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-000660.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"課堂以 intelligibility 與 accent conversion 說明更多語音轉換任務\"></a><figcaption>口音與可懂度轉換會碰到發音方式；內容表示要依照任務挑選保留的細節。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=660s\" target=\"_blank\" rel=\"noopener\">原片 11:00</a></figcaption></figure>"
+    },
+    {
+      "id": "augmentation",
+      "title": "轉換後的聲音，也能拿來訓練別人",
+      "html": "<p>如果一批錄音內容已經標好，換成多種說話者與聲音條件，就能替語音辨識等系統增加訓練樣本。課堂也談到兩個方向：乾淨聲音→有雜訊聲音，用來產生語音辨識的訓練樣本；有雜訊聲音→乾淨聲音，先去噪再送進辨識系統。兩者都在不同聲音條件之間轉換。</p><p>資料增強要追的結果是下游任務變好。假設轉換後把「九點」改壞成「六點」，沿用原標籤就會教錯辨識器。測試時可以先挑一小批有文字的句子，檢查轉換前後的字詞與語音辨識結果，再決定要把哪些生成樣本加入訓練。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-000790.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-000790.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"語音轉換作為資料增強，並以乾淨與有噪音語音說明條件轉換\"></a><figcaption>資料增強讓同一段內容出現在更多聲音條件裡；清楚的標籤對應是它能幫上忙的原因。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=790s\" target=\"_blank\" rel=\"noopener\">原片 13:10</a></figcaption></figure>"
+    },
+    {
+      "id": "time-axis",
+      "title": "為什麼課堂先把 T′ 設成 T？",
+      "html": "<p>一句話換成另一個人說，語速與停頓可能跟著變。完整任務因此容許 \\(T'\\ne T\\)。課堂先採用較容易處理的設定 \\(T'=T\\)：每個輸入時間位置對應一個輸出位置，模型專心改聲學特徵。</p><p>這個選擇的好處是卷積或逐框轉換就能工作，資料與 loss 也容易對齊。若目標包含「把拖長的母音縮短」「在新位置停頓」，就需要能調整時間對應的模型，例如 sequence-to-sequence。先固定時間軸，能把本課最重要的內容／說話者拆分看得更清楚。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-000920.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-000920.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"原片將輸入輸出時間長度先設為相同，說明簡化的聲學特徵轉換\"></a><figcaption>本課先沿用來源時間格；需要改語速與停頓時，再加入時間對齊或長度生成。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=920s\" target=\"_blank\" rel=\"noopener\">原片 15:20</a></figcaption></figure>"
+    },
+    {
+      "id": "features-to-wave",
+      "title": "特徵轉好了，還要把它變成聲音",
+      "html": "<p>轉換器常輸出頻譜、mel 特徵或其他聲學參數。Vocoder 接手這些數字，產生波形。前段如果說話者條件用錯，後段會很忠實地合成錯的音色；前段特徵已經對了，後段重建品質也會影響最後的自然度。</p><p>因此實驗最好保留一條「原始特徵直接重建」的路：把原聲的特徵送進同一個 vocoder，當作可比較的起點。你可以分別聽原錄音、原特徵重建、轉換後重建，找出聲音劣化從哪一段開始。Vocoder 的相位與波形生成細節可接著讀〈Vocoder：從 WaveNet 到 WaveGlow〉。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-001080.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-001080.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"課堂在聲學特徵轉換器後接上 vocoder，得到輸出聲音\"></a><figcaption>特徵轉換與波形生成各有自己的輸入、輸出；用相同 vocoder 比較轉換前後，較容易找出差異來源。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=1080s\" target=\"_blank\" rel=\"noopener\">原片 18:00</a></figcaption></figure>"
+    },
+    {
+      "id": "parallel-data",
+      "title": "有同一句話的兩種聲音，怎麼學？",
+      "html": "<p>Parallel data 是來源與目標說了相同內容的配對資料。先處理兩段錄音的時間對齊，就能直接讓模型的預測接近目標特徵，例如最小化逐位置的 L1 或 L2 誤差。</p><p>難處在資料：每一位目標說話者都要錄同一批句子，而且實際發音速度通常不一樣。課堂提到可透過既有合成系統產生配對內容，也可以先使用容易取得的資料預訓練。配對品質、時間對齊與生成來源會一起影響模型學到的對應。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-001210.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-001210.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Parallel voice conversion 與預訓練、合成配對資料的課堂示意\"></a><figcaption>同一句話提供直接的訓練目標；資料蒐集與時間對齊是這條路的主要成本。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=1210s\" target=\"_blank\" rel=\"noopener\">原片 20:10</a></figcaption></figure>"
+    },
+    {
+      "id": "nonparallel-data",
+      "title": "只有各自的錄音，也想換聲音",
+      "html": "<p>Non-parallel data 容許 A 與 B 錄不同內容。A 說「明天開會」，B 說「今天下雨」，訓練資料仍然可以使用。這大幅降低了蒐集門檻，但拿掉了每句話的直接答案：模型看不到 B 說「明天開會」應該長什麼樣。</p><p>接下來要補上的就是結構。可以要求模型把內容與說話者分開存，再交換其中一份；也可以直接學兩個聲音分布之間的轉換。這支影片先走第一條路。原課第二支影片繼續談直接轉換與相關對抗式方法。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-001280.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-001280.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Non-parallel voice conversion 使用不同說話者、不同內容的錄音\"></a><figcaption>非配對資料保留各自的聲音樣本；內容與說話者之間的組合，要靠模型結構與訓練目標學出來。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=1280s\" target=\"_blank\" rel=\"noopener\">原片 21:20</a></figcaption></figure>"
+    },
+    {
+      "id": "two-routes",
+      "title": "把聲音拆開，再重新組裝",
+      "html": "<p>Feature disentanglement 想得到兩份表示：\\(E_c(x)\\) 儲存跟句子走的內容，\\(E_s(x)\\) 儲存說話者或風格。Decoder \\(D\\) 收到兩份表示，組回聲學特徵。這裡的下標 \\(c\\) 是 content，\\(s\\) 是 speaker。</p><p>「拆開」是一個希望模型做到的行為。你會透過交換測試、內容辨識與 speaker classifier 觀察它做到多少；模型裡畫了兩個方塊，只是給了兩條資訊通道。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-001350.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-001350.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"課堂把 feature disentanglement 與直接轉換分成兩條方法路線\"></a><figcaption>本課先研究內容／說話者拆分：交換一個因素，讓另一個因素跟著來源保留。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=1350s\" target=\"_blank\" rel=\"noopener\">原片 22:30</a></figcaption></figure>"
+    },
+    {
+      "id": "self-reconstruction",
+      "title": "訓練時，兩個 encoder 先看同一段聲音",
+      "html": "<p>最容易拿到的答案就是輸入自己。把同一段 \\(x\\) 分別送進內容 encoder 與說話者 encoder，讓 decoder 重建：</p><p>\\[\\hat{x}=D(E_c(x),E_s(x)).\\]</p><p>這樣每一段未標文字的錄音都能提供訓練訊號。內容分支通常保留時間順序，說話者分支通常壓成一個整句共享的向量；兩條路在容量與時間結構上不對稱，正是後面可以利用的地方。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-001425.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-001425.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"同一句錄音分成兩路，分別取得內容表示與說話者表示\"></a><figcaption>訓練的答案來自同一段錄音；兩條分支的資訊分工，還要靠額外設計引導。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=1425s\" target=\"_blank\" rel=\"noopener\">原片 23:45</a></figcaption></figure>"
+    },
+    {
+      "id": "swap-reference",
+      "title": "轉換時，換掉參考聲音那一路",
+      "html": "<p>給來源 \\(x_a\\) 與目標參考錄音 \\(x_b\\)，轉換寫成：</p><p>\\[\\hat{x}_{a\\to b}=D(E_c(x_a),E_s(x_b)).\\]</p><p>「明天開會」由 \\(x_a\\) 提供；B 說的「今天下雨」只用來提供目標聲音。內容分支若把 A 的音色一起帶進去，換參考錄音時就容易出現 A、B 混在一起，或幾乎保持 A 的結果。</p><p>轉換測試可以固定同一句來源，換三段不同目標參考；再固定目標，換三句來源。前一組看聲音條件有沒有作用，後一組看內容是否跟得上來源。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-001490.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-001490.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"來源的內容編碼與另一段目標參考錄音的說話者編碼送進 decoder\"></a><figcaption>來源決定要說的內容，另一段錄音決定目標聲音；兩段錄音可以是不同句子。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=1490s\" target=\"_blank\" rel=\"noopener\">原片 24:50</a></figcaption></figure>"
+    },
+    {
+      "id": "reconstruction-loss",
+      "title": "重建 loss 怎麼算？",
+      "html": "<p>課堂使用 L1 或 L2 距離衡量輸入與重建特徵。以每段有 \\(dT\\) 個數字的平均 L1 為例：</p><p>\\[\\mathcal{L}_{rec}=\\frac{1}{dT}\\sum_{c,t}|x_{c,t}-\\hat{x}_{c,t}|.\\]</p><p>每一格誤差都會經過 decoder 回傳到兩個 encoder。這個 loss 鼓勵整套系統把錄音重建好；至於內容與音色各放在哪個分支，還存在許多做法。下一節用一個能把重建誤差做到零的例子，看清楚這個自由度。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-001550.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-001550.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"課堂以重建原始聲學特徵的 L1 和 L2 loss 訓練兩個 encoder 與 decoder\"></a><figcaption>L1 或 L2 提供重建訊號；如何分配兩條分支的資訊，是模型還要處理的核心。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=1550s\" target=\"_blank\" rel=\"noopener\">原片 25:50</a></figcaption></figure>"
+    },
+    {
+      "id": "identity-shortcut",
+      "title": "最會重建的解：直接把輸入帶過去",
+      "html": "<p>設 \\(E_c(x)=x\\)，\\(E_s(x)=0\\)，而 \\(D(c,s)=c\\)。這個模型把輸入原封不動傳到輸出，每一段錄音的重建誤差都是零。交換參考聲音後，輸出還是 \\(x_a\\)：目標聲音根本沒有參與計算。</p><p>這說明轉換時要測試哪個動作：<strong>固定內容，實際交換說話者條件。</strong>後面的實驗裡，複製來源的 conversion MSE 是 2.0725；直接重建模型訓練得很好，轉換誤差也停在幾乎相同的位置。這些是合成特徵上的實跑數字，真實答案由資料生成式直接給出。</p><p>你可以把這個反例當作設計檢查：若內容通道可以完整運送輸入，模型就有一條省力的路。限制某些可攜帶的統計量，或讓對抗式分類器追著說話者訊息跑，都是讓它改走另一條路的方法。<a href=\"experiments/output/voice-conversion-2020/results.json\">本講義實驗結果</a></p>"
+    },
+    {
+      "id": "speaker-onehot-a",
+      "title": "先把說話者編成固定的 ID",
+      "html": "<p>如果訓練資料知道誰在說話，可以先省掉 speaker encoder，直接給 one-hot。兩位說話者時，A 用 \\([1,0]\\)，B 用 \\([0,1]\\)。Decoder 根據這個條件選擇要產生哪一種聲音。</p><p>One-hot 本身沒有「A 跟 B 的聲音距離」這種意思。後續的可學習權重會把這個選擇轉成有用的表示，例如 embedding table 的某一列，或條件卷積中對應的權重通道。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-001615.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-001615.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"以 A 的 one-hot 向量 [1,0] 作為 decoder 的說話者條件\"></a><figcaption>A 的 ID 選取一個說話者條件；音色如何影響生成，由 decoder 的參數學習。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=1615s\" target=\"_blank\" rel=\"noopener\">原片 26:55</a></figcaption></figure>"
+    },
+    {
+      "id": "speaker-onehot-b",
+      "title": "轉換，就是換 ID 後再解碼一次",
+      "html": "<p>對 A 的錄音取得內容表示，再把 decoder 的說話者條件改成 B 的 \\([0,1]\\)，就得到 A→B 的轉換路徑。作業講義會實際找到原始程式裡的五張 embedding table，逐張交換或插值。</p><p>固定 ID 的設計適合已經列在訓練集合裡的說話者。若要接受新的參考錄音，模型需要一個能從聲音計算出表示的 speaker encoder。這也就是下一步從「查表」走向 one-shot 的理由。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-001690.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-001690.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"B 的錄音經內容 encoder，搭配 B 的 one-hot [0,1] 重建 B 的聲音\"></a><figcaption>圖中示範 B→B 的訓練重建；轉換時再改成 A 的內容搭配 B 的 ID。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=1690s\" target=\"_blank\" rel=\"noopener\">原片 28:10</a></figcaption></figure>"
+    },
+    {
+      "id": "pretrained-speaker",
+      "title": "讓一段參考聲音自己產生 embedding",
+      "html": "<p>Speaker encoder 把一段錄音壓成向量，再交給 decoder。你可以先用說話者辨識等任務訓練這個 encoder，讓它把聲音身分整理成可用的表示；轉換系統再學會依照該表示生成。</p><p>新說話者進來時，走的是「錄音 → encoder → 向量」；參考聲音的長度與內容也可能影響表示。評估時可用同一位目標的幾段不同錄音作比較，看看輸出音色是否穩定，並把完全未出現在訓練的說話者另外分組。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-001830.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-001830.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"課堂以預訓練 speaker encoder 從錄音取得說話者表示\"></a><figcaption>可計算的 speaker encoder 讓參考錄音產生條件；固定 ID 則要先有對應的查表位置。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=1830s\" target=\"_blank\" rel=\"noopener\">原片 30:30</a></figcaption></figure>"
+    },
+    {
+      "id": "asr-content",
+      "title": "內容 encoder 可以借用語音辨識的能力",
+      "html": "<p>另一個方向是先用 ASR 學內容。每個時間位置輸出音素或其他語音單位的機率分布，稱為 phonetic posterior 等內容表示，再讓 decoder 依照目標音色重建。</p><p>保留機率向量很有用：某一格可以是「/a/ 0.6、/e/ 0.3、其他 0.1」，讓後面的網路收到不確定性。若直接取 argmax 變成離散符號，微小的輸入改變通常不會改變輸出，常規反向傳播也就無法直接穿過這個硬選擇。</p><p>這條路適合有辨識資料或既有模型可用時。它對內容的定義偏向辨識單位；想保留細膩的語調、強弱與節奏時，要再安排能攜帶這些資訊的表示。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-001970.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-001970.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"課堂使用預訓練 ASR 網路取得內容表示與語音單位機率\"></a><figcaption>預訓練 ASR 把內容轉成逐時間的語音單位分布；soft posterior 也保留了連續的訓練路徑。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=1970s\" target=\"_blank\" rel=\"noopener\">原片 32:50</a></figcaption></figure>"
+    },
+    {
+      "id": "adversarial-content",
+      "title": "加一位專門猜說話者的對手",
+      "html": "<p>如果內容表示仍然帶著音色，speaker classifier \\(C\\) 就有機會從 \\(E_c(x)\\) 猜出說話者。於是可以交替做兩件事：分類器努力猜對；內容 encoder 一邊保住重建能力，一邊讓分類器難以猜對。</p><p>令說話者標籤是 \\(s\\)，分類交叉熵為</p><p>\\[\\mathcal{L}_{cls}=-\\log C_s(E_c(x)).\\]</p><p>分類器更新時最小化 \\(\\mathcal{L}_{cls}\\)；encoder／decoder 更新時，可以最小化 \\(\\mathcal{L}_{rec}-\\lambda\\mathcal{L}_{cls}\\)。負號讓 encoder 往增加分類錯誤的方向走，重建項則留住解碼需要的資訊。每一步要分清楚哪組參數在更新，以及梯度要傳到哪裡。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-002080.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-002080.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"內容 encoder 後接說話者分類器，透過對抗式訓練降低說話者資訊\"></a><figcaption>同一個分類 loss，分類器想降低它，內容 encoder 想提高它；重建項同時拉住內容。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=2080s\" target=\"_blank\" rel=\"noopener\">原片 34:40</a></figcaption></figure><p>這是 2018 年論文第一階段的主軸；第二階段再加入改善輸出聲音的生成器與判別器。作業講義會沿著程式追一次：loss 的名稱叫分類，計算圖卻可能完全沒連到生成器。<a href=\"sources/papers/vc2020-disentangled2018.pdf#page=2\" target=\"_blank\" rel=\"noopener\">2018 論文 §2</a></p>"
+    },
+    {
+      "id": "architecture-bias",
+      "title": "另一種引導：直接改掉資訊通道的形狀",
+      "html": "<p>對抗式訓練以外，也能利用架構偏好。內容隨時間改變，所以保留一條時間序列；說話者在同一段錄音中較穩定，所以把說話者分支彙整成整句共享的向量。</p><p>接著再問一個更具體的問題：每個特徵通道的平均值與起伏幅度，能不能交給 speaker 分支處理？如果可以，就先在 content 分支把這些統計量移走，再由目標條件補回。Instance normalization 與 AdaIN 就沿著這個方向配合。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-002120.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-002120.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"原課從對抗式學習轉向以網路結構分離內容與說話者資訊\"></a><figcaption>讓內容分支保留時間結構，說話者分支彙整整句資訊，再控制兩條路能攜帶的統計量。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=2120s\" target=\"_blank\" rel=\"noopener\">原片 35:20</a></figcaption></figure>"
+    },
+    {
+      "id": "in-axes",
+      "title": "Instance normalization：沿每一列的時間方向算",
+      "html": "<p>假設一段中間特徵是 \\(h\\in\\mathbb{R}^{C\\times T}\\)。每一列是一個通道，橫向是時間。對第 \\(c\\) 列，分別算平均與變異數：</p><p>\\[\\begin{aligned}\\mu_c&=\\frac1T\\sum_t h_{c,t},\\\\v_c&=\\frac1T\\sum_t(h_{c,t}-\\mu_c)^2.\\end{aligned}\\]</p><p>再把這一列的每個位置換成</p><p>\\[\\operatorname{IN}(h)_{c,t}=\\frac{h_{c,t}-\\mu_c}{\\sqrt{v_c+\\epsilon}}.\\]</p><p>這裡用的是整段特徵的母體變異數，分母是 \\(T\\)。有 batch 時，形狀常寫成 \\([B,C,T]\\)，每個樣本、每個通道各自計算。分母要取平方根；\\(\\epsilon\\) 放在根號內，讓近乎常數的通道也能計算。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-002240.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-002240.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Instance normalization 沿特徵矩陣每一列的時間方向計算統計量\"></a><figcaption>一次處理一個樣本的一個通道，沿時間做平均與縮放。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=2240s\" target=\"_blank\" rel=\"noopener\">原片 37:20</a></figcaption></figure>"
+    },
+    {
+      "id": "in-hand-example",
+      "title": "四個數字，手算一次 IN",
+      "html": "<p>拿一列 \\(h=[1,3,5,7]\\)。平均是 \\(4\\)，平方偏差是 \\(9,1,1,9\\)，所以變異數是 \\(20/4=5\\)。先令 \\(\\epsilon=0\\)，標準化得到：</p><p>\\[\\begin{aligned}z&=\\frac{[-3,-1,1,3]}{\\sqrt5}\\\\&\\approx[-1.3416,-0.4472,\\\\&\\qquad0.4472,1.3416].\\end{aligned}\\]</p><p>這列現在平均為零、變異數為一。一般程式使用正的 \\(\\epsilon\\) 時，輸出變異數是 \\(v/(v+\\epsilon)\\)，會略小於一；當 \\(v\\) 遠大於 \\(\\epsilon\\)，差距就很小。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-002300.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-002300.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"原課示範每列減平均除標準差，使通道平均接近零、變異數接近一\"></a><figcaption>扣掉平均，再除以標準差；高低順序仍然保留。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=2300s\" target=\"_blank\" rel=\"noopener\">原片 38:20</a></figcaption></figure><figure><a href=\"assets/figures/voice-conversion-2020/01-in-adain-hand.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/figures/voice-conversion-2020/01-in-adain-hand.png\" width=\"1305\" height=\"370\" loading=\"lazy\" decoding=\"async\" alt=\"四個數值從原始平均四，經 IN 平均零，再由 AdaIN 變為平均十\"></a><figcaption>本講義計算：左圖原數列，中央是 IN，右圖再套用 γ=2、β=10。三張圖都保留相同的時間順序。</figcaption></figure>"
+    },
+    {
+      "id": "in-invariance",
+      "title": "IN 移走了哪一種變化？",
+      "html": "<p>假設同一列只發生整體放大與平移：\\(h'=ah+b\\)，其中 \\(a&gt;0\\)。忽略 \\(\\epsilon\\) 時，平均變成 \\(a\\mu+b\\)，標準差變成 \\(a\\sigma\\)。代回去：</p><p>\\[\\begin{aligned}\\operatorname{IN}(ah+b)&=\\frac{ah+b-(a\\mu+b)}{a\\sigma}\\\\&=\\operatorname{IN}(h).\\end{aligned}\\]</p><p>所以原序列與 \\(3h+8\\) 會得到同一個內容表示；實驗的最大絕對差是零。當 \\(a&lt;0\\) 時，標準差使用 \\(|a|\\sigma\\)，標準化結果會翻號。程式裡保留 \\(\\epsilon&gt;0\\) 時，正縮放的不變性是近似關係，低變異數的通道尤其明顯。</p><p>這個推導也交代了適用條件：若音色差異主要出現在某些通道的整體平均與尺度，IN 就有一個直接作用的位置。聲音還有時間順序、跨通道關係與高階統計，後面的 encoder 仍然要處理它們。<a href=\"sources/papers/vc2020-one-shot2019.pdf\" target=\"_blank\" rel=\"noopener\">2019 論文 §2.2</a>；<a href=\"experiments/voice_conversion_2020.py\">數值實驗</a></p>"
+    },
+    {
+      "id": "what-in-keeps",
+      "title": "同樣平均與變異數，時間順序還是看得見",
+      "html": "<p>看兩列 \\([-1,0,1]\\) 與 \\([1,0,-1]\\)：平均都為零，變異數也相同。做完 IN，一列仍然往上，一列仍然往下。只看「最後一格減第一格」，就能輕易分開它們。</p><p>這對語音很重要：內容需要時間上的變化，IN 保留了這條線索；某些說話者習慣也可能藏在變化模式裡。若你想知道表示裡還有多少說話者線索，可以凍結 encoder，再用另外訓練的分類器讀它，記下資料切分、分類器容量與測試結果。</p><p>下面左圖是這個可手算的反例，右圖是原論文的實驗數字。左邊說明運算保留什麼，右邊記錄特定模型與資料下的觀察。</p><figure><a href=\"assets/figures/voice-conversion-2020/05-what-in-retains.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/figures/voice-conversion-2020/05-what-in-retains.png\" width=\"1085\" height=\"337\" loading=\"lazy\" decoding=\"async\" alt=\"同統計量的遞增遞減序列經 IN 後仍可區分，以及論文 speaker probe 準確率 65.8% 與 37.5%\"></a><figcaption>左：本講義的時間順序反例。右：Chou 等人 2019 年 Table 1，加入 IN 後，從內容表示猜說話者的準確率由 65.8% 降到 37.5%。</figcaption></figure>"
+    },
+    {
+      "id": "speaker-pooling",
+      "title": "說話者那一路，為什麼常做時間平均？",
+      "html": "<p>Speaker encoder 可以先用卷積讀局部聲音，再沿時間平均，得到固定長度的向量。這讓不同長度的參考錄音都能交給同一個 decoder，也讓表示偏向整句共享的特徵。</p><p>順序很重要。若先把每個通道做成零平均，再立刻做時間平均，結果幾乎全是零。本實驗的浮點數例子，最大絕對值約 \\(3.45\\times10^{-8}\\)。因此兩個分支會採取不同的 normalization 與彙整安排；內容那一路刻意移走的統計量，說話者那一路可能正需要保留。</p><p>課程連結的 adaptive_voice_conversion 實作，在 speaker encoder 末端使用時間平均池化，再透過全連接層產生 speaker embedding。<a href=\"https://github.com/jjery2243542/adaptive_voice_conversion/blob/master/model.py\" target=\"_blank\" rel=\"noopener\">目前實作 model.py</a></p>"
+    },
+    {
+      "id": "adain-pipeline",
+      "title": "AdaIN：由目標聲音決定怎麼補回尺度與偏移",
+      "html": "<p>Content encoder 用 IN 整理來源表示，speaker encoder 從目標參考取得向量 \\(e_s\\)。Decoder 再把 \\(e_s\\) 映射成每個通道的 \\(\\gamma_c,\\beta_c\\)，用來改內容表示的尺度與偏移：</p><p>\\[\\begin{aligned}z_{c,t}&=\\operatorname{IN}(h)_{c,t},\\\\y_{c,t}&=\\gamma_c(e_s)z_{c,t}+\\beta_c(e_s).\\end{aligned}\\]</p><p>同一個通道的 \\(\\gamma_c,\\beta_c\\) 在整段時間共享。內容序列提供「什麼時候發生什麼」，目標條件提供該通道要放大多少、放在哪個基準位置。多個 decoder 層可以各自取得一組條件參數，逐步生成較複雜的聲學特徵。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-002420.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-002420.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"整個 IN 與 AdaIN 語音轉換架構，來源內容和目標說話者分支在 decoder 結合\"></a><figcaption>來源內容先經過 IN，目標參考透過 speaker encoder 產生 AdaIN 的條件。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=2420s\" target=\"_blank\" rel=\"noopener\">原片 40:20</a></figcaption></figure>"
+    },
+    {
+      "id": "gamma-beta",
+      "title": "γ 和 β 從哪裡來？",
+      "html": "<p>給 speaker embedding 一個可學習的線性層或小網路，就能輸出 \\(\\gamma,\\beta\\)。若這一層有 \\(C\\) 個通道，就需要 \\(2C\\) 個條件數值。以四通道為例，前四個可以是尺度，後四個是偏移。</p><p>這些參數由訓練學出，通常也不必等於目標原始頻譜的實際平均與標準差。它們作用在 decoder 的中間特徵；後面還有卷積、非線性與其他層，會把這些條件變成聲音。</p><p>若 \\(\\gamma_c=0\\)，該通道的時間變化在這一步被壓掉，只留下 \\(\\beta_c\\)；若 \\(\\gamma_c&lt;0\\)，該通道高低方向翻轉。一般 AdaIN 的尺度可以有正有負，應看實作是否額外限制它。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-002480.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-002480.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"Speaker encoder 輸出映射到 AdaIN 使用的 gamma 和 beta\"></a><figcaption>說話者表示被映射成每通道的尺度與偏移，整句共享同一組條件。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=2480s\" target=\"_blank\" rel=\"noopener\">原片 41:20</a></figcaption></figure>"
+    },
+    {
+      "id": "adain-hand-result",
+      "title": "把目標條件套回剛才的四個數字",
+      "html": "<p>沿用 \\(z=[-3,-1,1,3]/\\sqrt5\\)。選 \\(\\gamma=2,\\beta=10\\)，逐格算 \\(y=2z+10\\)，得到：</p><p>\\[\\begin{aligned}y\\approx[&7.3167,\\;9.1056,\\\\&10.8944,\\;12.6833].\\end{aligned}\\]</p><p>輸出平均是 \\(10\\)，變異數是 \\(4\\)。一般而言，若 \\(z\\) 平均零、變異數一，\\(\\gamma z+\\beta\\) 的平均就是 \\(\\beta\\)，變異數就是 \\(\\gamma^2\\)。原本往上走的時間形狀留下來，整體位置與起伏幅度改了。</p><p>這也是 AdaIN 容易理解的地方：先把一列拉回共同座標，再按目標條件拉開與移動。後面的真實模型把這種操作放進多層網路，讓它在較合適的特徵空間裡工作。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-002540.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-002540.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"課堂把 gamma 與 beta 實際作用於標準化內容特徵\"></a><figcaption>γ 對整列做縮放，β 對整列做平移；同一列的時間結構跟著保留或翻轉。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=2540s\" target=\"_blank\" rel=\"noopener\">原片 42:20</a></figcaption></figure>"
+    },
+    {
+      "id": "known-answer-data",
+      "title": "做一個有已知答案的轉換實驗",
+      "html": "<p>真實錄音常常沒有「同一句話由目標說出」的配對答案。這裡先自己產生四通道、64 個時間位置的特徵，讓內容與風格的真實答案都算得出來。</p><p>內容 \\(z\\) 由不同頻率與相位的正弦、餘弦混合而成，每通道標準化成零平均、單位變異數。風格用正尺度 \\(a\\) 和偏移 \\(b\\) 表示：</p><p>\\[x=a\\odot z+b.\\]</p><p>訓練時每段錄音各自抽新的內容、尺度與偏移：\\(a\\) 落在 0.6–1.8，\\(b\\) 落在 −1.2–1.2。模型只看到 \\(x\\)，用重建誤差學習。測試時用新內容 \\(z_a,z_b\\)，來源是 \\(a_a\\odot z_a+b_a\\)，參考是 \\(a_b\\odot z_b+b_b\\)。轉換答案明確寫成 \\(a_b\\odot z_a+b_b\\)。</p><p>這組資料刻意把風格放在 IN 能處理的通道統計裡，因此很適合檢查這個機制怎麼工作。讀真實語音結果時，再回到上一節的時間順序與剩餘資訊問題。<a href=\"experiments/voice_conversion_2020.py\">資料生成與訓練程式</a></p>"
+    },
+    {
+      "id": "tiny-model",
+      "title": "兩個模型，各 820 個參數",
+      "html": "<p>兩個模型使用相同的可學習層與初始化。內容網路是兩層一維卷積：4→16→4，中間使用 tanh，再加回輸入形成 residual。風格網路讀參考錄音四通道的平均與標準差，共八個數字，經 8→24→8 的小網路輸出 \\(\\gamma,\\beta\\)。</p><p>參數可以直接手算：</p><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"兩個小模型共用的可學習層與參數\" style=\"overflow-x:auto\"><table><caption>兩個小模型共用的可學習層與參數</caption><thead><tr><th>層</th><th>參數</th></tr></thead><tbody><tr><td>Conv 4→16，kernel 3</td><td>4×16×3+16 = 208</td></tr><tr><td>Conv 16→4，kernel 3</td><td>16×4×3+4 = 196</td></tr><tr><td>Linear 8→24</td><td>8×24+24 = 216</td></tr><tr><td>Linear 24→8</td><td>24×8+8 = 200</td></tr><tr><td>合計</td><td>820</td></tr></tbody></table></div><p>Raw AE 的內容路徑直接保留輸入。IN/AdaIN 模型則在內容網路前後做時間方向的 IN。兩者最後都用 \\(\\gamma\\odot z+\\beta\\) 解碼，因此比較焦點是內容路徑能攜帶哪些統計量。</p><p>Adam learning rate 0.003、batch 32，每個模型更新 1,200 次。測試使用另一個亂數種子產生 128 組新內容與參考。Notebook 內已完整執行訓練與測試。<a href=\"notebooks/20261114-voice-conversion2020.ipynb\" download>下載已執行 notebook</a></p>"
+    },
+    {
+      "id": "reconstruction-vs-conversion",
+      "title": "重建更準的模型，轉換結果反而停在來源",
+      "html": "<p>先看實跑結果。所有數值都是特徵 MSE；重建是來源配來源條件，轉換是來源內容配另一段參考條件。</p><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"新內容測試集上的特徵 MSE\" style=\"overflow-x:auto\"><table><caption>新內容測試集上的特徵 MSE</caption><thead><tr><th>方法</th><th>來源重建 MSE</th><th>轉換 MSE</th></tr></thead><tbody><tr><td>直接複製來源</td><td>0</td><td>2.072500</td></tr><tr><td>Raw AE</td><td>0.000000848</td><td>2.072496</td></tr><tr><td>IN + AdaIN</td><td>0.000667870</td><td>0.000444492</td></tr></tbody></table></div><p>Raw AE 很快學到接近複製輸入的解，重建誤差非常小。它的內容分支還握著來源的平均與尺度，交換參考時，輸出幾乎留在來源。IN/AdaIN 先把那份統計拿掉，重建時就必須向風格分支取得資訊；交換參考後，這條分支也真的改動了輸出。</p><figure><a href=\"assets/figures/voice-conversion-2020/02-reconstruction-conversion.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/figures/voice-conversion-2020/02-reconstruction-conversion.png\" width=\"1195\" height=\"381\" loading=\"lazy\" decoding=\"async\" alt=\"兩模型重建誤差訓練曲線，以及複製、Raw AE、IN與AdaIN 的轉換 MSE\"></a><figcaption>左：兩模型都以重建為目標。右：交換參考聲音後，IN/AdaIN 的轉換 MSE 約 0.00044；Raw AE 約 2.07。</figcaption></figure><p>當你調整真正的 voice conversion 系統時，可以保留這種成對觀察：同時記重建與交換結果，並固定來源句與目標參考。<a href=\"experiments/output/voice-conversion-2020/results.json\">完整實驗數值</a></p>"
+    },
+    {
+      "id": "feature-curves",
+      "title": "把四個通道攤開，看看模型到底改了哪裡",
+      "html": "<p>下面用一組測試資料畫四個通道。灰線是來源，黑線是已知轉換答案；橘色虛線 Raw AE 幾乎蓋在來源上，藍色點線 IN/AdaIN 則貼近黑線。峰谷發生的時間保留，整列的基準位置與起伏幅度改成目標條件。</p><figure><a href=\"assets/figures/voice-conversion-2020/03-feature-conversion.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/figures/voice-conversion-2020/03-feature-conversion.png\" width=\"1195\" height=\"865\" loading=\"lazy\" decoding=\"async\" alt=\"四通道來源、目標真值、Raw AE、IN與AdaIN 轉換特徵曲線\"></a><figcaption>四個 panel 都顯示：Raw AE 沿用來源統計，IN/AdaIN 沿用來源的時間形狀並換成目標統計。</figcaption></figure><p>實驗也分開計算內容、通道平均與標準差。Raw AE 的標準化內容 MSE 很小，但通道平均 MSE 約 1.715、標準差 MSE 約 0.358；IN/AdaIN 對應數值約 0.0000261 與 0.000418。把這些量拆開，才知道轉換失敗是在內容還是風格。</p>"
+    },
+    {
+      "id": "style-interpolation",
+      "title": "不要只在 A、B 之間跳，也可以走中間",
+      "html": "<p>固定來源內容 \\(z\\)，先取得來源與目標的風格向量 \\(e_a,e_b\\)，再做：</p><p>\\[e_\\alpha=(1-\\alpha)e_a+\\alpha e_b.\\]</p><p>本實驗的 \\(e\\) 已經是 \\(\\gamma,\\beta\\)；取 \\(\\alpha=0,0.25,0.5,0.75,1\\)。因為最後解碼對這兩組參數是線性的，同一個內容下，輸出特徵也沿線性路徑移動。圖右各通道平均因此是直線。</p><figure><a href=\"assets/figures/voice-conversion-2020/04-style-interpolation.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/figures/voice-conversion-2020/04-style-interpolation.png\" width=\"1195\" height=\"370\" loading=\"lazy\" decoding=\"async\" alt=\"五個 alpha 的第一通道曲線，以及四通道輸出平均隨 alpha 的直線\"></a><figcaption>左：固定內容、逐步交換風格。右：本實驗使用線性 AdaIN 輸出層，所以平均值隨 α 線性移動。</figcaption></figure><p>真實 decoder 常在 embedding 後接很多非線性層，聲音聽感也有自己的尺度。做實際音色插值時，保留固定句子，輸出一整排 \\(\\alpha\\) 值，再判斷中間點是否自然、是否平順。作業版會進一步處理五張 embedding table 的一致插值。</p>"
+    },
+    {
+      "id": "synthetic-audio",
+      "title": "把四條特徵軌跡變成可聽的合成音",
+      "html": "<p>這裡把四個通道分別映射到基頻、諧波衰減、共振峰包絡中心與振幅，用 12 個諧波合成 2.4 秒短音。第一通道決定 \\(F_0(t)=170\\exp(0.22x_0(t))\\)。聲音是實驗生成的合成音，每段都可以和上面的數值對照。</p><p>先比來源與轉換：時間上的起伏跟著來源，音高與音色條件改變。參考使用另一組內容，所以它的起伏形狀與轉換結果不同。最後聽 \\(\\alpha=0.5\\) 的中間條件。</p><p><strong>來源合成音</strong></p><audio controls preload=\"none\" aria-label=\"來源合成音 2.4 秒\" style=\"width:100%;max-width:40rem\"><source src=\"assets/audio/voice-conversion-2020/toy-source.wav\" type=\"audio/wav\"></audio><p><strong>目標參考合成音</strong></p><audio controls preload=\"none\" aria-label=\"不同內容的目標參考合成音 2.4 秒\" style=\"width:100%;max-width:40rem\"><source src=\"assets/audio/voice-conversion-2020/toy-reference.wav\" type=\"audio/wav\"></audio><p><strong>轉換後的合成音</strong></p><audio controls preload=\"none\" aria-label=\"IN 與 AdaIN 轉換後合成音 2.4 秒\" style=\"width:100%;max-width:40rem\"><source src=\"assets/audio/voice-conversion-2020/toy-converted.wav\" type=\"audio/wav\"></audio><p><strong>α = 0.5 的合成音</strong></p><audio controls preload=\"none\" aria-label=\"風格插值 alpha 0.5 合成音 2.4 秒\" style=\"width:100%;max-width:40rem\"><source src=\"assets/audio/voice-conversion-2020/toy-interpolation-half.wav\" type=\"audio/wav\"></audio><figure><a href=\"assets/figures/voice-conversion-2020/06-synthetic-audio.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/figures/voice-conversion-2020/06-synthetic-audio.png\" width=\"1194\" height=\"568\" loading=\"lazy\" decoding=\"async\" alt=\"四段合成音的完整基頻軌跡，以及轉換後聲音前75毫秒波形\"></a><figcaption>上：四段 2.4 秒合成音的 F0 控制軌跡。下：轉換後聲音前 75 ms 的波形；起音包絡讓振幅逐漸增加。</figcaption></figure><p>四段音訊皆為 16 kHz、單聲道 PCM，峰值正規化至 0.75。它們的產生步驟與 notebook 綁在一起，改特徵、重新執行，就會更新圖與聲音。</p>"
+    },
+    {
+      "id": "paper-probe",
+      "title": "回到原論文：IN 後還猜得出誰在說話嗎？",
+      "html": "<p>課堂引用 2019 年論文的 speaker classification 實驗：從內容表示猜說話者，沒有 IN 時準確率是 65.8%，使用 IN 時降到 37.5%。這個結果說明，在該模型、資料與分類器設定下，說話者線索變得較難讀出。</p><p>解讀這張表時，觀察對象要說清楚：測的是從表示猜說話者的能力。要評估轉換聲音，還要另外量內容、目標相似度與自然度。你自己的實驗可以固定分類器架構、訓練設定與資料切分，對每一種內容表示各自訓練 probe，再把轉換聽測與辨識結果放在旁邊。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-002600.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-002600.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"課堂引用有無 instance normalization 的說話者分類準確率表\"></a><figcaption>原論文的內容表示分類準確率由 .658 降到 .375；比較時固定分類器架構、訓練設定與資料切分，各表示分別訓練 probe。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=2600s\" target=\"_blank\" rel=\"noopener\">原片 43:20</a></figcaption></figure><p>同一張表的第三組同時移除內容 encoder 的 IN，並在 speaker encoder 加入 IN，準確率為 .746；這提醒我們，normalization 放在哪一條分支，會改變資訊的分配。<a href=\"sources/papers/vc2020-one-shot2019.pdf#page=3\" target=\"_blank\" rel=\"noopener\">2019 論文 Table 1</a></p>"
+    },
+    {
+      "id": "unseen-speakers",
+      "title": "One-shot：給一段新參考，也能產生條件",
+      "html": "<p>如果 speaker encoder 學到可泛化的聲音表示，新說話者只要提供一段參考錄音，就能送出 \\(E_s(x_b)\\)。這裡的 one-shot 指轉換時用一段目標參考，不必為每位新目標重新建立整套模型。</p><p>課堂最後展示未見說話者的 embedding 分布；原論文圖 3 另外並列已見與未見說話者。你可以從圖上觀察群聚，但真正的轉換評估仍要回到固定來源句、新目標參考與生成音訊。原論文在 VCTK 109 位說話者中保留 20 位作為未見說話者，分別觀察已見／未見的來源與目標組合。</p><figure><a href=\"assets/frames/Jj6blc8UijY/frame-002650.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/Jj6blc8UijY/frame-002650.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"課堂展示未見說話者的低維 embedding 分布與群聚\"></a><figcaption>能從新錄音產生條件，是 speaker encoder 帶來的用法；轉換品質再由各種來源／目標組合測量。 <a href=\"https://www.youtube.com/watch?v=Jj6blc8UijY&amp;t=2650s\" target=\"_blank\" rel=\"noopener\">原片 44:10</a></figcaption></figure><p><a href=\"sources/papers/vc2020-one-shot2019.pdf\" target=\"_blank\" rel=\"noopener\">2019 論文 §3–4</a>提供資料與評估設定，<a href=\"https://jjery2243542.github.io/one-shot-vc-demo/\" target=\"_blank\" rel=\"noopener\">作者示範頁</a>可直接對照真人語音的來源、目標與轉換結果。</p>"
+    },
+    {
+      "id": "paper-and-code",
+      "title": "讀論文與跑目前程式，參數要對得上",
+      "html": "<p>補讀 2019 論文時，會看到內容路徑還使用變分式訓練：\\(q(z|x)=\\mathcal{N}(\\mu(x),I)\\)，固定 posterior 變異數。對標準常態 prior 的 KL，在這個設定下是 \\(\\tfrac12\\|\\mu(x)\\|^2\\)，讓內容表示受到額外約束。</p><p>課程連結的目前程式則輸出 mean 與 log-variance，取樣使用 \\(\\mu+\\exp(\\ell/2)\\odot\\epsilon\\)，KL 包含 \\(\\exp(\\ell)+\\mu^2-1-\\ell\\)。README 也列出其他與論文不同的實作選擇：</p><div class=\"table-scroll\" role=\"region\" tabindex=\"0\" aria-label=\"2019 論文與目前作者 repo 的設定\" style=\"overflow-x:auto\"><table><caption>2019 論文與目前作者 repo 的設定</caption><thead><tr><th>項目</th><th>論文設定</th><th>目前 repo</th></tr></thead><tbody><tr><td>內容 posterior</td><td>固定單位變異數</td><td>學 mean 與 log-variance</td></tr><tr><td>Dropout</td><td>0.5</td><td>設定檔為 0</td></tr><tr><td>Normalization 位置</td><td>依論文架構</td><td>README 記載改用 pre-activation IN</td></tr><tr><td>KL 權重</td><td>論文 λKL=0.01、λrec=10</td><td>逐步 anneal 至 1，20,000 steps</td></tr></tbody></table></div><p>重跑時先決定要研究論文設定，還是沿用目前程式，再把這些選擇寫進實驗紀錄。這樣比較數字時，才知道差別來自哪裡。<a href=\"sources/papers/vc2020-one-shot2019.pdf\" target=\"_blank\" rel=\"noopener\">論文 §2–3</a>；<a href=\"https://github.com/jjery2243542/adaptive_voice_conversion\" target=\"_blank\" rel=\"noopener\">目前 README 與原始碼</a></p>"
+    },
+    {
+      "id": "run-and-change",
+      "title": "自己跑一次，再只改一個條件",
+      "html": "<p>準備 Python、PyTorch、NumPy 與 Matplotlib，在專案根目錄執行：</p><pre tabindex=\"0\"><code>python experiments/voice_conversion_2020.py --steps 1200</code></pre><p>程式會重新訓練兩個模型，輸出 results.json、兩個模型權重、六張圖與四段合成音。<a href=\"notebooks/20261114-voice-conversion2020.ipynb\" download>已執行 notebook</a>把手算、訓練、曲線與聲音放在同一份文件；目前 16 個 cell 中有 10 個程式格，已完整執行。</p><p>接著可以做三個有明確觀察點的小改動：</p><ol><li>保留來源內容，逐一換目標 \\(a,b\\)，看平均與標準差是否跟著目標走。</li><li>把風格加成隨時間變動的曲線，觀察只傳全域統計的 speaker 分支會漏掉什麼。</li><li>固定目標，改變來源內容的頻率與相位，查看轉換後的峰谷位置是否保留。</li></ol><p>每次都同時留下來源、參考、已知答案與模型輸出。下一份〈Voice Conversion HW2〉會把這個思路帶回課程原始程式：找出 embedding 真正用在哪裡、計算兩位說話者的通道與參數，並親手查一條分類 loss 的梯度。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "來源說「明天開會」，目標參考說「今天下雨」。一般說話者轉換希望輸出什麼？",
+      "options": [
+        "來源聲音說「今天下雨」",
+        "目標聲音說「明天開會」",
+        "兩句話接在一起",
+        "只留下目標參考的背景聲"
+      ],
+      "answer": 1,
+      "explanation": "內容取自來源，說話者條件取自目標參考；兩段錄音可以是不同內容。"
+    },
+    {
+      "question": "課堂先設 T′=T，最直接簡化了哪個問題？",
+      "options": [
+        "所有模型參數",
+        "頻譜的頻率範圍",
+        "說話者數量",
+        "輸入輸出的時間對應"
+      ],
+      "answer": 3,
+      "explanation": "固定長度讓來源與輸出沿同一組時間格轉換；若要改停頓與語速，需要額外處理時間對齊或輸出長度。"
+    },
+    {
+      "question": "想把拖長的母音縮短，模型需要處理哪件事？",
+      "options": [
+        "輸出長度與時間對應",
+        "把所有聲音乘二",
+        "讓 one-hot 全部變零",
+        "刪掉 speaker encoder"
+      ],
+      "answer": 0,
+      "explanation": "母音縮短會改變時間軸，適合加入 sequence-to-sequence 或其他長度／對齊機制。"
+    },
+    {
+      "question": "用同一個 vocoder 重建原始特徵與轉換特徵，最有助於看出什麼？",
+      "options": [
+        "波形重建與特徵轉換各帶來多少差異",
+        "資料有幾位說話者",
+        "模型是否有 820 參數",
+        "所有音訊是否等長"
+      ],
+      "answer": 0,
+      "explanation": "原特徵重建提供 vocoder 本身造成的變化，再和轉換後重建比較，較容易定位劣化來源。"
+    },
+    {
+      "question": "Parallel voice conversion 的關鍵資料條件是什麼？",
+      "options": [
+        "只錄一位說話者",
+        "任意兩段相同長度的聲音",
+        "不同聲音說相同內容的配對錄音",
+        "每段都沒有文字"
+      ],
+      "answer": 2,
+      "explanation": "同內容配對提供直接的目標特徵；實際錄音通常還需要時間對齊。"
+    },
+    {
+      "question": "Non-parallel 資料拿掉了哪種直接答案？",
+      "options": [
+        "說話者可能的 ID",
+        "訓練錄音數量",
+        "目標說話者說同一句來源內容的配對錄音",
+        "原始波形"
+      ],
+      "answer": 2,
+      "explanation": "各人可以錄不同句子，因此要透過表示分工、分布轉換等結構學出新組合。"
+    },
+    {
+      "question": "訓練重建時 D(Ec(x),Es(x)) 的目標通常是哪一份？",
+      "options": [
+        "所有說話者平均波形",
+        "文字字數",
+        "x 自己",
+        "別人的任意句子"
+      ],
+      "answer": 2,
+      "explanation": "輸入自己就是可取得的答案，讓未標文字的錄音也能提供訓練訊號。"
+    },
+    {
+      "question": "Ec(x)=x、Es(x)=0、D(c,s)=c。交換目標參考後會如何？",
+      "options": [
+        "內容全部消失",
+        "自然換成新聲音",
+        "輸出仍是來源 x",
+        "輸出變成零"
+      ],
+      "answer": 2,
+      "explanation": "Decoder 完全忽略 s。重建誤差可為零，但交換條件不會改動輸出。"
+    },
+    {
+      "question": "要直接測試 speaker 條件是否真的起作用，應怎麼做？",
+      "options": [
+        "只看重建 loss 最低點",
+        "固定來源句、交換目標條件並比較輸出",
+        "只計算參數量",
+        "只把 batch size 加倍"
+      ],
+      "answer": 1,
+      "explanation": "固定內容後交換條件，才能觀察輸出哪些部分跟目標移動。"
+    },
+    {
+      "question": "兩位說話者的 one-hot [1,0] 與 [0,1] 本身提供什麼？",
+      "options": [
+        "每個音素的文字",
+        "音色相似度的連續距離",
+        "每一格的頻率",
+        "類別選擇"
+      ],
+      "answer": 3,
+      "explanation": "One-hot 選取類別，後續權重或 embedding 再學習聲音條件如何影響生成。"
+    },
+    {
+      "question": "固定 ID 查表要接受新目標錄音時，哪個元件能直接從錄音計算條件？",
+      "options": [
+        "更大的 batch",
+        "Speaker encoder",
+        "增加 waveform 取樣率",
+        "另一個檔名"
+      ],
+      "answer": 1,
+      "explanation": "Speaker encoder 從錄音取得向量，讓未列在固定表中的說話者也能產生條件。"
+    },
+    {
+      "question": "若希望一般反向傳播可經過 ASR 內容表示，哪種輸出較合適？",
+      "options": [
+        "只保留檔案名稱",
+        "逐時間的 soft posterior 機率向量",
+        "只保留說話者 ID",
+        "只保留 argmax 的整數"
+      ],
+      "answer": 1,
+      "explanation": "Soft posterior 保留連續數值與不確定性；硬 argmax 對小幅輸入變化常保持不動。"
+    },
+    {
+      "question": "對抗式內容學習中，speaker classifier 更新時要怎麼處理分類交叉熵？",
+      "options": [
+        "最大化它",
+        "移除所有分類器參數",
+        "最小化它",
+        "永遠固定為零"
+      ],
+      "answer": 2,
+      "explanation": "分類器努力讀出說話者，因此降低分類交叉熵；encoder 的對抗步驟才朝相反方向。"
+    },
+    {
+      "question": "encoder 的目標 Lrec−λLcls 中，負號帶來什麼方向？",
+      "options": [
+        "把學習率變負",
+        "保證所有資訊變成零",
+        "讓內容 encoder 增加分類器的錯誤，同時受重建項約束",
+        "讓分類器更容易猜對"
+      ],
+      "answer": 2,
+      "explanation": "對 encoder 最小化負的分類 loss，會鼓勵提高分類 loss；重建項同時要求保留可解碼的內容。"
+    },
+    {
+      "question": "輸入形狀 [B,C,T] 的時間方向 IN，一組統計量對應哪個範圍？",
+      "options": [
+        "同時間的全部通道",
+        "只取最後兩格",
+        "一個樣本、一個通道的所有時間位置",
+        "整個 batch 所有通道"
+      ],
+      "answer": 2,
+      "explanation": "每個樣本每個通道各自沿 T 計算平均與變異數。"
+    },
+    {
+      "question": "對 [1,3,5,7]，採母體變異數時是多少？",
+      "options": [
+        "5",
+        "√5",
+        "20",
+        "4"
+      ],
+      "answer": 0,
+      "explanation": "平均 4，平方偏差和 9+1+1+9=20，除以四個位置得到 5。"
+    },
+    {
+      "question": "對 [1,3,5,7]，ε=0 的 IN 分母是什麼？",
+      "options": [
+        "5",
+        "√5",
+        "20",
+        "4"
+      ],
+      "answer": 1,
+      "explanation": "IN 除以標準差；變異數為 5，所以分母是 √5。"
+    },
+    {
+      "question": "IN 使用 ε>0 時，非零變異數 v 的輸出變異數是多少？",
+      "options": [
+        "一定等於 1",
+        "1/ε",
+        "v/(v+ε)",
+        "v+ε"
+      ],
+      "answer": 2,
+      "explanation": "縮放分母的平方是 v+ε，所以輸出變異數是 v/(v+ε)。"
+    },
+    {
+      "question": "忽略 ε，若 h′=3h+8，IN(h′) 與 IN(h) 的關係是什麼？",
+      "options": [
+        "前者加八",
+        "前者大三倍",
+        "相同",
+        "一定互為負值"
+      ],
+      "answer": 2,
+      "explanation": "正尺度和平移會分別被扣平均與除標準差抵消。"
+    },
+    {
+      "question": "忽略 ε，若 h′=−3h+8，IN(h′) 會如何？",
+      "options": [
+        "等於 −IN(h)",
+        "和 IN(h) 完全相同",
+        "變成三倍",
+        "全部等於八"
+      ],
+      "answer": 0,
+      "explanation": "標準差乘以 |−3|，分子乘以 −3，因此結果翻號。"
+    },
+    {
+      "question": "[-1,0,1] 與 [1,0,−1] 做 IN 後，哪種資訊仍可區分兩者？",
+      "options": [
+        "原本的整體平均",
+        "時間順序",
+        "原本的正尺度",
+        "樣本名稱"
+      ],
+      "answer": 1,
+      "explanation": "兩者平均與變異數相同，遞增和遞減的順序仍然不同。"
+    },
+    {
+      "question": "一個通道先做零平均 IN，立刻沿時間平均，結果通常接近多少？",
+      "options": [
+        "0",
+        "原始標準差",
+        "原始平均",
+        "通道數"
+      ],
+      "answer": 0,
+      "explanation": "IN 後每列平均約為零，再做時間平均會把該列壓成接近零的數。"
+    },
+    {
+      "question": "AdaIN 的 γc、βc 在本課架構中如何沿時間使用？",
+      "options": [
+        "每一格由來源文字硬指定",
+        "只作用第一個時間格",
+        "每個 batch 只用一個數",
+        "同一通道整句共享"
+      ],
+      "answer": 3,
+      "explanation": "每通道一組尺度與偏移廣播到所有時間位置，內容序列保留時間結構。"
+    },
+    {
+      "question": "C 個通道若各有 γ 和 β，需要多少個條件數值？",
+      "options": [
+        "C²",
+        "2C",
+        "C",
+        "C−1"
+      ],
+      "answer": 1,
+      "explanation": "每通道各需一個尺度與一個偏移。"
+    },
+    {
+      "question": "z 平均 0、變異數 1，y=2z+10 的平均與變異數為何？",
+      "options": [
+        "平均10、變異數4",
+        "平均0、變異數1",
+        "平均2、變異數10",
+        "平均10、變異數2"
+      ],
+      "answer": 0,
+      "explanation": "平移決定平均 β，縮放令變異數乘 γ²。"
+    },
+    {
+      "question": "AdaIN 某通道 γ=0，該步驟的輸出為何？",
+      "options": [
+        "原內容乘二",
+        "整列都等於原始平均",
+        "只有最後一格不變",
+        "整列都等於 β"
+      ],
+      "answer": 3,
+      "explanation": "γz 項消失，這一層該通道只剩共享的偏移 β。"
+    },
+    {
+      "question": "一般深層 decoder 的 AdaIN γ、β 通常應怎麼理解？",
+      "options": [
+        "只能是正整數",
+        "一定等於說話者 ID",
+        "一定等於原始目標頻譜統計",
+        "由目標 embedding 學出的中間特徵調節參數"
+      ],
+      "answer": 3,
+      "explanation": "它們作用在中間表示，後面還有網路層；實際值由訓練學得。"
+    },
+    {
+      "question": "合成資料 x=a⊙z+b 中，本實驗的已知轉換答案為何？",
+      "options": [
+        "aa⊙zb+ba",
+        "ab⊙za+bb",
+        "ab⊙zb+bb",
+        "aa⊙za+ba"
+      ],
+      "answer": 1,
+      "explanation": "保留來源內容 za，換成目標的尺度 ab 與偏移 bb。"
+    },
+    {
+      "question": "Conv1d 4→16、kernel=3、含 bias 的參數量是多少？",
+      "options": [
+        "216",
+        "192",
+        "64",
+        "208"
+      ],
+      "answer": 3,
+      "explanation": "權重 4×16×3=192，再加 16 個 bias，合計 208。"
+    },
+    {
+      "question": "兩個小模型參數量相同，主要比較哪項設計？",
+      "options": [
+        "GPU 品牌",
+        "說話者資料集大小",
+        "音訊檔名",
+        "內容路徑是否先移走每通道平均與尺度"
+      ],
+      "answer": 3,
+      "explanation": "兩者可學習層一致，IN 模型改變內容路徑可攜帶的統計量。"
+    },
+    {
+      "question": "Raw AE 的來源重建 MSE 約 8.48×10⁻⁷，轉換 MSE 約 2.07，最符合哪個觀察？",
+      "options": [
+        "沒有訓練過",
+        "重建很準，交換條件時仍幾乎保留來源統計",
+        "已完成高品質目標轉換",
+        "來源內容完全消失"
+      ],
+      "answer": 1,
+      "explanation": "它的轉換誤差接近複製來源的基準，表示重建走了保留來源的捷徑。"
+    },
+    {
+      "question": "IN/AdaIN 的轉換 MSE 約是多少？",
+      "options": [
+        "0.000444",
+        "0.658",
+        "2.07",
+        "37.5"
+      ],
+      "answer": 0,
+      "explanation": "這是 128 組新內容與參考的合成特徵測試結果；真值由資料生成式給出。"
+    },
+    {
+      "question": "四通道曲線裡，Raw AE 橘色虛線主要貼近哪條線？",
+      "options": [
+        "目標答案黑線",
+        "來源灰線",
+        "時間座標軸",
+        "平均為零的直線"
+      ],
+      "answer": 1,
+      "explanation": "Raw AE 幾乎沿用來源平均與尺度；IN/AdaIN 藍點線貼近目標答案。"
+    },
+    {
+      "question": "本實驗插值 eα=(1−α)ea+αeb，α=0.5 代表什麼？",
+      "options": [
+        "把波形長度減半",
+        "刪掉全部條件",
+        "只改來源文字",
+        "兩個風格向量的算術平均"
+      ],
+      "answer": 3,
+      "explanation": "在風格表示空間取兩端點的中點，內容保持固定。"
+    },
+    {
+      "question": "本實驗插值時，輸出平均隨 α 呈直線，直接原因是什麼？",
+      "options": [
+        "固定內容下，解碼對 γ、β 是線性的",
+        "人類聽覺永遠線性",
+        "聲音都用了相同檔名",
+        "所有神經網路都線性"
+      ],
+      "answer": 0,
+      "explanation": "小模型最後一步是 γ⊙z+β；實際深層 decoder 的非線性會改變這個關係。"
+    },
+    {
+      "question": "合成音參考與轉換的 F0 時間形狀不同，原因是什麼？",
+      "options": [
+        "參考使用另一組內容，轉換沿用來源內容",
+        "輸出故意倒放",
+        "所有取樣率不同",
+        "一定是程式錯誤"
+      ],
+      "answer": 0,
+      "explanation": "目標參考提供風格統計，轉換保留來源的時間變化，因此不需要複製參考的軌跡。"
+    },
+    {
+      "question": "2019 論文 Table 1 的 65.8%→37.5% 測的是什麼？",
+      "options": [
+        "語音辨識字詞正確率",
+        "自然度 MOS",
+        "從內容表示猜說話者的分類準確率",
+        "轉換音訊的無噪音比例"
+      ],
+      "answer": 2,
+      "explanation": "這是 speaker probe 的結果，應和該表示、分類器及資料切分一起解讀。"
+    },
+    {
+      "question": "評估未見說話者的 one-shot 使用情境，最合適的切分是什麼？",
+      "options": [
+        "只測訓練 speaker ID",
+        "只把同一句錄音切兩半",
+        "讓測試句全出現在訓練",
+        "保留完整說話者不參與訓練，再提供其參考錄音"
+      ],
+      "answer": 3,
+      "explanation": "把說話者整體保留，才能直接觀察 encoder 對新聲音的泛化。"
+    },
+    {
+      "question": "q(z|x)=N(μ,I)、prior=N(0,I) 時，KL 的主要形式是什麼？",
+      "options": [
+        "只由說話者數決定",
+        "−log μ",
+        "固定等於零",
+        "½‖μ‖²"
+      ],
+      "answer": 3,
+      "explanation": "兩者 covariance 都是 I，KL 中的 variance 與 log-determinant 項相消，只剩平均差的二次項。"
+    },
+    {
+      "question": "重跑目前 adaptive_voice_conversion repo 時，應記下哪個與論文不同的設定？",
+      "options": [
+        "可學的 log-variance、dropout 與 KL annealing 等實作選擇",
+        "只記電腦名稱",
+        "只記下載日期就夠",
+        "只記音訊長度"
+      ],
+      "answer": 0,
+      "explanation": "目前 README、模型與設定檔列出多項差異，這些會影響訓練與數字比較。"
+    }
+  ]
+}

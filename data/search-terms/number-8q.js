@@ -1,1 +1,0 @@
-window.LECTURE_SEARCH_TERMS["number-8q"] = "H4sIAAAAAAAACqtWsig0zSkuy6jKtswryTDMTa1MUbJSMi/IV9IBSsUbAxGQn5dYplQLAExudFwsAAAA";

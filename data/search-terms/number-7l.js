@@ -1,1 +1,0 @@
-window.LECTURE_SEARCH_TERMS["number-7l"] = "H4sIAAAAAAAACqtWMs+JT1SyUjIurlDSAXGKgZycciM9wzylWgB0nc8NHgAAAA==";

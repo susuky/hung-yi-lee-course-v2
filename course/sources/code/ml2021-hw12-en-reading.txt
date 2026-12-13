@@ -1,0 +1,984 @@
+===== CELL 0 | markdown =====
+# **Homework 12 - Reinforcement Learning**
+
+If you have any problem, e-mail us at ntu-ml-2021spring-ta@googlegroups.com
+
+
+
+===== CELL 1 | markdown =====
+## Preliminary work
+
+First, we need to install all necessary packages.
+One of them, gym, builded by OpenAI, is a toolkit for developing Reinforcement Learning algorithm. Other packages are for visualization in colab.
+
+===== CELL 2 | code =====
+!apt update
+!apt install python-opengl xvfb -y
+!pip install gym[box2d]==0.18.3 pyvirtualdisplay tqdm numpy==1.19.5 torch==1.8.1
+
+----- SAVED OUTPUT 0 -----
+Hit:1 http://security.ubuntu.com/ubuntu bionic-security InRelease
+Ign:2 https://developer.download.nvidia.com/compute/cuda/repos/ubuntu1804/x86_64  InRelease
+Hit:3 https://cloud.r-project.org/bin/linux/ubuntu bionic-cran40/ InRelease
+Ign:4 https://developer.download.nvidia.com/compute/machine-learning/repos/ubuntu1804/x86_64  InRelease
+Hit:5 http://archive.ubuntu.com/ubuntu bionic InRelease
+Hit:6 https://developer.download.nvidia.com/compute/cuda/repos/ubuntu1804/x86_64  Release
+Hit:7 http://ppa.launchpad.net/c2d4u.team/c2d4u4.0+/ubuntu bionic InRelease
+Hit:8 https://developer.download.nvidia.com/compute/machine-learning/repos/ubuntu1804/x86_64  Release
+Hit:9 http://archive.ubuntu.com/ubuntu bionic-updates InRelease
+Hit:10 http://archive.ubuntu.com/ubuntu bionic-backports InRelease
+Hit:11 http://ppa.launchpad.net/cran/libgit2/ubuntu bionic InRelease
+Hit:12 http://ppa.launchpad.net/deadsnakes/ppa/ubuntu bionic InRelease
+Hit:13 http://ppa.launchpad.net/graphics-drivers/ppa/ubuntu bionic InRelease
+Reading package lists... Done
+Building dependency tree       
+Reading state information... Done
+86 packages can be upgraded. Run 'apt list --upgradable' to see them.
+Reading package lists... Done
+Building dependency tree       
+Reading state information... Done
+python-opengl is already the newest version (3.1.0+dfsg-1).
+xvfb is already the newest version (2:1.19.6-1ubuntu4.9).
+The following package was automatically installed and is no longer required:
+  libnvidia-common-460
+Use 'apt autoremove' to remove it.
+0 upgraded, 0 newly installed, 0 to remove and 86 not upgraded.
+Requirement already satisfied: gym[box2d] in /usr/local/lib/python3.7/dist-packages (0.17.3)
+Requirement already satisfied: pyvirtualdisplay in /usr/local/lib/python3.7/dist-packages (2.1)
+Requirement already satisfied: tqdm in /usr/local/lib/python3.7/dist-packages (4.41.1)
+Requirement already satisfied: numpy>=1.10.4 in /usr/local/lib/python3.7/dist-packages (from gym[box2d]) (1.19.5)
+Requirement already satisfied: scipy in /usr/local/lib/python3.7/dist-packages (from gym[box2d]) (1.4.1)
+Requirement already satisfied: pyglet<=1.5.0,>=1.4.0 in /usr/local/lib/python3.7/dist-packages (from gym[box2d]) (1.5.0)
+Requirement already satisfied: cloudpickle<1.7.0,>=1.2.0 in /usr/local/lib/python3.7/dist-packages (from gym[box2d]) (1.3.0)
+Requirement already satisfied: box2d-py~=2.3.5; extra == "box2d" in /usr/local/lib/python3.7/dist-packages (from gym[box2d]) (2.3.8)
+Requirement already satisfied: EasyProcess in /usr/local/lib/python3.7/dist-packages (from pyvirtualdisplay) (0.3)
+Requirement already satisfied: future in /usr/local/lib/python3.7/dist-packages (from pyglet<=1.5.0,>=1.4.0->gym[box2d]) (0.16.0)
+
+
+===== CELL 3 | markdown =====
+
+Next, set up virtual display，and import all necessaary packages.
+
+===== CELL 4 | code =====
+%%capture
+from pyvirtualdisplay import Display
+virtual_display = Display(visible=0, size=(1400, 900))
+virtual_display.start()
+
+%matplotlib inline
+import matplotlib.pyplot as plt
+
+from IPython import display
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import torch.nn.functional as F
+from torch.distributions import Categorical
+from tqdm.notebook import tqdm
+
+===== CELL 5 | markdown =====
+# Warning ! Do not revise random seed !!!
+# Your submission on JudgeBoi will not reproduce your result !!!
+Make your HW result to be reproducible.
+
+
+===== CELL 6 | code =====
+seed = 543 # Do not change this
+def fix(env, seed):
+  env.seed(seed)
+  env.action_space.seed(seed)
+  torch.manual_seed(seed)
+  torch.cuda.manual_seed(seed)
+  torch.cuda.manual_seed_all(seed)
+  np.random.seed(seed)
+  random.seed(seed)
+  torch.set_deterministic(True)
+  torch.backends.cudnn.benchmark = False
+  torch.backends.cudnn.deterministic = True
+
+===== CELL 7 | markdown =====
+Last, call gym and build an [Lunar Lander](https://gym.openai.com/envs/LunarLander-v2/) environment.
+
+===== CELL 8 | code =====
+%%capture
+import gym
+import random
+env = gym.make('LunarLander-v2')
+fix(env, seed) # fix the environment Do not revise this !!!
+
+===== CELL 9 | markdown =====
+## What Lunar Lander？
+
+“LunarLander-v2”is to simulate the situation when the craft lands on the surface of the moon.
+
+This task is to enable the craft to land "safely" at the pad between the two yellow flags.
+> Landing pad is always at coordinates (0,0).
+> Coordinates are the first two numbers in state vector.
+
+![](https://gym.openai.com/assets/docs/aeloop-138c89d44114492fd02822303e6b4b07213010bb14ca5856d2d49d6b62d88e53.svg)
+
+"LunarLander-v2" actually includes "Agent" and "Environment". 
+
+In this homework, we will utilize the function `step()` to control the action of "Agent". 
+
+Then `step()` will return the observation/state and reward given by the "Environment".
+
+===== CELL 10 | markdown =====
+### Observation / State
+
+First, we can take a look at what an Observation / State looks like.
+
+===== CELL 11 | code =====
+print(env.observation_space)
+
+----- SAVED OUTPUT 0 -----
+Box(-inf, inf, (8,), float32)
+
+
+===== CELL 12 | markdown =====
+
+`Box(8,)`means that observation is an 8-dim vector
+### Action
+
+Actions can be taken by looks like
+
+===== CELL 13 | code =====
+print(env.action_space)
+
+----- SAVED OUTPUT 0 -----
+Discrete(4)
+
+
+===== CELL 14 | markdown =====
+`Discrete(4)` implies that there are four kinds of actions can be taken by agent.
+- 0 implies the agent will not take any actions
+- 2 implies the agent will accelerate downward
+- 1, 3 implies the agent will accelerate left and right
+
+Next, we will try to make the agent interact with the environment. 
+Before taking any actions, we recommend to call `reset()` function to reset the environment. Also, this function will return the initial state of the environment.
+
+===== CELL 15 | code =====
+initial_state = env.reset()
+print(initial_state)
+
+----- SAVED OUTPUT 0 -----
+[ 0.00396109  1.4083536   0.40119505 -0.11407257 -0.00458307 -0.09087662
+  0.          0.        ]
+
+
+===== CELL 16 | markdown =====
+Then, we try to get a random action from the agent's action space.
+
+===== CELL 17 | code =====
+random_action = env.action_space.sample()
+print(random_action)
+
+----- SAVED OUTPUT 0 -----
+0
+
+
+===== CELL 18 | markdown =====
+More, we can utilize `step()` to make agent act according to the randomly-selected `random_action`.
+The `step()` function will return four values:
+- observation / state
+- reward
+- done (True/ False)
+- Other information
+
+===== CELL 19 | code =====
+observation, reward, done, info = env.step(random_action)
+
+===== CELL 20 | code =====
+print(done)
+
+----- SAVED OUTPUT 0 -----
+False
+
+
+===== CELL 21 | markdown =====
+### Reward
+
+
+> Landing pad is always at coordinates (0,0). Coordinates are the first two numbers in state vector. Reward for moving from the top of the screen to landing pad and zero speed is about 100..140 points. If lander moves away from landing pad it loses reward back. Episode finishes if the lander crashes or comes to rest, receiving additional -100 or +100 points. Each leg ground contact is +10. Firing main engine is -0.3 points each frame. Solved is 200 points. 
+
+===== CELL 22 | code =====
+print(reward)
+
+----- SAVED OUTPUT 0 -----
+-0.8588900517154912
+
+
+===== CELL 23 | markdown =====
+### Random Agent
+In the end, before we start training, we can see whether a random agent can successfully land the moon or not.
+
+===== CELL 24 | code =====
+env.reset()
+
+img = plt.imshow(env.render(mode='rgb_array'))
+
+done = False
+while not done:
+    action = env.action_space.sample()
+    observation, reward, done, _ = env.step(action)
+
+    img.set_data(env.render(mode='rgb_array'))
+    display.display(plt.gcf())
+    display.clear_output(wait=True)
+
+----- SAVED OUTPUT 0 -----
+<Figure size 432x288 with 1 Axes>
+
+----- SAVED IMAGE 0 -----
+assets/slides/ml2021-hw12-en/notebook-en-cell-024-output-0.png
+
+===== CELL 25 | markdown =====
+## Policy Gradient
+Now, we can build a simple policy network. The network will return one of action in the action space.
+
+===== CELL 26 | code =====
+class PolicyGradientNetwork(nn.Module):
+
+    def __init__(self):
+        super().__init__()
+        self.fc1 = nn.Linear(8, 16)
+        self.fc2 = nn.Linear(16, 16)
+        self.fc3 = nn.Linear(16, 4)
+
+    def forward(self, state):
+        hid = torch.tanh(self.fc1(state))
+        hid = torch.tanh(self.fc2(hid))
+        return F.softmax(self.fc3(hid), dim=-1)
+
+===== CELL 27 | markdown =====
+Then, we need to build a simple agent. The agent will acts according to the output of the policy network above. There are a few things can be done by agent:
+- `learn()`：update the policy network from log probabilities and rewards.
+- `sample()`：After receiving observation from the environment, utilize policy network to tell which action to take. The return values of this function includes action and log probabilities. 
+
+===== CELL 28 | code =====
+from torch.optim.lr_scheduler import StepLR
+class PolicyGradientAgent():
+    
+    def __init__(self, network):
+        self.network = network
+        self.optimizer = optim.SGD(self.network.parameters(), lr=0.001)
+        
+    def forward(self, state):
+        return self.network(state)
+    def learn(self, log_probs, rewards):
+        loss = (-log_probs * rewards).sum() # You don't need to revise this to pass simple baseline (but you can)
+
+        self.optimizer.zero_grad()
+        loss.backward()
+        self.optimizer.step()
+        
+    def sample(self, state):
+        action_prob = self.network(torch.FloatTensor(state))
+        action_dist = Categorical(action_prob)
+        action = action_dist.sample()
+        log_prob = action_dist.log_prob(action)
+        return action.item(), log_prob
+
+===== CELL 29 | markdown =====
+Lastly, build a network and agent to start training.
+
+===== CELL 30 | code =====
+network = PolicyGradientNetwork()
+agent = PolicyGradientAgent(network)
+
+===== CELL 31 | markdown =====
+## Trainin Agent
+
+Now let's start to train our agent.
+Through taking all the interactions between agent and environment as training data, the policy network can learn from all these attempts,
+
+===== CELL 32 | code =====
+agent.network.train()  # Switch network into training mode 
+EPISODE_PER_BATCH = 5  # update the  agent every 5 episode
+NUM_BATCH = 400        # totally update the agent for 400 time
+
+avg_total_rewards, avg_final_rewards = [], []
+
+prg_bar = tqdm(range(NUM_BATCH))
+for batch in prg_bar:
+
+    log_probs, rewards = [], []
+    total_rewards, final_rewards = [], []
+
+    # collect trajectory
+    for episode in range(EPISODE_PER_BATCH):
+        
+        state = env.reset()
+        total_reward, total_step = 0, 0
+        seq_rewards = []
+        while True:
+
+            action, log_prob = agent.sample(state) # at, log(at|st)
+            next_state, reward, done, _ = env.step(action)
+
+            log_probs.append(log_prob) # [log(a1|s1), log(a2|s2), ...., log(at|st)]
+            # seq_rewards.append(reward)
+            state = next_state
+            total_reward += reward
+            total_step += 1
+            rewards.append(reward) # change here
+            # ! IMPORTANT !
+            # Current reward implementation: immediate reward,  given action_list : a1, a2, a3 ......
+            #                                                         rewards :     r1, r2 ,r3 ......
+            # medium：change "rewards" to accumulative decaying reward, given action_list : a1,                           a2,                           a3, ......
+            #                                                           rewards :           r1+0.99*r2+0.99^2*r3+......, r2+0.99*r3+0.99^2*r4+...... ,  r3+0.99*r4+0.99^2*r5+ ......
+            # boss : implement DQN
+            if done:
+                final_rewards.append(reward)
+                total_rewards.append(total_reward)
+                
+                break
+
+    print(f"rewards looks like ", np.shape(rewards))  
+    print(f"log_probs looks like ", np.shape(log_probs))     
+    # record training process
+    avg_total_reward = sum(total_rewards) / len(total_rewards)
+    avg_final_reward = sum(final_rewards) / len(final_rewards)
+    avg_total_rewards.append(avg_total_reward)
+    avg_final_rewards.append(avg_final_reward)
+    prg_bar.set_description(f"Total: {avg_total_reward: 4.1f}, Final: {avg_final_reward: 4.1f}")
+
+    # update agent
+    # rewards = np.concatenate(rewards, axis=0)
+    rewards = (rewards - np.mean(rewards)) / (np.std(rewards) + 1e-9)  # normalize the reward 
+    agent.learn(torch.stack(log_probs), torch.from_numpy(rewards))
+    print("logs prob looks like ", torch.stack(log_probs).size())
+    print("torch.from_numpy(rewards) looks like ", torch.from_numpy(rewards).size())
+
+----- SAVED OUTPUT 0 -----
+HBox(children=(FloatProgress(value=0.0, max=400.0), HTML(value='')))
+
+----- SAVED OUTPUT 1: all four printed shapes agree in each of 400 batches -----
+batch 0: rewards/log_probs/stack/from_numpy = (448,)
+batch 1: rewards/log_probs/stack/from_numpy = (515,)
+batch 2: rewards/log_probs/stack/from_numpy = (392,)
+batch 3: rewards/log_probs/stack/from_numpy = (518,)
+batch 4: rewards/log_probs/stack/from_numpy = (472,)
+batch 5: rewards/log_probs/stack/from_numpy = (530,)
+batch 6: rewards/log_probs/stack/from_numpy = (463,)
+batch 7: rewards/log_probs/stack/from_numpy = (540,)
+batch 8: rewards/log_probs/stack/from_numpy = (513,)
+batch 9: rewards/log_probs/stack/from_numpy = (449,)
+batch 10: rewards/log_probs/stack/from_numpy = (602,)
+batch 11: rewards/log_probs/stack/from_numpy = (542,)
+batch 12: rewards/log_probs/stack/from_numpy = (503,)
+batch 13: rewards/log_probs/stack/from_numpy = (470,)
+batch 14: rewards/log_probs/stack/from_numpy = (518,)
+batch 15: rewards/log_probs/stack/from_numpy = (421,)
+batch 16: rewards/log_probs/stack/from_numpy = (592,)
+batch 17: rewards/log_probs/stack/from_numpy = (520,)
+batch 18: rewards/log_probs/stack/from_numpy = (494,)
+batch 19: rewards/log_probs/stack/from_numpy = (461,)
+batch 20: rewards/log_probs/stack/from_numpy = (572,)
+batch 21: rewards/log_probs/stack/from_numpy = (593,)
+batch 22: rewards/log_probs/stack/from_numpy = (569,)
+batch 23: rewards/log_probs/stack/from_numpy = (546,)
+batch 24: rewards/log_probs/stack/from_numpy = (612,)
+batch 25: rewards/log_probs/stack/from_numpy = (534,)
+batch 26: rewards/log_probs/stack/from_numpy = (513,)
+batch 27: rewards/log_probs/stack/from_numpy = (513,)
+batch 28: rewards/log_probs/stack/from_numpy = (535,)
+batch 29: rewards/log_probs/stack/from_numpy = (533,)
+batch 30: rewards/log_probs/stack/from_numpy = (521,)
+batch 31: rewards/log_probs/stack/from_numpy = (566,)
+batch 32: rewards/log_probs/stack/from_numpy = (586,)
+batch 33: rewards/log_probs/stack/from_numpy = (575,)
+batch 34: rewards/log_probs/stack/from_numpy = (709,)
+batch 35: rewards/log_probs/stack/from_numpy = (486,)
+batch 36: rewards/log_probs/stack/from_numpy = (557,)
+batch 37: rewards/log_probs/stack/from_numpy = (517,)
+batch 38: rewards/log_probs/stack/from_numpy = (550,)
+batch 39: rewards/log_probs/stack/from_numpy = (690,)
+batch 40: rewards/log_probs/stack/from_numpy = (591,)
+batch 41: rewards/log_probs/stack/from_numpy = (689,)
+batch 42: rewards/log_probs/stack/from_numpy = (1059,)
+batch 43: rewards/log_probs/stack/from_numpy = (619,)
+batch 44: rewards/log_probs/stack/from_numpy = (527,)
+batch 45: rewards/log_probs/stack/from_numpy = (514,)
+batch 46: rewards/log_probs/stack/from_numpy = (655,)
+batch 47: rewards/log_probs/stack/from_numpy = (667,)
+batch 48: rewards/log_probs/stack/from_numpy = (712,)
+batch 49: rewards/log_probs/stack/from_numpy = (636,)
+batch 50: rewards/log_probs/stack/from_numpy = (620,)
+batch 51: rewards/log_probs/stack/from_numpy = (543,)
+batch 52: rewards/log_probs/stack/from_numpy = (586,)
+batch 53: rewards/log_probs/stack/from_numpy = (498,)
+batch 54: rewards/log_probs/stack/from_numpy = (586,)
+batch 55: rewards/log_probs/stack/from_numpy = (591,)
+batch 56: rewards/log_probs/stack/from_numpy = (693,)
+batch 57: rewards/log_probs/stack/from_numpy = (648,)
+batch 58: rewards/log_probs/stack/from_numpy = (513,)
+batch 59: rewards/log_probs/stack/from_numpy = (574,)
+batch 60: rewards/log_probs/stack/from_numpy = (718,)
+batch 61: rewards/log_probs/stack/from_numpy = (730,)
+batch 62: rewards/log_probs/stack/from_numpy = (668,)
+batch 63: rewards/log_probs/stack/from_numpy = (754,)
+batch 64: rewards/log_probs/stack/from_numpy = (712,)
+batch 65: rewards/log_probs/stack/from_numpy = (470,)
+batch 66: rewards/log_probs/stack/from_numpy = (665,)
+batch 67: rewards/log_probs/stack/from_numpy = (585,)
+batch 68: rewards/log_probs/stack/from_numpy = (512,)
+batch 69: rewards/log_probs/stack/from_numpy = (702,)
+batch 70: rewards/log_probs/stack/from_numpy = (596,)
+batch 71: rewards/log_probs/stack/from_numpy = (626,)
+batch 72: rewards/log_probs/stack/from_numpy = (566,)
+batch 73: rewards/log_probs/stack/from_numpy = (717,)
+batch 74: rewards/log_probs/stack/from_numpy = (708,)
+batch 75: rewards/log_probs/stack/from_numpy = (565,)
+batch 76: rewards/log_probs/stack/from_numpy = (450,)
+batch 77: rewards/log_probs/stack/from_numpy = (584,)
+batch 78: rewards/log_probs/stack/from_numpy = (670,)
+batch 79: rewards/log_probs/stack/from_numpy = (691,)
+batch 80: rewards/log_probs/stack/from_numpy = (760,)
+batch 81: rewards/log_probs/stack/from_numpy = (752,)
+batch 82: rewards/log_probs/stack/from_numpy = (478,)
+batch 83: rewards/log_probs/stack/from_numpy = (553,)
+batch 84: rewards/log_probs/stack/from_numpy = (1660,)
+batch 85: rewards/log_probs/stack/from_numpy = (751,)
+batch 86: rewards/log_probs/stack/from_numpy = (801,)
+batch 87: rewards/log_probs/stack/from_numpy = (715,)
+batch 88: rewards/log_probs/stack/from_numpy = (708,)
+batch 89: rewards/log_probs/stack/from_numpy = (609,)
+batch 90: rewards/log_probs/stack/from_numpy = (732,)
+batch 91: rewards/log_probs/stack/from_numpy = (603,)
+batch 92: rewards/log_probs/stack/from_numpy = (603,)
+batch 93: rewards/log_probs/stack/from_numpy = (665,)
+batch 94: rewards/log_probs/stack/from_numpy = (658,)
+batch 95: rewards/log_probs/stack/from_numpy = (783,)
+batch 96: rewards/log_probs/stack/from_numpy = (652,)
+batch 97: rewards/log_probs/stack/from_numpy = (892,)
+batch 98: rewards/log_probs/stack/from_numpy = (821,)
+batch 99: rewards/log_probs/stack/from_numpy = (986,)
+batch 100: rewards/log_probs/stack/from_numpy = (916,)
+batch 101: rewards/log_probs/stack/from_numpy = (742,)
+batch 102: rewards/log_probs/stack/from_numpy = (604,)
+batch 103: rewards/log_probs/stack/from_numpy = (818,)
+batch 104: rewards/log_probs/stack/from_numpy = (855,)
+batch 105: rewards/log_probs/stack/from_numpy = (795,)
+batch 106: rewards/log_probs/stack/from_numpy = (868,)
+batch 107: rewards/log_probs/stack/from_numpy = (800,)
+batch 108: rewards/log_probs/stack/from_numpy = (820,)
+batch 109: rewards/log_probs/stack/from_numpy = (760,)
+batch 110: rewards/log_probs/stack/from_numpy = (886,)
+batch 111: rewards/log_probs/stack/from_numpy = (1027,)
+batch 112: rewards/log_probs/stack/from_numpy = (819,)
+batch 113: rewards/log_probs/stack/from_numpy = (934,)
+batch 114: rewards/log_probs/stack/from_numpy = (1648,)
+batch 115: rewards/log_probs/stack/from_numpy = (1057,)
+batch 116: rewards/log_probs/stack/from_numpy = (861,)
+batch 117: rewards/log_probs/stack/from_numpy = (1533,)
+batch 118: rewards/log_probs/stack/from_numpy = (920,)
+batch 119: rewards/log_probs/stack/from_numpy = (905,)
+batch 120: rewards/log_probs/stack/from_numpy = (814,)
+batch 121: rewards/log_probs/stack/from_numpy = (809,)
+batch 122: rewards/log_probs/stack/from_numpy = (873,)
+batch 123: rewards/log_probs/stack/from_numpy = (727,)
+batch 124: rewards/log_probs/stack/from_numpy = (1129,)
+batch 125: rewards/log_probs/stack/from_numpy = (1394,)
+batch 126: rewards/log_probs/stack/from_numpy = (884,)
+batch 127: rewards/log_probs/stack/from_numpy = (1132,)
+batch 128: rewards/log_probs/stack/from_numpy = (1007,)
+batch 129: rewards/log_probs/stack/from_numpy = (711,)
+batch 130: rewards/log_probs/stack/from_numpy = (836,)
+batch 131: rewards/log_probs/stack/from_numpy = (1514,)
+batch 132: rewards/log_probs/stack/from_numpy = (896,)
+batch 133: rewards/log_probs/stack/from_numpy = (912,)
+batch 134: rewards/log_probs/stack/from_numpy = (1478,)
+batch 135: rewards/log_probs/stack/from_numpy = (1279,)
+batch 136: rewards/log_probs/stack/from_numpy = (676,)
+batch 137: rewards/log_probs/stack/from_numpy = (1768,)
+batch 138: rewards/log_probs/stack/from_numpy = (897,)
+batch 139: rewards/log_probs/stack/from_numpy = (1119,)
+batch 140: rewards/log_probs/stack/from_numpy = (943,)
+batch 141: rewards/log_probs/stack/from_numpy = (1255,)
+batch 142: rewards/log_probs/stack/from_numpy = (861,)
+batch 143: rewards/log_probs/stack/from_numpy = (1149,)
+batch 144: rewards/log_probs/stack/from_numpy = (1229,)
+batch 145: rewards/log_probs/stack/from_numpy = (1680,)
+batch 146: rewards/log_probs/stack/from_numpy = (1731,)
+batch 147: rewards/log_probs/stack/from_numpy = (1017,)
+batch 148: rewards/log_probs/stack/from_numpy = (990,)
+batch 149: rewards/log_probs/stack/from_numpy = (1020,)
+batch 150: rewards/log_probs/stack/from_numpy = (1240,)
+batch 151: rewards/log_probs/stack/from_numpy = (774,)
+batch 152: rewards/log_probs/stack/from_numpy = (1069,)
+batch 153: rewards/log_probs/stack/from_numpy = (1355,)
+batch 154: rewards/log_probs/stack/from_numpy = (1556,)
+batch 155: rewards/log_probs/stack/from_numpy = (1840,)
+batch 156: rewards/log_probs/stack/from_numpy = (1352,)
+batch 157: rewards/log_probs/stack/from_numpy = (1617,)
+batch 158: rewards/log_probs/stack/from_numpy = (1637,)
+batch 159: rewards/log_probs/stack/from_numpy = (1606,)
+batch 160: rewards/log_probs/stack/from_numpy = (860,)
+batch 161: rewards/log_probs/stack/from_numpy = (1780,)
+batch 162: rewards/log_probs/stack/from_numpy = (2248,)
+batch 163: rewards/log_probs/stack/from_numpy = (1410,)
+batch 164: rewards/log_probs/stack/from_numpy = (557,)
+batch 165: rewards/log_probs/stack/from_numpy = (719,)
+batch 166: rewards/log_probs/stack/from_numpy = (1919,)
+batch 167: rewards/log_probs/stack/from_numpy = (1250,)
+batch 168: rewards/log_probs/stack/from_numpy = (1054,)
+batch 169: rewards/log_probs/stack/from_numpy = (1276,)
+batch 170: rewards/log_probs/stack/from_numpy = (1040,)
+batch 171: rewards/log_probs/stack/from_numpy = (991,)
+batch 172: rewards/log_probs/stack/from_numpy = (1390,)
+batch 173: rewards/log_probs/stack/from_numpy = (1349,)
+batch 174: rewards/log_probs/stack/from_numpy = (1332,)
+batch 175: rewards/log_probs/stack/from_numpy = (1378,)
+batch 176: rewards/log_probs/stack/from_numpy = (1967,)
+batch 177: rewards/log_probs/stack/from_numpy = (1789,)
+batch 178: rewards/log_probs/stack/from_numpy = (1325,)
+batch 179: rewards/log_probs/stack/from_numpy = (1685,)
+batch 180: rewards/log_probs/stack/from_numpy = (1895,)
+batch 181: rewards/log_probs/stack/from_numpy = (1920,)
+batch 182: rewards/log_probs/stack/from_numpy = (1522,)
+batch 183: rewards/log_probs/stack/from_numpy = (1173,)
+batch 184: rewards/log_probs/stack/from_numpy = (2136,)
+batch 185: rewards/log_probs/stack/from_numpy = (1696,)
+batch 186: rewards/log_probs/stack/from_numpy = (568,)
+batch 187: rewards/log_probs/stack/from_numpy = (1475,)
+batch 188: rewards/log_probs/stack/from_numpy = (2470,)
+batch 189: rewards/log_probs/stack/from_numpy = (3053,)
+batch 190: rewards/log_probs/stack/from_numpy = (915,)
+batch 191: rewards/log_probs/stack/from_numpy = (2049,)
+batch 192: rewards/log_probs/stack/from_numpy = (2068,)
+batch 193: rewards/log_probs/stack/from_numpy = (2528,)
+batch 194: rewards/log_probs/stack/from_numpy = (1839,)
+batch 195: rewards/log_probs/stack/from_numpy = (497,)
+batch 196: rewards/log_probs/stack/from_numpy = (627,)
+batch 197: rewards/log_probs/stack/from_numpy = (2354,)
+batch 198: rewards/log_probs/stack/from_numpy = (2394,)
+batch 199: rewards/log_probs/stack/from_numpy = (743,)
+batch 200: rewards/log_probs/stack/from_numpy = (1572,)
+batch 201: rewards/log_probs/stack/from_numpy = (2575,)
+batch 202: rewards/log_probs/stack/from_numpy = (2226,)
+batch 203: rewards/log_probs/stack/from_numpy = (541,)
+batch 204: rewards/log_probs/stack/from_numpy = (820,)
+batch 205: rewards/log_probs/stack/from_numpy = (2584,)
+batch 206: rewards/log_probs/stack/from_numpy = (1792,)
+batch 207: rewards/log_probs/stack/from_numpy = (1613,)
+batch 208: rewards/log_probs/stack/from_numpy = (4300,)
+batch 209: rewards/log_probs/stack/from_numpy = (1602,)
+batch 210: rewards/log_probs/stack/from_numpy = (3313,)
+batch 211: rewards/log_probs/stack/from_numpy = (1538,)
+batch 212: rewards/log_probs/stack/from_numpy = (1824,)
+batch 213: rewards/log_probs/stack/from_numpy = (1320,)
+batch 214: rewards/log_probs/stack/from_numpy = (2077,)
+batch 215: rewards/log_probs/stack/from_numpy = (1995,)
+batch 216: rewards/log_probs/stack/from_numpy = (1089,)
+batch 217: rewards/log_probs/stack/from_numpy = (1135,)
+batch 218: rewards/log_probs/stack/from_numpy = (1617,)
+batch 219: rewards/log_probs/stack/from_numpy = (942,)
+batch 220: rewards/log_probs/stack/from_numpy = (2006,)
+batch 221: rewards/log_probs/stack/from_numpy = (2204,)
+batch 222: rewards/log_probs/stack/from_numpy = (1060,)
+batch 223: rewards/log_probs/stack/from_numpy = (1994,)
+batch 224: rewards/log_probs/stack/from_numpy = (1118,)
+batch 225: rewards/log_probs/stack/from_numpy = (1298,)
+batch 226: rewards/log_probs/stack/from_numpy = (1377,)
+batch 227: rewards/log_probs/stack/from_numpy = (1902,)
+batch 228: rewards/log_probs/stack/from_numpy = (1982,)
+batch 229: rewards/log_probs/stack/from_numpy = (1625,)
+batch 230: rewards/log_probs/stack/from_numpy = (1947,)
+batch 231: rewards/log_probs/stack/from_numpy = (1589,)
+batch 232: rewards/log_probs/stack/from_numpy = (1625,)
+batch 233: rewards/log_probs/stack/from_numpy = (1492,)
+batch 234: rewards/log_probs/stack/from_numpy = (1347,)
+batch 235: rewards/log_probs/stack/from_numpy = (2110,)
+batch 236: rewards/log_probs/stack/from_numpy = (877,)
+batch 237: rewards/log_probs/stack/from_numpy = (1078,)
+batch 238: rewards/log_probs/stack/from_numpy = (2001,)
+batch 239: rewards/log_probs/stack/from_numpy = (1452,)
+batch 240: rewards/log_probs/stack/from_numpy = (1169,)
+batch 241: rewards/log_probs/stack/from_numpy = (1977,)
+batch 242: rewards/log_probs/stack/from_numpy = (1263,)
+batch 243: rewards/log_probs/stack/from_numpy = (2219,)
+batch 244: rewards/log_probs/stack/from_numpy = (1732,)
+batch 245: rewards/log_probs/stack/from_numpy = (1413,)
+batch 246: rewards/log_probs/stack/from_numpy = (1099,)
+batch 247: rewards/log_probs/stack/from_numpy = (1184,)
+batch 248: rewards/log_probs/stack/from_numpy = (1148,)
+batch 249: rewards/log_probs/stack/from_numpy = (1339,)
+batch 250: rewards/log_probs/stack/from_numpy = (2095,)
+batch 251: rewards/log_probs/stack/from_numpy = (1514,)
+batch 252: rewards/log_probs/stack/from_numpy = (1276,)
+batch 253: rewards/log_probs/stack/from_numpy = (1277,)
+batch 254: rewards/log_probs/stack/from_numpy = (1453,)
+batch 255: rewards/log_probs/stack/from_numpy = (1467,)
+batch 256: rewards/log_probs/stack/from_numpy = (1383,)
+batch 257: rewards/log_probs/stack/from_numpy = (1741,)
+batch 258: rewards/log_probs/stack/from_numpy = (1039,)
+batch 259: rewards/log_probs/stack/from_numpy = (1063,)
+batch 260: rewards/log_probs/stack/from_numpy = (1731,)
+batch 261: rewards/log_probs/stack/from_numpy = (2661,)
+batch 262: rewards/log_probs/stack/from_numpy = (704,)
+batch 263: rewards/log_probs/stack/from_numpy = (1389,)
+batch 264: rewards/log_probs/stack/from_numpy = (2131,)
+batch 265: rewards/log_probs/stack/from_numpy = (1779,)
+batch 266: rewards/log_probs/stack/from_numpy = (1415,)
+batch 267: rewards/log_probs/stack/from_numpy = (2320,)
+batch 268: rewards/log_probs/stack/from_numpy = (1147,)
+batch 269: rewards/log_probs/stack/from_numpy = (1022,)
+batch 270: rewards/log_probs/stack/from_numpy = (2141,)
+batch 271: rewards/log_probs/stack/from_numpy = (1362,)
+batch 272: rewards/log_probs/stack/from_numpy = (1450,)
+batch 273: rewards/log_probs/stack/from_numpy = (1546,)
+batch 274: rewards/log_probs/stack/from_numpy = (1166,)
+batch 275: rewards/log_probs/stack/from_numpy = (1647,)
+batch 276: rewards/log_probs/stack/from_numpy = (1205,)
+batch 277: rewards/log_probs/stack/from_numpy = (2098,)
+batch 278: rewards/log_probs/stack/from_numpy = (1940,)
+batch 279: rewards/log_probs/stack/from_numpy = (2191,)
+batch 280: rewards/log_probs/stack/from_numpy = (2740,)
+batch 281: rewards/log_probs/stack/from_numpy = (587,)
+batch 282: rewards/log_probs/stack/from_numpy = (1063,)
+batch 283: rewards/log_probs/stack/from_numpy = (861,)
+batch 284: rewards/log_probs/stack/from_numpy = (1051,)
+batch 285: rewards/log_probs/stack/from_numpy = (1389,)
+batch 286: rewards/log_probs/stack/from_numpy = (1152,)
+batch 287: rewards/log_probs/stack/from_numpy = (1103,)
+batch 288: rewards/log_probs/stack/from_numpy = (1887,)
+batch 289: rewards/log_probs/stack/from_numpy = (1753,)
+batch 290: rewards/log_probs/stack/from_numpy = (1372,)
+batch 291: rewards/log_probs/stack/from_numpy = (1056,)
+batch 292: rewards/log_probs/stack/from_numpy = (1465,)
+batch 293: rewards/log_probs/stack/from_numpy = (3297,)
+batch 294: rewards/log_probs/stack/from_numpy = (2492,)
+batch 295: rewards/log_probs/stack/from_numpy = (1580,)
+batch 296: rewards/log_probs/stack/from_numpy = (1357,)
+batch 297: rewards/log_probs/stack/from_numpy = (1227,)
+batch 298: rewards/log_probs/stack/from_numpy = (2123,)
+batch 299: rewards/log_probs/stack/from_numpy = (1864,)
+batch 300: rewards/log_probs/stack/from_numpy = (1324,)
+batch 301: rewards/log_probs/stack/from_numpy = (1281,)
+batch 302: rewards/log_probs/stack/from_numpy = (1366,)
+batch 303: rewards/log_probs/stack/from_numpy = (957,)
+batch 304: rewards/log_probs/stack/from_numpy = (1187,)
+batch 305: rewards/log_probs/stack/from_numpy = (1625,)
+batch 306: rewards/log_probs/stack/from_numpy = (1605,)
+batch 307: rewards/log_probs/stack/from_numpy = (1015,)
+batch 308: rewards/log_probs/stack/from_numpy = (1565,)
+batch 309: rewards/log_probs/stack/from_numpy = (1353,)
+batch 310: rewards/log_probs/stack/from_numpy = (1321,)
+batch 311: rewards/log_probs/stack/from_numpy = (1074,)
+batch 312: rewards/log_probs/stack/from_numpy = (1301,)
+batch 313: rewards/log_probs/stack/from_numpy = (2105,)
+batch 314: rewards/log_probs/stack/from_numpy = (2008,)
+batch 315: rewards/log_probs/stack/from_numpy = (1885,)
+batch 316: rewards/log_probs/stack/from_numpy = (1184,)
+batch 317: rewards/log_probs/stack/from_numpy = (2551,)
+batch 318: rewards/log_probs/stack/from_numpy = (1330,)
+batch 319: rewards/log_probs/stack/from_numpy = (1510,)
+batch 320: rewards/log_probs/stack/from_numpy = (1330,)
+batch 321: rewards/log_probs/stack/from_numpy = (2157,)
+batch 322: rewards/log_probs/stack/from_numpy = (1276,)
+batch 323: rewards/log_probs/stack/from_numpy = (1188,)
+batch 324: rewards/log_probs/stack/from_numpy = (2381,)
+batch 325: rewards/log_probs/stack/from_numpy = (1450,)
+batch 326: rewards/log_probs/stack/from_numpy = (1612,)
+batch 327: rewards/log_probs/stack/from_numpy = (1780,)
+batch 328: rewards/log_probs/stack/from_numpy = (1350,)
+batch 329: rewards/log_probs/stack/from_numpy = (1459,)
+batch 330: rewards/log_probs/stack/from_numpy = (1958,)
+batch 331: rewards/log_probs/stack/from_numpy = (1325,)
+batch 332: rewards/log_probs/stack/from_numpy = (2168,)
+batch 333: rewards/log_probs/stack/from_numpy = (1682,)
+batch 334: rewards/log_probs/stack/from_numpy = (852,)
+batch 335: rewards/log_probs/stack/from_numpy = (1757,)
+batch 336: rewards/log_probs/stack/from_numpy = (2313,)
+batch 337: rewards/log_probs/stack/from_numpy = (1662,)
+batch 338: rewards/log_probs/stack/from_numpy = (1559,)
+batch 339: rewards/log_probs/stack/from_numpy = (2077,)
+batch 340: rewards/log_probs/stack/from_numpy = (2119,)
+batch 341: rewards/log_probs/stack/from_numpy = (954,)
+batch 342: rewards/log_probs/stack/from_numpy = (1797,)
+batch 343: rewards/log_probs/stack/from_numpy = (1579,)
+batch 344: rewards/log_probs/stack/from_numpy = (1277,)
+batch 345: rewards/log_probs/stack/from_numpy = (1196,)
+batch 346: rewards/log_probs/stack/from_numpy = (1294,)
+batch 347: rewards/log_probs/stack/from_numpy = (1318,)
+batch 348: rewards/log_probs/stack/from_numpy = (2605,)
+batch 349: rewards/log_probs/stack/from_numpy = (2002,)
+batch 350: rewards/log_probs/stack/from_numpy = (1354,)
+batch 351: rewards/log_probs/stack/from_numpy = (1785,)
+batch 352: rewards/log_probs/stack/from_numpy = (781,)
+batch 353: rewards/log_probs/stack/from_numpy = (1965,)
+batch 354: rewards/log_probs/stack/from_numpy = (1135,)
+batch 355: rewards/log_probs/stack/from_numpy = (1672,)
+batch 356: rewards/log_probs/stack/from_numpy = (1278,)
+batch 357: rewards/log_probs/stack/from_numpy = (2499,)
+batch 358: rewards/log_probs/stack/from_numpy = (1275,)
+batch 359: rewards/log_probs/stack/from_numpy = (1144,)
+batch 360: rewards/log_probs/stack/from_numpy = (1605,)
+batch 361: rewards/log_probs/stack/from_numpy = (1178,)
+batch 362: rewards/log_probs/stack/from_numpy = (3269,)
+batch 363: rewards/log_probs/stack/from_numpy = (1492,)
+batch 364: rewards/log_probs/stack/from_numpy = (1285,)
+batch 365: rewards/log_probs/stack/from_numpy = (1687,)
+batch 366: rewards/log_probs/stack/from_numpy = (1124,)
+batch 367: rewards/log_probs/stack/from_numpy = (2043,)
+batch 368: rewards/log_probs/stack/from_numpy = (1280,)
+batch 369: rewards/log_probs/stack/from_numpy = (1418,)
+batch 370: rewards/log_probs/stack/from_numpy = (1365,)
+batch 371: rewards/log_probs/stack/from_numpy = (1091,)
+batch 372: rewards/log_probs/stack/from_numpy = (1279,)
+batch 373: rewards/log_probs/stack/from_numpy = (1109,)
+batch 374: rewards/log_probs/stack/from_numpy = (1285,)
+batch 375: rewards/log_probs/stack/from_numpy = (1222,)
+batch 376: rewards/log_probs/stack/from_numpy = (1538,)
+batch 377: rewards/log_probs/stack/from_numpy = (1139,)
+batch 378: rewards/log_probs/stack/from_numpy = (1354,)
+batch 379: rewards/log_probs/stack/from_numpy = (1166,)
+batch 380: rewards/log_probs/stack/from_numpy = (1348,)
+batch 381: rewards/log_probs/stack/from_numpy = (1347,)
+batch 382: rewards/log_probs/stack/from_numpy = (2059,)
+batch 383: rewards/log_probs/stack/from_numpy = (2021,)
+batch 384: rewards/log_probs/stack/from_numpy = (2232,)
+batch 385: rewards/log_probs/stack/from_numpy = (1102,)
+batch 386: rewards/log_probs/stack/from_numpy = (1165,)
+batch 387: rewards/log_probs/stack/from_numpy = (1264,)
+batch 388: rewards/log_probs/stack/from_numpy = (1346,)
+batch 389: rewards/log_probs/stack/from_numpy = (2848,)
+batch 390: rewards/log_probs/stack/from_numpy = (938,)
+batch 391: rewards/log_probs/stack/from_numpy = (1069,)
+batch 392: rewards/log_probs/stack/from_numpy = (2588,)
+batch 393: rewards/log_probs/stack/from_numpy = (1461,)
+batch 394: rewards/log_probs/stack/from_numpy = (2153,)
+batch 395: rewards/log_probs/stack/from_numpy = (2312,)
+batch 396: rewards/log_probs/stack/from_numpy = (1636,)
+batch 397: rewards/log_probs/stack/from_numpy = (2019,)
+batch 398: rewards/log_probs/stack/from_numpy = (1450,)
+batch 399: rewards/log_probs/stack/from_numpy = (2105,)
+
+===== CELL 33 | markdown =====
+### Training Result
+During the training process, we recorded `avg_total_reward`, which represents the average total reward of episodes before updating the policy network.
+
+Theoretically, if the agent becomes better, the `avg_total_reward` will increase.
+The visualization of the training process is shown below:  
+
+
+===== CELL 34 | code =====
+plt.plot(avg_total_rewards)
+plt.title("Total Rewards")
+plt.show()
+
+----- SAVED OUTPUT 0 -----
+<Figure size 432x288 with 1 Axes>
+
+----- SAVED IMAGE 0 -----
+assets/slides/ml2021-hw12-en/notebook-en-cell-034-output-0.png
+
+===== CELL 35 | markdown =====
+In addition, `avg_final_reward` represents average final rewards of episodes. To be specific, final rewards is the last reward received in one episode, indicating whether the craft lands successfully or not.
+
+
+===== CELL 36 | code =====
+plt.plot(avg_final_rewards)
+plt.title("Final Rewards")
+plt.show()
+
+----- SAVED OUTPUT 0 -----
+<Figure size 432x288 with 1 Axes>
+
+----- SAVED IMAGE 0 -----
+assets/slides/ml2021-hw12-en/notebook-en-cell-036-output-0.png
+
+===== CELL 37 | markdown =====
+## Testing
+The testing result will be the average reward of 5 testing
+
+===== CELL 38 | code =====
+fix(env, seed)
+agent.network.eval()  # set the network into evaluation mode
+NUM_OF_TEST = 5 # Do not revise this !!!
+test_total_reward = []
+action_list = []
+for i in range(NUM_OF_TEST):
+  actions = []
+  state = env.reset()
+
+  img = plt.imshow(env.render(mode='rgb_array'))
+
+  total_reward = 0
+
+  done = False
+  while not done:
+      action, _ = agent.sample(state)
+      actions.append(action)
+      state, reward, done, _ = env.step(action)
+
+      total_reward += reward
+
+      img.set_data(env.render(mode='rgb_array'))
+      display.display(plt.gcf())
+      display.clear_output(wait=True)
+      
+  print(total_reward)
+  test_total_reward.append(total_reward)
+
+  action_list.append(actions) # save the result of testing 
+
+
+----- SAVED OUTPUT 0 -----
+-207.9114975585693
+
+
+----- SAVED OUTPUT 1 -----
+<Figure size 432x288 with 1 Axes>
+
+----- SAVED IMAGE 1 -----
+assets/slides/ml2021-hw12-en/notebook-en-cell-038-output-1.png
+
+===== CELL 39 | code =====
+print(np.mean(test_total_reward))
+
+----- SAVED OUTPUT 0 -----
+-147.2620449863271
+
+
+===== CELL 40 | markdown =====
+Action list
+
+===== CELL 41 | code =====
+print("Action list looks like ", action_list)
+print("Action list's shape looks like ", np.shape(action_list))
+
+----- SAVED OUTPUT 0 -----
+Action list looks like  [[2, 2, 2, 2, 2, 2, 1, 2, 1, 2, 1, 2, 2, 2, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 2, 1, 2, 1, 2, 1, 1, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 1, 2, 2, 2, 2, 2, 0, 3, 2, 3, 2, 3, 3, 2, 2, 3, 3, 3, 3, 3, 3, 2, 3, 3, 3, 3, 3, 3, 2, 3, 3, 2, 3, 2, 3, 3, 2, 2, 3, 3, 2, 2, 3, 3, 2, 2, 3, 2, 2, 3, 2, 2, 2, 2, 3, 2, 2, 2, 3, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 1, 2, 1, 1, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 2, 1, 1, 2, 2, 2, 1, 1, 2, 2, 1, 1, 1, 2, 2, 1, 2, 2, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 3, 3, 3, 3, 3, 3, 3, 2, 3, 3, 3, 3, 2, 3, 3, 3, 3, 3, 2, 2, 3, 2, 3, 3, 2, 3, 2, 3, 2, 2, 2, 3, 2, 2, 2, 3, 2, 2, 2, 2, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3], [2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 1, 1, 2, 2, 1, 2, 1, 2, 1, 2, 2, 2, 1, 2, 1, 1, 2, 1, 2, 2, 2, 2, 2, 2, 1, 1, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 3, 3, 2, 3, 3, 3, 3, 3, 2, 3, 2, 3, 3, 3, 3, 2, 2, 3, 3, 3, 3, 2, 2, 2, 3, 3, 3, 2, 2, 3, 3, 3, 3, 2, 2, 3, 3, 2, 2, 2, 2, 2, 3, 2, 2, 2, 2, 2, 2, 3, 2, 3, 2, 2, 2, 2, 3, 2, 2, 2, 3, 2, 2, 2, 3, 2, 2, 2, 3, 2, 2, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 2, 1, 1, 2, 1, 2, 2, 1, 2, 1, 2, 2, 2, 2, 2, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 1, 2, 1, 2, 1, 1, 0, 2, 1, 1, 2, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 2, 1, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 3, 2, 3, 2, 3, 3, 3, 3, 3, 2, 3, 3, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 3, 2, 3, 3, 2, 2, 2, 3, 3, 2, 3, 0, 2, 3, 2, 0, 2, 3, 3, 2, 3, 2, 3, 2, 3, 2, 2, 3, 2, 3, 2, 2, 3, 3, 2, 3, 2, 2, 3, 2, 2, 2, 2, 3, 3, 2, 2, 2, 2, 3, 2, 2, 0, 1, 2, 1, 2, 1, 2, 1, 1, 1, 1, 2, 1, 2, 2, 1, 1, 1, 1, 2, 2, 1, 1, 1, 2, 1, 2, 1, 2, 2, 1, 1, 2, 2, 1, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 1, 2, 2, 2, 0, 2, 3, 2, 3, 3, 3, 2, 3, 3, 3, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 3, 2, 2, 3, 2, 3, 3, 3, 2, 3, 2, 3, 2, 2, 3, 2, 3, 2, 3, 2, 3, 3, 2, 2, 3, 2, 3, 3, 3, 2, 3, 3, 2, 2, 3, 2, 3, 2, 2, 3, 3, 2, 2, 2, 2, 2, 2, 0, 2, 1, 2, 2, 0, 1, 2, 2, 0, 2, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 2, 2, 1, 2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 2, 2, 2, 1, 2, 0, 2, 0, 3, 2, 3, 2, 0, 2, 0, 2, 3, 3, 3, 2, 2, 3, 2, 3, 2, 3, 2, 3, 3, 3, 2, 3, 3, 3, 3, 2, 2, 3, 2, 2, 2, 3, 2, 2, 3, 2, 3, 2, 2, 3, 2, 2, 3, 2, 0, 2, 3, 2, 2, 2, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 0, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 2, 2, 1, 2, 2, 1, 2, 2, 1, 2, 1, 1, 2, 2, 0, 2, 1, 2, 1, 1, 1, 2, 1, 2, 2, 1, 2, 1, 2, 2, 2, 2, 1, 2, 2, 1, 2, 2, 1, 2, 1, 2, 2, 2, 1, 1, 2, 3, 3, 2, 3, 2, 3, 2, 3, 2, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 3, 2, 3, 3, 2, 2, 2, 2, 3, 2, 3, 2, 3, 3, 2, 3, 2, 2, 3, 2, 3, 2, 2, 2, 3, 2, 0, 2, 1, 2, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 1, 1, 2, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 2, 1, 2, 1, 2, 2, 1, 2, 1, 2, 1, 2, 1, 2, 2, 2, 1, 1, 2, 2, 2, 1, 1, 2, 1, 2, 2, 1, 2, 1, 2, 1, 2, 1, 1, 2, 2, 1, 2, 2, 2, 0, 2, 2, 1, 2, 2, 2, 3, 0, 3, 2, 3, 3, 2, 3, 3, 2, 3, 3, 2, 2, 3, 3, 3, 3, 2, 3, 3, 3, 2, 2, 3, 2, 2, 3, 3, 3, 2, 2, 2, 3, 3, 2, 2, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 1, 2, 2, 1, 1, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 1, 2, 1, 1, 2, 2, 1, 2, 1, 1, 2, 2, 2, 1, 2, 1], [0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 1, 1, 2, 1, 2, 2, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 2, 2, 3, 3, 3, 2, 3, 3, 3, 3, 3, 3, 2, 3, 3, 3, 3, 3, 3, 3, 2, 3, 2, 3, 2, 3, 3, 2, 2, 3, 3, 2, 3, 2, 3, 3, 2, 3, 2, 3, 2, 2, 2, 2, 2, 2, 2, 3, 2, 3, 2, 2, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1], [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 2, 2, 3, 2, 3, 2, 2, 2, 2, 2, 2, 0, 2, 1, 2, 2, 0, 1, 2, 1, 2, 2, 1, 1, 2, 0, 2, 1, 2, 2, 2, 2, 2, 1, 1, 2, 1, 0, 2, 2, 2, 2, 1, 2, 2, 2, 1, 1, 2, 2, 2, 1, 2, 1, 2, 2, 2, 2, 1, 2, 1, 2, 1, 1, 2, 2, 1, 2, 2, 2, 3, 2, 3, 2, 2, 3, 2, 3, 2, 3, 3, 2, 3, 3, 3, 2, 3, 3, 3, 3, 2, 3, 3, 2, 2, 2, 2, 3, 2, 3, 3, 2, 3, 2, 2, 3, 2, 2, 3, 2, 2, 2, 3, 2, 2, 3, 2, 2, 3, 2, 2, 2, 2, 2, 3, 2, 2, 2, 2, 2, 0, 0, 2, 2, 1, 1, 2, 2, 2, 1, 1, 2, 2, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 0, 1, 2, 1, 1, 2, 1, 2, 2, 1, 2, 1, 2, 1, 2, 1, 1, 2, 2, 2, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 3, 2, 3, 3, 3, 2, 3, 3, 3, 2, 3, 3, 2, 2, 2, 3, 2, 3, 2, 2, 3, 3, 2, 3, 3, 3, 2, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 1, 2, 2, 1, 2, 1, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1], [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 2, 3, 3, 2, 3, 2, 2, 3, 2, 2, 2, 3, 2, 2, 2, 3, 2, 2, 2, 2, 3, 2, 2, 2, 2, 3, 2, 2, 2, 2, 1, 1, 1, 2, 1, 2, 1, 2, 2, 1, 2, 2, 1, 1, 1, 1, 1, 2, 1, 2, 1, 2, 1, 1, 1, 1, 2, 1, 2, 2, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 1, 2, 2, 2, 3, 2, 2, 0, 2, 2, 2, 3, 2, 3, 2, 2, 3, 3, 2, 3, 3, 3, 3, 3, 3, 3, 3, 2, 3, 2, 3, 3, 3, 3, 2, 3, 3, 2, 3, 3, 3, 2, 2, 3, 2, 3, 3, 2, 3, 2, 3, 2, 2, 2, 3, 2, 3, 2, 3, 2, 3, 2, 2, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 2, 1, 1, 1, 2, 2, 1, 2, 1, 1, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]]
+Action list's shape looks like  (5,)
+
+
+----- SAVED OUTPUT 1 -----
+/usr/local/lib/python3.7/dist-packages/numpy/core/_asarray.py:83: VisibleDeprecationWarning: Creating an ndarray from ragged nested sequences (which is a list-or-tuple of lists-or-tuples-or ndarrays with different lengths or shapes) is deprecated. If you meant to do this, you must specify 'dtype=object' when creating the ndarray
+  return array(a, dtype, copy=False, order=order)
+
+
+===== CELL 42 | markdown =====
+Analysis of actions taken by agent
+
+===== CELL 43 | code =====
+distribution = {}
+for actions in action_list:
+  for action in actions:
+    if action not in distribution.keys():
+      distribution[action] = 1
+    else:
+      distribution[action] += 1
+print(distribution)
+
+----- SAVED OUTPUT 0 -----
+{2: 1144, 1: 516, 0: 30, 3: 501}
+
+
+===== CELL 44 | markdown =====
+Saving the result of Model Testing
+
+
+===== CELL 45 | code =====
+PATH = "Action_List.npy" # Can be modified into the name or path you want
+np.save(PATH ,np.array(action_list)) 
+
+----- SAVED OUTPUT 0 -----
+/usr/local/lib/python3.7/dist-packages/ipykernel_launcher.py:2: VisibleDeprecationWarning: Creating an ndarray from ragged nested sequences (which is a list-or-tuple of lists-or-tuples-or ndarrays with different lengths or shapes) is deprecated. If you meant to do this, you must specify 'dtype=object' when creating the ndarray
+  
+
+
+===== CELL 46 | markdown =====
+### This is the file you need to submit !!!
+Download the testing result to your device
+
+
+
+===== CELL 47 | code =====
+from google.colab import files
+files.download(PATH)
+
+----- SAVED OUTPUT 0 -----
+<IPython.core.display.Javascript object>
+
+----- SAVED OUTPUT 1 -----
+<IPython.core.display.Javascript object>
+
+===== CELL 48 | markdown =====
+# Server 
+The code below simulate the environment on the judge server. Can be used for testing.
+
+===== CELL 49 | code =====
+action_list = np.load(PATH,allow_pickle=True) # The action list you upload
+seed = 543 # Do not revise this
+fix(env, seed)
+
+agent.network.eval()  # set network to evaluation mode
+
+test_total_reward = []
+if len(action_list) != 5:
+  print("Wrong format of file !!!")
+  exit(0)
+for actions in action_list:
+  state = env.reset()
+  img = plt.imshow(env.render(mode='rgb_array'))
+
+  total_reward = 0
+
+  done = False
+
+  for action in actions:
+  
+      state, reward, done, _ = env.step(action)
+      total_reward += reward
+      if done:
+        break
+
+  print(f"Your reward is : %.2f"%total_reward)
+  test_total_reward.append(total_reward)
+
+----- SAVED OUTPUT 0 -----
+/usr/local/lib/python3.7/dist-packages/torch/__init__.py:422: UserWarning: torch.set_deterministic is deprecated and will be removed in a future release. Please use torch.use_deterministic_algorithms instead
+  "torch.set_deterministic is deprecated and will be removed in a future "
+
+
+----- SAVED OUTPUT 1 -----
+Your reward is : -29.53
+Your reward is : -36.44
+Your reward is : -194.16
+Your reward is : -268.27
+Your reward is : -207.91
+
+
+----- SAVED OUTPUT 2 -----
+<Figure size 432x288 with 1 Axes>
+
+----- SAVED IMAGE 2 -----
+assets/slides/ml2021-hw12-en/notebook-en-cell-049-output-2.png
+
+===== CELL 50 | markdown =====
+# Your score
+
+===== CELL 51 | code =====
+print(f"Your final reward is : %.2f"%np.mean(test_total_reward))
+
+----- SAVED OUTPUT 0 -----
+Your final reward is : -147.26
+
+
+===== CELL 52 | markdown =====
+## Reference
+
+Below are some useful tips for you to get high score.
+
+- [DRL Lecture 1: Policy Gradient (Review)](https://youtu.be/z95ZYgPgXOY)
+- [ML Lecture 23-3: Reinforcement Learning (including Q-learning) start at 30:00](https://youtu.be/2-JNBzCq77c?t=1800)
+- [Lecture 7: Policy Gradient, David Silver](http://www0.cs.ucl.ac.uk/staff/d.silver/web/Teaching_files/pg.pdf)
+
+
+===== CELL 53 | markdown =====
+

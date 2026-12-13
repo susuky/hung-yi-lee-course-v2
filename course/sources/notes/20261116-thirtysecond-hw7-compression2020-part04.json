@@ -1,0 +1,42 @@
+[
+  {
+    "id": "slimming-workflow",
+    "title": "從論文流程，走到作業的剪枝函式",
+    "html": "<p>Network Slimming 的原流程是：先用通道稀疏正則化訓練，再剪掉縮放係數較小的通道，最後微調；必要時把這條路再走一輪。原論文跨層依 \\(|\\gamma|\\) 的 percentile 決定門檻，並有每層保留範圍的條件。</p><p>HW7 的 <code>network_slimming</code> 採另一個明確做法：先給目標層寬，再在各層按 signed \\(\\gamma\\) 由大到小選出需要的通道數。原函式沒有先執行論文的 L1 稀疏訓練，於是本篇把「論文方法」與「這份函式實際做的選擇」各自寫成可追的步驟。</p><figure><a href=\"assets/papers/hw7-compression2020/slimming-figure2.webp\"><img alt=\"Network Slimming原圖依序為稀疏訓練、剪小scale通道、微調，虛線表示多輪迭代。\" decoding=\"async\" height=\"320\" loading=\"lazy\" src=\"assets/papers/hw7-compression2020/slimming-figure2.webp\" width=\"1020\"/></a><figcaption>虛線回到稀疏訓練，表示下一輪會再沿相同流程處理較小的網路。<a href=\"sources/papers/ta2020-pruning-1708.06519.pdf#page=4\">原論文 Figure 2</a></figcaption></figure><figure><a href=\"assets/frames/hw7-compression2020/t224000.webp\"><img alt=\"Network Pruning投影片示意從原網路移除部分神經元與連線，再得到較小模型。\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/hw7-compression2020/t224000.webp\" width=\"1280\"/></a><figcaption>作業接下來要做的是把對應列、欄搬到較小的張量。<a href=\"https://www.youtube.com/watch?v=Y-a3CZI-wrM&amp;t=224s\">原片 3:44</a></figcaption></figure>"
+  },
+  {
+    "id": "transfer-indices",
+    "title": "剪一個通道，旁邊哪些陣列要一起搬？",
+    "html": "<p>對第 \\(i\\) 個 depthwise block，保留下來的輸入通道索引記成 \\(I_i\\)。DW 的 kernel、bias，以及 BN 的 \\(\\gamma,\\beta\\)、running mean、running variance，都按 \\(I_i\\) 取子集。pointwise 的輸入欄也跟著取 \\(I_i\\)。</p><p>pointwise 的輸出會成為下一個 block 的輸入，因此輸出列要取 \\(I_{i+1}\\)：</p>\\[\nW^{\\mathrm{PW,new}}_i\n=W^{\\mathrm{PW,old}}_i[I_{i+1},I_i].\n\\]<p>最後一個 pointwise 的 256 個輸出維持完整，classifier 原樣接續。第一個普通卷積的輸出則要跟隨 BN1 的索引 \\(I_1\\)；原程式另外算出的 <code>selected_idx[0]</code> 沒有用在搬移裡。</p><figure><a href=\"assets/computed/hw7-compression2020/06-physical-transfer.png\"><img alt=\"同一組零中心色階比較PW4原始256乘128權重與搬移後128乘64權重，橫軸輸入通道，縱軸輸出通道。\" decoding=\"async\" height=\"818\" loading=\"lazy\" src=\"assets/computed/hw7-compression2020/06-physical-transfer.png\" width=\"1774\"/></a><figcaption>倍率 .5 時，PW4 的輸入與輸出都縮小。新矩陣來自指定列與欄，順序也跟著索引走。</figcaption></figure><a href=\"sources/assignments/ml2020-hw7/original-3.ipynb\">原始 Colab 3</a>"
+  },
+  {
+    "id": "permutation-check",
+    "title": "連整個網路都沒縮小，也可能換了通道順序",
+    "html": "<p>如果目標寬度仍是 1，排序會保留全部通道，卻可能改變排列。只要前一層的輸出列、後一層的輸入欄、DW 與 BN 都沿同一份排列搬移，這些內部改名會互相接回來。</p><p>本篇把原始學生按完整排序搬過一次，在四張固定圖片比較 logits，最大差約 \\(5.01\\times10^{-6}\\)，四張預測完全相同。這個浮點量級的差異來自運算加總次序；它也提供一個很好用的檢查點：若完整保留所有通道卻差了很多，就回頭找哪一組列、欄或 BN 狀態沒有跟上。</p><a href=\"experiments/output/hw7-compression-2020/mechanisms/small-mechanisms.npz\">完整排列前後的 logits 與索引</a>"
+  },
+  {
+    "id": "iterative-width",
+    "title": "每輪保留 95%，五輪後剩多少？",
+    "html": "<p>原始示範每輪把 width multiplier 乘 .95，總共做五輪。本篇同時跑保留 .95 與 .90 的兩條路：</p>\\[\nw_s=r^s,\\qquad s=1,2,\\ldots,5.\n\\]<p>所以第五輪的倍率分別是 .77378094 與 .59049。把它們套回只縮索引 3–6 的 bandwidth，參數數量分別成為 171,606 與 114,810。</p><p>每一輪先從上一輪的<strong>最後一個 epoch</strong> 搬移權重，再微調兩輪。這沿用原 Colab 的接續方式。評估報告另外用 dev 選出該階段最好的一份權重；「拿來畫這個點的權重」和「下一輪接著用的權重」，在資料紀錄裡各有名字。</p><figure><a href=\"assets/frames/hw7-compression2020/t632000.webp\"><img alt=\"原片補充報告第3題的剪枝流程，呈現逐步改變模型大小並記錄結果。\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/hw7-compression2020/t632000.webp\" width=\"1280\"/></a><figcaption>沿階段畫參數與準確率曲線，才能看出哪一次縮窄開始付出較大的代價。<a href=\"https://www.youtube.com/watch?v=Y-a3CZI-wrM&amp;t=632s\">原片 10:32</a></figcaption></figure><a href=\"sources/assignments/ml2020-hw7/original-3.ipynb\">原始 Colab 3</a>"
+  },
+  {
+    "id": "stale-optimizer",
+    "title": "新模型已經上場，optimizer 還記得誰？",
+    "html": "<p>原始剪枝 Colab 先用舊模型建立 optimizer，接著在迴圈裡用新模型取代 <code>net</code>。Python 變數換了指向，optimizer 保存的參數物件列表仍然是建立當時的舊物件。</p><pre tabindex=\"0\"><code>optimizer = AdamW(net.parameters(), lr=0.001)\nnet = network_slimming(net, new_net)\n# 此時 optimizer 的 parameter list 還指向舊 net</code></pre><p>我們用實際 checkpoint 剪到 .95，檢查 optimizer 與新模型的參數物件交集：<strong>0／48 個 tensor</strong>。同一批八張圖片重複四次之後，新模型的參數變化仍是 0，optimizer 也沒有建立任何 Adam 動量狀態。</p><p>有趣的地方在這裡：驗證 logits 還是變了。接著把權重與 BN 狀態分開量，就能找到改變來源。</p><a href=\"experiments/output/hw7-compression-2020/mechanisms/stale-optimizer.json\">原始 checkpoint 的 optimizer 實驗</a>"
+  },
+  {
+    "id": "bn-only-control",
+    "title": "權重沒動，BN 的記憶還會往前走",
+    "html": "<p>train 模式的 BN 每次 forward 都會更新 running mean 與 running variance。它們是 buffer，更新發生在 forward 裡，與 optimizer 的參數列表無關。eval 模式改用這些累積統計，於是驗證輸出也跟著變。</p><p>我們另開一條「只做 forward、完全不 backward」的 BN-only 對照。四次相同 batch 之後，stale optimizer 與 BN-only 的 16 張 probe logits <strong>逐值相同</strong>；兩路權重都沒有改，BN running statistics 的 L2 變化同為 1.921338。</p><figure><a href=\"assets/computed/hw7-compression2020/07-stale-optimizer.png\"><img alt=\"四個小圖追蹤stale、BN-only與重綁optimizer的參數變化、BN統計變化、梯度norm和16張probe logits變化。\" decoding=\"async\" height=\"1138\" loading=\"lazy\" src=\"assets/computed/hw7-compression2020/07-stale-optimizer.png\" width=\"1778\"/></a><figcaption>stale 與 BN-only 在權重、BN 與 probe 三張圖重疊；梯度那張則分開，讓變化來源看得很清楚。</figcaption></figure><a href=\"experiments/hw7_compression2020_mechanisms.py\">三條路徑的可重現程式</a>"
+  },
+  {
+    "id": "accumulated-gradient",
+    "title": "zero_grad 清了舊物件，新梯度會怎樣？",
+    "html": "<p><code>optimizer.zero_grad()</code> 也只清它自己認得的參數。新模型每次 backward 產生的梯度於是累加在新參數上。這個固定 batch 實驗裡，權重與當批輸入都相同，train-mode BN 又用當批統計，因此每次的反向梯度相同。</p><p>第一遍的 gradient norm 是 20.717344；第四遍變成 82.869377，正好是四倍。第四遍保存的整條梯度與 \\(4g_1\\) 逐值相同。第三遍連加與一次乘法會有少量 float32 加總差，原紀錄也保留了這個量級。</p><p>這條證據把三個現象接起來：參數交集為零、權重保持不變、梯度持續累積。回到程式看物件歸屬，就能一次解釋。</p><div class=\"table-wrap table-scroll\" tabindex=\"0\"><table><thead><tr><th>四次相同 batch 後</th><th>舊 optimizer</th><th>BN-only</th><th>重綁 optimizer</th></tr></thead><tbody><tr><td>參數 L2 變化</td><td>0</td><td>0</td><td>1.291436</td></tr><tr><td>BN running L2 變化</td><td>1.921338</td><td>1.921338</td><td>1.930541</td></tr><tr><td>梯度 L2 norm</td><td>82.869377</td><td>未計算</td><td>0.143524</td></tr><tr><td>optimizer 狀態項目</td><td>0</td><td>0</td><td>48</td></tr></tbody></table></div>"
+  },
+  {
+    "id": "rebind-and-save",
+    "title": "讓下一步確實更新新模型",
+    "html": "<p>每次建立縮小後的新模型，就用新模型的參數建立 optimizer：</p><pre tabindex=\"0\"><code>net = network_slimming(net, new_net)\noptimizer = AdamW(net.parameters(), lr=0.001,\n                  betas=(0.9, 0.999), eps=1e-8,\n                  weight_decay=0.01)\nfor images, labels in loader:\n    optimizer.zero_grad(set_to_none=True)\n    loss = cross_entropy(net(images), labels)\n    loss.backward()\n    optimizer.step()</code></pre><p>重綁後交集是 48／48。固定八張圖片的第四次更新前 CE 已從 1.287374 降到 .001856，參數 L2 也確實改變；再把評估交給獨立 dev／held-out，看這些更新如何影響新照片。</p><p>原示範文字寫每輪 fine-tune 三個 epoch，實際迴圈與保存 log 各做五個。本篇短實驗明列兩個 epoch；每一輪從頭建立 AdamW 動量。保存的 selected 與 final 權重各自保留，選模與接續流程都可以從檔案重建。</p><a href=\"sources/assignments/ml2020-hw7/original-3.ipynb\">原始 Colab 3</a>；<a href=\"experiments/hw7_compression2020.py\">本篇修正後的訓練程式</a>"
+  }
+]

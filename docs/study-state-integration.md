@@ -67,4 +67,4 @@ document.addEventListener('hylee:study-change', event => {
 
 只有與最新已核對答案完全一致的整組輸入才保留 `checked`；由兩份紀錄補成的新答案組需再按「核對答案」。修改已通過的答案也會取消當前通過狀態，首次通過的歷史仍保留。表單保存只寫入實際編輯的欄位，其他欄位沿用已合併的最新資料。
 
-既有 v2 備份沿用原格式；缺少題組修改時間時，依原挑戰紀錄時間接入。合併流程位於 `assets/ui/study-engine.js`，題目計算與表單保存位於 `assets/ui/challenge-checks.js`。回歸執行 `node tests/challenge_sync_verify.js`，涵蓋雙裝置不同題組、互補欄位、舊備份、重複匯入、修改／清空及舊分頁保存。
+既有 v2 備份沿用原格式；缺少題組修改時間時，依原挑戰紀錄時間接入。合併流程位於 `assets/ui/study-engine.js`，題目計算與表單保存位於 `assets/ui/challenge-checks.js`。回歸執行 `node tools/tests/challenge_sync_verify.js`，涵蓋雙裝置不同題組、互補欄位、舊備份、重複匯入、修改／清空及舊分頁保存。

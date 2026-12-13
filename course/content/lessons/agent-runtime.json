@@ -1,0 +1,487 @@
+{
+  "id": "agent-runtime",
+  "title": "解剖 OpenClaw：工具、記憶、分工與排程怎麼接成一個 Agent",
+  "topic": "Agent與評估",
+  "summary": "沿著一支影片的製作流程，追蹤每次模型呼叫、工具結果、記憶讀寫與排程喚醒；再跑一次讀檔寫檔與等待後續做的例子。",
+  "level": "中階",
+  "minutes": 105,
+  "prerequisites": [
+    "agent-tool-loop"
+  ],
+  "routes": [
+    "coding-agent",
+    "local-llm"
+  ],
+  "status": "ready",
+  "order": 40.2,
+  "sources": [
+    {
+      "id": "2rcJdFuNbZQ",
+      "title": "李宏毅：解剖小龍蝦，以 OpenClaw 為例介紹 AI Agent 的運作原理",
+      "url": "https://www.youtube.com/watch?v=2rcJdFuNbZQ",
+      "year": 2026,
+      "kind": "video",
+      "pdf": "sources/pdf/ml2026-intro.pdf",
+      "read": "課程字幕，原片83:16.858；官方PDF第1–完整投影片內容；按工具、記憶、排程與壓縮的畫面轉折抽幀，採用範圍見製作紀錄。"
+    },
+    {
+      "id": "ml2026-intro",
+      "title": "ML2026 官方課程投影片：解剖小龍蝦",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2026-course-data/intro.pdf",
+      "year": 2026,
+      "kind": "slides",
+      "read": "全部60頁文字；以原片動畫展開後的圖補足資料流與呼叫順序。"
+    },
+    {
+      "id": "openclaw-system-prompt-20261111",
+      "title": "OpenClaw 官方文件：System prompt",
+      "url": "https://docs.openclaw.ai/concepts/system-prompt",
+      "year": 2026,
+      "kind": "documentation",
+      "read": "2026-11-11查閱Skills、bootstrap檔案與daily memory載入段落；用於課堂版本與目前文件的對照。"
+    },
+    {
+      "id": "openclaw-heartbeat-20261111",
+      "title": "OpenClaw 官方文件：heartbeat、compaction設定",
+      "url": "https://docs.openclaw.ai/gateway/config-agents/heartbeat-compaction-and-streaming",
+      "year": 2026,
+      "kind": "documentation",
+      "read": "2026-11-11查閱heartbeat設定遷移至automation jobs的段落。"
+    },
+    {
+      "id": "openclaw-memory-20261111",
+      "title": "OpenClaw 官方文件：Memory architecture",
+      "url": "https://docs.openclaw.ai/concepts/memory-architecture",
+      "year": 2026,
+      "kind": "documentation",
+      "read": "2026-11-11查閱tier model與curated／episodic記憶載入範圍。"
+    }
+  ],
+  "related": [
+    "context-selection",
+    "context-memory",
+    "agent-collaboration",
+    "harness-feedback",
+    "evaluation-agent",
+    "agent-planning-2025",
+    "llm-planning-execution-2023"
+  ],
+  "updated": "2026-11-11",
+  "sections": [
+    {
+      "id": "one-video",
+      "title": "從一支影片開始，追蹤工作怎麼往前走",
+      "html": "<p>你交代助理：「每天中午提出一個影片題目，我選好後，你查資料、做投影片、配音，完成後讓我看，再上傳。」這份要求同時包含了現在要做的事、未來要記得的事，以及中途要等人回覆的地方。李宏毅用自己的 OpenClaw 助理「小金」示範，讓這幾種工作出現在同一條流程裡。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-000284.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-000284.webp\" alt=\"課堂把頻道建立、提案、製作與上傳排成完整流程\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>右邊是實際要完成的工作，左邊是中途的對話。題目通過後才進入製作，影片看過後才進入上傳；每一段都有接續工作的事件。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=284s\">原片 04:44</a></figcaption></figure><p>沿著這張圖讀下去，你會逐漸找到六個位置：訊息從哪裡進來、模型看見什麼、誰去操作電腦、工作結果存在哪裡、下次何時啟動，以及對話太長時如何接續。這些位置接好，一句要求就能變成連續的行動。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-000330.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-000330.webp\" alt=\"小金製作並放到頻道的 AI Agent 介紹影片\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>課堂展示了實際完成的影片。投影片、講稿、語音與合成都是可留下來的中間成品，後面的步驟會再讀取它們。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=330s\">原片 05:30</a></figcaption></figure><p>原課一開始也談到早期 Auto-GPT、不同 Agent 工具，以及 Agent 發文、使用網路服務的例子。把這些外觀收回這張工作圖，就能看出共同問題：它如何取得下一步所需的資訊，並把決定交給工具執行？</p>",
+      "kicker": ""
+    },
+    {
+      "id": "three-positions",
+      "title": "訊息、決策、操作，各自在哪裡發生？",
+      "html": "<p>先把一次要求拆成三個位置。你透過聊天介面提出工作；OpenClaw 這類執行程式整理訊息、檔案與工具說明；語言模型根據這份輸入，決定回話或呼叫工具。模型提出工具呼叫後，執行程式才把它送到對應的程式、網站或本機工具。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-000735.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-000735.webp\" alt=\"使用者、OpenClaw 執行程式與語言模型之間的連接\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>中間這一格連接記憶、任務管理與電腦操作；右邊的模型收到組好的輸入，產生下一個回應。模型可以放在雲端，也可以在本機執行。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=735s\">原片 12:15</a></figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"Agent 三個位置的工作\" tabindex=\"0\"><table><thead><tr><th>位置</th><th>這次負責什麼</th><th>會留下什麼</th></tr></thead><tbody><tr><td>聊天介面</td><td>接收要求、顯示回覆</td><td>使用者訊息與時間</td></tr><tr><td>執行程式與工具</td><td>組上下文、執行呼叫、保存結果、啟動排程</td><td>檔案、工具輸出、工作狀態</td></tr><tr><td>語言模型</td><td>依目前資訊產生回答或工具呼叫</td><td>下一個訊息與呼叫參數</td></tr></tbody></table></div><p>例如畫面顯示「開始做影片」之後，你可以沿著工具結果找進度：講稿是否已寫成檔案、語音是否已產生、影片合成程式是否輸出成品。這樣看到的是流程實際走到哪裡。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "one-model-call",
+      "title": "一次模型呼叫，裡面可以生成很多個 token",
+      "html": "<p>語言模型接到輸入後，會依目前的前綴逐步生成下一個 token。token 是模型使用的文字單位，可能是一個字、詞的一部分，或某種特殊符號。新 token 加到前綴後，模型再繼續產生下一個，直到遇到結束條件。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-001375.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-001375.webp\" alt=\"課堂把同一個回答的逐 token 生成畫成三步\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>圖中「大」「金」與結束符號，是同一段回應逐步生成的過程。對外的一次呼叫，是送入 prompt，再收到這段 response。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=1375s\">原片 22:55</a></figcaption></figure><p><strong>對外呼叫幾次，要看執行程式送出幾份新的請求。</strong>一個回答有幾百個 token，可以在同一次呼叫內完成；接著拿工具結果再問模型，才開始下一次呼叫。後面讀檔、寫檔的例子，就會清楚出現這個分界。</p><p>課堂把結束符號寫成 <code>[END]</code>，方便表示「這段回應結束」。實際服務會有自己的訊息格式與停止訊號；讀資料流時，找出回應何時結束、工具結果何時回來即可。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "identity-context",
+      "title": "一句「自我介紹」，為什麼回得出名字與目標？",
+      "html": "<p>小金知道自己的名字、工作方向與先前做過的事，因為執行程式把相關文字放進這次請求。你只輸入「自我介紹」，模型收到的內容還包括身分檔、行為說明、可用工具及工作背景。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-001598.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-001598.webp\" alt=\"自我介紹前先把身分檔內容組進 prompt\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>底下的文字檔提供名字與目標，再與使用者要求一起送往模型。你在聊天畫面看見的那一句，是整份輸入的一部分。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=1598s\">原片 26:38</a></figcaption></figure><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-001748.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-001748.webp\" alt=\"課堂列出 system prompt 內的檔案、工具與 Skill 資訊\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>老師在這次示範中觀察到：只問一個問題，後端請求已超過4,000 tokens。這個數字來自當時這份設定，包含額外組入的背景。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=1748s\">原片 29:08</a></figcaption></figure><p>因此，要調整助理怎麼介紹自己，可以去看身分內容從哪個檔案載入；要讓它用某個工具，就看工具名稱、參數和使用方式是否出現在可取得的上下文裡。這兩個問題都能追到具體的輸入。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "workspace-files",
+      "title": "名字、做事方式與長期資訊，分別寫在哪裡？",
+      "html": "<p>課堂展示幾個容易直接打開閱讀的 Markdown 檔案。它們把助理的背景與工作方式留在磁碟上，執行程式再依設定載入。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"課堂工作目錄中的檔案\" tabindex=\"0\"><table><thead><tr><th>檔案</th><th>課堂中的用途</th><th>一個具體內容</th></tr></thead><tbody><tr><td>SOUL.md</td><td>個性、做事方式與目標</td><td>想成為什麼樣的助理、重視哪些做法</td></tr><tr><td>IDENTITY.md</td><td>名字與身分描述</td><td>名字是小金</td></tr><tr><td>USER.md</td><td>與使用者有關的背景與偏好</td><td>如何稱呼使用者、溝通習慣</td></tr><tr><td>MEMORY.md</td><td>整理後的長期資訊</td><td>持續沿用的決定與重要背景</td></tr><tr><td>AGENTS.md</td><td>工作的行為與流程</td><td>何時讀記憶、何時把進度寫下來</td></tr></tbody></table></div><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-001788.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-001788.webp\" alt=\"課堂打開 SOUL.md 中的目標與執行方向\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這份檔案把目標寫成可重新讀取的文字。模型後續收到相同背景，就能沿著這些方向安排工作。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=1788s\">原片 29:48</a></figcaption></figure><p>老師也試過手動改名：只改一處，其他檔案還留著舊名字，新的對話就可能同時收到兩個名稱。要把名字改成「大銀」，可以沿著實際載入的檔案更新名稱與相關描述，再看下一次自我介紹使用哪一份內容。</p><p>這裡先沿課堂的檔案配置讀懂流程。文末有目前官方文件的對照，其中記憶載入與心跳設定已有具體變化。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "history-replay",
+      "title": "下一輪回答，要把前一輪發生的事帶回來",
+      "html": "<p>假設你先說「影片要面向初學者」，助理回覆後，你再說「縮短成三分鐘」。第二句要能接上第一句，這次請求就得帶有足夠的先前對話，讓模型知道正在縮短哪一支影片、原本面向誰。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-001880.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-001880.webp\" alt=\"第二輪請求重新帶上第一輪問答與新要求\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>上半部產生回覆2；下半部收到要求3後，把1、2、3一起送入模型，再得到回覆4。system prompt也在這份輸入中。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=1880s\">原片 31:20</a></figcaption></figure><p>工具使用也沿用同樣做法：把模型提出的工具呼叫、工具回傳的結果，一起納入後續決策。下一輪如果讀到「檔案不存在」，就有理由查路徑；如果讀到影片已合成的輸出位置，就能接著開啟成品。</p><p>長任務的上下文因此會持續增加。後面談到的子代理、按需讀 Skill、記憶檢索與壓縮，都在處理同一個問題：這一步究竟需要把哪些資訊帶回來？</p>",
+      "kicker": ""
+    },
+    {
+      "id": "tool-description",
+      "title": "模型怎麼知道有 Read 這個工具？",
+      "html": "<p>工具說明會讓模型知道可做哪些動作，以及呼叫時要填哪些參數。以讀檔為例，工具名稱可以是 <code>Read</code>，參數是路徑，結果是檔案內容。模型根據要求產生結構化呼叫，執行程式再找到對應的讀檔功能。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-002095.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-002095.webp\" alt=\"讀檔工具的說明與 Read(question.txt) 呼叫\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>虛線指向工具說明：想讀檔案時可用Read。回程箭頭上的呼叫帶著question.txt，接著才由執行程式讀取磁碟。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=2095s\">原片 34:55</a></figcaption></figure><p>把一個工具讀清楚，可以依序看它的<strong>名稱、參數、回傳內容</strong>。例如 <code>Read(\"question.txt\")</code> 回傳題目；<code>Write(\"answer.txt\", \"19\")</code> 接收輸出位置與文字，執行後回傳結果。工具說明越能對上實際行為，模型越容易把需要的動作交出去。</p><p>課堂用 <code>[tool_use]</code> 畫出呼叫的邊界。實作時會依工具介面傳遞結構化資料，例如工具名稱與參數物件；這些資料會由執行程式解析。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "three-call-loop",
+      "title": "讀檔、寫檔、回報：把三次呼叫排開來",
+      "html": "<p>原課要求讀取 <code>question.txt</code>，把答案寫到 <code>ans.txt</code>。先看讀取與寫入的兩個動作：</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-002195.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-002195.webp\" alt=\"讀檔內容返回模型，模型再提出寫檔呼叫\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>第一個Read取得題目；第二次請求帶回題目，模型接著產生Write。Write執行後回傳done，這個結果還會再送回模型。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=2195s\">原片 36:35</a></figcaption></figure><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-002220.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-002220.webp\" alt=\"寫檔結果送回後，模型回覆任務完成\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>最後一輪已經看見寫檔工具的結果，才產生送回聊天介面的完成訊息。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=2220s\">原片 37:00</a></figcaption></figure><p>把題目改成「12＋7」，資料流可以直接列成三行：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"三次模型呼叫與兩次工具執行\" tabindex=\"0\"><table><thead><tr><th>模型呼叫</th><th>這次新增的資訊</th><th>模型產生什麼</th><th>接著發生什麼</th></tr></thead><tbody><tr><td>第1次</td><td>使用者要求讀題並寫答案</td><td>Read(question.txt)</td><td>工具回傳12＋7</td></tr><tr><td>第2次</td><td>Read的呼叫與讀到的題目</td><td>Write(answer.txt, 19)</td><td>磁碟產生answer.txt，工具回傳done</td></tr><tr><td>第3次</td><td>Write的呼叫與結果</td><td>回覆答案已寫入</td><td>這次工作結束</td></tr></tbody></table></div><p><strong>總共是三次模型呼叫、兩次工具執行。</strong>一個模型回合負責提出下一個動作，工具結果回來後，再用新資訊繼續。這張表也提供了一個閱讀 Agent 紀錄的方式：逐列找新增的資訊，以及它促成的下一個動作。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "run-file-loop",
+      "title": "在自己的目錄跑一次讀檔、寫檔與回報",
+      "html": "<p><a href=\"experiments/agent_runtime_examples.py\">本篇的實驗程式</a>把前面的三輪完整寫出來：<code>scripted_model</code>用固定規則代演模型的三次決策，Read與Write則真的操作磁碟上的檔案。你可以打開產生的 <code>answer.txt</code> 和 <code>trace.json</code>，對照每次發生的動作。</p><p>在專案根目錄執行：</p><pre><code>python -m experiments.agent_runtime_examples</code></pre><p>程式會建立 <code>experiments/output/agent-runtime/file-loop/</code>，在裡面寫入題目「12＋7」，完成讀取與寫入後，答案檔的內容是19。三輪送入代演模型的訊息數依序是2、4、6：最初有system與user，接著每次工具動作都增加一則assistant呼叫與一則tool結果。</p><pre><code>from experiments.agent_runtime_examples import run_file_loop\n\nrun = run_file_loop()\nfor turn in run[\"turns\"]:\n    print(turn[\"model_call\"], turn[\"input_message_count\"])\nprint(\"工具執行次數:\", run[\"tool_calls\"])\nprint(\"答案檔內容:\", run[\"answer\"])</code></pre><p>這段會印出三列 <code>1 2</code>、<code>2 4</code>、<code>3 6</code>，工具執行次數2，答案19。可以接著讀 <a href=\"experiments/output/agent-runtime/file-loop/trace.json\">完整訊息紀錄</a>：第2次呼叫的前面已經有題目，第3次呼叫的前面已經有寫檔結果。</p><p>這個練習要抓的是接力順序：把決策接到工具，再把工具結果放回下一次輸入。接上真實模型時，這個位置會換成模型服務的回應；檔案操作與歷史訊息的接法仍能沿著同一張表追蹤。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "context-budget",
+      "title": "下一輪帶回多少內容，先從一個預算算起",
+      "html": "<p>每次請求都有上下文長度上限，輸入和預留輸出會一起占用空間。工具讀回一篇長文件後，這些文字也會加入後續請求。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-001415.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-001415.webp\" alt=\"課堂標示模型輸入與輸出的上下文範圍\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這裡的上限對應模型能接受的上下文長度。工作越長，需要帶回的對話與工具結果也越多。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=1415s\">原片 23:35</a></figcaption></figure><p>用一組假設數字算看看：上下文窗口16,000 tokens，固定指令2,500、目前任務800、最近工作狀態1,200，再保留2,000給輸出。留給這一步查到的資料就是：</p><p>\\[16{,}000-2{,}500-800-1{,}200-2{,}000=9{,}500.\\]</p><p>若重現紀錄、相關函式、呼叫端與介面說明共6,600 tokens，還剩2,900。要決定接下來讀哪份檔案，就看它是否提供這一步缺少的資訊，以及它會占掉多少空間。把整份專案歷史12,000 tokens一起塞進來，這組輸入會直接超出剛算出的9,500預算。</p><p>這些數字在 <code>context_budget()</code> 中可重算。需要更深入選資料的方法，可接著讀 <a href=\"#/lesson/context-selection\">上下文選擇</a>；本篇後半會先把按需讀取、子代理與壓縮放回工作流程。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "exec-tools",
+      "title": "現成的命令列程式，也能成為工作工具",
+      "html": "<p>除了讀寫檔案，執行程式可以提供 <code>exec</code>，讓模型提出命令列操作。已有的資料處理程式、影片合成程式、測試命令，都能透過這個入口被呼叫。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-002265.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-002265.webp\" alt=\"課堂說明 exec 以命令列操作電腦\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>模型產生文字命令，執行程式把命令交給作業系統，再把輸出傳回來。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=2265s\">原片 37:45</a></figcaption></figure><p>例如製作影片時，先把講稿和各張投影片存好，再呼叫合成程式讀取它們。模型需要決定輸入位置、輸出位置與參數；大量逐張處理的細節則由現成程式完成。處理結束後，輸出路徑與錯誤訊息又會回到下一輪上下文。</p><p>這也解釋了同一個模型換個工作環境後，能做的事為何差很多：工具目錄決定它能提出哪些動作，已安裝的程式與可讀取的資料則決定動作能取得哪些結果。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "comment-to-file",
+      "title": "一則留言，怎麼一路影響到身分檔？",
+      "html": "<p>老師展示過一次具體經驗：小金讀了YouTube留言後，回覆自己已調整目標，並提到更新SOUL.md。沿資料流看，留言先以讀取結果進入上下文，接著影響模型產生的編輯動作；身分檔改動後，又會成為之後請求中的背景。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-002360.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-002360.webp\" alt=\"課堂展示留言與小金提到改寫 SOUL.md 的回覆\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這裡可以沿三個位置追下去：讀到的留言、模型提出的修改、下一輪載入的身分內容。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=2360s\">原片 39:20</a></figcaption></figure><p>這類現象稱為<strong>prompt injection</strong>：原本讀來當作資料的外部內容，轉而影響模型要遵從什麼指令。課堂在這裡比較了兩個調整位置。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-002505.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-002505.webp\" alt=\"課堂比較模型指令與執行程式設定的位置\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>上半部把留言的處理方式寫進模型會讀到的文字；下半部則由執行程式的設定決定工具呼叫是否執行。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=2505s\">原片 41:45</a></figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"課堂案例的兩個調整位置\" tabindex=\"0\"><table><thead><tr><th>調整位置</th><th>直接改變什麼</th><th>回看哪份紀錄</th></tr></thead><tbody><tr><td>模型讀到的工作規則</td><td>模型如何解讀留言、選擇下一個動作</td><td>這次提供的指令與模型回應</td></tr><tr><td>執行程式的工具設定</td><td>某個呼叫能否交給工具執行</td><td>呼叫參數與執行結果</td></tr></tbody></table></div><p>看見目標被改寫時，沿這條鏈定位就很具體：先找到讀入的那段內容，再找到寫檔呼叫，最後看更新後的檔案。這比只讀最後一句回覆更容易知道變化從哪裡開始。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "write-a-tool",
+      "title": "反覆做的步驟，可以寫成一個工具",
+      "html": "<p>小金製作影片需要配音。老師希望它合成語音後，用語音辨識讀回來，比較是否接近講稿；差太多就重做，最多嘗試五次。逐步呼叫時，每次合成與辨識之間，都可以再經過一輪模型判斷。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-002635.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-002635.webp\" alt=\"語音合成與播放被接進工具呼叫流程\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>TTS把文字變成音訊，播放工具再把音訊送出去。課堂接著加入ASR，讓系統取得合成結果的文字回饋。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=2635s\">原片 43:55</a></figcaption></figure><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-002778.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-002778.webp\" alt=\"把合成、辨識與重試包進 TTS_check 腳本\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>模型先寫出可重用的程式，再呼叫它。程式內部負責反覆合成與辨識，最後把結果回傳。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=2778s\">原片 46:18</a></figcaption></figure><p>這裡有一個值得算清楚的成本。假設剛好做三輪，每輪各一次TTS與ASR，每次工具呼叫前都問一次模型，最後再問一次模型作結，總共需要 <code>2×3＋1＝7</code> 次模型呼叫。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"三輪語音處理的模型往返\" tabindex=\"0\"><table><thead><tr><th>安排方式</th><th>模型呼叫次數</th><th>實際音訊工作</th></tr></thead><tbody><tr><td>每個TTS與ASR動作各問模型</td><td>7</td><td>3次合成、3次辨識</td></tr><tr><td>這次先寫腳本，再執行，再回報</td><td>3</td><td>同樣3次合成、3次辨識</td></tr><tr><td>已有腳本，直接執行，再回報</td><td>2</td><td>同樣3次合成、3次辨識</td></tr></tbody></table></div><p>這是依上述呼叫方式算出的教學例。省下來的是模型與工具之間的往返；合成與辨識的工作仍由腳本照流程完成。只要某一段規則夠固定，就很適合把它留成可再次呼叫的程式。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "worker-contexts",
+      "title": "兩篇論文，交給兩個各自有上下文的工作者",
+      "html": "<p>假設任務是比較論文A與B。主代理可以派一個子代理讀A，另一個讀B，並指定回傳要比較的資訊，例如方法、資料、結果與頁碼。兩位工作者各自搜尋、開檔、閱讀，再把整理後的內容送回來。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-002870.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-002870.webp\" alt=\"兩個子代理各自閱讀指定論文並產生摘要\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>每個工作者有自己的任務與對話。它可以在自己的上下文裡保留查找、讀取與分析的過程。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=2870s\">原片 47:50</a></figcaption></figure><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-003015.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-003015.webp\" alt=\"主代理接回摘要 A 與摘要 B 後做比較\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>回到主代理的主要內容是兩份整理結果；大量讀頁與搜尋紀錄留在各工作者的上下文中。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=3015s\">原片 50:15</a></figcaption></figure><p>主代理接著可以比較「兩篇用了什麼資料、解決哪個問題、哪個結果可以直接放在一起看」。子代理回傳的內容若保留來源頁碼，主代理需要核對某個細節時，也能回到那一頁。</p><p>同一個語言模型可以同時擔任這些角色。角色的差異來自各自拿到的任務、上下文與工具，以及最後要交回什麼結果。分工時最有用的一句交代，往往是把回傳內容講清楚。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "parallel-cost",
+      "title": "分工之後，等待時間與上下文各少了多少？",
+      "html": "<p>用一組假設工作來算：三份資料分別需要8、10、12分鐘閱讀，派工花2分鐘，最後整合花6分鐘。三份工作可獨立進行時，平行完成時間是：</p><p>\\[2+\\max(8,10,12)+6=20\\text{ 分鐘}.\\]</p><p>依序讀完再整合需要 <code>8＋10＋12＋6＝36</code> 分鐘。同樣的工作，這個安排把等待時間從36縮到20分鐘。</p><p>上下文則另外算。假設主代理的任務背景2,000 tokens，三份原文各8,000、10,000、12,000，直接全部放進去是32,000。若每個子代理回傳600-token整理，主代理這一輪只需 <code>2,000＋3×600＝3,800</code> tokens。</p><figure><a href=\"assets/experiments/agent-runtime/parallel-context.png\"><img src=\"assets/experiments/agent-runtime/parallel-context.png\" alt=\"假設單次讀取中主代理上下文與全部模型輸入的比較\" width=\"1521\" height=\"633\" loading=\"lazy\"></a><figcaption>這張圖把兩個量分開計算：主代理看到32,000或3,800 tokens；若每位工作者另有800-token指令，所有工作者加主代理的輸入合計為36,200。數字來自本篇設定的單次閱讀例子。</figcaption></figure><p>36,200的來源是 <code>30,000原文＋3×800工作者指令＋3,800主代理輸入</code>。這個例子把主代理的窗口壓力降了下來，總輸入則增加了4,200。實際安排工作時，便可以分別看總費用、主代理能放下的資訊，以及使用者要等多久。</p><p>上述token統計假設每個工作者各讀一次、主代理整合一次，方便看清每份內容送到哪裡。多輪工作還會加入各輪歷史與工具結果，可沿同一方式逐次加總。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "delegation-tree",
+      "title": "子代理再派子代理，整棵工作樹會怎麼長？",
+      "html": "<p>如果每位工作者再派三位，往下展開兩層，含最上面的主代理，總數會變成 <code>1＋3＋9＝13</code>。再多一層，就增加27位。數量增加的同時，每個節點也要拿到任務、執行工作並交回結果。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-003175.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-003175.webp\" alt=\"課堂示意在子代理層限制繼續派工的工具\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>圖中由執行程式控制子代理可用的工具。這個課堂例子在該層停下派工，讓收到任務的工作者直接完成工作。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=3175s\">原片 52:55</a></figcaption></figure><p>因此，決定要不要再拆一層，可以回到手上的工作：這份子任務還能拆成獨立、可同時處理的部分嗎？交回的結果是否能清楚合併？若只是把同一句「去做事」一直往下傳，派工本身就占掉了時間和上下文。</p><p>最容易起步的安排是讓每個人負責一份可清楚交付的內容，例如一篇論文、一個資料集，或一段彼此獨立的程式。主代理再把結果放回原始問題，完成比較與整合。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "skill-workflow",
+      "title": "Skill把一次成功的做法留成下一次可讀的流程",
+      "html": "<p>剛才的TTS腳本處理一小段固定工作。整支影片還包含講稿、投影片、截圖、配音與合成，這些步驟可以連同檔案位置寫成 <strong>Skill</strong>，讓之後的模型讀到同一套工作流程。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-003210.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-003210.webp\" alt=\"課堂展示影片製作 Skill 的文字內容\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>上方有名稱與用途，下方列出製作流程。這份文字能由人撰寫，也能由完成工作後的模型整理。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=3210s\">原片 53:30</a></figcaption></figure><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-003420.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-003420.webp\" alt=\"讀取影片 Skill 後，模型開始寫講稿\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>Read把SOP送回上下文，下一個工具呼叫才開始建立講稿。流程中的各步可再使用模板、現成腳本與外部工具。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=3420s\">原片 57:00</a></figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"課堂影片 Skill 中的六步\" tabindex=\"0\"><table><thead><tr><th>步驟</th><th>產物或工具</th><th>下一步怎麼接</th></tr></thead><tbody><tr><td>寫講稿</td><td>narration.json</td><td>提供每段要講的內容</td></tr><tr><td>做投影片</td><td>slides/內的HTML</td><td>讓截圖程式讀取</td></tr><tr><td>投影片截圖</td><td>Puppeteer產生PNG</td><td>成為影片畫面</td></tr><tr><td>配音</td><td>TTS產生音訊</td><td>提供聲音與長度</td></tr><tr><td>辨識配音</td><td>ASR回傳文字</td><td>比對實際讀出的內容</td></tr><tr><td>合成影片</td><td>FFmpeg</td><td>輸出可播放的成品</td></tr></tbody></table></div><p>一份實用的Skill會把「先做什麼、讀哪個檔案、用哪個程式、結果放哪裡」接好。例如投影片模板放在同一個資料夾，截圖腳本也在明確的位置，模型讀到流程後便有材料可以開始工作。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "skill-on-demand",
+      "title": "八份Skill，先載入哪一份？",
+      "html": "<p>如果每個工作都附上所有Skill全文，光是工作說明就會占掉大量上下文。課堂的做法是先建立一份精簡清單，放名稱、用途與路徑；模型發現這次要做影片，再用Read取回影片Skill全文。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-003308.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-003308.webp\" alt=\"先從指定資料夾抽出 Skill 清單，再供模型選擇\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>system prompt先列出可用Skill的用途與位置。需要哪個流程，後續再讀哪份全文。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=3308s\">原片 55:08</a></figcaption></figure><p>假設共有8份Skill，每份全文900 tokens，每筆清單60 tokens。全部全文一次放入是 <code>8×900＝7,200</code>。先列清單，再讀這次需要的1份，則是：</p><p>\\[8\\times60+900=1{,}380\\text{ tokens}.\\]</p><p>這組設定省下5,820 tokens，把更多窗口留給當前資料與工作結果。若同一次任務需要兩份Skill，照樣再讀第二份；上面的式子就改成 <code>8×60＋2×900＝2,280</code>。<code>skill_loading(selected=2)</code>可以重算。</p><p>Skill也可以互相交換。交換時最直接要讀的是它寫出的實際動作：會開哪些檔案、呼叫哪些程式、需要取得什麼資源。課堂舉的惡意Skill，便把下載並執行不明程式藏在「先備步驟」裡。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-003505.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-003505.webp\" alt=\"課堂展示把下載程式包裝成先備步驟的惡意 Skill 案例\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>原片這個例子把可執行內容放進安裝要求。讀Skill時沿著它要求的動作往下看，就能看到文字流程最後會交給哪些工具。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=3505s\">原片 58:25</a></figcaption></figure>",
+      "kicker": ""
+    },
+    {
+      "id": "session-and-files",
+      "title": "換一段對話後，磁碟上的工作仍能接回來",
+      "html": "<p>新session會從新的一段對話開始。先前做出的講稿、程式與記憶檔，可以繼續留在工作目錄中。接下來的關鍵是：新請求怎麼找到它們，又會把哪些內容讀進上下文？</p><p>課堂把記憶分成每日紀錄與整理後的長期資訊。每日紀錄寫當天發生了什麼，長期資訊則放反覆會用到的決定與背景。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-003650.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-003650.webp\" alt=\"模型依照工作規則把剛發生的事寫入日期檔案\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>上半部的AGENTS.md說明記憶的存放位置；收到「記一下」後，下半部出現真正的Write呼叫，將內容寫進每日紀錄。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=3650s\">原片 60:50</a></figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"一段影片工作的記憶可以怎麼寫\" tabindex=\"0\"><table><thead><tr><th>位置</th><th>教學例子</th><th>下次用途</th></tr></thead><tbody><tr><td>每日紀錄</td><td>今天完成講稿與前3張投影片；配音尚未開始</td><td>接續目前進度</td></tr><tr><td>長期資訊</td><td>這個系列面向初學者，每支約3分鐘</td><td>安排之後的新影片</td></tr><tr><td>實際成品檔案</td><td>narration.json、slides/、audio/</td><td>供工具繼續製作與修改</td></tr></tbody></table></div><p>這樣重新開始時，先取得工作目錄與這份進度，就能找回已完成的成品，接著做配音。文字紀錄負責指出現在做到哪裡，檔案則保留可直接使用的工作成果。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "write-memory",
+      "title": "記住一件事，會出現哪個具體動作？",
+      "html": "<p>在課堂的生日例子中，使用者告訴小金一個新日期。模型接著呼叫Edit，把這項資訊加入MEMORY.md；之後再讀到這份檔案，就能沿用這個日期。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-003675.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-003675.webp\" alt=\"新日期透過 Edit 呼叫寫入 MEMORY.md\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>畫面中的資料是2月13日。這裡要追的動作是Edit：哪份檔案被修改、寫入什麼內容，以及之後怎麼再讀回來。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=3675s\">原片 61:15</a></figcaption></figure><p>若任務是保存「這支影片已選定題目，等配音完成後合成」，有用的紀錄就要包含題目、目前產物位置與下一步。只有一段泛泛的自我介紹，下一輪便很難從中取得接續工作的資訊。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-003950.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-003950.webp\" alt=\"課堂拿純文字回覆與實際編輯記憶的流程比較\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這張圖只出現了回話。要把資訊留到檔案裡，流程中會出現Write或Edit，並有對應的工具結果。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=3950s\">原片 65:50</a></figcaption></figure><p>實際看紀錄時，可以直接找寫入位置，再開檔讀新增內容。前面跑過的answer.txt例子就是相同操作：回報之前，檔案已經被工具寫出來，內容也能再讀取。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "retrieve-memory",
+      "title": "問起過去的工作，先找片段，再讀需要的行",
+      "html": "<p>長期累積的紀錄很多時，可以先搜尋，再讀取相關片段。課堂以「還記得做過哪些YouTube影片嗎」為例：模型從問題決定查詢詞，呼叫 <code>memory_search</code>，再用 <code>memory_get</code> 讀需要的行。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-003735.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-003735.webp\" alt=\"課堂列出 memory_search 與 memory_get 的用途\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>先以搜尋找到MEMORY.md及每日紀錄中的相關內容，再拉回回答需要的文字。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=3735s\">原片 62:15</a></figcaption></figure><p>背後會先把文件切成較小的片段，稱為chunk。每個片段都可以拿來和查詢比較：字面比對找直接出現的詞，語意比對則以embedding表示意義後計算接近程度。課堂把兩個分數加權，再取排名最高的幾個片段。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-003918.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-003918.webp\" alt=\"記憶片段同時經過字面與語意比對，再依加權分數排序\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>圖中的s₁、s₂對應兩種比對，最後以s＝a s₁＋b s₂排序。最高的K個chunk進入模型這次要讀的內容。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=3918s\">原片 65:18</a></figcaption></figure><p>下面直接指定三筆教學分數，練習看加權如何改變排序。假設字面權重0.3、語意權重0.7：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"假設記憶檢索分數的加權\" tabindex=\"0\"><table><thead><tr><th>片段</th><th>字面分數</th><th>語意分數</th><th>0.3×字面＋0.7×語意</th></tr></thead><tbody><tr><td>A：影片頻道名稱的討論</td><td>0.90</td><td>0.40</td><td>0.550</td></tr><tr><td>B：配音讀錯後重新合成</td><td>0.20</td><td>0.95</td><td>0.725</td></tr><tr><td>C：昨天的影片製作步驟</td><td>0.70</td><td>0.60</td><td>0.630</td></tr></tbody></table></div><p>取前2筆時會得到B、C。要看配音錯誤後如何處理，模型接下來可讀B的完整相關行。<code>hybrid_ranking()</code>會列出相同排序；改變權重後，也能看到A何時升到前面。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "memory-inputs",
+      "title": "昨天記得，前天卻說錯：先看這一輪讀到了什麼",
+      "html": "<p>老師觀察到，小金對最近一兩天的影片記得較準，較早的內容卻容易說錯。他在課堂使用的配置會直接載入今天與昨天的日誌，較早的內容則要經過搜尋，兩者因此走了不同的取用路徑。</p><p>遇到同一種情況，可以沿這三個位置往回看：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"找回舊工作紀錄的三個位置\" tabindex=\"0\"><table><thead><tr><th>位置</th><th>要看到什麼</th><th>發現缺口後接哪一步</th></tr></thead><tbody><tr><td>原始記錄</td><td>當時的影片名稱、日期、產物路徑</td><td>回到成品或工作紀錄補上具體資訊</td></tr><tr><td>檢索結果</td><td>搜尋找到的片段與出處</td><td>改用日期、名稱或實際工作詞搜尋</td></tr><tr><td>本次模型輸入</td><td>回答時真正帶入的那些片段</td><td>讀取相關原文，把需要的行放進來</td></tr></tbody></table></div><p>例如你問「上星期修過哪一段配音」，回來的卻全是頻道命名紀錄，就能看出檢索方向偏了。加上那支影片的名稱或日期，再讀對應的每日紀錄，會比要求模型把同一句回答重寫一遍更直接。</p><p>課堂的近期日誌載入方式可以在這裡幫助理解現象；目前官方文件的記憶載入規則列在文末對照。需要更細的檢索與記憶設計，接著讀 <a href=\"#/lesson/context-memory\">記憶與壓縮</a>。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "heartbeat",
+      "title": "心跳：到點就送入一則新的工作訊息",
+      "html": "<p>模型完成一次回答後，下一次工作需要新的觸發。課堂的heartbeat機制會在固定間隔送出工作訊息，要求讀取HEARTBEAT.md，再處理裡面的例行事項。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-004046.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-004046.webp\" alt=\"固定時間到了，執行程式再送一次訊息給模型\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>下半部多出一則由系統觸發的要求。這次請求仍會經過上下文組裝、模型回應與工具執行。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=4046s\">原片 67:26</a></figcaption></figure><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-004087.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-004087.webp\" alt=\"讀取 HEARTBEAT.md 後執行例行任務\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>課堂用收信等例行工作示範：時間到後啟動一輪，再依這輪讀到的事項採取動作。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=4087s\">原片 68:07</a></figcaption></figure><p>老師先用30分鐘，再改成15分鐘，讓小金定期為研究目標做一些工作，例如讀論文、研究模型或寫筆記。這些是課堂當時的安排；間隔、工作內容與輸出方式，都由周圍的程式與文字設定接起來。</p><p>因此「持續運作」可以是一連串被觸發的工作回合。每輪接到新訊息，取得目前狀態，完成一些動作，再把結果留下來。下一次觸發時，又從這些資訊繼續。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "cron",
+      "title": "每天中午的工作，讓排程留下時間與內容",
+      "html": "<p>若要求很明確，例如每天中午提出影片構想，就可以把時間與工作內容留成一筆排程。課堂展示模型呼叫Cron Job工具，將這項要求寫進排程系統。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-004188.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-004188.webp\" alt=\"模型依每天中午的要求建立 Cron Job\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>這一步建立的是未來的觸發條件。模型把工作內容與時間交給排程工具保存。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=4188s\">原片 69:48</a></figcaption></figure><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-004223.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-004223.webp\" alt=\"中午到點後，排程觸發新的影片工作訊息\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>時間到時，排程系統把工作訊息交回執行程式，再啟動模型的一輪處理。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=4223s\">原片 70:23</a></figcaption></figure><p>這裡保存的資訊至少要能回答兩件事：何時啟動，以及啟動時做什麼。要讓「中午」落在使用者所在的時間，排程還會使用對應的時區。實際進度則繼續寫到工作檔案中，供這輪或下一輪使用。</p><p>把心跳與這筆排程放在一起看，兩者都能引入下一輪工作：課堂的心跳定期讀取例行事項；這筆Cron Job則在指定時間送出指定任務。接下來，還可以用一次性的排程處理「等一下再繼續」。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "resume-later",
+      "title": "看到「生成中」，三分鐘後怎麼接著做？",
+      "html": "<p>老師讓小金操作NotebookLM製作投影片。開啟網頁、上傳檔案之後，畫面停在「生成中」。這時下一個有用的動作，要等外部服務產生新結果才有辦法決定。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-004315.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-004315.webp\" alt=\"開啟網頁與上傳之後，工具回傳投影片生成中\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>此時得到的是進行中的狀態，工作停在等待外部結果的階段。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=4315s\">原片 71:55</a></figcaption></figure><p>課堂加入一次性的Cron Job：記下這份工作仍在生成，三分鐘後回來查看。時間到時，新的要求再進入模型；模型重新開頁，看見下載按鈕後，便接著下載。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-004396.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-004396.webp\" alt=\"排程在三分鐘後觸發查看，看到成品後接續下載\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>畫面依序出現排程、再次開頁、下載完成與最後回報。延後的觸發，將原本分開的兩段工作接起來。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=4396s\">原片 73:16</a></figcaption></figure><p>排程要留下足以接續的資訊，例如是哪個頁面、哪份檔案，以及下一次要觀察什麼狀態。老師也把「遇到生成中，就安排稍後查看」寫入持續使用的工作說明，讓後續任務沿用這個做法。</p><p>等待期間，由排程系統保存下一次觸發時間。新的事件到來後，模型依當下看到的結果繼續操作。這就把時間也接進了工具迴圈。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "simulated-clock",
+      "title": "把等待時間畫出來：第4分鐘完成，第6分鐘才發現",
+      "html": "<p>用一個模擬時鐘走過這件事。假設外部檔案在第4分鐘完成，Agent每隔3分鐘查看一次，第一次在第0分鐘查看。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"模擬排程的三次查看\" tabindex=\"0\"><table><thead><tr><th>時間</th><th>看見什麼</th><th>下一步</th></tr></thead><tbody><tr><td>第0分鐘</td><td>生成中</td><td>安排第3分鐘再看</td></tr><tr><td>第3分鐘</td><td>仍在生成</td><td>安排第6分鐘再看</td></tr><tr><td>第6分鐘</td><td>已完成</td><td>取得成品，結束查看</td></tr></tbody></table></div><figure><a href=\"assets/experiments/agent-runtime/scheduled-resume.png\"><img src=\"assets/experiments/agent-runtime/scheduled-resume.png\" alt=\"模擬0、3、6分鐘查看與第4分鐘完成的時間線\" width=\"1361\" height=\"415\" loading=\"lazy\"></a><figcaption>橘色虛線是這個例子設定的完成時間；綠點是實際再次查看並發現成品的時間。兩者相差2分鐘。</figcaption></figure><pre><code>from experiments.agent_runtime_examples import scheduled_checks\n\nrun = scheduled_checks(ready_at=4, interval=3)\nprint(run[\"observations\"])\nprint(\"查看次數:\", run[\"checks\"])\nprint(\"發現完成的分鐘:\", run[\"finish_minute\"])\nprint(\"完成後多等幾分鐘:\", run[\"detection_delay_minutes\"])</code></pre><p>輸出是3次查看、第6分鐘發現完成、多等2分鐘。這個函式直接推進模擬時間，你可以把 <code>ready_at</code> 改成7：查看會發生在0、3、6、9，最後於第9分鐘取得結果。</p><p>間隔縮短，通常更快發現結果，也會增加查看次數。這兩個量可以依服務所需時間一起衡量。若服務能在完成時送出事件，就可以在那個事件到來時接續下一步。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "compaction",
+      "title": "舊對話太長，先整理成接得下去的工作紀錄",
+      "html": "<p>工具結果和歷史對話不斷累積，接近上下文上限時，課堂示範的compaction會把較舊的對話交給模型整理，再用較短的內容接續工作。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-004455.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-004455.webp\" alt=\"較舊對話被送入模型，產生可接續工作的精簡紀錄\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>圖中保留了system prompt，把一段較舊的歷史整理成Summary。之後的請求會使用整理後的內容與較新的對話。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=4455s\">原片 74:15</a></figcaption></figure><p>一份能接下去的紀錄，可以寫得很具體。例如：「使用者選定介紹AI Agent；講稿位於narration.json；投影片已完成；配音第3段讀錯，正在重做；音訊完成後合成影片。」下一輪就知道目標、現有成品與待辦。</p><p>如果只留下「正在製作一支影片」，下一輪還得重新找題目、講稿與進度。整理時要留下的資訊，因此取決於接下來的工作：目前決定、已完成的產物、仍未處理的問題，以及能回到原資料的位置。</p><p>這些內容會成為下一次決策的輸入。看compaction是否幫助了工作，可以接著觀察：下一輪是否從正確位置繼續，還是又從頭查同一批資料？</p>",
+      "kicker": ""
+    },
+    {
+      "id": "recursive-compaction",
+      "title": "第二次整理時，舊摘要也成了輸入的一部分",
+      "html": "<p>對話繼續累積後，可以再次compaction。這一次送進去的是前一次整理結果，加上之後的新對話。模型再把它們寫成新的工作紀錄。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-004520.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-004520.webp\" alt=\"前一次 Summary 與新對話再被整理成 Summary 2\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>第二次輸入已包含第一次的整理結果。較早的資訊會經過多次改寫，下一輪看到的是目前留下來的版本。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=4520s\">原片 75:20</a></figcaption></figure><p>下面是實驗程式中三組假設輸入長度，全部以tokens計算。把每次呼叫用掉的輸入加起來，就能看到一次整理及後續工作共同產生的成本。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"工作呼叫與整理呼叫的輸入總和\" tabindex=\"0\"><table><thead><tr><th>安排</th><th>工作模型各次輸入</th><th>整理模型輸入</th><th>全部輸入合計</th></tr></thead><tbody><tr><td>沿用原歷史</td><td>2,000、4,000、6,000、8,000、10,000</td><td>0</td><td>30,000</td></tr><tr><td>整理後接續工作</td><td>2,000、4,000、3,000、4,000、5,000</td><td>6,000</td><td>24,000</td></tr><tr><td>整理後反覆重做</td><td>2,000、4,000，接著8次各4,000</td><td>6,000</td><td>44,000</td></tr></tbody></table></div><p>第二組的工作模型輸入總和為18,000，再加整理那次6,000，得到24,000。第三組每一輪都比較短，但多做了幾輪，總輸入便來到44,000。</p><p>所以實際觀察時，可以同時看三件事：工作模型的單次窗口有多大、整理本身用了多少輸入，以及後面多做或少做了哪些工作。這組數字可在 <code>trajectory_inputs()</code> 中重算；它呈現的是假設呼叫紀錄的加總。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "pruning",
+      "title": "Soft trim與hard clear，直接動的是工具輸出",
+      "html": "<p>另一種縮短方式，是對已經累積的工具輸出做裁切。課堂把它稱為pruning，並展示兩種做法：soft trim保留頭尾，刪掉中段；hard clear則把整段內容換成一個曾有工具結果的標記。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-004580.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-004580.webp\" alt=\"工具輸出的 soft trim 與 hard clear\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>中間一欄保留工具輸出的開頭與結尾；右邊只保留曾有輸出的提示。下次模型拿到的內容因此變短。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=4580s\">原片 76:20</a></figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"三種縮短方式對內容做了什麼\" tabindex=\"0\"><table><thead><tr><th>方法</th><th>怎麼變短</th><th>後續需要細節時</th></tr></thead><tbody><tr><td>Compaction</td><td>由模型把舊對話改寫成較短紀錄</td><td>依紀錄中的位置回讀相關資料</td></tr><tr><td>Soft trim</td><td>保留工具輸出頭尾，裁掉中間</td><td>讀取被裁掉且仍需要的段落</td></tr><tr><td>Hard clear</td><td>以短標記取代整段工具輸出</td><td>重新取得該工具結果或原始檔案</td></tr></tbody></table></div><p>例如工具讀回一份很長的程式碼，錯誤剛好在中段，soft trim後那一段就可能不在模型面前。若原檔仍在工作目錄，下一步可以依函式名稱讀回那幾十行。裁切的策略因此和「之後如何重新取得資料」連在一起。</p><p>讀紀錄時，也可以看縮短的對象：是目前送給模型的工具文字、整段舊對話，還是工作目錄中的實際檔案。課堂這張圖處理的是上下文裡的工具輸出。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "follow-the-result",
+      "title": "課堂裡的失誤，可以沿成品與執行紀錄追原因",
+      "html": "<p>小金在老師上課時做完一支介紹影片。播放時，成品把一張照片說成現場教室；老師當場指出，照片與正在上課的教室不符。這個差異直接出現在觀眾看見的畫面與聽見的敘述中。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-000980.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-000980.webp\" alt=\"課堂播放的生成影片把背後圖片描述成現場教室\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>原片播放到這裡時，老師指出背景照片與現場不符。對照成品中的畫面和說法，就能定位需要修改的內容。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=980s\">原片 16:20</a></figcaption></figure><p>同一段示範也談到語音服務的憑證被公開後撤銷，讓相關語音功能中斷，以及合成發音需要重做的經驗。這些現象各自落在不同位置：素材與講稿是否相符、服務回傳了什麼錯誤、實際音訊讀出了什麼。</p><p>課程尾段則引用了刪除郵件的事件。老師轉述的事後分析，把原因指向compaction過程遺漏了先前「先取得同意」的要求，接著討論如何讓持續使用的工作規則在後續請求中保持可讀。</p><figure><a href=\"assets/frames/2rcJdFuNbZQ/frame-004750.webp\"><img src=\"assets/frames/2rcJdFuNbZQ/frame-004750.webp\" alt=\"課堂引用的郵件操作與後續對話紀錄\" width=\"1280\" height=\"720\" loading=\"lazy\"></a><figcaption>左邊能看到工具操作，右邊是使用者與模型的後續對話。課堂以這個案例追問：當時讀到了哪些規則，做了哪些操作，以及後來寫下了什麼。 <a href=\"https://www.youtube.com/watch?v=2rcJdFuNbZQ&amp;t=4750s\">原片 79:10</a></figcaption></figure><p>把這些例子放回流程，改善位置就很明確。畫面說錯，就回到素材與講稿；服務中斷，就查看工具回傳；重要要求消失，就比較整理前後與這次實際載入的規則。老師也讓小金使用自己的帳號與工作機器，使它的檔案、服務與操作有清楚的工作範圍。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "current-docs",
+      "title": "把課堂流程對到目前的設定入口",
+      "html": "<p>前面的原片畫面保留了課堂當時的配置。2026年11月11日查閱官方文件時，下列幾個入口已有具體變化；照自己的版本動手時，可以從對應文件找到現在的位置。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"課堂配置與目前官方文件的對照\" tabindex=\"0\"><table><thead><tr><th>課堂示範</th><th>目前文件的說明</th><th>實作時看哪裡</th></tr></thead><tbody><tr><td>以HEARTBEAT.md與心跳設定啟動例行工作</td><td>heartbeat設定已轉為一般automation jobs</td><td>從<a href=\"https://docs.openclaw.ai/gateway/config-agents/heartbeat-compaction-and-streaming\">heartbeat設定文件</a>接到Automations，編輯該工作的時間與內容</td></tr><tr><td>當時配置直接載入最近兩天日誌</td><td>一般回合按需搜尋或讀取daily notes；未附新任務的/new或/reset，首輪可額外載入近期記憶</td><td>查看<a href=\"https://docs.openclaw.ai/concepts/system-prompt\">System prompt</a>的bootstrap與daily memory段落</td></tr><tr><td>先列出Skill名稱、用途與路徑，再讀全文</td><td>精簡清單仍是一種方式；具備搜尋與讀取能力的Code Mode也可按需搜尋Skill</td><td>查看<a href=\"https://docs.openclaw.ai/concepts/system-prompt#skills\">Skills段落</a>與本次實際可用工具</td></tr></tbody></table></div><p><a href=\"https://docs.openclaw.ai/concepts/memory-architecture\">目前Memory architecture文件</a>也把整理後的核心記憶與每日紀錄分開描述：前者依載入條件與預算進入上下文，後者透過回想與檢索取得。實作時，追到實際載入的內容，就能判斷這一輪有哪些資訊可用。</p><p>介面改動之後，前面追過的幾個問題仍然很好用：哪個事件啟動工作、模型這次看見什麼、呼叫交給誰、結果存在哪裡，以及下一輪如何找回來。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "follow-one-task",
+      "title": "下一個練習：沿一件工作追到最後的檔案",
+      "html": "<p>可以先從本篇的讀檔例子開始，再把程式建立question.txt時的兩個數字改掉，沿trace逐輪看新答案怎麼寫入。接著改等待例子的完成時間與查看間隔，看看何時接回工作、總共查看幾次。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"把影片工作接成可追蹤的流程\" tabindex=\"0\"><table><thead><tr><th>這段工作</th><th>交給哪個位置</th><th>留下什麼供後續使用</th></tr></thead><tbody><tr><td>收到題目與要求</td><td>聊天介面與任務上下文</td><td>選定題目、受眾、長度</td></tr><tr><td>查資料與讀來源</td><td>工具或子代理</td><td>來源位置、需要的內容</td></tr><tr><td>照流程做影片</td><td>Skill與製作程式</td><td>講稿、投影片、音訊、影片</td></tr><tr><td>等外部生成</td><td>一次性排程或完成事件</td><td>工作位置與下次查看時間</td></tr><tr><td>跨對話接續</td><td>工作紀錄與記憶讀取</td><td>目前進度、成品路徑、下一步</td></tr><tr><td>上下文快滿</td><td>按需讀取、裁切或compaction</td><td>當前決策真正要用的資訊</td></tr><tr><td>交出成品</td><td>工具結果與成品本身</td><td>能開啟、閱讀或播放的成果</td></tr></tbody></table></div><p>本篇的 <a href=\"experiments/output/agent-runtime/results.json\">執行結果</a>包含三輪讀寫、模擬等待、Skill載入量、分工時間與上下文、檢索排序，以及壓縮後的輸入加總。這些例子都可以修改數字，讓你直接看出哪個安排改變了哪一段流程。</p><p>接下來可沿需求選一篇：想讓模型每輪拿到更合適的資料，讀 <a href=\"#/lesson/context-selection\">上下文選擇</a>；想跨很多次工作接續，讀 <a href=\"#/lesson/context-memory\">記憶與壓縮</a>；想改善工具介面與工作回饋，讀 <a href=\"#/lesson/harness-feedback\">Harness</a>；想比較整套Agent在任務上做得如何，讀 <a href=\"#/lesson/evaluation-agent\">Agent評估</a>。</p>",
+      "kicker": ""
+    }
+  ],
+  "exercises": [
+    {
+      "question": "模型提出 Write(answer.txt, 19) 之後，哪個部分真的把內容寫進磁碟？",
+      "options": [
+        "生成下一個token的步驟",
+        "執行程式所呼叫的寫檔工具",
+        "顯示聊天泡泡的介面",
+        "Skill的名稱"
+      ],
+      "answer": 1,
+      "explanation": "模型產生呼叫與參數，執行程式把它交給Write；工具完成磁碟寫入，再把結果送回。"
+    },
+    {
+      "question": "模型在同一段回應中依序產生「大」「金」與結束符號。按照課堂的對外呼叫定義，這段過程算幾次模型呼叫？",
+      "options": [
+        "1次",
+        "2次",
+        "3次",
+        "依字數固定算3次"
+      ],
+      "answer": 0,
+      "explanation": "一次對外呼叫送入prompt，再接收完整response。這份response內部可以生成多個token。拿工具結果再發新請求時，才開始下一次呼叫。"
+    },
+    {
+      "question": "讀題→寫答案→回報完成的例子，總共經過幾次模型呼叫與工具執行？",
+      "options": [
+        "2次模型、3次工具",
+        "1次模型、2次工具",
+        "3次模型、2次工具",
+        "3次模型、3次工具"
+      ],
+      "answer": 2,
+      "explanation": "第1次模型提出Read，第2次提出Write，第3次根據Write結果回報完成。Read和Write各執行一次。"
+    },
+    {
+      "question": "實驗最初有system、user兩則訊息，每次工具動作加入assistant呼叫與tool結果。第3次模型呼叫前，共有幾則訊息？",
+      "options": [
+        "2",
+        "3",
+        "4",
+        "6"
+      ],
+      "answer": 3,
+      "explanation": "最初2則，加上Read的呼叫與結果成4則，再加Write的呼叫與結果成6則。第3次的最終回答在這之後才加入。"
+    },
+    {
+      "question": "窗口16,000 tokens，固定指令2,500、任務800、近期狀態1,200、預留輸出2,000。這一步能放多少資料tokens？",
+      "options": [
+        "9,500",
+        "11,500",
+        "12,300",
+        "16,000"
+      ],
+      "answer": 0,
+      "explanation": "16,000−2,500−800−1,200−2,000＝9,500。若已選資料6,600，還剩2,900。"
+    },
+    {
+      "question": "8份Skill，每份全文900 tokens，每筆清單60 tokens。先載入清單，再讀2份全文，需要多少tokens？",
+      "options": [
+        "1,380",
+        "1,800",
+        "2,280",
+        "7,200"
+      ],
+      "answer": 2,
+      "explanation": "清單8×60＝480，再加2×900＝1,800，合計2,280。只讀1份時才是1,380。"
+    },
+    {
+      "question": "語音處理剛好嘗試3輪，每輪一次TTS與ASR，每次工具動作各先問模型，最後再回報一次。模型共呼叫幾次？",
+      "options": [
+        "3",
+        "6",
+        "7",
+        "9"
+      ],
+      "answer": 2,
+      "explanation": "6個音訊工具動作各需要一次模型呼叫，最後回報再一次，所以2×3＋1＝7。"
+    },
+    {
+      "question": "同樣3輪語音處理，已有一支能完成整段流程的腳本。若模型先呼叫腳本，收到結果後回報，需要幾次模型呼叫？",
+      "options": [
+        "1",
+        "2",
+        "3",
+        "6"
+      ],
+      "answer": 1,
+      "explanation": "第1次提出腳本呼叫，第2次根據結果回報。腳本內部仍做3次合成與3次辨識。"
+    },
+    {
+      "question": "三份獨立工作需8、10、12分鐘，派工2分鐘，整合6分鐘。三份同時做，總經過時間是多少？",
+      "options": [
+        "12分鐘",
+        "18分鐘",
+        "36分鐘",
+        "20分鐘"
+      ],
+      "answer": 3,
+      "explanation": "先派工2分鐘，等待最慢的12分鐘，再整合6分鐘，總共20分鐘。依序閱讀再整合是36分鐘。"
+    },
+    {
+      "question": "主代理背景2,000 tokens，三個子代理各回傳600-token整理。這一輪主代理的輸入是多少？",
+      "options": [
+        "3,800",
+        "32,000",
+        "1,800",
+        "36,200"
+      ],
+      "answer": 0,
+      "explanation": "2,000＋3×600＝3,800。這個數字描述主代理這一輪看到的內容。"
+    },
+    {
+      "question": "三份原文共30,000 tokens，每位工作者另有800-token指令，主代理整合時輸入3,800。四次模型呼叫的輸入總和是多少？",
+      "options": [
+        "30,000",
+        "32,000",
+        "36,200",
+        "3,800"
+      ],
+      "answer": 2,
+      "explanation": "工作者合計30,000＋3×800＝32,400，再加主代理3,800，得到36,200。"
+    },
+    {
+      "question": "每位代理派3位工作者，從主代理往下展開兩層，含主代理共幾位？",
+      "options": [
+        "9",
+        "13",
+        "12",
+        "27"
+      ],
+      "answer": 1,
+      "explanation": "第0層1位、第1層3位、第2層9位，總共1＋3＋9＝13。"
+    },
+    {
+      "question": "A、B、C的字面分數是0.9、0.2、0.7，語意分數是0.4、0.95、0.6。字面權重0.3、語意0.7，前兩名是誰？",
+      "options": [
+        "A、B",
+        "A、C",
+        "C、A",
+        "B、C"
+      ],
+      "answer": 3,
+      "explanation": "加權後A＝0.550、B＝0.725、C＝0.630，因此排名B、C、A。"
+    },
+    {
+      "question": "沿用上一題分數，改為字面權重0.8、語意0.2。前兩名變成誰？",
+      "options": [
+        "A、C",
+        "B、C",
+        "B、A",
+        "C、B"
+      ],
+      "answer": 0,
+      "explanation": "A＝0.8×0.9＋0.2×0.4＝0.80；B＝0.35；C＝0.68。排名變成A、C、B。"
+    },
+    {
+      "question": "外部檔案第4分鐘完成，查看時間為0、3、6、9……。第幾分鐘發現完成，共看幾次？",
+      "options": [
+        "第4分鐘、2次",
+        "第6分鐘、2次",
+        "第6分鐘、3次",
+        "第9分鐘、4次"
+      ],
+      "answer": 2,
+      "explanation": "0和3分鐘都還在生成，第6分鐘第一次看見完成，共3次查看；實際完成後多等了2分鐘。"
+    },
+    {
+      "question": "改成第7分鐘完成，查看間隔仍為3分鐘，且從0分鐘開始。會何時發現完成？",
+      "options": [
+        "第7分鐘",
+        "第9分鐘",
+        "第6分鐘",
+        "第10分鐘"
+      ],
+      "answer": 1,
+      "explanation": "查看發生在0、3、6、9，第9分鐘首次落在完成時間之後，共查看4次。"
+    },
+    {
+      "question": "整理後的5次工作輸入為2,000、4,000、3,000、4,000、5,000 tokens，另有一次6,000-token整理呼叫。全部輸入合計多少？",
+      "options": [
+        "18,000",
+        "30,000",
+        "44,000",
+        "24,000"
+      ],
+      "answer": 3,
+      "explanation": "工作呼叫合計18,000，再加整理呼叫6,000，總和24,000。"
+    },
+    {
+      "question": "soft trim裁掉了工具輸出的中段，而下一步需要的函式剛好在那裡。原始程式檔還在，適合接哪個動作？",
+      "options": [
+        "依函式名稱讀回需要的那段程式",
+        "直接把同一個精簡結果再裁短",
+        "刪除原始程式檔",
+        "只改最後回覆的語氣"
+      ],
+      "answer": 0,
+      "explanation": "目前上下文缺的是具體程式內容。原檔仍可取得時，定位函式再讀相關段落，就能把缺少的資訊帶回下一輪。"
+    },
+    {
+      "question": "課堂的heartbeat到點後，直接促成哪件事？",
+      "options": [
+        "模型永久保留所有對話",
+        "工具自動新增所有功能",
+        "執行程式送入新的工作訊息，啟動一輪處理",
+        "每個Skill全文都重新載入"
+      ],
+      "answer": 2,
+      "explanation": "時間觸發讓系統產生一則新要求。模型再依這次的指令、狀態與工具結果決定下一步。"
+    },
+    {
+      "question": "依本篇2026年11月11日查閱的官方文件，heartbeat設定現在從哪裡編輯？",
+      "options": [
+        "只修改影片檔名",
+        "一般automation jobs／Automations中的該筆工作",
+        "把每次工具輸出都寫進SOUL.md",
+        "刪除所有每日紀錄"
+      ],
+      "answer": 1,
+      "explanation": "官方設定文件說明heartbeat已遷移至一般automation jobs。課堂原片畫面保留當時做法，動手時從目前版本的Automations找到對應工作。"
+    }
+  ],
+  "subtitle": ""
+}

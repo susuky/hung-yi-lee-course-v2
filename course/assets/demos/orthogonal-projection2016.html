@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>投影到一條線</title>
+<style>
+:root{font-family:system-ui,"Microsoft JhengHei",sans-serif;color:#172c3d;background:#f5f7fa;color-scheme:light}
+*{box-sizing:border-box}body{margin:0}main{max-width:1140px;margin:auto;padding:24px}
+header{display:flex;justify-content:space-between;gap:16px;align-items:center;margin-bottom:18px}h1{font-size:1.65rem;margin:0}a{color:#245d8a}button,input,select{font:inherit}button,select,input[type=number]{border:1px solid #b8c8d6;border-radius:7px;background:white;padding:9px;min-width:0;color:inherit}button{cursor:pointer}button:hover{background:#eaf1f7}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #bc6c15;outline-offset:3px}
+.controls{display:grid;grid-template-columns:1fr 1fr 1.5fr;gap:14px}.control{background:#fff;border:1px solid #d9e2eb;border-radius:10px;padding:14px}.control label,.control .label{display:block;font-weight:650;margin-bottom:9px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}.pair input{width:100%}.candidate{display:grid;grid-template-columns:minmax(140px,1fr) 90px;gap:10px;align-items:center}input[type=range]{width:100%;margin:0;accent-color:#7450a2}.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:11px}.preset{display:flex;align-items:center;gap:8px;margin:0 0 14px}.preset select{max-width:100%}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}.stat{background:#fff;border:1px solid #d9e2eb;border-radius:9px;padding:12px}.stat span{display:block;font-size:.88rem;color:#536879}.stat output{display:block;font-size:1.15rem;margin-top:6px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.plots{display:grid;grid-template-columns:1fr 1fr;gap:16px}.plot{background:#fff;border:1px solid #d9e2eb;border-radius:10px;overflow:hidden}.plot h2{font-size:1.08rem;margin:15px 17px 0}svg{display:block;width:100%;height:auto}.legend{display:flex;gap:14px;flex-wrap:wrap;margin:2px 17px 16px;font-size:.9rem}.legend i{display:inline-block;width:16px;height:3px;margin:0 5px 3px 0}.identity{margin:16px 0 0;text-align:center;font-variant-numeric:tabular-nums}
+@media(max-width:680px){main{padding:14px}header{align-items:start}h1{font-size:1.35rem}.controls,.plots{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr;gap:8px}.candidate{grid-template-columns:minmax(150px,1fr) 90px}.stat{padding:10px}.stat output{font-size:1.03rem}.preset{align-items:start;flex-direction:column}.preset select{width:100%}header a{white-space:nowrap;font-size:.9rem}}
+</style>
+</head>
+<body><main>
+<header><h1>投影到一條線</h1><a href="../../#/lesson/orthogonal-projection-2016">回到講義</a></header>
+<div class="preset"><label for="preset">例子</label><select id="preset"><option value="original">原課：(4,1) 與方向 (2,1)</option><option value="online">向量已在線上</option><option value="perpendicular">向量垂直於直線</option><option value="zero">零方向</option></select></div>
+<form id="controls" class="controls">
+<div class="control"><span class="label">方向 u</span><div class="pair"><input id="ux" type="number" step="any" value="2" aria-label="u 的第一分量"><input id="uy" type="number" step="any" value="1" aria-label="u 的第二分量"></div></div>
+<div class="control"><span class="label">向量 v</span><div class="pair"><input id="vx" type="number" step="any" value="4" aria-label="v 的第一分量"><input id="vy" type="number" step="any" value="1" aria-label="v 的第二分量"></div></div>
+<div class="control"><label for="t-number">候選係數 t</label><div class="candidate"><input id="t-range" aria-label="候選係數 t 滑桿" type="range" min="-4" max="4" step="any" value="0"><input id="t-number" type="number" step="any" value="0"></div><div class="actions"><button type="button" id="nearest">移到最近點</button><button type="button" id="reset">重設</button></div></div>
+</form>
+<div class="stats" aria-live="polite">
+<div class="stat"><span>投影 w</span><output id="w"></output></div>
+<div class="stat"><span>最近點係數 c*</span><output id="c"></output></div>
+<div class="stat"><span>最短距離²</span><output id="minimum"></output></div>
+<div class="stat"><span>候選距離²</span><output id="candidate-distance"></output></div>
+</div>
+<div class="plots">
+<section class="plot"><h2 id="space-title">直線、投影與候選點</h2><svg id="space" role="img" aria-labelledby="space-title"></svg><div class="legend"><span><i style="background:#2865a6"></i>v</span><span><i style="background:#22856b"></i>投影 w</span><span><i style="background:#7950a1"></i>候選 tu</span><span><i style="background:#cc7a22"></i>殘差</span></div></section>
+<section class="plot"><h2 id="distance-title">改變 t，距離如何變化</h2><svg id="distance" role="img" aria-labelledby="distance-title"></svg><div class="legend"><span><i style="background:#22856b"></i>最小值</span><span><i style="background:#7950a1"></i>目前候選</span></div></section>
+</div>
+<p class="identity" id="identity"></p>
+<script>
+"use strict";
+const state={u:[2,1],v:[4,1],t:0};
+const presets={original:{u:[2,1],v:[4,1]},online:{u:[2,1],v:[4,2]},perpendicular:{u:[2,1],v:[1,-2]},zero:{u:[0,0],v:[4,1]}};
+function compute(u,v,t){
+ const uu=u[0]*u[0]+u[1]*u[1];
+ const c=uu===0?null:(u[0]*v[0]+u[1]*v[1])/uu;
+ const w=c===null?[0,0]:u.map(x=>x*c);
+ const residual=v.map((x,i)=>x-w[i]);
+ const candidate=u.map(x=>t*x);
+ const minimum=residual.reduce((s,x)=>s+x*x,0);
+ const candidateDistance=v.reduce((s,x,i)=>s+(x-candidate[i])**2,0);
+ const extra=candidate.reduce((s,x,i)=>s+(x-w[i])**2,0);
+ return {uu,c,w,residual,candidate,minimum,candidateDistance,extra};
+}
+function fmt(x){if(x===0||Object.is(x,-0))return"0";return Number(x.toPrecision(7)).toString();}
+const text=(x,y,s,extra="")=>'<text x="'+x+'" y="'+y+'" font-size="13" fill="#31495a" '+extra+'>'+s+'</text>';
+function line(x1,y1,x2,y2,color,width=1,extra=""){return '<line x1="'+x1+'" y1="'+y1+'" x2="'+x2+'" y2="'+y2+'" stroke="'+color+'" stroke-width="'+width+'" '+extra+'/>';}
+function circle(x,y,color,r=4){return '<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+color+'"/>';}
+function renderSpace(d){
+ const el=document.getElementById("space"),w=Math.max(280,el.getBoundingClientRect().width),h=Math.max(300,Math.min(440,w*.85));
+ el.setAttribute("viewBox","0 0 "+w+" "+h);
+ const L=1.25*Math.max(1,...state.v.map(Math.abs),...d.w.map(Math.abs),...d.candidate.map(Math.abs));
+ const side=Math.min(w-76,h-64),cx=w/2,cy=(h-10)/2,scale=side/(2*L);
+ const X=x=>cx+x*scale,Y=y=>cy-y*scale;
+ let s='<defs><clipPath id="plot-clip"><rect x="'+(cx-side/2)+'" y="'+(cy-side/2)+'" width="'+side+'" height="'+side+'"/></clipPath>';
+ for(const [name,col] of [["v","#2865a6"],["w","#22856b"],["candidate","#7950a1"],["residual","#cc7a22"]])s+='<marker id="'+name+'-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7" fill="'+col+'"/></marker>';
+ s+='</defs>';
+ for(const a of [-1,-.5,0,.5,1]){
+  const t=a*L;s+=line(X(t),Y(-L),X(t),Y(L),"#e4e9ee")+line(X(-L),Y(t),X(L),Y(t),"#e4e9ee");
+  if(a!==0){s+=text(X(t),Y(-L)+18,fmt(t),'text-anchor="middle"');s+=text(X(-L)-7,Y(t)+4,fmt(t),'text-anchor="end"');}
+ }
+ s+=line(X(-L),Y(0),X(L),Y(0),"#9cabb7")+line(X(0),Y(-L),X(0),Y(L),"#9cabb7");
+ s+=text(X(L),h-3,"第一分量",'text-anchor="end"');
+ s+=text(X(0)+7,Y(L)-8,"第二分量");
+ if(d.uu!==0){
+  const k=L*Math.SQRT2/Math.sqrt(d.uu),a=state.u.map(x=>k*x);
+  s+=line(X(-a[0]),Y(-a[1]),X(a[0]),Y(a[1]),"#a7b3bd",3,'clip-path="url(#plot-clip)"');
+ }else s+=text(cx,24,"零子空間",'text-anchor="middle"');
+ for(const [p,name,col] of [[d.candidate,"candidate","#7950a1"],[d.w,"w","#22856b"],[state.v,"v","#2865a6"]]){
+  if(p[0]!==0||p[1]!==0)s+=line(X(0),Y(0),X(p[0]),Y(p[1]),col,2.5,'marker-end="url(#'+name+'-arrow)"');
+  s+=circle(X(p[0]),Y(p[1]),col,3.5);
+ }
+ if(d.residual[0]!==0||d.residual[1]!==0)s+=line(X(d.w[0]),Y(d.w[1]),X(state.v[0]),Y(state.v[1]),"#cc7a22",2,'stroke-dasharray="5 4" marker-end="url(#residual-arrow)"');
+ if(d.uu===0){
+  s+=text(cx+8,cy+20,state.v[0]===0&&state.v[1]===0?"v=w=tu=0":"w=tu=0");
+  if(state.v[0]!==0||state.v[1]!==0)s+=text(X(state.v[0])+7,Y(state.v[1])-10,"v");
+ }else{
+  s+=text(X(state.v[0])+7,Y(state.v[1])-10,"v");
+  s+=text(X(d.w[0])-8,Y(d.w[1])-12,"w",'text-anchor="end"');
+  s+=text(X(d.candidate[0])-8,Y(d.candidate[1])-20,"tu",'text-anchor="end"');
+ }
+ el.innerHTML=s;
+}
+function renderDistance(d){
+ const el=document.getElementById("distance"),w=Math.max(280,el.getBoundingClientRect().width),h=Math.max(300,Math.min(440,w*.85));
+ el.setAttribute("viewBox","0 0 "+w+" "+h);
+ const lo=Math.min(-4,state.t-1,d.c===null?0:d.c-1),hi=Math.max(4,state.t+1,d.c===null?0:d.c+1);
+ const f=t=>state.v.reduce((s,x,i)=>s+(x-t*state.u[i])**2,0),top=Math.max(1,f(lo),f(hi))*1.08;
+ const left=54,right=w-20,bottom=h-43,upper=33,X=t=>left+(t-lo)/(hi-lo)*(right-left),Y=y=>bottom-y/top*(bottom-upper);
+ let s="";
+ for(const r of [0,.25,.5,.75,1]){
+  const y=top*r;s+=line(left,Y(y),right,Y(y),"#e4e9ee")+text(left-7,Y(y)+4,fmt(y),'text-anchor="end"');
+  const t=lo+(hi-lo)*r;s+=text(X(t),bottom+20,fmt(t),'text-anchor="middle"');
+ }
+ s+=line(left,bottom,right,bottom,"#9cabb7")+line(left,bottom,left,upper,"#9cabb7")+text(left,20,"距離平方")+text(right,bottom+35,"t",'text-anchor="end"');
+ let points=[];for(let i=0;i<=200;i++){let t=lo+(hi-lo)*i/200;points.push(X(t)+","+Y(f(t)));}
+ s+='<polyline points="'+points.join(" ")+'" fill="none" stroke="#536f85" stroke-width="2"/>';
+ if(d.c!==null)s+=circle(X(d.c),Y(d.minimum),"#22856b",5);
+ s+=circle(X(state.t),Y(d.candidateDistance),"#7950a1",5);
+ el.innerHTML=s;
+}
+function render(){
+ const d=compute(state.u,state.v,state.t);
+ document.getElementById("w").textContent="("+d.w.map(fmt).join(", ")+")";
+ document.getElementById("c").textContent=d.c===null?"任意 t":fmt(d.c);
+ document.getElementById("minimum").textContent=fmt(d.minimum);
+ document.getElementById("candidate-distance").textContent=fmt(d.candidateDistance);
+ document.getElementById("identity").textContent=fmt(d.candidateDistance)+" = "+fmt(d.minimum)+" + "+fmt(d.extra)+"　（最短距離²＋位移²）";
+ const range=document.getElementById("t-range");
+ range.min=Math.min(-4,Math.floor(state.t-1),d.c===null?0:Math.floor(d.c-1));
+ range.max=Math.max(4,Math.ceil(state.t+1),d.c===null?0:Math.ceil(d.c+1));
+ range.value=state.t;
+ document.getElementById("t-number").value=state.t;
+ renderSpace(d);renderDistance(d);
+}
+function setPreset(key){
+ const p=presets[key];state.u=p.u.slice();state.v=p.v.slice();state.t=0;
+ for(const [id,val] of [["ux",state.u[0]],["uy",state.u[1]],["vx",state.v[0]],["vy",state.v[1]]])document.getElementById(id).value=val;
+ document.getElementById("preset").value=key;render();
+}
+for(const [id,name,index] of [["ux","u",0],["uy","u",1],["vx","v",0],["vy","v",1]])document.getElementById(id).addEventListener("input",e=>{if(e.target.value===""||!Number.isFinite(e.target.valueAsNumber))return;state[name][index]=e.target.valueAsNumber;render();});
+for(const id of ["t-range","t-number"])document.getElementById(id).addEventListener("input",e=>{if(e.target.value===""||!Number.isFinite(Number(e.target.value)))return;state.t=Number(e.target.value);render();});
+document.getElementById("t-range").addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();state.t+=(e.key==="ArrowRight"?.1:-.1);render();}});
+document.getElementById("preset").addEventListener("change",e=>setPreset(e.target.value));
+document.getElementById("nearest").addEventListener("click",()=>{state.t=compute(state.u,state.v,state.t).c??0;render();});
+document.getElementById("reset").addEventListener("click",()=>setPreset("original"));
+document.getElementById("controls").addEventListener("submit",e=>e.preventDefault());
+window.addEventListener("resize",render);
+render();
+</script></main></body></html>

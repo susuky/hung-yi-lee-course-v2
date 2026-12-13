@@ -1,1 +1,0 @@
-var quiz = [];var quizLang = {"submit":"Answer","continue":"Continue","bypass":"Skip","right":"Correct","choose":"Choose Answer","hide":"Hide","quizResizer":"Show Quiz","wrongAnswer":"Wrong Answer!","showAnswer":"Show Answer"};

@@ -1,5 +1,0 @@
-# HW7全文、原始來源與圖像複核
-
-64節正文、48題附解演練、24題選擇題與41格Notebook均已全文讀完。42張實際正文圖片及18張Notebook輸出已按原尺寸查看。五份獨立數值報告全部通過。
-
-原片27段ASR、15頁作業PDF與四份原始Colab45格均完整核對；Network Slimming10頁與Fog13頁完整讀完，KD與MobileNet原文沿用Compression2019完整閱讀紀錄。影片與PDF規則、原始optimizer綁定、實際DW/PW結構及量化容器均回到來源逐項對照。

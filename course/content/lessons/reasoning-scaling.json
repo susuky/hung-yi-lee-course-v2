@@ -1,0 +1,434 @@
+{
+  "id": "reasoning-scaling",
+  "title": "多抽、評分、搜尋：推理算力該花在哪裡？",
+  "topic": "模型訓練與調整",
+  "summary": "從候選覆蓋率與答案選擇一路算到 PRM、beam、MCTS 和推論成本，實際執行三類答案枚舉與固定預算配置。",
+  "level": "進階",
+  "minutes": 90,
+  "order": 38,
+  "keywords": [
+    "test-time compute",
+    "reasoning",
+    "chain of thought",
+    "self-consistency",
+    "best-of-n",
+    "weighted voting",
+    "outcome reward model",
+    "process reward model",
+    "PRM",
+    "beam search",
+    "DVTS",
+    "MCTS",
+    "compute-optimal",
+    "推理預算"
+  ],
+  "prerequisites": [
+    "transformer-generation",
+    "evaluation-agent"
+  ],
+  "routes": [
+    "coding-agent",
+    "local-llm",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "sources": [
+    {
+      "id": "bJFtcwLSNxI",
+      "title": "2025 會進行深度思考的大型語言模型",
+      "url": "https://www.youtube.com/watch?v=bJFtcwLSNxI",
+      "year": 2025,
+      "kind": "video",
+      "read": "課程字幕，0–78:28.76；本篇採用推論策略、搜尋與長度段落；已完整對照官方 PPTX 投影片文字、公式與講者備註。"
+    },
+    {
+      "id": "ml2025-reasoning",
+      "title": "Reasoning 原投影片",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2025-course-data/reasoning.pdf",
+      "year": 2025,
+      "kind": "slides",
+      "pdf": "sources/pdf/ml2025-reasoning.pdf",
+      "read": "61 頁文字；以全片課程字幕與實際原片畫面對照本篇選用的圖表。"
+    },
+    {
+      "id": "ml2025-reason-shorter",
+      "title": "別讓推理模型想太多",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2025-course-data/reason_shorter.pdf",
+      "year": 2025,
+      "kind": "slides",
+      "pdf": "sources/pdf/ml2025-reason-shorter.pdf",
+      "read": "18 頁文字，用於長度、預算與配對評估；對應的另一支影片保留原本閱讀狀態。"
+    },
+    {
+      "id": "reasoning-cot-decoding",
+      "title": "Chain-of-Thought Reasoning Without Prompting, v1",
+      "url": "https://arxiv.org/abs/2402.10200v1",
+      "year": 2024,
+      "kind": "paper",
+      "pdf": "sources/papers/reasoning-2402.10200v1.pdf",
+      "read": "閱讀 PDF 第 3–6 頁，對照首 token top-k 分支、其餘 greedy、答案位置的 top-1/top-2 margin 與答案聚合。"
+    },
+    {
+      "id": "reasoning-math-shepherd",
+      "title": "Math-Shepherd, v1",
+      "url": "https://arxiv.org/html/2312.08935v1",
+      "year": 2023,
+      "kind": "paper",
+      "pdf": "sources/papers/reasoning-2312.08935v1.pdf",
+      "read": "HTML §3 方法與 §4 實驗設定起始，對照 soft/hard estimation、8 次 rollout、最小步驟分數與加權答案投票。"
+    },
+    {
+      "id": "reasoning-hf-ttc",
+      "title": "Scaling test-time compute — Hugging Face H4",
+      "url": "https://huggingface.co/spaces/HuggingFaceH4/blogpost-scaling-test-time-compute",
+      "year": 2024,
+      "kind": "article",
+      "read": "官方實驗文章與嵌入頁 220 行，對照 1B 生成器、8B PRM、MATH-500、五個 seeds、last reduction、beam/DVTS 和難度分配。"
+    },
+    {
+      "id": "reasoning-compute-optimal",
+      "title": "Scaling LLM Test-Time Compute Optimally, v1",
+      "url": "https://arxiv.org/abs/2408.03314v1",
+      "year": 2024,
+      "kind": "paper",
+      "pdf": "sources/papers/reasoning-2408.03314v1.pdf",
+      "read": "PDF 第 3–6 頁，另讀 HTML 摘要與 §2；對照策略選擇、五個難度區間、2,048 次 oracle 抽樣與兩折交叉驗證。"
+    },
+    {
+      "id": "reasoning-monkeys",
+      "title": "Large Language Monkeys, v1",
+      "url": "https://arxiv.org/abs/2407.21787v1",
+      "year": 2024,
+      "kind": "paper",
+      "pdf": "sources/papers/reasoning-2407.21787v1.pdf",
+      "read": "閱讀原論文 HTML introduction、§2 與 §2.1，對照多次抽樣覆蓋率與最後答案選擇的差距。"
+    },
+    {
+      "id": "reasoning-rstar",
+      "title": "rStar-Math, v1",
+      "url": "https://arxiv.org/abs/2501.04519v1",
+      "year": 2025,
+      "kind": "paper",
+      "pdf": "sources/papers/reasoning-2501.04519v1.pdf",
+      "read": "PDF 第 3–6 頁，對照 MCTS、policy SFT 與 PPM pairwise training；細節接下一篇推理訓練。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "budget",
+      "title": "一題要花多少計算，先看錢花在哪裡",
+      "html": "<p>同樣問 \\(123\\times456\\)，模型可以立刻給答案，也可以拆成三個乘法、再算一次、換個方法核對。另一種做法是同時產生 16 份解答，交給評分器選一份。這些方法都增加了測試時的計算量，增加的位置卻不同：有的延長一條回答，有的增加候選數，有的多跑一個評分模型。</p><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-000298.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-000298.webp\" alt=\"輸出思考過程中的檢查、探索與規劃\" loading=\"lazy\"></a><figcaption>課堂把中間行為分成檢查、探索與規劃。這些動作會增加生成步數；這篇接著計算它們何時能提高最後交出的答案品質。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=298s\">原片 4:58</a></figcaption></figure><p>先為一個請求訂三個量：生成多少新 token、評分器讀過多少 token、最長要依序等幾輪。前兩項關係到總算量，第三項關係到延遲。若有足夠硬體，16 條候選可以平行產生；一條回答改寫 16 次，後一次必須等前一次完成。</p><p>本篇沿著「產生候選 → 選答案 → 檢查中途步驟 → 分配預算」往下走。模型參數先固定；怎麼把這些行為練進參數，接著看 <a href=\"#/lesson/reasoning-training\">推理訓練</a>。</p><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-000530.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-000530.webp\" alt=\"棋盤遊戲中訓練計算與測試時計算的等 Elo 曲線\" loading=\"lazy\"></a><figcaption>橫軸是訓練計算量，縱軸是測試時計算量；同色線比較接近的 Elo 表現。這張棋盤遊戲實驗顯示兩種計算可以交換一部分工作，交換比例取決於模型、任務與搜尋設定。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=530s\">原片 8:50</a></figcaption></figure>",
+      "kicker": ""
+    },
+    {
+      "id": "prompt-cot",
+      "title": "先給解題形式，讓下一個 token 有可接續的線索",
+      "html": "<figure><a href=\"assets/frames/bJFtcwLSNxI/frame-000695.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-000695.webp\" alt=\"Few-shot 與 zero-shot 思維鏈的球數例子\" loading=\"lazy\"></a><figcaption>Few-shot 在題目前放一份示範；zero-shot 用指令請模型逐步解答。圖中的新題是 16 顆球取兩次一半，因此是 4 顆藍色高爾夫球。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=695s\">原片 11:35</a></figcaption></figure><p>這裡的作用很具體。模型先輸出「高爾夫球有 \\(16/2=8\\) 顆」，後續 token 就能接著處理「其中一半是藍色，\\(8/2=4\\)」。生成的中間文字也成了後續輸入。</p><p>Few-shot CoT 把「題目、步驟、答案」示範放進 prompt；zero-shot CoT 則直接要求逐步處理。課堂後面稱為 <em>Supervised CoT</em> 的範例，是把規劃、分解、驗算與輸出標記寫進長 prompt。這個示範使用時沒有更新權重。</p><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-000800.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-000800.webp\" alt=\"要求規劃與驗算的完整 prompt，題目是123乘456\" loading=\"lazy\"></a><figcaption>這裡的 supervised 指提示中更細的引導。訓練時以示範計算 loss、更新參數的 SFT，會在下一篇另外展開。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=800s\">原片 13:20</a></figcaption></figure><p>試這類提示時，可以先讓模型把答案放進 <code>&lt;answer&gt;…&lt;/answer&gt;</code>，讓後面的答案抽取有固定位置。步驟的用途則由任務決定：算術需要每步數值，程式需要可執行的修改，資料分析需要能重算的輸入與公式。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "verification-arithmetic",
+      "title": "一次驗算，要真的排除一種錯法",
+      "html": "<figure><a href=\"assets/frames/bJFtcwLSNxI/frame-000975.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-000975.webp\" alt=\"乘法算對，但估計上界與下界的標記方向錯誤\" loading=\"lazy\"></a><figcaption>原圖乘積 56,088 正確；標為上界的 55,200 小於真值，標為下界的 56,250 大於真值。兩個因數一增一減，乘積往哪邊移動要另外證明。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=975s\">原片 16:15</a></figcaption></figure><p>原片的拆解是：</p><p>\\[123\\times456=123\\times400+123\\times50+123\\times6=49{,}200+6{,}150+738=56{,}088.\\]</p><p>若要做上下界檢查，對正數最直接的方法是把兩個因數一起向下或一起向上取整：</p><p>\\[120\\times450=54{,}000\\le123\\times456\\le130\\times460=59{,}800.\\]</p><p>因此 56,088 通過這個範圍檢查。範圍檢查能抓出多一位零之類的大錯；要抓加法算錯，可再換成 \\(456(100+20+3)=45{,}600+9{,}120+1{,}368\\)。兩條分解都能用附檔程式重算。</p><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-004596.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-004596.webp\" alt=\"把兩個乘數向下取整得到54000，並交換乘數重算\" loading=\"lazy\"></a><figcaption>這次 \\(120\\times450=54{,}000\\) 的方向成立，後面再按 \\(456\\times123\\) 計算。讀驗算時，找的是新增了哪個可檢查條件。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=4596s\">原片 76:36</a></figcaption></figure><p>這個例子也會用在評分器的設計：只核對最後的 56,088，會接受第一張圖；若任務要求正確的界限證明，評分規則就要另外檢查不等式方向。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "many-samples",
+      "title": "多抽幾次，先增加候選中出現正解的機會",
+      "html": "<figure><a href=\"assets/frames/bJFtcwLSNxI/frame-001225.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-001225.webp\" alt=\"大量獨立抽樣時，至少一個候選正確的比例隨樣本數提高\" loading=\"lazy\"></a><figcaption>圖的縱軸是 oracle verifier 下的 coverage／pass@k，表示候選集合裡至少有一次正確。橫軸是每題抽樣次數，從 1 到 10,000。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=1225s\">原片 20:25</a></figcaption></figure><p>假設第 \\(i\\) 題每次獨立生成的成功率固定為 \\(p_i\\)，抽 \\(N\\) 次都錯的機率是 \\((1-p_i)^N\\)，所以：</p><p>\\[P(\\text{至少一次正確}\\mid i,N)=1-(1-p_i)^N.\\]</p><p>單次成功率 40%，抽 4 次就有 \\(1-0.6^4=87.04\\%\\) 的機會在候選中找到正解。抽 16 次是 99.9718%。接下來的選擇機制，負責從這批候選交出最後一個答案。</p><p>多題評估要先逐題計算，再平均。若兩題的單次成功率是 90% 與 10%，各抽兩次，coverage 平均是 \\((0.99+0.19)/2=59\\%\\)。先把成功率平均成 50%，再代入公式會得到 75%；它描述的是兩題都同樣有 50% 成功率的另一個設定。</p><p><a href=\"sources/papers/reasoning-2407.21787v1.pdf#page=3\">Large Language Monkeys 的實驗</a>也把 coverage 與選擇後結果分列。當候選數增加，真正影響使用者結果的下一步是：哪個規則能把正確候選挑出來？</p>",
+      "kicker": ""
+    },
+    {
+      "id": "answer-normalization",
+      "title": "投票之前，先把同一答案合併",
+      "html": "<figure><a href=\"assets/frames/bJFtcwLSNxI/frame-001398.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-001398.webp\" alt=\"候選回答經由多數決或信心分數選擇，答案使用固定標記\" loading=\"lazy\"></a><figcaption>標記能指出答案在哪裡；投票時還要決定哪些寫法算同一個答案。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=1398s\">原片 23:18</a></figcaption></figure><p>假設五份回答依序是 <code>0.5、1/2、2/4、0.4、0.4</code>。直接比字串，<code>0.4</code> 有兩票，其他各一票；先約分並把有限小數轉成精確分數，\\(1/2\\) 其實有三票，\\(2/5\\) 有兩票。</p><p>附檔的 <code>normalize_rational_answer</code> 只接受一個答案欄位，內容限整數、分數或有限小數，再交給 Python 的 <code>Fraction</code>。缺答案、同時有兩個答案欄位、分母為零，都會得到明確的解析失敗。</p><pre><code>from experiments.reasoning_scaling_examples import normalize_rational_answer\n\ntexts = [\"&lt;answer&gt;0.5&lt;/answer&gt;\",\n         \"&lt;answer&gt;2/4&lt;/answer&gt;\"]\nprint([normalize_rational_answer(x) for x in texts])\n# ['1/2', '1/2']</code></pre><p>題目若允許單位、集合或等價代數式，就要換成對應的正規化規則。例如 \\(0.5\\) 公尺與 50 公分要先換單位，集合則要處理元素順序。正規化規則也一起固定，前後兩版模型的投票才有相同標準。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "plurality",
+      "title": "正解有最多票，單次正確率可以低於一半",
+      "html": "<p>Self-consistency 常叫 majority vote；多類答案時，實作通常是挑「票最多」的答案。關鍵條件是正解要比每一個競爭答案更常出現。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"兩種答案分布的投票結果\"><table style=\"min-width:680px\"><thead><tr><th>每次抽樣的答案分布</th><th>抽1次</th><th>抽64次後取最多票</th></tr></thead><tbody><tr><td>正解40%、錯A35%、錯B25%</td><td>40%</td><td>66.0596%</td></tr><tr><td>正解40%、錯A50%、錯B10%</td><td>40%</td><td>19.8893%</td></tr></tbody></table></div><p>兩列的單次正確率都一樣，但第二列有一個更常出現的錯誤答案；重複抽樣會讓這個優勢越來越明顯。第一列把錯誤分散在兩個答案上，正解雖然只有 40%，仍是最常出現的類別。</p><p>這張表來自三類獨立抽樣的精確枚舉。每種計數 \\((n_0,n_1,n_2)\\) 的機率是：</p><p>\\[P(n_0,n_1,n_2)=\\frac{N!}{n_0!n_1!n_2!}p_0^{n_0}p_1^{n_1}p_2^{n_2},\\qquad n_0+n_1+n_2=N.\\]</p><p>程式逐一加總，平手時在並列答案中均勻抽選。模型若用 greedy decoding 重複同一回答，則沒有這個獨立抽樣設定；要測投票，先固定溫度與抽樣方式。</p><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-001499.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-001499.webp\" alt=\"HF測試中1B模型的多數決曲線逐漸上升\" loading=\"lazy\"></a><figcaption>這是 Llama 3.2 1B 在 MATH-500 的實際測試；藍線是投票後的正確率，虛線是單次 zero-shot CoT 對照。圖與上一張 coverage 使用不同的選擇條件。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=1499s\">原片 24:59</a></figcaption></figure>",
+      "kicker": ""
+    },
+    {
+      "id": "answer-confidence",
+      "title": "CoT decoding 的 confidence，算的是答案位置的差距",
+      "html": "<p>課堂另一種選法是看 confidence。<a href=\"sources/papers/reasoning-2402.10200v1.pdf#page=3\">CoT decoding §2</a>先在第一個生成位置保留多個候選 token，接著各自 greedy 續寫。它用答案 token 位置上，第一名與第二名機率的差距來評分：</p><p>\\[\\Delta(y)=\\frac1{|A_y|}\\sum_{t\\in A_y}\\left[p_\\theta(v^{(1)}_t\\mid x,y_{&lt;t})-p_\\theta(v^{(2)}_t\\mid x,y_{&lt;t})\\right].\\]</p><p>\\(A_y\\) 是從這條回答抽出的答案位置，\\(v^{(1)}_t,v^{(2)}_t\\) 是該位置最有可能的兩個 token。計分用原始回答生成時的條件機率。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"答案信心分數的兩種例子\"><table style=\"min-width:700px\"><thead><tr><th>兩個答案位置都採相同分布</th><th>最高機率</th><th>第二高機率</th><th>平均margin</th><th>兩位置乘積</th></tr></thead><tbody><tr><td>A：(.60,.35,.05)</td><td>.60</td><td>.35</td><td>.25</td><td>.36</td></tr><tr><td>B：(.55,.10,.10,.10,.10,.05)</td><td>.55</td><td>.10</td><td>.45</td><td>.3025</td></tr></tbody></table></div><p>A 的最高 token 機率與整個答案的機率乘積較高；B 的競爭者較弱，因此 margin 較高。照這個原法的分數，B 會排在 A 前面。若數條路徑得到同一個答案，還能把它們的 \\(\\Delta\\) 加總成該答案的票重。</p><p>做自己的比較時，把「最高機率、整段機率、margin、另一個模型給的分數」各自寫出計算式；選擇規則改了，排名也可能跟著改。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "verifier",
+      "title": "Best-of-N：生成者提供候選，評分者決定交哪一個",
+      "html": "<p>若答案很多樣，直接投票可能把票分散到好幾種正確寫法。另一條路是為每份回答算一個分數。記題目為 \\(x\\)，第 \\(i\\) 份完整回答為 \\(y^{(i)}\\)，評分模型為 \\(s_\\phi(x,y)\\)。Best-of-N 交出：</p><p>\\[\\hat y=y^{(i^*)},\\qquad i^*=\\arg\\max_{1\\le i\\le N}s_\\phi(x,y^{(i)}).\\]</p><p>課堂圖有三份答案，分數分別為 0.1、0.9、0.2，於是選第二份。這裡要讀取題目、推理過程與最終答案，才能判斷它解的是不是這一道題。</p><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-001585.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-001585.webp\" alt=\"三份候選回答經 verifier 評為 0.1、0.9、0.2，選最高分候選\" loading=\"lazy\"></a><figcaption>候選的生成與評分是兩次計算。把 N 從 3 提高到 30，除了多寫 27 份答案，還多了 27 次評分。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=1585s\">原片 26:25</a></figcaption></figure><p>程式題可以直接跑測試，數學題可以用答案檢查器、符號運算或另一個模型評分。若評分目標是「最終答案正確」，這個模型稱為 outcome reward model，簡稱 ORM。做實驗時同列候選覆蓋率、最後選中率、評分成本：覆蓋率高而選中率低，就先改答案解析與排序；覆蓋率低時，再增加有效候選或改善生成策略。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "train-verifier",
+      "title": "驗證器的標籤，從有答案的訓練題開始",
+      "html": "<p>假設訓練題有標準答案，先讓模型為每題生成多份完整解法，將最終答案解析成同一格式。答對標 \\(y=1\\)，答錯標 \\(y=0\\)。評分器讀入題目與候選，輸出 logit \\(z_\\phi\\)，再經 sigmoid 得到 \\(s_\\phi=\\sigma(z_\\phi)=1/(1+e^{-z_\\phi})\\)。二元交叉熵是：</p><p>\\[\\ell=-y\\log s_\\phi-(1-y)\\log(1-s_\\phi),\\qquad \\frac{\\partial\\ell}{\\partial z_\\phi}=s_\\phi-y.\\]</p><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-001667.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-001667.webp\" alt=\"用已知標準答案把候選解法分為正確與錯誤，訓練驗證器\" loading=\"lazy\"></a><figcaption>標準答案用來產生訓練標籤；部署時，驗證器收到的是新題目與候選回答。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=1667s\">原片 27:47</a></figcaption></figure><p>若一份正確回答目前只得 0.3，梯度是 \\(0.3-1=-0.7\\)，梯度下降會提高它的 logit；一份錯誤回答得 0.8，梯度是 \\(0.8-0=0.8\\)，更新會壓低它。這樣就能把「哪種回答值得選」變成可學習的排序訊號。</p><p>驗證資料也要包含容易混淆的組合：正確但簡短、步驟流暢卻有算錯、最後答案碰巧對但中間式子不成立。最後一類在 outcome 標籤下仍會是正例；若任務要求每個步驟都成立，下一節的過程標籤便會改變學習目標。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "bestofn-failure",
+      "title": "抽得更多，最高分選擇反而可能更差",
+      "html": "<p>現在把選擇規則放進一個能完整枚舉的模型。每次獨立抽樣只會得到三類答案；同類答案的分數固定，票數相同時均勻抽選：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"三類候選及評分\"><table style=\"min-width:700px\"><thead><tr><th>答案類別</th><th>單次機率</th><th>驗證器分數</th><th>是否正確</th></tr></thead><tbody><tr><td>A</td><td>0.4</td><td>0.8</td><td>是</td></tr><tr><td>B</td><td>0.5</td><td>0.6</td><td>否</td></tr><tr><td>C</td><td>0.1</td><td>0.95</td><td>否</td></tr></tbody></table></div><p>C 不常出現，卻總能拿最高分。N 越大，抽到 C 的機會越高。最高分規則選中 A，恰好要求「沒有 C，而且至少一個 A」，所以：</p><p>\\[P(\\text{最高分選對})=0.9^N-0.5^N.\\]</p><p>另一種選法是先把同答案的分數相加，再選總分最大的答案。本例三類總分為 \\(0.8n_A,0.6n_B,0.95n_C\\)。這稱為 weighted voting；同一種答案的多份支持可以累積起來。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"三類模型的候選數與選擇正確率\"><table style=\"min-width:700px\"><thead><tr><th>N</th><th>候選中有正解</th><th>最多票選中</th><th>加權投票選中</th><th>最高單筆分數選中</th></tr></thead><tbody><tr><td>1</td><td>40.00%</td><td>40.00%</td><td>40.00%</td><td>40.00%</td></tr><tr><td>4</td><td>87.04%</td><td>40.00%</td><td>51.52%</td><td>59.36%</td></tr><tr><td>16</td><td>99.9718%</td><td>33.57%</td><td>54.55%</td><td>18.53%</td></tr><tr><td>64</td><td>約 100%</td><td>19.89%</td><td>59.47%</td><td>0.1179%</td></tr></tbody></table></div><figure><a href=\"assets/experiments/reasoning-scaling/candidate-selection.png\"><img src=\"assets/experiments/reasoning-scaling/candidate-selection.png\" alt=\"候選覆蓋率隨 N 上升，但最高分規則在高 N 時降到接近零，加權投票約為六成\" loading=\"lazy\"></a><figcaption>本篇對所有三類候選計數做精確多項分布加總。候選增加後，生成機會和選擇偏好同時被放大：A 幾乎一定出現，C 也幾乎一定出現。</figcaption></figure><p>這組數字很適合拿來診斷系統：若更多候選主要增加「看起來很有把握的錯解」，就應把這類錯解加入驗證器訓練與驗證集，或改用能累積多份支持的選擇規則。本例 weighted voting 的結果取決於指定的三個分數；改分數後，可以用附錄程式重算整條曲線。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "parallel-sequential",
+      "title": "六次生成，要怎麼分成探索與修改？",
+      "html": "<p>平行抽樣的每一份回答，都從同一題重新開始。循序修改則把前一版與回饋加入下一次輸入。假設總共有六次生成，可以全部獨立抽樣，也可以分成三條分支，每條做一次初稿、一次修改。</p><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-001735.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-001735.webp\" alt=\"平行生成與循序修改組合成多條解題分支\" loading=\"lazy\"></a><figcaption>三條分支先探索不同起點，再讓每條路徑讀取自己的回饋。若六次生成的輸入長度不同，還要把累積的 context 算進總成本。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=1735s\">原片 28:55</a></figcaption></figure><p>修改流程的第二份回答依賴第一份，成功機率應以條件式描述。例如第一稿正確率為 0.6；在正確稿上修改後保留正確的機率為 0.95，在錯稿上修復的機率為 0.4，則修改後正確率為 \\(0.6(0.95)+0.4(0.4)=0.73\\)。這裡用到的是「保留」與「修復」兩種轉移；前面的 \\(1-(1-p)^N\\) 則適用於固定 p 的獨立抽樣。</p><p>若工具能指出確切的錯誤行或失敗測試，循序修改便有新的依據。若評語只說「請再想想」，可以直接看四格轉移：原本對／錯，修改後對／錯。完整的修正決策例子接在 <a href=\"#/lesson/self-correction\">自我修正講義</a>。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "step",
+      "title": "每一步都評分，就能提早改換路徑",
+      "html": "<p>完整答案的評分要等整條推理寫完。若第一步就選錯變數或算錯乘法，後面可能白花很多 token。Process reward model，簡稱 PRM，改為讀取題目與目前前綴 \\(y_{\\le t}\\)，在第 t 步結束時給分。</p><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-001849.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-001849.webp\" alt=\"乘法推理在每個中間步驟接受評估\" loading=\"lazy\"></a><figcaption>逐步檢查時，輸入保留先前所有步驟，才能判斷這一步接得是否合理。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=1849s\">原片 30:49</a></figcaption></figure><p>實作上要先約定「一步」的邊界，例如換行、特定分隔符號或一次工具呼叫。生成器寫到邊界便暫停，PRM 評分，再由搜尋程序決定繼續哪幾條前綴。模型一次生成多少 token，也因此成了搜尋粒度的一部分。</p><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-001970.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-001970.webp\" alt=\"完整算式被分成數個有評分標記的步驟\" loading=\"lazy\"></a><figcaption>一串分數對應一串前綴。要把它們合成整條路徑的分數，接下來還得指定取最小值、連乘或最後一個值。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=1970s\">原片 32:50</a></figcaption></figure><p>過程標籤可以由人逐步判斷，也可以用後續完成率自動估計。這兩種標籤會讓分數回答不同問題；下一段直接算課堂採用的完成率標籤。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "process-labels",
+      "title": "從同一前綴再試三次，得到 2/3 與 1/3",
+      "html": "<p>固定一個題目與推理前綴，讓後續生成策略 \\(\\pi\\) 從這裡繼續完成 K 次，利用標準答案檢查每次結果。估計值是：</p><p>\\[\\hat v_\\pi(x,y_{\\le t})=\\frac1K\\sum_{k=1}^K\\mathbf1[\\text{第 k 次完成的最終答案正確}].\\]</p><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-002069.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-002069.webp\" alt=\"同一個推理前綴往後完成三次，其中兩次成功\" loading=\"lazy\"></a><figcaption>這個前綴的 soft label 是 2/3。產生標籤的成本包括三份完整後續回答。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=2069s\">原片 34:29</a></figcaption></figure><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-002108.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-002108.webp\" alt=\"兩個前綴的完成率分別為三分之二與三分之一\" loading=\"lazy\"></a><figcaption>後續模型、解碼方式與停止條件固定，才能把兩個完成率放在同一個標準下比較。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=2108s\">原片 35:08</a></figcaption></figure><p>本篇實驗把兩個前綴的完成答案分別設為 \\([20,20,9]\\) 與 \\([20,24,24]\\)，標準答案都是 20。兩個標籤 \\(q_1=2/3,q_2=1/3\\)，PRM 起初都預測 0.5。用兩個樣本的交叉熵<strong>相加</strong>：</p><p>\\[L=-\\sum_{i=1}^2[q_i\\log p_i+(1-q_i)\\log(1-p_i)],\\qquad \\frac{\\partial L}{\\partial z_i}=p_i-q_i.\\]</p><p>因此起始梯度是 \\((-1/6,+1/6)\\)。學習率 1 更新後，兩個 logits 變成 \\((1/6,-1/6)\\)，機率約為 \\((0.541570,0.458430)\\)。讀者可以從這一步看出：相同的 0.5 預測，會被兩種完成率往相反方向推。</p><p><a href=\"sources/papers/reasoning-2312.08935v1.pdf#page=3\">Math-Shepherd 的 §3</a>同時討論 soft estimation 與 hard estimation。原文實驗的 hard estimation 使用 8 次後續生成，只要至少一次答對便標 1。若把本篇的兩組三次完成改採這條規則，兩組都會標 1；課堂圖與上方數值則保留 2/3、1/3 的差別。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "local-correctness",
+      "title": "完成率分數，跟著後續策略一起變",
+      "html": "<p>考慮目標 \\((2+3)\\times4=20\\)。某前綴寫「2+3=5」，算式完全成立，但接下來的模型有 25% 機率算出 20、75% 機率走錯到 9。這個前綴的完成率便是 0.25。</p><p>另一前綴先寫「2+3=6」，後續模型卻很擅長抓這種錯：80% 機率先明確撤回錯式，再改算 5×4=20；20% 機率沿用 6×4=24。它的完成率是 0.8。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"局部算式與後續完成率\"><table style=\"min-width:700px\"><thead><tr><th>前綴</th><th>這一步的算式</th><th>後續完成方式</th><th>最後答對機率</th></tr></thead><tbody><tr><td>2+3=5</td><td>成立</td><td>20 或 9</td><td>0.25</td></tr><tr><td>2+3=6</td><td>不成立</td><td>撤回並改算 20，或沿用得到 24</td><td>0.8</td></tr></tbody></table></div><p>如果 PRM 的訓練標籤來自後續完成率，0.8 分就表示「這個後續策略有較高機率完成」。若需要攔下當下的算術錯誤，則另外檢查這一步的等式。把這兩個目標寫成不同欄位後，就能同時評估路徑價值與局部正確性。</p><p>這也解釋了為何更新生成器後，要重看 PRM 的效果：同一前綴交給另一個會回頭修正的模型，後續成功率就可能改變。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "score-reduction",
+      "title": "三個步驟分數，要怎麼合成一個路徑分數？",
+      "html": "<p>假設三條解法各有三個分數。取最小值會看最弱的一步，連乘會累積每一步的折減，取最後一個值則直接使用完整前綴的最終評估。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"過程分數的三種聚合規則\"><table style=\"min-width:700px\"><thead><tr><th>路徑</th><th>三個步驟分數</th><th>最小值</th><th>連乘</th><th>最後一個</th></tr></thead><tbody><tr><td>A</td><td>0.9、0.9、0.6</td><td>0.6</td><td>0.486</td><td>0.6</td></tr><tr><td>B</td><td>0.65、0.65、0.65</td><td>0.65</td><td>0.274625</td><td>0.65</td></tr><tr><td>C</td><td>0.99、0.4、0.9</td><td>0.4</td><td>0.3564</td><td>0.9</td></tr><tr><td>各規則選中的路徑</td><td>—</td><td>B</td><td>A</td><td>C</td></tr></tbody></table></div><p>同一批分數會選出三條不同路徑。連乘尤其會隨步數增加而縮小；例如每步都是 0.9，三步是 0.729，十步是約 0.349。比較不同長度的解法時，先決定這種長度效應是否符合評分目標。</p><p>要把連乘解讀為「所有步驟皆正確的機率」，每一項必須對應合適的條件機率；若 PRM 已在每個前綴評估最終成功率，直接相乘便是在另外設計一個排序分數。本課後面引用的 Hugging Face 實驗採最後一步分數，再依最終答案累積加權票；Math-Shepherd 的實驗採最小步驟分數。照著論文重做時，這個 reduction 設定也要一起對上。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "search",
+      "title": "Beam search：擴展、評分，再留下固定條數",
+      "html": "<p>在完整生成之後才挑選，錯誤路徑已經用掉整份答案的成本。逐步搜尋改成每輪生成下一步，用 PRM 評分，再只留下 K 條前綴。K 稱為 beam width。</p><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-002193.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-002193.webp\" alt=\"第一輪三個前綴評分後保留其中兩個\" loading=\"lazy\"></a><figcaption>先比較同一輪、相同完成狀態的候選，再把保留前綴送進下一輪生成。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=2193s\">原片 36:33</a></figcaption></figure><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-002243.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-002243.webp\" alt=\"保留的兩個父節點各自展開下一批子節點\" loading=\"lazy\"></a><figcaption>每輪都要算新增節點的生成與評分。若每個父節點展開 M 個子節點，一輪就會得到 K×M 個新候選。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=2243s\">原片 37:23</a></figcaption></figure><p>例如 K=2、每個父節點各生三個子節點：先得到六條更長的前綴，評分後全體排序，再保留兩條。停止條件可以是完整答案、步數上限或總預算用盡。若有候選已完成，就把它放進完成集合，接下來如何分配未完成分支的預算也要固定下來。</p><p>這裡的排序依據是過程評分器。一般文字解碼裡按模型序列機率排序的 beam search，可以沿用相似的擴展骨架；排序函數換了，保留下來的路徑也會跟著變。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "preserve-diversity",
+      "title": "兩條 beam，可能很快擠進同一條解法",
+      "html": "<p>用一棵小樹看全域排序的代價。第一輪 A、B、C 的分數為 0.9、0.8、0.7，兩種搜尋都先留下 A、B。第二輪：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"小型搜尋樹的前綴與末端分數\"><table style=\"min-width:700px\"><thead><tr><th>父前綴</th><th>子前綴</th><th>目前分數</th><th>走到末端後的分數與答案</th></tr></thead><tbody><tr><td>A</td><td>A1</td><td>0.95</td><td>0.10，答案 18</td></tr><tr><td>A</td><td>A2</td><td>0.94</td><td>0.20，答案 19</td></tr><tr><td>B</td><td>B1</td><td>0.85</td><td>0.99，答案 20，正確</td></tr><tr><td>B</td><td>B2</td><td>0.60</td><td>0.10，答案 21</td></tr></tbody></table></div><p>全域 beam width=2 會留下 A1、A2，最後只能在 18、19 之間選。另一個規則是讓兩個父分支各保留一個子節點：A 留 A1，B 留 B1；到末端後便選出 B1 的正確答案 20。</p><p>兩種搜尋各生成／評分 \\(3+4+2=9\\) 個節點，差別在第二輪保留哪些分支。完整預設樹連根共有 16 個節點，實際搜尋只走其中一部分。這裡故意讓中途 PRM 低估 B1，展示保留不同起點的價值。</p><p>Diverse verifier tree search（DVTS）沿著相近想法，把預算分成多棵獨立子樹，各自保留自己的好路徑，最後再合併選答案。當多個高分前綴都來自同一種錯誤思路時，分開保留起點可以讓其他解法繼續走下去。若 PRM 已經很準，較集中的搜尋也可能更省；下一段的原始曲線會看到不同題目與預算下，排序確實會改變。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "mcts",
+      "title": "MCTS：用實際完成結果調整下一次探索的位置",
+      "html": "<p>課程再介紹 Monte Carlo tree search。它把一次搜尋分成四個動作：沿既有樹選路、擴展新節點、從該處試著完成、把這次完成的回饋沿祖先節點累積回去。</p><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-002379.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-002379.webp\" alt=\"MCTS 的 selection、expansion、simulation、backpropagation，以及節點成功次數與訪問次數\" loading=\"lazy\"></a><figcaption>圖中一次失敗 rollout 的回饋是 0，因此成功數不增加、訪問數增加：根節點由 12/21 變成 12/22，走過的 7/10、5/6、3/3 也各增加一次分母。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=2379s\">原片 39:39</a></figcaption></figure><p>設某子節點累積回饋為 W，訪問次數為 n，父節點訪問次數為 \\(N_p\\)。一種常見的選路分數是：</p><p>\\[\\operatorname{UCT}=\\frac Wn+c\\sqrt{\\frac{\\log N_p}{n}}.\\]</p><p>左邊是目前平均回饋，右邊給較少探索的節點一個額外機會，c 控制探索強度。尚未訪問的節點要另外優先展開，避免直接把 n=0 代入。一次 rollout 回來後，走過的節點各做 \\(n\\leftarrow n+1\\)、\\(W\\leftarrow W+r\\)。圖中的 backpropagation 指的就是這個沿樹回傳的統計更新。</p><p>語言模型可以負責提出下一步，工具或答案檢查器提供末端回饋，PRM 再協助估計尚未走完的前綴。<a href=\"#/lesson/reasoning-training?section=rstar-policy-and-ppm\">下一篇的 rStar-Math</a>會把搜尋得到的好路徑和好／壞步驟配對，分別拿去訓練生成器與過程評分器。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "published-curves",
+      "title": "原課程的四條曲線，生成器與評分器都要看",
+      "html": "<p>課程引用 Hugging Face 的實作：用 Llama-3.2-1B-Instruct 生成，搭配 RLHFlow 的 Llama-3.1-8B PRM，在 MATH-500 上比較 majority voting、weighted best-of-N、beam search 與 DVTS。生成溫度 0.8，實驗重複五個 seeds，候選預算從 1 往上增加。</p><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-002296.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-002296.webp\" alt=\"MATH-500 上多數決、加權 best-of-N、beam search 與 DVTS 的準確率曲線\" loading=\"lazy\"></a><figcaption>曲線的橫軸是設定的生成預算。1B 指生成器，逐步評分另用了 8B PRM；比較成本時要把兩個模型的工作量都算進去。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=2296s\">原片 38:16</a></figcaption></figure><p>原實作先正規化數學答案；weighted best-of-N 以最後一步 PRM 分數為整段分數，再對同答案的分數求和。Beam search 每輪用 PRM 挑前綴，DVTS 則保留多個獨立子樹。這些選項與前面的玩具例子一一對應，只是現在前綴、答案與分數都來自真模型。</p><p>讀曲線時可以先問三件事：在你能負擔的預算區間，哪條線較高；增加預算後是否仍有收益；評分器比生成器大多少。<a href=\"https://huggingface.co/spaces/HuggingFaceH4/blogpost-scaling-test-time-compute\">官方實驗說明</a>也提供模型、聊天模板與解碼設定，重做時要一起沿用。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "scorer-cost",
+      "title": "1B 生成器搭 8B 評分器，成本重心會移到哪裡？",
+      "html": "<p>用一個簡化的 dense 模型估算：每個 token 位置的主要權重運算約 \\(2P\\) FLOPs，P 是參數量。設定 1B 生成器、8B 因果評分器，題目 200 tokens，每份候選再生 500 tokens，共 16 份。生成器共用題目 KV cache，所以位置數是 \\(200+16\\times500=8{,}200\\)。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"生成與評分的 dense 運算估計\"><table style=\"min-width:700px\"><thead><tr><th>工作</th><th>計算位置數</th><th>以 2P 估計的 FLOPs</th></tr></thead><tbody><tr><td>1B 生成器，共用題目 cache</td><td>8,200</td><td>16.4×10¹²</td></tr><tr><td>8B 評分器，每份重讀題目</td><td>16×(200+500)=11,200</td><td>179.2×10¹²</td></tr><tr><td>8B 評分器，共用題目 cache</td><td>8,200</td><td>131.2×10¹²</td></tr></tbody></table></div><p>評分器重讀題目時，占兩者總估計算量的 \\(179.2/(179.2+16.4)=91.62\\%\\)；若能共用題目 cache，比例仍是 \\(131.2/(131.2+16.4)=88.89\\%\\)。因此「用較小生成器多試幾次」的配置，可能把大部分運算移到評分器。</p><p>這個 cache 例子使用可重用共同 prompt KV 的<strong>因果評分器</strong>。每份候選仍有自己的 500 個後續位置；若評分架構會讓前面的表示看見整份候選，就要按其實際計算圖重算。</p><p>2P 估算抓的是主要 dense 權重運算。要預測實際延遲，再量 prefill、decode、attention、batch 大小、KV 記憶體與裝置吞吐量。沿著 <a href=\"#/lesson/compression\">模型壓縮</a>和 <a href=\"#/lesson/fast-inference-workshop\">快速推論實作</a>的成本表，就能把算量、記憶體與時間放回同一個實驗紀錄。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "allocation",
+      "title": "六次機會分給兩題，平均分配未必最好",
+      "html": "<p>假設兩題 A、B 的候選都能用精確檢查器判斷，只要抽到一份正解便可交出。每題至少抽一次，總預算六次；單次成功率分別為 \\(p_A,p_B\\)。分配 \\(n_A+n_B=6\\) 時，答對題數的期望是：</p><p>\\[E[\\text{答對題數}]=[1-(1-p_A)^{n_A}]+[1-(1-p_B)^{n_B}].\\]</p><p>先在設計用的機率 \\((0.8,0.2)\\) 下枚舉五種配置，最佳是 A 抽 2 次、B 抽 4 次：\\(0.96+0.5904=1.5504\\)。各抽三次則是 \\(0.992+0.488=1.48\\)。A 原本就容易，第三次多給它的收益只有 0.032；把這次移給較難的 B，可增加 0.1024。</p><p>一般而言，一題已抽 n 次後，再抽一次的額外成功機率為：</p><p>\\[\\Delta(n)=p(1-p)^n.\\]</p><p>配置選好後固定使用 2+4，再換另一組評估機率 \\((0.75,0.15)\\)：期望為 \\(0.9375+0.47799375=1.41549375\\)；平均 3+3 得 1.37025。</p><figure><a href=\"assets/experiments/reasoning-scaling/budget-allocation.png\"><img src=\"assets/experiments/reasoning-scaling/budget-allocation.png\" alt=\"兩組已知成功機率下，六次抽樣的五種分配與期望答對題數\" loading=\"lazy\"></a><figcaption>五根配置從 A/B=1/5 排到 5/1。圖中兩組柱是直接代入機率的解析期望；2+4 先由設計組選定，再放到另一組機率評估。</figcaption></figure><p>這個例子讓「多給難題預算」有了明確判準：看的是下一份預算能增加多少成功機會。若某題極難到 p 接近零，繼續增加少量抽樣的收益也會很低；此時換模型、工具或解法，可能比沿用同一策略更有效。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "difficulty-adaptation",
+      "title": "實際系統怎麼知道哪一題值得多想？",
+      "html": "<p>上一節把成功率當成已知。真實部署要先取得難度訊號：題目特徵、初稿分數、幾次小預算試跑的結果，或已校準的 verifier。每種訊號都有取得成本。</p><p><a href=\"sources/papers/reasoning-2408.03314v1.pdf#page=3\">Compute-optimal test-time scaling 的 §§3–4</a>以特定的 PaLM-2-S* Codey 配置研究推理策略。它用每題 2,048 次抽樣估計 pass@1，分成五個難度區間，再用兩折交叉驗證：一折選該區間的策略，另一折評估。另有用模型評分估計難度的設定。</p><p>因此套到自己的工作時，可以先做一個較小的版本：在開發集決定哪些初稿分數值得加抽、哪些錯誤適合工具修正；凍結門檻後，才用測試集算整體成功率與總成本。若難度探測本身用了三份答案，就把這三份一併列入請求成本。原論文用 2,048 次抽樣建構 oracle 難度的成本，沒有放進後面策略曲線的推論預算。</p><p>部署時的停止規則也可以直接接在這裡：工具檢查已通過便交件；幾條獨立路徑已達成一致且驗證分數通過門檻便停止；剩餘預算不足以完成下一輪時，依預先固定的規則交出目前最佳候選。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "length",
+      "title": "長回答常出現在難題，先分開難度再看效果",
+      "html": "<p>課程最後回到 123×456：模型早已得到 56,088，後面還有拆項、交換乘數、估計範圍等多次驗算。新增步驟是否有用，可以直接檢查它是否修掉了錯誤、補上了不同的證據。</p><figure><a href=\"assets/frames/bJFtcwLSNxI/frame-004538.webp\"><img src=\"assets/frames/bJFtcwLSNxI/frame-004538.webp\" alt=\"模型在正確乘法答案之後繼續多次驗算，講者標示 verification\" loading=\"lazy\"></a><figcaption>多做一次與前面不同的檢查，可能抓到原來的方法漏掉的錯；反覆重複同一分解，則會增加等待時間與 token。 <a href=\"https://www.youtube.com/watch?v=bJFtcwLSNxI&amp;t=4538s\">原片 75:38</a></figcaption></figure><p>若把不同難度的題目混著看，「長度與正確率」甚至會得到相反的結論。這個計算表中，長回答在簡單題與難題內都比較準：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"難度混合造成的長度比較反轉\"><table style=\"min-width:700px\"><thead><tr><th>題目組</th><th>短回答</th><th>長回答</th></tr></thead><tbody><tr><td>簡單</td><td>90/100＝90%</td><td>19/20＝95%</td></tr><tr><td>困難</td><td>3/20＝15%</td><td>20/100＝20%</td></tr><tr><td>全部混合</td><td>93/120＝77.5%</td><td>39/120＝32.5%</td></tr></tbody></table></div><p>混合後長回答只有 32.5%，原因是長回答組裡的困難題較多。要研究增加推理預算的效果，就讓同一批題目各自接受短、中、長預算，保存每題成敗與截斷狀態，再比較變化。</p><p>想控制長度，也可以讓模型在達到預算後輸出答案，或訓練它使用較精簡的中間表示。補充投影片 <a href=\"sources/pdf/ml2025-reason-shorter.pdf\">〈別讓推理模型想太多〉</a>討論這些方向；本篇以每題固定預算的評估方法，判斷省下的 token 是否保住需要的品質。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "paired-budget",
+      "title": "多花十萬 tokens，淨增加幾題答對？",
+      "html": "<p>同一百題先用原預算回答，再讓每題多用 1,000 tokens。把結果配對後：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"增加推理預算後的配對成敗\"><table style=\"min-width:700px\"><thead><tr><th>原本狀態</th><th>加預算後答對</th><th>加預算後答錯</th></tr></thead><tbody><tr><td>原本答對</td><td>50</td><td>10</td></tr><tr><td>原本答錯</td><td>18</td><td>22</td></tr></tbody></table></div><p>原正確率為 \\((50+10)/100=60\\%\\)，新正確率為 \\((50+18)/100=68\\%\\)。修好的 18 題扣掉改錯的 10 題，淨增 8 題。額外使用 \\(100\\times1{,}000=100{,}000\\) tokens，平均每淨增一題正確需要 12,500 tokens。</p><p>這個表能直接幫你選下一步：若改錯的 10 題集中在「原答案已通過工具檢查」的情況，就可測試提早停止；若 22 題一直錯而且用滿預算，就檢查它們需要的新證據或工具；若 18 題多靠同一種驗算修好，可以把那個動作教給模型或流程。</p><p>最後把原模型、額外推論、較大模型各畫成成本—正確率上的一個點，再比較部署所需的延遲區間。對能平行的服務，同樣 token 數仍要另外量端到端時間。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "experiment",
+      "title": "把選擇規則換掉，重算整個流程",
+      "html": "<p>本篇完整範例在 <a href=\"experiments/reasoning_scaling_examples.py\">reasoning_scaling_examples.py</a>，保存的 <a href=\"experiments/output/reasoning-scaling/results.json\">實驗數值紀錄</a>包含候選枚舉、答案正規化、PRM 梯度、搜尋歷程、成本與難度混合例子。原設定跑完有 40 個檢查。</p><pre><code>python experiments/reasoning_scaling_examples.py</code></pre><p>想換候選分布與評分，另開一段程式呼叫函式；原重現程式保留已核對的設定：</p><pre><code>from experiments.reasoning_scaling_examples import (\n    evaluate_candidates, allocations, search_tree,\n)\n\nfor n in (1, 4, 16, 64):\n    print(evaluate_candidates(\n        n,\n        probabilities=(0.4, 0.35, 0.25),\n        scores=(0.8, 0.6, 0.95),\n    ))\n\nprint(allocations(6, (0.8, 0.2)))\nprint(search_tree(separate_subtrees=False))\nprint(search_tree(separate_subtrees=True))</code></pre><p>先改單一項最容易看出原因：把錯誤類 C 的分數從 0.95 降到 0.7，再看 highest-individual-score；把正解機率改成最高的類別，再看 plurality；最後比較保留不同子樹是否讓同一個 9 節點預算找到正解。</p><p>接著讀 <a href=\"#/lesson/reasoning-training\">〈把推理行為練進模型〉</a>：這次會把候選、錯誤、回饋與成功軌跡變成訓練資料，再用明確的 loss 和梯度，看模型的答案分布如何改變。</p>",
+      "kicker": ""
+    }
+  ],
+  "exercises": [
+    {
+      "question": "固定單次成功率 0.4，獨立抽樣 4 次，候選中至少有一份正解的機率是多少？",
+      "options": [
+        "0.4",
+        "0.8704",
+        "0.64",
+        "1.6"
+      ],
+      "answer": 1,
+      "explanation": "四次都失敗的機率為 \\(0.6^4=0.1296\\)，用 1 減去它得到 0.8704。最後交出的答案正確率還要依選擇規則計算。"
+    },
+    {
+      "question": "要為 \\(123\\times456\\) 給出成立的上下界，哪一組正確？",
+      "options": [
+        "下界 56,250，上界 55,200",
+        "下界 54,000，上界 55,200",
+        "下界 56,250，上界 59,800",
+        "下界 54,000，上界 59,800"
+      ],
+      "answer": 3,
+      "explanation": "用兩個都較小的正因數得到 \\(120\\times450=54{,}000\\)，兩個都較大的正因數得到 \\(130\\times460=59{,}800\\)。精確答案 56,088 在兩者之間。120×460 一小一大，需計算後才能知道方向；本例 55,200 低於答案。"
+    },
+    {
+      "question": "正解 A 的單次機率為 0.4，錯解 B、C 分別為 0.35、0.25。大量獨立抽樣做最多票選擇，什麼特性對 A 有利？",
+      "options": [
+        "A 是三類中機率最大的答案類別",
+        "A 的機率必須先超過 0.5 才有任何機會",
+        "三類必須分數一樣",
+        "每次抽樣都要重訓驗證器"
+      ],
+      "answer": 0,
+      "explanation": "最多票比較的是各答案類別的票數。A 雖低於一半，仍是單一最高機率類別；本篇精確枚舉 N=64 時，A 被選中的機率約 0.660596。"
+    },
+    {
+      "question": "三類機率為 \\((0.4,0.5,0.1)\\)，評分為 \\((0.8,0.6,0.95)\\)，只有第一類正確。最高單筆分數選對的機率為何？",
+      "options": [
+        "\\(1-0.6^N\\)",
+        "\\(0.4^N\\)",
+        "\\(0.9^N-0.5^N\\)",
+        "\\(0.95^N\\)"
+      ],
+      "answer": 2,
+      "explanation": "必須完全沒有最高分的錯類 C，機率為 \\(0.9^N\\)；再扣除全都是 B、完全沒有 A 的 \\(0.5^N\\)。因此候選數變大時，這個選擇規則反而越容易交出 C。"
+    },
+    {
+      "question": "兩份答案各有兩個位置。A 每個位置 top-1=0.6、top-2=0.35；B 每個位置 top-1=0.55、top-2=0.10。依 CoT decoding 的平均答案 margin，選誰？",
+      "options": [
+        "選 A，因為 0.6 大於 0.55",
+        "選 B，因為 0.45 大於 0.25",
+        "平手，因為都是兩個位置",
+        "選 A，因為 0.36 大於 0.3025"
+      ],
+      "answer": 1,
+      "explanation": "這個 confidence 使用 top-1 與 top-2 的差距。A 的平均 margin 是 0.25，B 是 0.45。若另改成答案機率連乘，就會採用另一個排序規則。"
+    },
+    {
+      "question": "兩個 soft labels 為 \\(2/3,1/3\\)，logits 都是 0。兩樣本 BCE 相加時，對兩個 logits 的梯度是多少？",
+      "options": [
+        "\\((1/6,-1/6)\\)",
+        "\\((0,0)\\)",
+        "\\((-1/12,1/12)\\)",
+        "\\((-1/6,1/6)\\)"
+      ],
+      "answer": 3,
+      "explanation": "sigmoid(0)=0.5，BCE 的 logit 梯度為 \\(p-q\\)，得到 \\(0.5-2/3=-1/6\\) 與 \\(0.5-1/3=1/6\\)。題目指定相加；若改成兩樣本平均，兩項再各除以 2。"
+    },
+    {
+      "question": "一個前綴的當前算式有錯，卻有 0.8 的後續完成率。對以 rollout 成功率訓練的 PRM，這個 0.8 如何解讀？",
+      "options": [
+        "指定後續策略從此處繼續時，有八成機率得到正確最終答案",
+        "當前等式有八成機率符合算術定義",
+        "每個 token 都有八成機率正確",
+        "換任何模型都會保留同一個值"
+      ],
+      "answer": 0,
+      "explanation": "完成率以題目、前綴與後續策略為條件。範例的後續策略會撤回錯式再重算，因此可有高完成率；當前等式是否成立可另外直接檢查。"
+    },
+    {
+      "question": "A 的三步分數為 0.9、0.9、0.6；B 為 0.65、0.65、0.65；C 為 0.99、0.4、0.9。依最小值、連乘、最後值選擇，依序選誰？",
+      "options": [
+        "A、B、C",
+        "C、A、B",
+        "B、A、C",
+        "B、C、A"
+      ],
+      "answer": 2,
+      "explanation": "最小值為 A=.6、B=.65、C=.4，所以選 B；連乘為 .486、.274625、.3564，所以選 A；最後值為 .6、.65、.9，所以選 C。"
+    },
+    {
+      "question": "兩個搜尋各生成／評分 9 個節點，全域 beam 留 A1、A2 而失敗，分開的子樹留 A1、B1 而成功。這個例子直接展示哪個因素？",
+      "options": [
+        "只要用子樹分開搜尋就會對所有題目比較好",
+        "在相同節點預算下，保留不同父分支會改變可到達的答案",
+        "beam width 必須等於完整樹大小",
+        "PRM 的每個分數都已經準確"
+      ],
+      "answer": 1,
+      "explanation": "小樹故意讓 PRM 在中途高估 A 的兩個子節點、低估 B1。保留 B 這個起點，才有機會在最後找到 B1 的正確答案。是否值得分散預算，要看實際題目與評分品質。"
+    },
+    {
+      "question": "本篇 1B 生成器與 8B 因果評分器都共用 200-token 題目 cache；16 個候選各有 500 個後續 tokens。依 dense 2P 估算，評分器占兩者總成本約多少？",
+      "options": [
+        "12.5%",
+        "50%",
+        "91.62%",
+        "88.89%"
+      ],
+      "answer": 3,
+      "explanation": "兩邊都是 8,200 個位置，參數量比為 1:8，所以評分器占 8/9≈88.89%。91.62% 對應評分器每份都重讀 200-token 題目的另一種設定。"
+    },
+    {
+      "question": "兩題單次成功率為 0.8、0.2，精確檢查器可找出成功候選，總共六次且每題至少一次。最佳分配與期望答對題數為何？",
+      "options": [
+        "2+4，1.5504 題",
+        "3+3，1.5504 題",
+        "5+1，1.99968 題",
+        "1+5，1.0 題"
+      ],
+      "answer": 0,
+      "explanation": "A 抽兩次成功率 1−.2²=.96；B 抽四次成功率 1−.8⁴=.5904，相加 1.5504。程式枚舉五種合法分配確認最佳值。"
+    },
+    {
+      "question": "簡單題與困難題內，長回答都比短回答準；混合後長回答卻較差。接著怎麼比較預算效果最直接？",
+      "options": [
+        "只保留成功的長回答",
+        "刪掉困難題",
+        "讓同一批題目各接受多個固定預算，保存配對成敗",
+        "用所有答案的平均長度代替題目難度"
+      ],
+      "answer": 2,
+      "explanation": "同題配對能控制題目組成。另保留截斷狀態與實際成本，便能比較增加預算帶來的修復、改錯與花費。"
+    },
+    {
+      "question": "一百題原先 60 題對；多給預算後，18 題由錯變對、10 題由對變錯。每題多用 1,000 tokens，平均每淨增一題正確要多少額外 tokens？",
+      "options": [
+        "5,555.56",
+        "12,500",
+        "10,000",
+        "1,000"
+      ],
+      "answer": 1,
+      "explanation": "總額外成本 100×1,000=100,000 tokens，淨增加 18−10=8 題正確，因此為 100,000/8=12,500。"
+    },
+    {
+      "question": "MCTS 圖裡一個節點的成功數／訪問數是 12/21，這次沿該節點完成後失敗，回饋為 0。沿樹回傳後變成什麼？",
+      "options": [
+        "11/21",
+        "12/21",
+        "13/22",
+        "12/22"
+      ],
+      "answer": 3,
+      "explanation": "訪問次數增加一次，累積成功回饋加 0，所以變成 12/22。這是搜尋樹統計的更新；若另外訓練生成器或評分器，會再建立對應的 loss。"
+    }
+  ],
+  "related": [
+    "reasoning-training",
+    "self-correction",
+    "evaluation-agent",
+    "compression",
+    "fast-inference-workshop",
+    "test-time-scaling-workshop"
+  ],
+  "updated": "2026-11-10",
+  "subtitle": ""
+}

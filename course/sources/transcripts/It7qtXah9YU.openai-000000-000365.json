@@ -1,0 +1,22 @@
+{
+  "video_id": "It7qtXah9YU",
+  "source_type": "openai_audio_transcription",
+  "model": "gpt-transcribe",
+  "start": 0,
+  "end": 365,
+  "timing": "exact source clip bounds; no per-word timestamps",
+  "elapsed_seconds": 9.996,
+  "response": {
+    "text": "好，那我們現在就來報告一下我們 forward 二上面的一些處理發現。好，那我是王開，那我接下來要介紹的是我們二、四組的部分，然後是包宏，他應該介紹二、四組的部分。那我們現在就來看一下我們的這個 model structure。那我們的架構基本上跟大型應該都差不多，就是一個很簡單的 RNN encoder 跟 decoder。那我們有 implement 一個 attention layer 跟使用這個 scheduled sampling。那除了細節我們就不多做闡述，因為這個大家應該都做得差不多。那我們的 attention layer，我們的這個 matching function 的部分，我們是用一個小型的 network，就像我三個提到一個小型的 network。那在 training 的時候，我們給它參數去學到我的這個 hidden state 跟我的 encoder output 的這個關係的一個 weight。那比較有趣的發現是呢，我們在 training 跟 testing 的時候，我們會發現一個現象，就是說我們的 end of sentence 這個 token 常常會出現在我們句子的中間。我們會發現就是會有這樣的一個問題。那問過我們統計的修課的一些人，他們也是有這個問題，只是他們都沒有發現。我就問他們說，好像有這件事情。因為大家都沒有把那個 raw data 印出來，就大家都在 training 的時候、在 testing 的時候都是直接從第一個 end of sentence 前面，後面都丟掉。但是他們把 raw data 印出來之後就發現，他們也有這個 end of sentence 出現在句子中間這個狀況。我們覺得很奇怪，就是說為什麼會有這個現象出現，我們就做一些探討。那一開始我們覺得說，可能是因為我們在計算 loss function 的時候，我們 implement 的時候，我們的計算方式上有一些問題，導致會這樣子的一個結果。那我們計算 loss function 的方式就是說，這是我們的一個 batch size，那我們把這個 batch 裡面的每一個 sentence 的橫向去做 concatenate，變成一個一維的大 vector。那我們把 ground truth 也是做一樣的做法，就把它橫向 concatenate 成一個一維大 vector。那這樣子在計算 loss function 的時候，我們就要做一次 cross entropy，我就可以計算出我這個 batch 裡面所有的 loss。那這樣子在實作上是有加速的效果。那我們在想說會不會是因為我們做這件事情導致我們的結果會有剛剛說的 end of sentence 出現在句子中間的問題。然後我們就想說，好，那我們就把我們的 loss 換成是另一個做法，我們就用正常的一個對一個去做 cross entropy。那發現…… 還是會有這樣子的狀況，那我們就想說，好吧，那問題不是出現在這邊，那我們就想說，有沒有更底層的原因？那我們就看我們怎麼計算 cross entropy 好了，就是說這是我們 training 解出來的字，然後這是我們的 ground truth。那我們人在看的時候呢，我們就是看第一個 endo sentence 前面的東西，那後面的東西我全部不要看。所以如果我 endo sentence 出現在句子很前面的地方的時候，那我後面這些東西都不見的話，那我這兩個句子的 loss 其實應該要是很大的，因為後面這些東西都是錯的嘛。我解出來的句子其實只有這兩個，可是 ground truth 是這整句，所以後面這些東西應該都是錯的。可是我們在 train 的時候，如果 endo sentence 在中間的話，其實這個它會算成對，這個它會算成對，所以我的 endo sentence 只能說是一個 word error，但這不是我想要的嘛，因為我是後面這些東西全部都要算。但是有道理。然後我們有試過就是把 endo sentence 的權重加重，就是把它 weight 加重，就是我 endo sentence 如果錯的話，我的 loss 要變得很大，可是這樣子也是沒有進步，就是還是會有狀況發生，然後 training 的速度會變很慢，就是它大概變兩倍的時間吧。我也不知道為什麼，因為你下 weight 它只是對你的 data 下一個 mask 而已，就是說你哪一個 token 的權重變比較大，我也不知道為什麼這樣子它會讓它的 training 時間變很久，就是很詭異。我們覺得可能是這個問題，那為什麼會有這個問題發生呢？就是說，因為我們的 data 好像是一個一對多的一個 relation，就是我同一個 video 的 feature 我會對應到很多個 caption，那這樣子可能會有一個問題，就是說 model 第一次看到這個 video feature 的時候，我會學到說我要解出這樣子的一個句子，可是它第二次看到同一筆 data 的時候，它發現，欸，我要解出的可能是一個長度更長或更短的一個句子，那這樣子的狀況下 model 可能會有 confusion，就是說那我看到這一筆 data，我到底要解出什麼樣的句子才會是對的？所以它可能會有一些，我們在猜可能就是它 endo sentence 出現在句子的中間，可能是它會不會是兩個句子。 就是前半段是某一個句子，然後後半段是某一個句子，或者說它要解出一整個句子，但是 somehow 它的 end of sentence 就是會出現在中間。所以呢，我們就想說，好，那我們就把我們的……我們就想說，我們可不可以不要把 data 變成一個，就是不要讓它是 one-to-many 的一個 relation。那所以我們的做法就是，我們在我們的 video feature 上 mask 一個很小的 Gaussian noise，那這樣子可以讓我的 data 的 pair 它是一個一對一的 data pair，然後就是同時我的 video 又可以保持我原本應該有的特性，而不是說我 mask 一個 Gaussian 上去之後，我就失去我這個 video 的特性。那透過這樣子的一個實作，我們發現其實是有進步的。我們的句子解出來是比較長的，而且 end of sentence 出現在句中的機率變得比較小，就是我們覺得問題或許是出現在這個地方。那我們實作的時候發現，結果真的是有稍微好一點，所以我們解出來的句子跟剛剛的投影片比起來確實是比較長的，然後 end of sentence 出現的機率也是比較低的。那如果做一個小總結的話，就是說我們一開始覺得 end of sentence 的位置應該是很好學的，就是說它出現句子最後面，end of sentence 後面不要再輸出文字，這應該是很好學的一個東西。但是我們在實作之後才發現，其實光要學到這件事情就已經滿難的，我們也下了很多功夫在想說，這個東西是要怎麼樣去解決。欸，我其實有個問題，你說那個 end of sentence 那個問題啊，你說是來自於 video 有某個什麼……對，我們去驗證這件事情，我們只需要做 video 的 caption 就好了。對，這樣。對。好。你有在想說，這樣子會比較好，也許會比是像你想要，也許是一個……",
+    "languages": [
+      {
+        "code": "zh"
+      }
+    ],
+    "logprobs": null,
+    "usage": {
+      "seconds": 366.0,
+      "type": "duration"
+    }
+  }
+}

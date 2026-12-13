@@ -1,0 +1,362 @@
+{
+  "id": "speechbert-spoken-question-answering-2020",
+  "title": "SpeechBERT：文字聽錯了，還能從聲音找到答案嗎？",
+  "topic": "語音與語言",
+  "summary": "沿著 Coldplay 被辨識成 called play 的例子，拆開音訊切詞、聲音與詞向量對齊、遮罩預訓練、答案起訖定位。完整重讀原片與論文的兩套評分、所有比較與消融，並用可執行小例子算出損失、答案區間與分數。",
+  "level": "進階",
+  "minutes": 65,
+  "prerequisites": [
+    "bert-introduction-finetuning-2020",
+    "question-answering-foundations-2020"
+  ],
+  "related": [
+    "question-answering-foundations-2020",
+    "question-answering-advanced-2020",
+    "bert-question-answering-workshop",
+    "spoken-language-model-workshop"
+  ],
+  "routes": [
+    "speech",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "updated": "2026-11-24",
+  "order": 29.2,
+  "keywords": [
+    "SpeechBERT",
+    "spoken question answering",
+    "Spoken SQuAD",
+    "SQuAD-lost",
+    "forced alignment",
+    "audio word",
+    "MLM",
+    "AOS",
+    "frame F1",
+    "phonetic-semantic embedding"
+  ],
+  "sources": [
+    {
+      "id": "7mf7nSh8dGE",
+      "title": "[INTERSPEECH 2020] SpeechBERT: Model for End-to-end Spoken Question Answering",
+      "year": 2020,
+      "kind": "video",
+      "url": "https://www.youtube.com/watch?v=7mf7nSh8dGE",
+      "read": "完整閱讀 00:00–12:58.913 的三段既有轉錄，含 5 秒接縫重疊；核對原片接觸表、方法與結果原尺寸畫面。保留說明、公式、例子、各組比較與結尾分析。"
+    },
+    {
+      "id": "speechbert2020-v3",
+      "title": "SpeechBERT: An Audio-and-text Jointly Learned Language Model for End-to-end Spoken Question Answering",
+      "year": 2020,
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/1910.11559v3",
+      "pdf": "sources/papers/qa1-2020-speechbert2020-v3.pdf",
+      "read": "2020-05-19 v3，5 頁全文及參考文獻；逐一核對 Figures 1–5、Equations 1–2、Tables 1–2、訓練設定、評分與測試切詞條件。"
+    },
+    {
+      "id": "speechbert-worked-examples",
+      "title": "本篇計算：重建、向量對齊、遮罩、起訖與時間重疊",
+      "year": 2026,
+      "kind": "code",
+      "url": "assets/labs/speechbert_2020/speechbert_examples.py",
+      "read": "使用 Python 標準函式庫執行，輸出 speechbert-example-results.json；人工算例與論文數字分開標示。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "task",
+      "title": "先想像要在一段錄音裡找 Coldplay",
+      "html": "<p>你問「是哪一個英國搖滾團體？」；文章是一段錄音，裡面真的說了 <em>Coldplay</em>。最直接的做法是先跑語音辨識，再讓文字問答模型讀辨識稿。麻煩出在辨識稿寫成了 <em>called play</em>：答案的聲音還在，交給文字模型的詞卻變了。</p><p>SpeechBERT 把錄音切成一小段一小段的「音訊詞」，讓問答模型直接讀每段聲音的向量，最後指出答案從哪一段開始、到哪一段結束。使用者得到的是<strong>錄音中的答案時間區間</strong>。這篇實驗的問題以文字輸入，文章以聲音輸入。</p><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000080.webp\" width=\"1280\" height=\"720\" alt=\"語音先轉文字再做問答的兩階段流程\" loading=\"eager\"><figcaption>串接式系統先做 ASR，再把辨識文字交給 QA。上游改掉一個詞，下游看到的文章也跟著改變。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=80\">原片 01:20</a>）</figcaption></figure><p>這支約 13 分鐘的報告由 Yung-Sung Chuang 主講，研究作者為 Yung-Sung Chuang、Chi-Liang Liu、Hung-yi Lee、Lin-shan Lee。讀完要能回答三個實際問題：聲音怎麼接進原本吃文字的 BERT？訓練與測試時怎麼取得切詞邊界？答案被辨識錯的題目，該用什麼方式算對錯？</p>"
+    },
+    {
+      "id": "asr-bottleneck",
+      "title": "同一個閱讀器，換成辨識稿後掉了多少？",
+      "html": "<p>原片先引用 2018 年的實驗，把同一類問答模型放在正確文章與 ASR 辨識稿上比較。文字問答通常輸出文章裡的連續詞區間；如果正確答案詞已經被換掉，再準確地選取辨識稿中的位置，也取不回原本的字串。這是作者想直接讀聲音的動機。</p><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000100.webp\" width=\"1280\" height=\"720\" alt=\"2018 年五種文字問答模型在正確文章與辨識稿上的 EM 和 F1\" loading=\"lazy\"><figcaption>五種模型都明顯退步。平均詞級 F1 從 74.54 降到 55.40，相差 19.14 分；原片把這個差距口頭概括為約 20%。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=100\">原片 01:40</a>）</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原片引用的 2018 年結果\"><table><caption>原片引用的 2018 年結果</caption><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">正確文字 EM</th><th scope=\"col\">正確文字 F1</th><th scope=\"col\">辨識稿 EM</th><th scope=\"col\">辨識稿 F1</th></tr></thead><tbody><tr><th scope=\"row\">BiDAF</th><td>58.40</td><td>69.90</td><td>37.02</td><td>50.90</td></tr><tr><th scope=\"row\">R-NET</th><td>66.34</td><td>76.20</td><td>44.75</td><td>58.68</td></tr><tr><th scope=\"row\">Mreader</th><td>64.00</td><td>73.35</td><td>40.36</td><td>52.87</td></tr><tr><th scope=\"row\">Dr.QA</th><td>62.84</td><td>73.74</td><td>41.16</td><td>54.51</td></tr><tr><th scope=\"row\">F-Net</th><td>70.47</td><td>79.51</td><td>46.51</td><td>60.06</td></tr><tr><th scope=\"row\">平均</th><td>64.41</td><td>74.54</td><td>41.96</td><td>55.40</td></tr></tbody></table></div><p>EM（exact match）看整個答案是否完全一致，詞級 F1 則給部分重疊的詞一些分數。這張表屬於報告開頭的背景研究；後面的 SpeechBERT 實驗會加入更難的題目，並改用時間重疊評估。</p>"
+    },
+    {
+      "id": "bert-start",
+      "title": "BERT 的做法：先補空格，再學找答案",
+      "html": "<p>文字 BERT 先把句子中的部分詞遮住，利用左右文猜回原詞。模型因此學到哪些詞會一起出現、問句和上下文怎麼連起來。接著才用有答案位置標註的資料微調，把這些表示轉成「答案起點在哪裡、終點在哪裡」。</p><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000180.webp\" width=\"1280\" height=\"720\" alt=\"文字 BERT 的遮罩預訓練與問答微調\" loading=\"lazy\"><figcaption>SpeechBERT 沿用先預訓練、再微調的順序。要搬到聲音上，第一步是替每個音訊詞找到能送進 Transformer 的向量。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=180\">原片 03:00</a>）</figcaption></figure><p>這篇使用 12 層 <code>bert-base-uncased</code> 的 Transformer 權重。作者將詞彙表改成資料中的<strong>完整詞</strong>，重新初始化詞嵌入；原因是聲音切分單位是一個詞，WordPiece 拆出的子詞無法直接一一對應。原本 BERT 的下一句預測（NSP）沒有納入這篇的預訓練。</p>"
+    },
+    {
+      "id": "training-map",
+      "title": "整條訓練路線，先看每一步在學什麼",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"SpeechBERT 的訓練順序\"><table><caption>SpeechBERT 的訓練順序</caption><thead><tr><th scope=\"col\">步驟</th><th scope=\"col\">模型看到的資料</th><th scope=\"col\">這一步要學會的事</th></tr></thead><tbody><tr><th scope=\"row\">1. 文字 MLM</th><td>Spoken SQuAD 訓練集的正確文字</td><td>用新詞彙表接上 BERT，建立文字詞向量與上下文表示。</td></tr><tr><th scope=\"row\">2. 音訊詞編碼</th><td>聲音片段與對應文字詞</td><td>同時保留聲音結構、靠近相應的文字詞向量。</td></tr><tr><th scope=\"row\">3. 混合 MLM</th><td>文字問題與音訊文章</td><td>利用文字和聲音的上下文，猜回被選中位置的文字詞。</td></tr><tr><th scope=\"row\">4. 問答微調</th><td>問題、音訊文章、答案起訖標註</td><td>把上下文表示轉成答案起點與終點的機率。</td></tr></tbody></table></div><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000220.webp\" width=\"1280\" height=\"720\" alt=\"SpeechBERT 的混合遮罩預訓練與答案起訖微調\" loading=\"lazy\"><figcaption>左圖利用文字與音訊的上下文猜回遮住的詞；右圖保留同一套主體，換成預測答案起點與終點。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=220\">原片 03:40</a>）</figcaption></figure><p>論文交代文字 MLM 先訓練 3 個 epoch，完成混合預訓練後，再做 2 個 epoch 的問答微調。以下照這條路拆開，先看一個詞怎麼從聲音變成向量。</p>"
+    },
+    {
+      "id": "audio-words",
+      "title": "先切出一個詞的聲音，再壓成固定長度向量",
+      "html": "<p>一句話包含許多聲學影格（frame）。同一個詞有人講得快、有人拖得長，所以每個詞包含的影格數不固定。作者先利用 forced alignment（強制對齊）取得詞的起訖，再取出該詞的 MFCC 聲學特徵序列。</p><p>假設一個音訊詞是 \\(x=\\{x_1,\\ldots,x_T\\}\\)，每個 \\(x_t\\) 有 39 維。編碼器把長度為 \\(T\\) 的序列濃縮成一個 \\(z\\)；不論這個詞原本持續多久，最後都能接進同一個 768 維的 BERT 輸入空間。</p><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000260.webp\" width=\"1280\" height=\"720\" alt=\"雙向 LSTM 音訊編碼器將一個詞的多個聲學影格壓縮為向量\" loading=\"lazy\"><figcaption>圖下方是一個音訊詞，上方是一串聲學特徵。編碼器需要把長短不同的詞都轉成同樣維度的表示，才能和文字詞向量一起排列。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=260\">原片 04:20</a>）</figcaption></figure><p>論文的編碼器是雙向 LSTM，解碼器是單向 LSTM，隱藏維度設為 768；編碼器後面再接兩層全連接網路，把輸出轉到 BERT 的嵌入空間。它先以自編碼器方式訓練：從 \\(x\\) 得到 \\(z\\)，再從 \\(z\\) 重建出聲學特徵 \\(y_1,\\ldots,y_T\\)。</p>"
+    },
+    {
+      "id": "two-losses",
+      "title": "一個損失留住聲音，另一個把它拉向詞義",
+      "html": "<p>只要求重建聲音，模型很可能把發音細節記得很好，卻沒有學到這段聲音對應哪個詞。作者因此同時使用兩個目標。</p><div class=\"equation\">\\[\\mathcal L_{\\mathrm{recons}}=\\sum_k\\sum_{t=1}^{T_k}\\lVert x_t^{(k)}-y_t^{(k)}\\rVert_2^2\\]</div><p>第一項是重建誤差。\\(k\\) 指第幾個音訊詞，\\(t\\) 指該詞中的第幾個影格。每個特徵維度的誤差平方後相加，迫使向量 \\(z\\) 保留足以還原聲音的資訊。</p><div class=\"equation\">\\[\\mathcal L_{L_1}=\\sum_k\\lVert z^{(k)}-\\operatorname{Emb}(w_k)\\rVert_1\\]</div><p>第二項計算音訊向量與對應文字詞向量的 L1 距離，也就是各維度差值取絕對值再相加。這裡用 \\(w_k\\) 表示文字詞，避免和上一式的影格索引 \\(t\\) 混淆；原投影片寫成 \\(\\operatorname{Emb}(t)\\)。訓練文字提供詞的身分，文字 BERT 提供它在語意空間的位置。</p><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000280.webp\" width=\"1280\" height=\"720\" alt=\"重建平方誤差與對齊文字詞向量的 L1 誤差\" loading=\"lazy\"><figcaption>重建路徑要求 z 留住聲音；右下角的 L1 路徑要求 z 靠近相應文字詞。兩條訓練訊號一起塑造 phonetic-semantic joint embedding。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=280\">原片 04:40</a>）</figcaption></figure><p>例如兩個人都說「game」，聲音的細節可以不同，對齊目標仍然指向同一個文字詞。這讓後續模型有機會在聲學變化之中抓住穩定的詞義。</p>"
+    },
+    {
+      "id": "loss-calculation",
+      "title": "手算一次：0.34 與 0.50 分別從哪裡來？",
+      "html": "<p>以下使用縮小維度的教學算例。原始兩個影格為 <code>[[1, 2], [0, 3]]</code>，重建為 <code>[[0.8, 1.9], [0.2, 2.5]]</code>。先逐維相減、平方，再加總：</p><div class=\"equation\">\\[\\begin{aligned}(1-0.8)^2&=0.04\\\\(2-1.9)^2&=0.01\\\\(0-0.2)^2&=0.04\\\\(3-2.5)^2&=0.25\\\\\\mathcal L_{\\mathrm{recons}}&=0.34\\end{aligned}\\]</div><p>音訊向量取 <code>[0.1, 0.4, -0.3]</code>，文字詞向量取 <code>[0.2, 0.2, -0.1]</code>。對齊距離是：</p><div class=\"equation\">\\[\\begin{aligned}|0.1-0.2|&=0.1\\\\|0.4-0.2|&=0.2\\\\|-0.3-(-0.1)|&=0.2\\\\\\mathcal L_{L_1}&=0.50\\end{aligned}\\]</div><p>若只改善重建，0.34 可以變小，0.50 卻未必跟著變小；模型仍要直接接到文字對齊的訓練訊號。反過來，若只把向量壓到文字詞的位置，聲音中的差異可能會被過度丟掉。兩個數字反映的是兩種不同需求，訓練時都要照顧。</p><p>本篇的 <a href=\"assets/labs/speechbert_2020/speechbert_examples.py\">Python 算例</a>會逐項輸出這兩個結果，也保留每個加總項目。</p>"
+    },
+    {
+      "id": "mixed-sequence",
+      "title": "文字問題與音訊文章，現在可以排在同一列",
+      "html": "<p>文字問題的每個詞經過詞嵌入層，音訊文章的每個詞經過音訊編碼器。兩邊都得到同維度的向量後，就能串在一起送進 Transformer。位置嵌入告訴模型先後順序，句段嵌入讓它辨認問題與文章；<code>[CLS]</code>、<code>[SEP]</code> 等特殊位置沿用 BERT 的設計。</p><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000340.webp\" width=\"1280\" height=\"720\" alt=\"文字問題與音訊文章分別轉成向量後，一起輸入 SpeechBERT\" loading=\"lazy\"><figcaption>左邊從文字查出詞向量，右邊從各段聲音算出向量。進入 Transformer 後，問題與文章能互相提供上下文。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=340\">原片 05:40</a>）</figcaption></figure><p>假設問題問「哪一個團體？」。音訊中的「British」「rock」「group」以及附近的專有名詞，都能透過注意力和問句連起來。真正送進閱讀器的是每個音訊詞的表示，詞序仍由錄音中的順序決定。</p>"
+    },
+    {
+      "id": "masked-audio",
+      "title": "遮住聲音後，要猜回的是哪一種東西？",
+      "html": "<p>混合預訓練也隨機選出 15% 的輸入位置。對音訊位置而言，被選中的是整個音訊詞的向量；模型的預測目標則是該位置對應的<strong>文字詞標籤</strong>。例如遮掉說出「game」的片段表示，輸出層就學著把「game」的機率推高。</p><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000360.webp\" width=\"1280\" height=\"720\" alt=\"選中音訊詞後，以對應文字詞作為 MLM 訓練標籤\" loading=\"lazy\"><figcaption>圖頂端的 game 是要預測的文字標籤。聲學影格重建發生在前面的自編碼器訓練，這一階段學的是從混合上下文辨認詞。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=360\">原片 06:00</a>）</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"被選中的音訊詞位置如何處理\"><table><caption>被選中的音訊詞位置如何處理</caption><thead><tr><th scope=\"col\">比例</th><th scope=\"col\">輸入端的處理</th><th scope=\"col\">輸出端的目標</th></tr></thead><tbody><tr><th scope=\"row\">80%</th><td>替換成 [MASK] 向量</td><td>原來那個詞</td></tr><tr><th scope=\"row\">10%</th><td>替換成另一個隨機音訊詞</td><td>原來那個詞</td></tr><tr><th scope=\"row\">10%</th><td>保留原本的音訊詞向量</td><td>原來那個詞</td></tr></tbody></table></div><p>200 個音訊詞位置若剛好選中 30 個，其中 24 個換成遮罩、3 個換成隨機聲音、3 個保持原樣。80／10／10 的分母是<strong>已選中的位置</strong>；因此全體位置真正被換成遮罩的比例約為 12%。</p><p>混合 MLM 訓練期間，作者凍結音訊編碼器來加速訓練，保留文字嵌入的可調整空間。Transformer 從既有 BERT 權重開始，學會同時處理文字詞與連續的音訊詞向量。</p>"
+    },
+    {
+      "id": "answer-head",
+      "title": "找答案，只需要替每個位置問兩次",
+      "html": "<p>混合預訓練完成後，換上答案起訖輸出層。Transformer 為每個音訊詞產生上下文向量 \\(T_i\\in\\mathbb R^H\\)。兩個可學習向量 \\(S,E\\in\\mathbb R^H\\) 分別和 \\(T_i\\) 做內積：一個評估「這裡像不像起點」，一個評估「這裡像不像終點」。</p><div class=\"equation\">\\[a_i=S^\\top T_i,\\qquad b_i=E^\\top T_i\\]</div><div class=\"equation\">\\[\\begin{aligned}p_s(i)&=\\frac{\\exp(a_i)}{\\sum_j\\exp(a_j)}\\\\p_e(i)&=\\frac{\\exp(b_i)}{\\sum_j\\exp(b_j)}\\end{aligned}\\]</div><p>softmax 分母加總文章中的候選音訊位置。給定正確起點 \\(s^*\\) 與終點 \\(e^*\\)，訓練就讓這兩個位置的機率變大；常見寫法是最小化兩個負對數機率的和：</p><div class=\"equation\">\\[\\mathcal L_{\\mathrm{QA}}=-\\log p_s(s^*)-\\log p_e(e^*)\\]</div><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000380.webp\" width=\"1280\" height=\"720\" alt=\"SpeechBERT 的問答微調，音訊詞位置接 start 與 end 輸出\" loading=\"lazy\"><figcaption>每個音訊詞都得到起點與終點分數。選出兩個位置後，利用原先的切詞邊界換回錄音時間，就能播放答案所在的片段。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=380\">原片 06:20</a>）</figcaption></figure><p>例如選到第 4 個音訊詞，起點是它的開始時間，終點是它的結束時間；若答案包含 3 個連續詞，就取第一個詞的開始與第三個詞的結束。解碼時要限制起點早於或等於終點。</p>"
+    },
+    {
+      "id": "answer-calculation",
+      "title": "五個位置，實際挑出一個答案",
+      "html": "<p>用 <code>British / rock / group / Coldplay / with</code> 五個位置做教學算例。起點 logits 設為 <code>[0, 1, 0, 3, 0]</code>，終點 logits 為 <code>[0, 0, 1, 2, 0.5]</code>。轉成機率後：</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"答案位置算例\"><table><caption>答案位置算例</caption><thead><tr><th scope=\"col\">位置</th><th scope=\"col\">起點機率</th><th scope=\"col\">終點機率</th></tr></thead><tbody><tr><th scope=\"row\">British</th><td>0.03875</td><td>0.07270</td></tr><tr><th scope=\"row\">rock</th><td>0.10534</td><td>0.07270</td></tr><tr><th scope=\"row\">group</th><td>0.03875</td><td>0.19761</td></tr><tr><th scope=\"row\">Coldplay</th><td>0.77839</td><td>0.53715</td></tr><tr><th scope=\"row\">with</th><td>0.03875</td><td>0.11985</td></tr></tbody></table></div><p>在所有合法的 \\(i\\le j\\) 組合中，選擇 \\(p_s(i)p_e(j)\\) 最大的區間。這組數字得到 Coldplay → Coldplay，聯合分數約為 <strong>0.41811</strong>。若標註答案也是這個位置，負對數損失約為：</p><div class=\"equation\">\\[\\begin{aligned}\\mathcal L_{\\mathrm{QA}}&=-\\log(0.77839)\\\\&\\quad-\\log(0.53715)\\\\&\\approx0.87200\\end{aligned}\\]</div><p>這個例子把「選詞」與「選時間」接起來：輸出層先選音訊詞索引，播放器再根據切詞資訊取出那段時間。模型訓練時的完整向量與真實資料較大，分數怎麼形成的邏輯相同。</p>"
+    },
+    {
+      "id": "training-boundaries",
+      "title": "訓練時：知道文字，把每個詞對回錄音",
+      "html": "<p>強制對齊的輸入是錄音與已知的文字序列，輸出是每個詞大約落在哪個時間區間。例如已知句子裡確實有「British rock group Coldplay」，對齊器便沿著這個詞序，在聲音中找各詞的起訖。</p><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000400.webp\" width=\"1280\" height=\"720\" alt=\"訓練階段使用正確逐字稿取得詞級時間邊界\" loading=\"lazy\"><figcaption>訓練資料有正確文字，因此可同時取得音訊詞的切分、文字對齊目標與答案的詞位置。三種監督資訊在這裡接上。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=400\">原片 06:40</a>）</figcaption></figure><p>這份研究的訓練資料包含音訊及其正確文字。正確文字的用途包括文字 MLM、音訊向量的詞義對齊、遮罩詞的標籤與答案標註。之後判斷一個新模型的資料需求時，要把這幾個用途一起數進去，才能估計準備資料的工作量。</p>"
+    },
+    {
+      "id": "test-boundaries",
+      "title": "測試時：British 變成 brevity，Coldplay 變成 called play",
+      "html": "<p>測試錄音沒有可供模型使用的正確逐字稿。作者先跑 ASR 得到 hypothesis（辨識假設），再用這份假設做強制對齊，取得詞的時間邊界。原圖中，British 被辨識成 brevity，Coldplay 被切成 called 和 play。</p><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000420.webp\" width=\"1280\" height=\"720\" alt=\"測試階段的辨識稿出現 brevity 與 called play，仍用於估計聲音邊界\" loading=\"lazy\"><figcaption>辨識稿中的錯詞影響分段方式；SpeechBERT 接著從這些區段重新編碼聲音。called 與 play 對應的時間裡，仍保留原本說出 Coldplay 的聲學訊息。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=420\">原片 07:00</a>）</figcaption></figure><p>這個設計把辨識結果的用途縮到切分。文字串接模型會讀到「called」「play」兩個詞；SpeechBERT 讀到的是這兩段聲音的向量。若詞被多切或少切，答案位置的粒度也會改變，所以作者另外用正確文字邊界做一組實驗，量出改善邊界實際能多拿多少分。</p><p>論文使用 Kaldi 的對齊流程取得測試用時間邊界，並報告 Spoken SQuAD 的 ASR WER 為 22.73%。模型預測答案時走 ASR 邊界；正確文字只在評分，以及後面特別標出的理想邊界實驗中使用。</p>"
+    },
+    {
+      "id": "datasets",
+      "title": "原本被刪掉的題目，才是這篇最想處理的問題",
+      "html": "<p>Spoken SQuAD 把 SQuAD 的文章變成語音，問題仍是文字。2018 年的資料處理會移除「答案已經無法在辨識稿裡找到」的題目，讓當時的抽取式文字問答模型有機會作答。這份研究把那些題目拿回來，叫做 <strong>SQuAD-lost</strong>。原片為了講解方便，把保留的部分叫 correct set，把拿回來的部分叫 error set。</p><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000480.webp\" width=\"1280\" height=\"720\" alt=\"Spoken SQuAD 在建立資料時移除答案被 ASR 改掉的題目\" loading=\"lazy\"><figcaption>移除條件看的是答案所在區間。保留集的文章其他位置仍可能有辨識錯誤，因此 correct set 的意思是答案詞仍找得到。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=480\">原片 08:00</a>）</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"論文的資料切分\"><table><caption>論文的資料切分</caption><thead><tr><th scope=\"col\">資料</th><th scope=\"col\">約略題數</th><th scope=\"col\">如何使用</th></tr></thead><tbody><tr><th scope=\"row\">Spoken SQuAD 訓練集</th><td>37,000</td><td>文字預訓練、音訊表示學習與問答訓練。</td></tr><tr><th scope=\"row\">Spoken SQuAD 測試集／correct set</th><td>5,400</td><td>辨識稿中仍能找到答案的題目。</td></tr><tr><th scope=\"row\">SQuAD-lost／error set</th><td>5,200</td><td>原 SQuAD 開發集裡，答案在辨識稿中遺失的題目。</td></tr><tr><th scope=\"row\">合併測試集</th><td>10,600</td><td>把保留與遺失兩部分都納入，觀察整體表現。</td></tr></tbody></table></div><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000500.webp\" width=\"1280\" height=\"720\" alt=\"原 SQuAD 題目分成約 5.4k 保留集與 5.2k 遺失集\" loading=\"lazy\"><figcaption>兩邊題數相近。SQuAD-lost 與 Spoken SQuAD 測試題共用原本的音訊文章，差別是哪些問題及答案被納入評分。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=500\">原片 08:20</a>）</figcaption></figure><p>如果只看保留集，測試已經預先移除了串接文字模型最難處理的一批題目。加入 lost 集，才能觀察直接讀聲音的收益是否真的出現在「答案詞被辨識改掉」的情境。</p>"
+    },
+    {
+      "id": "metrics",
+      "title": "答案是時間區間，怎麼算答對多少？",
+      "html": "<p>在保留集上，論文 Table 1 沿用正常問答的<strong>詞級 EM 與 F1</strong>。加入 SQuAD-lost 後，辨識稿可能把一個答案詞換成兩個錯詞，用字串是否相同會把「時間找對、文字辨識錯」一起判成失敗。因此 Table 2 改量答案聲音和標註聲音的重疊。</p><p>令預測的時間區間為 \\(P\\)、正確區間為 \\(G\\)，\\(I=|P\\cap G|\\) 是重疊長度。固定聲學影格率時，用影格數或時間長度代入會得到相同的比值：</p><div class=\"equation\">\\[\\begin{aligned}\\mathrm{Precision}&=\\frac{I}{|P|}\\\\\\mathrm{Recall}&=\\frac{I}{|G|}\\end{aligned}\\]</div><div class=\"equation\">\\[\\begin{aligned}F_1&=\\frac{2I}{|P|+|G|}\\\\\\mathrm{AOS}&=\\frac{I}{|P\\cup G|}\\end{aligned}\\]</div><p>frame-level F1 同時看預測是否太寬、是否漏掉標註片段；AOS（Audio Overlapping Score）則是交集除以聯集，和區間的 IoU 一樣。原論文 Figure 4 用 Coldplay／called play 展示：字串已經不同，時間上仍可能有很大的重疊。</p><p>後面的每張表都會標出採用哪一套評分。閱讀時先看評分單位，再比較模型，尤其別把 Table 1 的 64.08 詞級 F1 與 Table 2 的 62.76 frame F1 放在同一列相減。</p>"
+    },
+    {
+      "id": "overlap-calculation",
+      "title": "把 0.6 秒的重疊算成 F1 和 AOS",
+      "html": "<p>教學算例：標註答案是 1.2–1.9 秒，預測答案是 1.1–1.8 秒。兩段都長 0.7 秒，交集是 1.2–1.8，共 0.6 秒；聯集是 1.1–1.9，共 0.8 秒。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一個預測區間的兩種分數\"><table><caption>同一個預測區間的兩種分數</caption><thead><tr><th scope=\"col\">項目</th><th scope=\"col\">計算</th><th scope=\"col\">結果</th></tr></thead><tbody><tr><th scope=\"row\">Precision</th><td>0.6 / 0.7</td><td>0.85714</td></tr><tr><th scope=\"row\">Recall</th><td>0.6 / 0.7</td><td>0.85714</td></tr><tr><th scope=\"row\">frame F1</th><td>2 × 0.6 / (0.7 + 0.7)</td><td>0.85714，約 85.71 分</td></tr><tr><th scope=\"row\">AOS</th><td>0.6 / 0.8</td><td>0.75，亦即 75.00 分</td></tr></tbody></table></div><p>如果把預測範圍一路拉大到整段錄音，Recall 可能很高，Precision 與 AOS 卻會掉下來。這讓模型必須定位答案，無法只靠包住很長一段聲音取得漂亮成績。這組數字已放進可執行算例，能直接修改起訖時間觀察變化。</p>"
+    },
+    {
+      "id": "primary-results",
+      "title": "加入「答案聽錯」的題目後，優勢才出現",
+      "html": "<p>先讀最接近研究動機的 Table 2。Cascade 是 ASR 接文字 BERT，而且 BERT 已用 ASR 辨識稿訓練，是這篇最強的串接基準；End-to-end 指 SpeechBERT。下表兩個分數都以音訊的時間範圍計算。</p><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000540.webp\" width=\"1280\" height=\"720\" alt=\"串接模型與 SpeechBERT 在保留集、遺失集與合併集上的 frame F1 與 AOS\" loading=\"lazy\"><figcaption>保留集由串接模型領先；遺失集由 SpeechBERT 領先。把兩組合起來，SpeechBERT 的 frame F1 多 1.38 分，AOS 多 0.88 分。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=540\">原片 09:00</a>）</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"論文 Table 2：frame F1／AOS\"><table><caption>論文 Table 2：frame F1／AOS</caption><thead><tr><th scope=\"col\">測試部分</th><th scope=\"col\">Cascade F1</th><th scope=\"col\">Cascade AOS</th><th scope=\"col\">SpeechBERT F1</th><th scope=\"col\">SpeechBERT AOS</th></tr></thead><tbody><tr><th scope=\"row\">Spoken SQuAD／保留集</th><td>66.56</td><td>63.87</td><td>62.76</td><td>59.70</td></tr><tr><th scope=\"row\">SQuAD-lost／遺失集</th><td>30.78</td><td>27.58</td><td>37.31</td><td>33.57</td></tr><tr><th scope=\"row\">Total／合併集</th><td>48.74</td><td>45.84</td><td>50.12</td><td>46.72</td></tr></tbody></table></div><p>在遺失集上，SpeechBERT 的 frame F1 增加 <strong>6.53 分</strong>，AOS 增加 <strong>5.99 分</strong>。聲音裡還有答案，只是辨識文字沒保住它；這正是直接讀音訊向量比較有利的地方。</p><p>保留集的情況反過來：已經能從辨識稿讀到答案，成熟的文字 BERT 更擅長利用文字語意。這個落差也讓下一個問題變得有意思：如果兩個模型犯錯的地方不同，把它們合在一起會怎樣？</p>"
+    },
+    {
+      "id": "table1-text",
+      "title": "先把最強的文字基準弄公平",
+      "html": "<p>Table 1 把正確文字的 SQuAD 測試與 Spoken SQuAD 辨識稿測試並列；接下來的音訊模型與模型組合都在保留集比較。上半部刻意區分訓練文字與測試文字：模型平常讀正確文字，考試突然改讀辨識稿，表現會下降；訓練時就讓 BERT 接觸辨識稿，可以縮小這個落差。</p><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000580.webp\" width=\"1280\" height=\"720\" alt=\"Table 1 的文字模型比較，分開列出訓練稿與測試稿\" loading=\"lazy\"><figcaption>這裡比較的是詞級 EM／F1。BERT on ASR 是之後採用的 Cascade 基準，因為它在測試辨識稿上優於只用正確文字訓練的 BERT。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=580\">原片 09:40</a>）</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"論文 Table 1：文字模型，詞級 EM／F1\"><table><caption>論文 Table 1：文字模型，詞級 EM／F1</caption><thead><tr><th scope=\"col\">模型與訓練資料</th><th scope=\"col\">測試正確文字 EM</th><th scope=\"col\">測試正確文字 F1</th><th scope=\"col\">測試辨識稿 EM</th><th scope=\"col\">測試辨識稿 F1</th></tr></thead><tbody><tr><th scope=\"row\">BiDAF on Text</th><td>58.40</td><td>69.90</td><td>37.02</td><td>50.90</td></tr><tr><th scope=\"row\">Dr.QA on Text</th><td>62.84</td><td>73.74</td><td>41.16</td><td>54.51</td></tr><tr><th scope=\"row\">BERT on Text</th><td>76.90</td><td>85.71</td><td>53.30</td><td>66.17</td></tr><tr><th scope=\"row\">BERT on ASR</th><td>—</td><td>—</td><td>56.28</td><td>68.22</td></tr></tbody></table></div><p>BERT on Text 在兩個測試條件的詞級 F1 分別為 85.71 與 66.17，表列差距為 19.54 分；換成 ASR 稿訓練後，測試 ASR 的 F1 回升到 68.22。模型會遇到哪種輸入，就讓訓練盡量接近那種輸入，這裡能得到 2.05 分的改善。表中「—」表示論文沒有列出該條件的結果。</p>"
+    },
+    {
+      "id": "table1-audio",
+      "title": "直接讀聲音，在保留集上還落後多少？",
+      "html": "<p>Table 1 的第二部分改用聲音訓練與測試，答案仍在同一份保留集上以詞級 EM／F1 評估。SpeechBERT 訓練時使用正確文字對齊，正常測試使用 ASR 對齊。</p><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000620.webp\" width=\"1280\" height=\"720\" alt=\"SpeechBERT 與文字基準在保留集的比較\" loading=\"lazy\"><figcaption>SpeechBERT 的詞級 F1 為 64.08，低於 ASR 訓練的 BERT 68.22；同時高於這張表中的 BiDAF 與 Dr.QA 辨識稿結果。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=620\">原片 10:20</a>）</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"論文 Table 1：音訊模型，詞級 EM／F1\"><table><caption>論文 Table 1：音訊模型，詞級 EM／F1</caption><thead><tr><th scope=\"col\">設定</th><th scope=\"col\">EM</th><th scope=\"col\">F1</th></tr></thead><tbody><tr><th scope=\"row\">SpeechBERT</th><td>51.19</td><td>64.08</td></tr><tr><th scope=\"row\">SpeechBERT，省略混合 MLM 預訓練</th><td>46.02</td><td>59.62</td></tr><tr><th scope=\"row\">SpeechBERT，測試使用正確文字的切詞邊界</th><td>53.42</td><td>66.27</td></tr></tbody></table></div><p>這組資料裡，閱讀器能直接看到辨識稿中的答案詞，因此文字 BERT 保有優勢。SpeechBERT 要從連續聲學訊號學出可用的語意表示，難度更高；作者接著用消融與模型組合，找出這些聲音表示到底有沒有提供額外資訊。</p>"
+    },
+    {
+      "id": "ensemble",
+      "title": "兩種模型一起用，增加的分數比再訓練一個 BERT 大",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"論文 Table 1：模型組合，詞級 EM／F1\"><table><caption>論文 Table 1：模型組合，詞級 EM／F1</caption><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">EM</th><th scope=\"col\">F1</th></tr></thead><tbody><tr><th scope=\"row\">單一 BERT on ASR，作為比較起點</th><td>56.28</td><td>68.22</td></tr><tr><th scope=\"row\">SpeechBERT ＋ BERT on ASR</th><td>60.37</td><td>71.75</td></tr><tr><th scope=\"row\">兩個分開訓練的 BERT on ASR</th><td>57.88</td><td>69.29</td></tr></tbody></table></div><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000680.webp\" width=\"1280\" height=\"720\" alt=\"SpeechBERT 與 BERT 的組合，對照兩個獨立 BERT 的組合\" loading=\"lazy\"><figcaption>從 68.22 出發，混合兩種模型增加 3.53 分；再加一個 BERT 增加 1.07 分。差別支持兩種輸入提供互補線索的解釋。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=680\">原片 11:20</a>）</figcaption></figure><p>如果提升只來自「多放一個模型」，兩個 BERT 也應該有相近的增益。實際上，聲音加文字的組合更好：它們學到的資訊、失誤的位置有一部分不同。作者把 71.75 詞級 F1 報告為當時 Spoken SQuAD 的最佳結果。</p><p>這一組比較最有用的讀法是看<strong>增益從哪裡來</strong>：SpeechBERT 自己還沒贏過最強文字模型，加入它卻比再加入一個同型模型更有效。對研究設計來說，保留互補資訊有時比追求單一模型排行榜上的第一名更有價值。</p>"
+    },
+    {
+      "id": "ablation-mlm",
+      "title": "先補空格，對最後找答案有多大幫助？",
+      "html": "<p>把混合 MLM 預訓練拿掉，直接做問答微調，EM 從 51.19 降到 46.02，詞級 F1 從 64.08 降到 59.62。也就是說，預訓練帶來 5.17 分 EM 與 4.46 分 F1 的改善。</p><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000700.webp\" width=\"1280\" height=\"720\" alt=\"省略 MLM 預訓練後的消融結果\" loading=\"lazy\"><figcaption>完整模型與省略 MLM 的模型使用同一套問答評分。差距量出先學音訊上下文、再學答案位置的收益。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=700\">原片 11:40</a>）</figcaption></figure><p>前面的音訊自編碼器已經會重建與對齊單一詞，但回答問題需要把一長串詞連起來。混合 MLM 就補上這一層：模型要利用問題與文章的上下文，判斷被遮住的詞應該是什麼。這讓問答微調有一個更好的起點。</p>"
+    },
+    {
+      "id": "ablation-boundary",
+      "title": "如果切詞完全照正確文字來，能再多拿多少分？",
+      "html": "<p>作者把測試音訊改用正確逐字稿做強制對齊，形成一組「給它更好的邊界」實驗。SpeechBERT 的 EM 從 51.19 到 53.42，詞級 F1 從 64.08 到 66.27，分別增加 2.23 與 2.19 分。</p><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000720.webp\" width=\"1280\" height=\"720\" alt=\"測試時給定正確文字邊界的對照實驗\" loading=\"lazy\"><figcaption>這一列特別使用正常測試拿不到的逐字稿，目的是量測切分誤差的影響。改善存在，幅度小於本表移除 MLM 所造成的下降。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=720\">原片 12:00</a>）</figcaption></figure><p>作者據此判斷，在這套資料與模型裡，切詞品質沒有主導最後的成敗。若要決定下一步把力氣花在哪裡，可以同時看兩個差距：加回 MLM 有 4.46 分，改用理想邊界有 2.19 分。這些數字讓改善方向有了量級，而不是只憑直覺猜哪個零件最重要。</p>"
+    },
+    {
+      "id": "wer-analysis",
+      "title": "辨識錯誤變多時，兩條路怎麼退步？",
+      "html": "<p>最後一張圖把合併測試集依文章 WER 分組。WER 是替換、刪除、插入的詞數總和，除以參考稿的詞數。這裡的橫軸描述 ASR 在整篇文章上的錯誤程度，縱軸是答案時間區間的 frame-level F1。</p><figure><img src=\"assets/frames/7mf7nSh8dGE/frame-000760.webp\" width=\"1280\" height=\"720\" alt=\"不同 WER 分組下，Cascade 與 SpeechBERT 的 frame F1\" loading=\"lazy\"><figcaption>低錯誤組由文字串接模型領先；約 40% 的分組開始，SpeechBERT 較高。兩條曲線的細部起伏也反映不同題組，閱讀時連同整體趨勢一起看。（<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE&amp;t=760\">原片 12:40</a>）</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"論文 Figure 5 的標示數值：frame F1\"><table><caption>論文 Figure 5 的標示數值：frame F1</caption><thead><tr><th scope=\"col\">文章 WER 分組標示</th><th scope=\"col\">Cascade</th><th scope=\"col\">SpeechBERT</th></tr></thead><tbody><tr><th scope=\"row\">10%</th><td>71.06</td><td>70.07</td></tr><tr><th scope=\"row\">20%</th><td>62.07</td><td>61.06</td></tr><tr><th scope=\"row\">30%</th><td>57.99</td><td>56.24</td></tr><tr><th scope=\"row\">40%</th><td>50.63</td><td>51.83</td></tr><tr><th scope=\"row\">50%</th><td>45.63</td><td>45.96</td></tr><tr><th scope=\"row\">60%</th><td>38.94</td><td>40.49</td></tr><tr><th scope=\"row\">70%</th><td>36.54</td><td>39.64</td></tr><tr><th scope=\"row\">80%</th><td>36.68</td><td>44.61</td></tr></tbody></table></div><p>低 WER 時，辨識稿把多數資訊保住，文字模型很好用。高 WER 時，文字輸入錯得更多，聲音向量保留的線索更有價值。原片口頭以「40% 以下／以上」概括轉折；圖上的 40% 點已由 SpeechBERT 領先 1.20 分。</p><p>要把這個觀察用到自己的資料，先畫出同樣的分組曲線：各錯誤範圍有幾題、答案有沒有被改掉、兩個模型各在哪裡失分。40% 是這次實驗的轉折位置，真正可帶走的是<strong>讓模型表現與輸入錯誤程度對上</strong>的分析方法。</p>"
+    },
+    {
+      "id": "rebuild-path",
+      "title": "自己實作時，沿著資料如何流動來檢查",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"從輸入到答案的操作順序\"><table><caption>從輸入到答案的操作順序</caption><thead><tr><th scope=\"col\">階段</th><th scope=\"col\">準備與執行</th><th scope=\"col\">看哪個結果</th></tr></thead><tbody><tr><th scope=\"row\">文字基礎</th><td>建立詞級詞彙表，接上 BERT Transformer，做文字 MLM。</td><td>完整詞、詞向量與音訊切分單位一一對得上。</td></tr><tr><th scope=\"row\">音訊詞</th><td>用訓練逐字稿強制對齊，擷取 39 維 MFCC 序列。</td><td>每個片段有時間範圍、文字詞標籤及對應聲音。</td></tr><tr><th scope=\"row\">音訊表示</th><td>訓練雙向 LSTM 編碼器與單向 LSTM 解碼器，同時重建特徵及對齊詞向量。</td><td>兩種損失各自如何變化；輸出維度可接入 BERT。</td></tr><tr><th scope=\"row\">混合預訓練</th><td>串接文字與音訊詞向量，抽選 15% 位置，依 80／10／10 規則處理。</td><td>目標標籤是原文字詞；音訊編碼器在此階段凍結。</td></tr><tr><th scope=\"row\">問答微調</th><td>用答案起訖位置訓練 S 與 E 及問答模型。</td><td>起點、終點各有文章位置分布。</td></tr><tr><th scope=\"row\">測試</th><td>ASR 假設提供切詞邊界，編碼聲音並選合法答案區間。</td><td>預測索引能換回錄音時間。</td></tr><tr><th scope=\"row\">評估</th><td>分開報告保留集與遺失集，再看合併集與 WER 分組。</td><td>表格註明詞級或 frame 級 F1，並搭配 AOS。</td></tr></tbody></table></div><p>小例子可以先跑 <a href=\"assets/labs/speechbert_2020/speechbert_examples.py\">speechbert_examples.py</a>，程式只用 Python 標準函式庫，執行後輸出 <a href=\"assets/labs/speechbert_2020/speechbert-example-results.json\">逐項計算結果</a>。它把本篇的重建、L1、遮罩比例、起訖 softmax、區間解碼、F1、AOS 與原論文分數差逐一算出來。</p><pre tabindex=\"0\" role=\"region\" aria-label=\"執行 SpeechBERT 教學算例\"><code>python speechbert_examples.py</code></pre><p>修改 interval 的四個時間，就能看出「多切一點」「漏掉尾巴」如何改變評分；修改 start／end logits，則能觀察答案區間為何會換位置。這兩個練習做完，模型輸出與最後報表之間的關係就接起來了。</p><p><a href=\"assets/labs/speechbert_2020/speechbert-complete.zip\" download>下載完整講義、原片、原論文與計算檔</a>；解壓後開啟 <code>index.html</code>，即可閱讀全文、放大原圖並作答。</p>"
+    },
+    {
+      "id": "source-map",
+      "title": "需要回看時，直接到這幾段",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"原片閱讀路線\"><table><caption>原片閱讀路線</caption><thead><tr><th scope=\"col\">原片段落</th><th scope=\"col\">內容</th><th scope=\"col\">本篇對應</th></tr></thead><tbody><tr><th scope=\"row\">00:00–02:10</th><td>動機、ASR 錯字與直接音訊問答</td><td>Coldplay 例子與 2018 年比較。</td></tr><tr><th scope=\"row\">02:10–04:50</th><td>BERT、音訊詞、自編碼器與向量對齊</td><td>訓練流程、兩個損失與手算例。</td></tr><tr><th scope=\"row\">04:50–06:30</th><td>混合 MLM 與問答微調</td><td>15%／80–10–10、文字標籤與答案起訖。</td></tr><tr><th scope=\"row\">06:30–07:40</th><td>訓練及測試的詞邊界</td><td>正確文字、ASR 假設與 called play 例子。</td></tr><tr><th scope=\"row\">07:40–09:20</th><td>保留集、遺失集與主實驗</td><td>資料篩選、frame F1、AOS、Table 2。</td></tr><tr><th scope=\"row\">09:20–12:10</th><td>文字／音訊模型、組合與消融</td><td>完整 Table 1、MLM 與理想邊界。</td></tr><tr><th scope=\"row\">12:10–12:58.913</th><td>WER 分組與結尾</td><td>Figure 5 與模型適用情境。</td></tr></tbody></table></div><p>原片連結：<a href=\"https://www.youtube.com/watch?v=7mf7nSh8dGE\">INTERSPEECH 2020 報告</a>。公式、模型設定與表格可對照 <a href=\"sources/papers/qa1-2020-speechbert2020-v3.pdf\">原論文完整 PDF</a>；第 2 頁是模型方法，第 3 頁是資料與訓練設定，第 4 頁是完整結果。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "SpeechBERT 在這篇實驗的測試輸入與輸出是什麼？",
+      "options": [
+        "聲音問題與文字文章，輸出新的一段語音",
+        "文字問題與聲音文章，輸出答案在文章中的時間區間",
+        "文字問題與辨識稿，輸出一篇摘要",
+        "聲音文章，輸出每個人的身分"
+      ],
+      "answer": 1,
+      "explanation": "問題以文字輸入；文章被切成音訊詞並編碼，模型選出答案起訖，最後換回時間。"
+    },
+    {
+      "question": "Coldplay 被 ASR 寫成 called play 時，SpeechBERT 保留了哪個可用線索？",
+      "options": [
+        "原本那段錄音的聲學訊息",
+        "正確文字在測試時提供的答案標籤",
+        "文章外的搜尋結果",
+        "兩個辨識詞一定具有相同詞義"
+      ],
+      "answer": 0,
+      "explanation": "ASR 假設提供時間邊界；輸入問答模型的區段仍取自原始聲音，音訊詞向量可能保留正確答案的線索。"
+    },
+    {
+      "question": "重建損失小，L1 對齊距離卻仍很大，最直接反映什麼？",
+      "options": [
+        "聲音已經沒有噪音",
+        "向量維度必須減半",
+        "模型能保留聲學資訊，但還沒靠近相應的文字詞向量",
+        "MLM 的遮罩比例太低"
+      ],
+      "answer": 2,
+      "explanation": "重建目標看聲學特徵能否還原；L1 目標把音訊表示拉向文字詞的語意位置，兩者需要各自的訓練訊號。"
+    },
+    {
+      "question": "兩個影格 [[1,2],[0,3]] 被重建為 [[0.8,1.9],[0.2,2.5]]，平方誤差總和是多少？",
+      "options": [
+        "0.10",
+        "0.34",
+        "0.50",
+        "1.00"
+      ],
+      "answer": 1,
+      "explanation": "四項平方誤差為 0.04、0.01、0.04、0.25，相加為 0.34。"
+    },
+    {
+      "question": "200 個輸入位置剛好選中 15%，其中 80% 改為遮罩，實際換成遮罩的有幾個？",
+      "options": [
+        "160",
+        "30",
+        "24",
+        "15"
+      ],
+      "answer": 2,
+      "explanation": "先選 200×0.15=30 個，再取 30×0.8=24 個；80% 的分母是已選中的位置。"
+    },
+    {
+      "question": "混合 MLM 遮住音訊詞後，模型要預測什麼？",
+      "options": [
+        "該詞的原始文字標籤",
+        "整段錄音的波形長度",
+        "下一句是否相鄰",
+        "完整答案的時間戳"
+      ],
+      "answer": 0,
+      "explanation": "混合 MLM 使用對應文字詞作為分類目標；聲學特徵重建屬於前面的音訊自編碼器訓練。"
+    },
+    {
+      "question": "作者為什麼把詞彙表改為完整詞？",
+      "options": [
+        "完整詞永遠比子詞節省參數",
+        "讓文字單位與音訊詞切分相對應",
+        "讓測試資料不需要錄音",
+        "因為 BERT 的 Transformer 只能處理完整詞"
+      ],
+      "answer": 1,
+      "explanation": "這份模型把一個詞的聲音編成一個向量，因此採用詞級詞彙表，重新初始化嵌入並沿用 Transformer 權重。"
+    },
+    {
+      "question": "正常測試時，ASR 假設主要提供哪個資訊？",
+      "options": [
+        "正確答案文字",
+        "每個問題的難度",
+        "詞的切分與時間邊界",
+        "MLM 的正確標籤"
+      ],
+      "answer": 2,
+      "explanation": "作者用 ASR 假設做強制對齊，再對切出的聲音編碼；正確逐字稿用於評分及特別標出的理想邊界對照。"
+    },
+    {
+      "question": "SQuAD-lost 的題目為什麼在早期資料中被移除？",
+      "options": [
+        "問題超過模型長度限制",
+        "文章聲音完全消失",
+        "答案在辨識稿中已無法找到",
+        "沒有文字問題"
+      ],
+      "answer": 2,
+      "explanation": "移除條件是答案詞被 ASR 改掉；這批題目正好能檢驗直接讀聲音的模型是否較能保住答案。"
+    },
+    {
+      "question": "標註 1.2–1.9 秒、預測 1.1–1.8 秒，AOS 是多少？",
+      "options": [
+        "0.60",
+        "0.70",
+        "0.75",
+        "0.85714"
+      ],
+      "answer": 2,
+      "explanation": "交集長 0.6 秒、聯集長 0.8 秒，所以 AOS=0.6/0.8=0.75；同一例子的 frame F1 約為 0.85714。"
+    },
+    {
+      "question": "哪個表格比較最直接支持「答案詞被辨識錯時，音訊有額外價值」？",
+      "options": [
+        "正確文字 BERT 的 85.71 F1",
+        "SQuAD-lost 的 frame F1：SpeechBERT 37.31、Cascade 30.78",
+        "保留集的 Cascade 66.56 F1",
+        "兩個 BERT 的 69.29 詞級 F1"
+      ],
+      "answer": 1,
+      "explanation": "遺失集正是答案在辨識稿中消失的情境；SpeechBERT 在這裡增加 6.53 分 frame F1。"
+    },
+    {
+      "question": "SpeechBERT＋BERT 的 71.75，為什麼要和兩個 BERT 的 69.29 一起看？",
+      "options": [
+        "用來判斷資料集是否有重複錄音",
+        "用來估計輸出向量的維度",
+        "比較增益是否只是增加一個模型，或來自不同資訊的互補",
+        "確認所有 BERT 都有相同預測"
+      ],
+      "answer": 2,
+      "explanation": "單一 BERT 為 68.22；加入 SpeechBERT 增加 3.53 分，加入另一個 BERT 增加 1.07 分，支持互補線索的解釋。"
+    },
+    {
+      "question": "省略混合 MLM 後，SpeechBERT 的詞級 F1 怎麼變？",
+      "options": [
+        "64.08 降到 59.62",
+        "68.22 升到 71.75",
+        "62.76 升到 66.56",
+        "37.31 降到 30.78"
+      ],
+      "answer": 0,
+      "explanation": "消融實驗量出 4.46 分差距，對應音訊上下文預訓練帶給問答微調的收益。"
+    },
+    {
+      "question": "如果想評估切詞品質的影響，最直接的實驗是哪個？",
+      "options": [
+        "把測試問題翻成另一種語言",
+        "在測試時比較 ASR 邊界與正確逐字稿邊界",
+        "只比較兩個文字 BERT",
+        "把所有答案設成整段錄音"
+      ],
+      "answer": 1,
+      "explanation": "理想邊界對照讓詞級 F1 從 64.08 到 66.27，量出 2.19 分的改善空間。"
+    },
+    {
+      "question": "讀取 WER 圖後，拿到新資料最值得做的是什麼？",
+      "options": [
+        "直接把 40% 設成永久切換門檻",
+        "只保留 WER 小於 10% 的題目",
+        "按錯誤程度與答案是否遺失分組，重新比較兩種模型",
+        "只看合併分數，忽略兩種題目"
+      ],
+      "answer": 2,
+      "explanation": "原圖顯示表現會隨辨識錯誤情境改變；分組比較可看出自己的資料在哪些區間受益。"
+    }
+  ],
+  "source_read": {
+    "complete": true,
+    "path": "sources/notes/20261124-speechbert-full-source-reading.json"
+  }
+}

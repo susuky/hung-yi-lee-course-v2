@@ -1,1 +1,0 @@
-window.LECTURE_SEARCH_TERMS["number-6f"] = "H4sIAAAAAAAACqtWMktTslIyLNVLqsrQM9OzSKxS0gGKxRsARY2rcpRqAb9CqmkiAAAA";

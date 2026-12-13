@@ -1,0 +1,1028 @@
+{
+  "id": "continual-learning-qa-2021",
+  "title": "學了新題，舊題怎麼忘了：終身學習的第一個實驗",
+  "topic": "深入專題",
+  "summary": "跟著原片的數字辨識與 bAbI 問答，讀懂舊能力怎麼退步、又怎麼回來。再用同一個 806 參數網路，實際執行先 A 後 B、反過來學、交錯學與停止更新，追到每個答案的機率、梯度和資料成本。",
+  "level": "進階",
+  "minutes": 105,
+  "prerequisites": [
+    "backpropagation"
+  ],
+  "routes": [
+    "train-small-model",
+    "foundations"
+  ],
+  "status": "ready",
+  "sections": [
+    {
+      "id": "one-model",
+      "title": "希望累積的是同一個模型的本領",
+      "html": "<p>昨天會看數字，今天學會回答問題，明天再學一種新工作；我們希望重新打開模型時，這些本領能一起留下來。<strong>終身學習（life-long learning，也常稱 continual learning）關心的，就是資料陸續到來後，同一個模型怎麼繼續學。</strong></p><p>2019 年的開場用修課來比喻：人學不同科目，會把知識接在同一個腦袋裡；機器學習作業卻常常一題訓練一個新模型。把這些獨立成品排在一起，操作上很方便；若要讓新經驗直接改善原本的模型，就得觀察更新後的舊能力。</p><figure><a href=\"assets/frames/ml2023-hw14-prereq/7qT5P9KJnWo/frame-000050.webp\"><img src=\"assets/frames/ml2023-hw14-prereq/7qT5P9KJnWo/frame-000050.webp\" width=\"640\" height=\"480\" alt=\"2019 投影片把人類同一個腦袋學不同課程，對照機器學習作業各自訓練模型。\" loading=\"eager\" decoding=\"async\" fetchpriority=\"high\"></a><figcaption>先把學習對象固定成同一個模型，後面才能追問它保留了什麼。 <a href=\"https://youtu.be/7qT5P9KJnWo?t=50\">2019 原片 0:50</a>。</figcaption></figure><p>本篇先跟著2019 與 2021 年的原片看數字辨識與問答，再親手訓練一個小網路。讀到最後，你會拿到每個階段的模型、固定測試題、完整機率與可重跑的 Notebook。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "feedback-loop",
+      "title": "模型上線後，新資料從哪裡來",
+      "html": "<p>想像數字辨識服務先用既有標註資料訓練，接著處理使用者送來的影像。使用者修正錯誤答案，新的影像與標籤就能成為下一輪訓練資料。原片把這條循環畫成「訓練 → 上線 → 收到回饋 → 再訓練」。</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000195.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000195.webp\" width=\"960\" height=\"720\" alt=\"上線模型處理新資料，得到正確標籤後回到訓練流程；圖中標出 old tasks 與 new task。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>新任務沿著使用與回饋流程到來，舊任務則留在模型已學過的經驗中。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=195\">英文原片 3:15</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=210\">中文原片 3:30</a>。</figcaption></figure><p>如果下一批影像都比較乾淨，訓練時會反覆獎勵適合乾淨影像的參數。先前處理雜訊的能力會怎麼變？把舊測試集留在旁邊、每次更新後重測，這個問題就有了具體讀數。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "same-digit",
+      "title": "第一個例子：同樣是數字，影像變乾淨了",
+      "html": "<p>2021 原片用兩種輸入分布：左邊是加了雜訊的手寫數字，右邊是乾淨的手寫數字。兩邊都要回答 0–9。改變的是像素外觀；標籤「這張是 0」的意思保持一致。</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000255.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000255.webp\" width=\"960\" height=\"720\" alt=\"同一個三層、每層五十個神經元的網路，分別面對帶雜訊與乾淨的數字零。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>原片固定三層、每層 50 個神經元，先比較資料到來的方式。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=255\">英文原片 4:15</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=270\">中文原片 4:30</a>。</figcaption></figure><p>這裡的「任務」可以是同一種工作碰到另一個資料分布。像換相機、換光線、換書寫風格，都會讓輸入變化。要解讀遺忘，先寫清楚每個任務的輸入、標籤，以及測試時實際要求的答案。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "ninety-to-eighty",
+      "title": "乾淨數字進步 1 點，舊數字退步 10 點",
+      "html": "<p>先只學帶雜訊數字，模型在帶雜訊測試集得到 <strong>90%</strong>，在乾淨測試集已經有 <strong>96%</strong>。後者是在尚未用乾淨資料繼續訓練時測到的成績。</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000315.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000315.webp\" width=\"960\" height=\"720\" alt=\"學完帶雜訊數字後，同一模型在帶雜訊資料是 90%，乾淨資料是 96%。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先保存這個檢查點：舊資料 90%，新資料 96%。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=315\">英文原片 5:15</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=360\">中文原片 6:00</a>。</figcaption></figure><p>接著沿用同一組權重，只拿乾淨資料繼續更新。新測試集從 96% 到 97%，舊測試集卻從 90% 到 80%。如果報表只保留這輪訓練的乾淨資料，畫面會是一個進步的模型。</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000390.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000390.webp\" width=\"960\" height=\"720\" alt=\"同一模型接著學乾淨資料後，帶雜訊測試成績降到 80%，乾淨測試成績升到 97%。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把兩個測試集一起測，才看得到這次更新的得失。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=390\">英文原片 6:30</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=420\">中文原片 7:00</a>。</figcaption></figure><p>90% → 80% 是下降 <strong>10 個百分點</strong>；若每次測 100 題，答錯數從 10 變 20。這個例子的錯誤率變成兩倍。原數字可在<a href=\"sources/pdf/ml2021-life-v2.pdf#page=5\">投影片第 5 頁</a>一起核對。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "capacity-check",
+      "title": "同一個大小的網路，能不能同時把兩邊做好",
+      "html": "<p>再把帶雜訊與乾淨資料一起拿來訓練，原片得到 <strong>89%／98%</strong>。模型大小維持三層、每層 50 個神經元。</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000450.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000450.webp\" width=\"960\" height=\"720\" alt=\"投影片並列依序訓練的 90/96、80/97，與兩種資料一起訓練的 89/98。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>相同網路能找到兩邊都表現良好的參數，接下來值得追的是更新路徑。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=450\">英文原片 7:30</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=480\">中文原片 8:00</a>。</figcaption></figure><p>這個對照給了很明確的線索：眼前的網路有容納兩種資料的能力。依序學時，第二階段的目標只看乾淨資料；先前適合雜訊的參數方向沒有持續獲得訓練訊號。兩種資料一起出現時，每次訓練又有機會同時修正兩邊的錯誤。</p><p>後面的自製問答實驗會把這個對照做得更緊：三種訓練順序共用同一組初始權重，連每個題型抽到哪些 mini-batch 都固定，再看順序本身帶來的差異。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "babi-roles",
+      "title": "問答也會忘：先把問題真的讀一遍",
+      "html": "<p>原片的第二組例子來自 bAbI：用可控制的故事與問題，拆開測試不同推理需求。第 5 題型要處理三個角色：送出的人、物品、收到的人。</p><figure><a href=\"assets/frames/ml2023-hw14-prereq/rWF9sg5w6Zk/frame-000600.webp\"><img alt=\"bAbI 第 5 題型以送蛋糕的人與收蛋糕的人示範三元關係；第 15 題型由羊怕狼、Gertrude 是羊推得狼。\" decoding=\"async\" height=\"720\" loading=\"lazy\" src=\"assets/frames/ml2023-hw14-prereq/rWF9sg5w6Zk/frame-000600.webp\" width=\"960\"/></a><figcaption>同一段故事，問題指定哪個角色，就要回答哪個角色。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=570\">英文原片 9:30</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=600\">中文原片 10:00</a>。</figcaption></figure><p>Mary 把蛋糕給 Fred，接著 Fred 把蛋糕給 Bill。問「誰把蛋糕給 Fred？」答案是 <strong>Mary</strong>；問「Fred 把蛋糕給誰？」答案是 <strong>Bill</strong>。兩題都提到 Fred 與蛋糕，決定答案的是關係方向。</p><p>第 15 題型換成基本演繹：羊怕狼，Gertrude 是羊，因此問 Gertrude 怕什麼，要答狼。這次要把「個體屬於某類」與「該類具有的性質」接起來。bAbI 原論文<a href=\"sources/pdf/ml2023-hw14-prereq-babi-1502.05698v10.pdf#page=3\">第 3–5 頁</a>逐一說明這些題型。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "qa-model",
+      "title": "一個讀文章、接問題、給答案的模型",
+      "html": "<p>2019 原片先畫出問答模型的工作方式：文章與問題送進網路，再輸出答案；講者在這裡說使用 QRN。接著讓同一個模型依序學 bAbI 的 20 種題型，每學完一種，就回頭測以前的題型。</p><figure><a href=\"assets/frames/ml2023-hw14-prereq/7qT5P9KJnWo/frame-000500.webp\"><img src=\"assets/frames/ml2023-hw14-prereq/7qT5P9KJnWo/frame-000500.webp\" width=\"640\" height=\"480\" alt=\"2019 原片的 QRN 問答示意：文章與問題進入網路，網路產生答案。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>後面的遺忘曲線是這個課堂問答實驗的結果。 <a href=\"https://youtu.be/7qT5P9KJnWo?t=500\">2019 原片 8:20</a>。</figcaption></figure><p>bAbI 的題目由模擬世界、事件與語句模板產生，因此可追到每題答案的根據。像「誰交給誰」與「在哪個可能地點」，都有可檢查的世界狀態。<a href=\"https://github.com/facebookarchive/bAbI-tasks\">官方產生器說明</a>與原論文第 4 節交代了這套做法。</p><p>本篇稍後採用相同的教學想法，自己產生一個送禮事件與兩種角色問題。資料欄位會直接交給小網路，讓我們集中追蹤角色規則在連續更新時怎麼改變。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "task-five-timeline",
+      "title": "第 5 題型：學到它時上升，接著又掉下來",
+      "html": "<p>先固定測試第 5 題型，橫軸往右代表模型依序學完第 1、2、3……20 個題型。左邊還沒學到第 5 題型時，成績接近零。</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000705.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000705.webp\" width=\"960\" height=\"720\" alt=\"第 5 題型的正確率曲線剛開始，學過前四個題型時仍接近零。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>固定同一份第 5 題型測試資料，沿著訓練歷程看。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=705\">英文原片 11:45</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=720\">中文原片 12:00</a>。</figcaption></figure><p>輪到第 5 題型，它學會了：曲線升到接近滿分。這個檢查點證明模型曾經能處理「誰給誰」的問題。</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000735.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000735.webp\" width=\"960\" height=\"720\" alt=\"第 5 題型的曲線在模型學完第 5 個題型時升到接近 1。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>把剛學會時的成績存下來，後面才有遺忘的比較起點。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=735\">英文原片 12:15</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=750\">中文原片 12:30</a>。</figcaption></figure><p>開始學第 6 題型後，第 5 題型成績迅速回到接近零，往後只在少數位置小幅回升。這就是原片要指出的<strong>災難性遺忘（catastrophic forgetting）</strong>：新任務的更新讓曾經學會的舊能力大幅退步。</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000765.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000765.webp\" width=\"960\" height=\"720\" alt=\"第 5 題型完整曲線在第 5 次訓練後接近滿分，接著降到接近零，第 8 個位置有小幅回升。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>圖上讀取的是曲線約數；精確的 0 與 100% 將在後面的自製實驗中由逐題計數得到。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=765\">英文原片 12:45</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=780\">中文原片 13:00</a>。</figcaption></figure>",
+      "kicker": ""
+    },
+    {
+      "id": "task-ten-recovers",
+      "title": "遺忘也可能回升：第 10 題型的 40%",
+      "html": "<p>2019 版本多放了第 10 題型，讓故事更完整。題目說 John 可能在教室，也可能在操場。問他在教室嗎，答案是 <strong>maybe</strong>；問他在辦公室嗎，答案是 <strong>no</strong>。</p><figure><a href=\"assets/frames/ml2023-hw14-prereq/7qT5P9KJnWo/frame-000725.webp\"><img src=\"assets/frames/ml2023-hw14-prereq/7qT5P9KJnWo/frame-000725.webp\" width=\"640\" height=\"480\" alt=\"第 10 題型的曲線在學到自身時接近滿分，學第 11 題型後降下來，學第 17、18 題型後回到約 40%；右側列出 John 可能地點的問題。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>相同舊測試集後來又回升，保留整條曲線會比只看最後一格更有資訊。 <a href=\"https://youtu.be/7qT5P9KJnWo?t=725\">2019 原片 12:05</a>。</figcaption></figure><p>把兩個可能世界列開就能算答案：在教室的世界，第一個問題為真；在操場的世界，它為假，因此回答 maybe。兩個世界裡 John 都不在辦公室，因此第二題回答 no。Notebook 的 <code>possible_answers</code> 會直接枚舉這兩個世界。</p><p>曲線顯示，第 10 題型學完後曾接近滿分，學第 11 題型後明顯退步；到了第 17、18 題型，又恢復到約 40%。後續資料能把模型推回對舊題有利的方向。若想知道是哪種新知識幫了忙，就保存這些中途檢查點，再逐題比較答案。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "task-fifteen",
+      "title": "每種舊能力都有自己的時間線",
+      "html": "<p>第 15 題型是剛剛的羊與狼演繹題。2019 原片把第 5、10、15 題型的曲線放在一起：它們在各自被訓練時升高，之後的走勢則各有差異。</p><figure><a href=\"assets/frames/ml2023-hw14-prereq/7qT5P9KJnWo/frame-000775.webp\"><img src=\"assets/frames/ml2023-hw14-prereq/7qT5P9KJnWo/frame-000775.webp\" width=\"640\" height=\"480\" alt=\"左側排列第 5、10、15 題型的連續訓練曲線，右側是所有題型一起訓練後的各題型成績。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一個模型的不同能力，退步與回升的時間可以不同。 <a href=\"https://youtu.be/7qT5P9KJnWo?t=775\">2019 原片 12:55</a>。</figcaption></figure><p>這也決定了實驗要存什麼。若每次只記「當下新題型的正確率」，三個尖峰會各自看起來像成功。每學完一個題型就重測所有題型，才會得到舊能力的完整歷程。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "two-horizontal-axes",
+      "title": "右邊那條線的橫軸，已經換了意思",
+      "html": "<p>接著看 2021 原片並排的兩張圖。左邊固定第 5 題型，橫軸是「依序學到第幾個題型」；右邊先把 20 種資料一起訓練，再用橫軸列出「現在測的是哪個題型」。</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000810.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-000810.webp\" width=\"960\" height=\"720\" alt=\"左圖是第 5 題型隨學習進度的成績，右圖是同時訓練 20 題型後，各題型的成績；右圖第 19 題型較低。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>左圖沿時間追一種能力，右圖在同一個模型上比較不同能力。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=810\">英文原片 13:30</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=840\">中文原片 14:00</a>。</figcaption></figure><p>因此，右邊第 5 個點表示一起訓練後的第 5 題型表現；右邊的下降位置則指出較難的題型。像第 19 題型在這個實驗裡仍較低。比較兩張圖時，先找到同一題型，再比它在兩種訓練方式下的結果。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "three-goals",
+      "title": "保留、學進去、把模型放得下",
+      "html": "<p>2019 原片把終身學習的期待拆成三項。<strong>Knowledge retention</strong> 是保留已學能力；旁邊加上 intransigence，是提醒我們也要看模型是否變得難以吸收新知。<strong>Knowledge transfer</strong> 追蹤學過的內容能否幫助別的任務；<strong>model expansion</strong> 則追問增加容量時，每一份參數花得是否划算。</p><figure><a href=\"assets/frames/ml2023-hw14-prereq/7qT5P9KJnWo/frame-000175.webp\"><img src=\"assets/frames/ml2023-hw14-prereq/7qT5P9KJnWo/frame-000175.webp\" width=\"640\" height=\"480\" alt=\"2019 投影片列 Knowledge Retention、Knowledge Transfer、Model Expansion，並標示 intransigence 與 parameter efficiency。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>看舊題、新題與容量，能把三種不同的結果拆開讀。 <a href=\"https://youtu.be/7qT5P9KJnWo?t=175\">2019 原片 2:55</a>。</figcaption></figure><p>這些目標會落成不同的實驗讀數。舊題下降多少，拿舊檢查點來比；新題學得如何，量新題成績與所需更新；增加了多少模型，記參數數量與儲存空間。稍後的「學完 A 就停止」組正好可以讓這三欄分開顯現。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "transfer-and-retention",
+      "title": "新任務進步時，再把舊任務放回報表",
+      "html": "<p>拿既有模型去適應新資料時，常見目標是把新任務做得更好：例如原本會處理一般影像，再讓它適應另一台相機。這個角度會關心舊知識是否能加快新任務的學習。</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001335.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001335.webp\" width=\"960\" height=\"720\" alt=\"投影片比較 Transfer Learning 著重新任務表現，以及終身學習同時追蹤舊任務是否保留。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>評估表多放回舊任務，就能看見新適應帶來的代價與助益。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=1335\">英文原片 22:15</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=1320\">中文原片 22:00</a>。</figcaption></figure><p>若服務還要繼續處理原相機的影像，舊測試成績便是使用需求的一部分。原片 96% → 97% 的新資料進步，和 90% → 80% 的舊資料變化，會一起進入決策。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "keep-all-data",
+      "title": "每次都把全部舊資料拿回來呢",
+      "html": "<p>最直接的做法是保留舊資料，新一批到來就把新舊資料一起訓練。原片把它一路推到第 1,000 個任務：模型旁邊已經有前 999 個任務的資料。</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001020.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001020.webp\" width=\"960\" height=\"720\" alt=\"第 1,000 個任務到來時，圖中把前 999 個任務的資料與新任務資料一起送入訓練。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>保留所有舊資料後，下一輪訓練可以再次讀到它們。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=1020\">英文原片 17:00</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=990\">中文原片 16:30</a>。</figcaption></figure><p>這個策略的優點很具體：舊任務會持續提供梯度。資料一直累積時，也同時增加了儲存量與重讀次數。我們可以先用一組簡單數字把成本算出來，再選擇要保留多少舊資料。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "growing-cost",
+      "title": "1,000 輪資料，累計會讀幾次",
+      "html": "<p>以下是本篇自訂的成本算例：每輪新增 \\(N=1{,}000\\) 筆資料，共 \\(T=1{,}000\\) 輪；每輪使用的資料各讀一次。如果只讀當輪的新資料，累計是 \\(NT=1{,}000{,}000\\) 次樣本出現。</p><p>若每輪都重讀至今全部資料，第一輪讀 \\(N\\)，第二輪讀 \\(2N\\)，依此類推：</p><p>\\[\\begin{aligned}E_{\\text{all}}&=N(1+2+\\cdots+T)\\\\&=\\frac{NT(T+1)}2\\\\&=500{,}500{,}000.\\end{aligned}\\]</p><p>總讀取量是只讀新資料的 <strong>500.5 倍</strong>。另外放一個容量 \\(B=200\\) 的舊資料集合，每輪讀新資料與最多 200 筆舊資料，累計為 \\(1{,}000+999\\times1{,}200=1{,}199{,}800\\) 次。</p><figure><a href=\"assets/experiments/ml2023-hw14-prereq/06-online-cost.png\"><img src=\"assets/experiments/ml2023-hw14-prereq/06-online-cost.png\" width=\"1575\" height=\"639\" alt=\"左圖比較三種資料讀取方式的累計次數；右圖比較全部資料、固定舊資料容量、每任務一模型與共用模型的 MiB。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>曲線由逐輪公式計算。左右軸都採對數刻度；資料每筆按 1,024 bytes，模型參數按 float32 計算。</figcaption></figure><p>保留全部 100 萬筆資料需要 1,024,000,000 bytes，也就是 <strong>976.5625 MiB</strong>。固定 200 筆舊資料占 204,800 bytes；這裡另列當輪新增資料，方便把舊資料容量算清楚。<a href=\"experiments/ml2023_hw14_prereq_mechanics.py\">程式</a>保留了每輪的讀取量與累計值。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "many-models",
+      "title": "每個任務各存一個模型，成本換到哪裡",
+      "html": "<p>另一個直接做法，是讓每個新任務擁有一個獨立模型。以前的模型權重保持原樣，日後仍可叫回來使用。原片接著問：任務越來越多，要保存多少組權重，以及各模型如何分享學過的內容？</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001275.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001275.webp\" width=\"960\" height=\"720\" alt=\"每個任務各自訓練一個模型，投影片指出儲存成本與模型之間沒有資訊移轉。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>獨立模型把舊權重留下來，也讓參數儲存隨任務數增加。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=1275\">英文原片 21:15</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=1260\">中文原片 21:00</a>。</figcaption></figure><p>用稍後的 806 參數網路估算，float32 權重一份是 \\(806\\times4=3{,}224\\) bytes；1,000 個獨立模型是 3,224,000 bytes，約 3.075 MiB。這個小模型放得下，換成較大的網路時，依同一公式代入即可。</p><p>使用時還要決定這筆輸入交給哪一個模型。若輸入附有任務資訊，便可據此選擇；若想由同一模型直接處理所有輸入，訓練與評估就要明列這個要求。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "joint-reference",
+      "title": "怎麼讀原片說的 upper bound",
+      "html": "<p>原片把「能使用所有舊資料一起訓練」稱為終身學習的 upper bound，用它作為一個有充分資料存取權的參照。</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001080.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001080.webp\" width=\"960\" height=\"720\" alt=\"累積資料的圖下方加上終身學習 upper bound，旁邊仍列儲存與計算成本。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>報告對照結果時，把它使用的資料與訓練預算一起寫上。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=1080\">英文原片 18:00</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=1080\">中文原片 18:00</a>。</figcaption></figure><p>實驗報告可以把這個參照寫得更具體：<strong>相同架構、拿到全部資料、在指定更新預算下訓練出的模型。</strong>它能回答「如果舊資料一直可用，我們這套訓練程序能做到什麼程度」。</p><p>原片本身就有細節可讀：一起訓練的舊數字是 89%，先只學舊數字時是 90%；一起訓練的新數字則是 98%。各任務可以有不同取捨。後面的公開變體也會呈現交錯訓練尚未達到滿分時的實際結果。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "task-definition",
+      "title": "Permuted、Rotated、Split 的任務差在哪裡",
+      "html": "<p>原片接著介紹三種常見數字實驗。<strong>Permuted MNIST</strong> 每個任務固定一套像素排列；同一任務裡，每張圖都用同一種重排。<strong>Rotated MNIST</strong> 則把每個任務的圖轉成指定角度，像順時針或逆時針 15°。</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001455.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001455.webp\" width=\"960\" height=\"720\" alt=\"上排每個任務固定一套像素排列；下排把0/1、2/3、4/5、6/7、8/9各自配成第一類與第二類。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>上排改輸入的像素位置，下排改每一階段會出現的數字；兩者都要連著輸出標籤一起讀。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=1455\">英文原片 24:15</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=1410\">中文原片 23:30</a>。</figcaption></figure><p><strong>Split MNIST</strong> 的這張投影片把 0/1 放一個任務、2/3 放下一個任務，依此類推；各組都判斷「第一類或第二類」。例如 0 與 2 都是各自任務的第一類，1 與 3 都是第二類。</p><p>把下排的標籤攤開，五個任務會共用同一對答案。若程式把「第一類／第二類」編成 0／1，對應如下：</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Split MNIST五個任務的輸入數字與二分類標籤\"><table><thead><tr><th>訓練階段</th><th>第一類，編碼0</th><th>第二類，編碼1</th></tr></thead><tbody><tr><td>Task 1</td><td>數字0</td><td>數字1</td></tr><tr><td>Task 2</td><td>數字2</td><td>數字3</td></tr><tr><td>Task 3</td><td>數字4</td><td>數字5</td></tr><tr><td>Task 4</td><td>數字6</td><td>數字7</td></tr><tr><td>Task 5</td><td>數字8</td><td>數字9</td></tr></tbody></table></div>\n<p>因此拿數字5來考，這個模型要輸出「第二類」，在上述編碼裡就是1。換成3或9，正確答案也都是1。這份設定的標籤映射可以寫成 \\(y=d\\bmod2\\)，其中 \\(d\\) 是原數字；模型仍得從影像學會判斷，輸出的兩個位置則一路共用。</p>\n<p>若改成每次直接回答全域數字0–9，輸出就要保留各個數字的身分。讀實驗時，把「圖片裡是幾」和「這次要回答哪個標籤」接起來，再看測試是否另外提供任務編號。這些條件會決定後面那張成績表在測什麼。</p>\n<p><a href=\"sources/pdf/ml2021-life-v2.pdf#page=14\">投影片第14頁</a>畫出像素重排與數字配對；順時針、逆時針15°的旋轉例子來自原片的口述說明。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "matrix-coordinates",
+      "title": "一張表，放進整段學習歷程",
+      "html": "<p>接下來用 \\(R_{i,j}\\) 記錄：<strong>學完第 \\(i\\) 個任務後，拿第 \\(j\\) 個任務測到的成績。</strong>列是模型走到哪個階段，欄是拿哪種題目來考它。另加第 0 列 \\(R_{0,j}\\)，存模型還沒開始學任何任務時的成績。</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001590.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001590.webp\" width=\"960\" height=\"720\" alt=\"R 矩陣以列表示學完的任務，以欄表示正在測試的任務，右側寫出 R i j 的意思。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>先用手指出一個格子，讀成「何時的模型、考什麼題」。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=1590\">英文原片 26:30</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=1590\">中文原片 26:30</a>。</figcaption></figure><p>例如 \\(R_{2,1}\\) 就是學完第 2 個任務後，回頭考第 1 個任務。它和 \\(R_{1,1}\\) 相減，會得到第 1 個任務從剛學會到後來的變化。固定測試集，這些格子的分母也保持一致。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "past-and-future",
+      "title": "矩陣的兩側，分別在問什麼",
+      "html": "<p>對角線 \\(R_{j,j}\\) 是每個任務剛學完的讀數。往對角線下方走，是已經學過的任務；在那些格子裡，可以觀察舊能力是否退步或受益。</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001620.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001620.webp\" width=\"960\" height=\"720\" alt=\"R矩陣旁開始列出i大於j的條件：訓練階段已走過被測試的任務。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一欄往下讀，就像追蹤第 5 題型那條曲線。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=1620\">英文原片 27:00</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=1650\">中文原片 27:30</a>。</figcaption></figure><p>對角線上方是尚未正式學到的任務。它們可以在開始訓練前先測，也可以在學過其他任務後再測。若分數改變，就能量到先前訓練對未來任務的影響。</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001650.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001650.webp\" width=\"960\" height=\"720\" alt=\"投影片並列i大於j時的舊任務保留，以及i小於j時對尚未學過任務的遷移。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>測未來任務時照樣固定題目，並保留初始化那列作為比較起點。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=1650\">英文原片 27:30</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=1680\">中文原片 28:00</a>。</figcaption></figure><p>現在把這套記法帶進小實驗。以下每個檢查點都會保存 A、B 兩種題型的測試結果，圖上的欄位順序一路固定，計算順序指標時再按照學習順序重排。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "four-readouts",
+      "title": "同一份考卷，留下四個時點就能讀懂遷移",
+      "kicker": "",
+      "html": "<p>先固定第 \\(j\\) 個任務的考卷，模型在下面四個時點各考一次。欄位一直是 \\(j\\)，換的是列，也就是模型已經學到哪裡。</p>\n<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"同一任務在初始化、訓練前、訓練後與全部學完時的矩陣位置\"><table><thead><tr><th>何時拿來考</th><th>矩陣位置</th><th>這個讀數回答什麼</th></tr></thead><tbody><tr><td>所有任務都還沒學</td><td>\\(R_{0,j}\\)</td><td>這組初始化本來就答對多少</td></tr><tr><td>剛學完前一個任務，準備開始任務j</td><td>\\(R_{j-1,j}\\)</td><td>先前學習把起點推高或拉低多少</td></tr><tr><td>任務j剛學完</td><td>\\(R_{j,j}\\)</td><td>這個任務當時學到多好</td></tr><tr><td>整段序列全部學完</td><td>\\(R_{T,j}\\)</td><td>後來的學習讓它剩下多少能力</td></tr></tbody></table></div>\n<p>例如只追三任務序列中的Task 2，四個讀數依序是20%、35%、80%、75%。這是一組用來練讀表的固定算例：尚未開始Task 2時，先前學習已讓它從20%到35%，所以它對FWT的貢獻是 \\(35-20=+15\\) 個百分點；Task 2剛學完80%，最後75%，對BWT的貢獻就是 \\(75-80=-5\\) 個百分點。</p>\n<p>寫成索引，前者是 \\(R_{1,2}-R_{0,2}\\)，後者是 \\(R_{3,2}-R_{2,2}\\)。兩次都沿著同一欄比較。接下來只要把各任務的差算出來再平均，就能得到整段序列的FWT與BWT；最後平均準確率則直接取最後一列。</p>\n<p>原片藍色、綠色箭頭連接的是要比較的兩格。讀公式時，保留「後來的讀數減去比較起點」這個順序：BWT從剛學完算起，FWT從初始化算起。公式與索引可對照<a href=\"sources/pdf/ml2021-life-v2.pdf#page=15\">官方第15–16頁</a>。</p>"
+    },
+    {
+      "id": "our-event",
+      "title": "換成可以逐題檢查的小實驗",
+      "html": "<p>我們自己產生一個送禮事件，並問兩種問題。先固定故事：</p><blockquote>Mary gave the milk to Fred.</blockquote><div class=\"table-scroll\" role=\"region\" aria-label=\"同一事件的兩個題型\" tabindex=\"0\"><table><caption>同一事件的兩個題型</caption><thead><tr><th scope=\"col\">題型</th><th scope=\"col\">問題</th><th scope=\"col\">正確答案</th></tr></thead><tbody><tr><th scope=\"row\">A：送者</th><td>Who gave the milk to Fred?</td><td>Mary</td></tr><tr><th scope=\"row\">B：收者</th><td>Who did Mary give the milk to?</td><td>Fred</td></tr></tbody></table></div><p>現在的答案只取決於兩件事：事件裡各人的角色，以及問題要找哪個角色。A 與 B 共用人物、物品與網路，訓練時分開送進來，就能追蹤新題型是否干擾舊規則。</p><p>這是本篇自製的角色選擇實驗。<a href=\"experiments/ml2023_hw14_prereq_train.py\">產生資料與訓練程式</a>把送者、收者、物品、題型都存成明確欄位；模型直接接收這些欄位，英文故事則供我們核對題意。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "data-split",
+      "title": "240 題怎麼來，訓練與測試怎麼分",
+      "html": "<p>名單共有 Mary、Fred、Bill、Jeff、Sandra、Daniel 六人。選一位送者，再從另外五人選收者，得到 \\(6\\times5=30\\) 個有方向的人物配對。配上四種物品與兩種問法，共 \\(30\\times4\\times2=240\\) 題。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"固定的資料切分\" tabindex=\"0\"><table><caption>固定的資料切分</caption><thead><tr><th scope=\"col\">用途</th><th scope=\"col\">物品</th><th scope=\"col\">每題型題數</th><th scope=\"col\">兩題型合計</th></tr></thead><tbody><tr><th scope=\"row\">訓練</th><td>cake、book</td><td>60</td><td>120</td></tr><tr><th scope=\"row\">測試</th><td>milk、key</td><td>60</td><td>120</td></tr></tbody></table></div><p>兩邊保留相同的 30 個人物配對，物品換成不同欄位；因此測到的是在這組角色結構中換物品後的表現。每個切分、每種題型的 60 題中，每個人名都各當 10 次正確答案，分布平衡。</p><p>所有訓練組都用同一份 60 題 A 測試集與 60 題 B 測試集。每一題的故事、問題、角色、標籤與所屬切分都存在 <a href=\"experiments/output/ml2023-hw14-prereq/default/questions.json\">questions.json</a>，可以直接挑一題核對。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "role-encoding",
+      "title": "把送者和收者分開，輸入才留得住方向",
+      "html": "<p>六位送者占 6 個 one-hot 欄位，六位收者再占 6 個，物品占 4 個，問法占 2 個，合計 <strong>18 維</strong>。訓練與測試都提供題型欄位，六個人名共用同一個輸出層。以 Mary → Fred、milk、問送者為例，非零欄位的索引是 <code>[0, 7, 14, 16]</code>；改問收者時，最後一個改成 17。</p><p>如果把送者與收者的兩個向量相加，只留下「這件事出現 Mary 與 Fred」，Mary → Fred 和 Fred → Mary 就會得到相同的人物欄位。保留物品與題型標記後，兩題的完整壓縮輸入仍相同，答案卻不同。</p><figure><a href=\"assets/experiments/ml2023-hw14-prereq/01-role-fields.png\"><img src=\"assets/experiments/ml2023-hw14-prereq/01-role-fields.png\" width=\"1575\" height=\"730\" alt=\"上半圖分開存放送者與收者，Mary 到 Fred 和 Fred 到 Mary 的欄位不同；下半圖把角色向量相加，兩筆輸入完全相同。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>本篇枚舉全部 240 題：這種角色相加的編碼留下 120 組輸入，每組各有兩個不同答案。</figcaption></figure><p>在這個壓縮編碼下，固定輸入只能選一個答案，每組最多答對一題，因此最高為 \\(120/240=50\\%\\)。角色分開後，兩筆輸入可被區分，接下來才輪到檢查訓練順序。這個 50% 結論採用圖中指定的欄位編碼與完整枚舉分布。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "small-network",
+      "title": "18 → 32 → 6，總共 806 個參數",
+      "html": "<p>模型先把 18 維輸入送進 32 個隱藏單元，經過 ReLU，再輸出六個人名的分數。softmax 把分數轉成機率，交叉熵使用正確人名當標籤。</p><p>\\[\\begin{aligned}\\text{參數數量}&=(18+1)\\times32\\\\&\\quad +(32+1)\\times6\\\\&=806.\\end{aligned}\\]</p><p>括號裡多出的 1 是 bias。訓練設定固定為 CPU、float32、SGD、learning rate \\(0.1\\)、無 momentum、seed 2023。每個題型做 500 次更新，每次抽 32 題，抽樣允許重複。實際執行環境是 Python 3.12.14、PyTorch 2.15.0+cpu。</p><p>這裡把資料與模型縮到可以完整檢查的大小：每個答案都能回到明確事件，固定檢查點則保存它對兩種題型的影響。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "same-batches",
+      "title": "比較順序時，連抽到的題目都固定",
+      "html": "<p>先各自產生 A 與 B 的 500 個 mini-batch 索引清單。三種訓練方式都使用完全相同的 A 清單與 B 清單，並從同一組初始權重出發：</p><div class=\"table-scroll\" role=\"region\" aria-label=\"實際更新排程\" tabindex=\"0\"><table><caption>實際更新排程</caption><thead><tr><th scope=\"col\">組別</th><th scope=\"col\">排程</th><th scope=\"col\">更新次數</th></tr></thead><tbody><tr><th scope=\"row\">先 A 後 B</th><td>500 個 A batch，再 500 個 B batch</td><td>1,000</td></tr><tr><th scope=\"row\">先 B 後 A</th><td>500 個 B batch，再 500 個 A batch</td><td>1,000</td></tr><tr><th scope=\"row\">A/B 交錯</th><td>A 的第 1 批、B 的第 1 批，依序交替</td><td>1,000</td></tr><tr><th scope=\"row\">學完 A 後停止</th><td>只做 A 的 500 個 batch，保留該模型</td><td>500</td></tr></tbody></table></div><figure><a href=\"assets/experiments/ml2023-hw14-prereq/08-exposure-budget.png\"><img src=\"assets/experiments/ml2023-hw14-prereq/08-exposure-budget.png\" width=\"1315\" height=\"639\" alt=\"前三組各有 A 與 B 各一萬六千次樣本出現、共一千次更新；停止更新組只有 A 的一萬六千次、五百次更新。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一題被抽到兩次，就計兩次樣本出現。前三組每題型都讀了 500 × 32 = 16,000 次。</figcaption></figure><p>這樣比較前三組時，改變的是這些更新出現的先後順序。停止更新組另外回答一個問題：把舊權重原封不動留下來，舊題與新題各會得到什麼分數？</p>",
+      "kicker": ""
+    },
+    {
+      "id": "training-trajectories",
+      "title": "四種排程真的跑起來，曲線長這樣",
+      "html": "<p>每 25 次更新測一次固定測試集，切換題型前後再保留第 1、5、10 次讀數。虛線是 A/B 切換點：第 500 次更新完成第一個題型，第 501 次開始第二個。</p><figure><a href=\"assets/experiments/ml2023-hw14-prereq/02-training-history.png\"><img src=\"assets/experiments/ml2023-hw14-prereq/02-training-history.png\" width=\"1575\" height=\"972\" alt=\"四張曲線圖比較先 A 後 B、先 B 後 A、交錯、只學 A；依序訓練的舊題最後降到零，交錯組兩題型最後皆為百分之百。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>藍線固定是 A，橘線固定是 B。前三張跑 1,000 次更新，停止更新組實際只跑 500 次。</figcaption></figure><p>先 A 後 B 的藍線原本到達 100%，後半段卻降到 0；反過來學時，下降的換成先學的橘線。交錯組讓兩種題型持續出現在訓練裡，最後兩條線都到 100%。</p><p>只學 A 的那張圖把另一種情況畫得很清楚：A 留在 100%，B 留在 0%。它保存了舊規則，接下來若要回答 B，就需要再給模型學習 B 的機會。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "checkpoint-results",
+      "title": "把最後分數寫成逐題計數",
+      "html": "<p>曲線方便看走勢，檢查點矩陣則讓各階段能直接對讀。下圖四張表的欄位固定為 A、B；先 B 後 A 那張表，列的順序隨訓練流程變化。</p><figure><a href=\"assets/experiments/ml2023-hw14-prereq/03-checkpoint-matrices.png\"><img src=\"assets/experiments/ml2023-hw14-prereq/03-checkpoint-matrices.png\" width=\"1315\" height=\"990\" alt=\"四個訓練組在初始化、中途與結束時的 A/B 成績矩陣；預設依序組只留下最後題型，交錯組兩者都滿分。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>初始化時 A 答對 8/60，B 答對 5/60；各組共用這個起點。</figcaption></figure><div class=\"table-scroll\" role=\"region\" aria-label=\"預設實際執行的最後結果\" tabindex=\"0\"><table><caption>預設實際執行的最後結果</caption><thead><tr><th scope=\"col\">排程</th><th scope=\"col\">A：問送者</th><th scope=\"col\">B：問收者</th><th scope=\"col\">兩題型等權平均</th></tr></thead><tbody><tr><th scope=\"row\">先 A 後 B</th><td>0/60</td><td>60/60</td><td>50%</td></tr><tr><th scope=\"row\">先 B 後 A</th><td>60/60</td><td>0/60</td><td>50%</td></tr><tr><th scope=\"row\">A/B 交錯</th><td>60/60</td><td>60/60</td><td>100%</td></tr><tr><th scope=\"row\">學完 A 後停止</th><td>60/60</td><td>0/60</td><td>50%</td></tr></tbody></table></div><p>同樣是 50% 平均，保留的能力可以剛好相反。先看兩個分項，再看總分，會比只有一個百分比更容易決定下一步。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "answers-shift",
+      "title": "舊題答錯時，它究竟回答了誰",
+      "html": "<p>回到 Mary 把 milk 給 Fred 這件事。學完 A 時，問送者，模型給 Mary 約 <strong>98.26%</strong> 機率；接著學完 B，同一道舊問題給 Mary 約 <strong>8.53%</strong>，給 Fred 約 <strong>88.24%</strong>。</p><figure><a href=\"assets/experiments/ml2023-hw14-prereq/04-answer-probabilities.png\"><img src=\"assets/experiments/ml2023-hw14-prereq/04-answer-probabilities.png\" width=\"1445\" height=\"925\" alt=\"固定 Mary 給 Fred 牛奶的事件，列出初始化、學 A 後、學 B 後與交錯結束時，兩種問法對六個人名的機率。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一事件、同一問題追到機率分布，能看出錯誤答案往哪個角色移動。</figcaption></figure><p>再把全部 60 道 A 測試題攤開：先 A 後 B 的最後模型，<strong>每一道都選了收者</strong>。兩種問題的機率仍有差異，但最後勝出的人都變成收者。這比「成績掉到零」多給了一層線索：錯誤有一致的角色方向。</p><p>交錯組的同一道題則保留了區分：問送者時 Mary 約 98.44%，問收者時 Fred 約 91.29%。這兩個機率對應不同問題，會分別決定答案。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "accuracy-plateau",
+      "title": "正確率還沒掉，損失已經先動了",
+      "html": "<p>切換到 B 的前幾次更新，A 的正確率仍維持 60/60。模型對正確答案的機率下降，只要最高分仍是正確人名，這個 60/60 就不會變。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"先 A 後 B：切換附近的固定測試集讀數\" tabindex=\"0\"><table><caption>先 A 後 B：切換附近的固定測試集讀數</caption><thead><tr><th scope=\"col\">已完成更新</th><th scope=\"col\">A 答對</th><th scope=\"col\">A 交叉熵</th><th scope=\"col\">B 答對</th><th scope=\"col\">B 交叉熵</th></tr></thead><tbody><tr><th scope=\"row\">500：A 剛結束</th><td>60/60</td><td>0.02761</td><td>0/60</td><td>5.40467</td></tr><tr><th scope=\"row\">501</th><td>60/60</td><td>0.03258</td><td>0/60</td><td>5.05844</td></tr><tr><th scope=\"row\">505</th><td>60/60</td><td>0.06508</td><td>0/60</td><td>3.79826</td></tr><tr><th scope=\"row\">510</th><td>60/60</td><td>0.12575</td><td>0/60</td><td>2.80670</td></tr><tr><th scope=\"row\">525</th><td>60/60</td><td>0.30339</td><td>0/60</td><td>1.84737</td></tr><tr><th scope=\"row\">550</th><td>60/60</td><td>0.44393</td><td>18/60</td><td>1.36343</td></tr></tbody></table></div><p>交叉熵會讀取正確答案的機率：單題是 \\(-\\log p(y\\mid x)\\)，機率越小，損失越大。沿著表格往下看，A 正在變得沒那麼有把握，B 則逐漸改善；直到答案的排名交換，正確率曲線才會跨過下一個階梯。</p><p>這些讀數來自<a href=\"experiments/output/ml2023-hw14-prereq/default/results.json\">完整結果的 history</a>，每次都測相同的題目。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "one-gradient-step",
+      "title": "把新任務的一步拆開看",
+      "html": "<p>從「先 A 後 B、剛學完 A」的模型複製一份，取全部 60 道 B <strong>訓練題</strong>做一次更新。這份探針方便直接算梯度；上面的主訓練仍然使用 32 題 mini-batch。</p><p>令 \\(g_A\\) 是 A 訓練損失的梯度，\\(g_B\\) 是 B 的梯度。沿著 B 更新 \\(\\theta'=\\theta-\\eta g_B\\)，一階近似給出：</p><p>\\[\\Delta L_A\\approx-\\eta\\langle g_A,g_B\\rangle.\\]</p><p>實際執行內積為 \\(-0.03164957\\)，learning rate 是 \\(0.1\\)，因此預測 A 損失上升約 <strong>0.00316496</strong>。真的更新一步後，A 訓練交叉熵從 0.01628777 到 0.02014350，上升 <strong>0.00385573</strong>；B 則從 5.80570412 降到 5.38942814。</p><figure><a href=\"assets/experiments/ml2023-hw14-prereq/05-one-new-step.png\"><img src=\"assets/experiments/ml2023-hw14-prereq/05-one-new-step.png\" width=\"1445\" height=\"600\" alt=\"舊題 A 的一階預測損失上升約零點零零三一六五，實際上升零點零零三八五六；新題 B 的損失則下降。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>同一個真實檢查點，分別計算梯度近似與更新後的損失。</figcaption></figure><p>負內積的意思是：目前這一小步降低 B 損失的方向，會在一階近似下提高 A 損失。實際值與近似值的差距，來自這一步走出去後損失曲面的變化；兩者的數字與正負方向都保留在結果裡。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "final-average",
+      "title": "最後平均：把最後一列讀完",
+      "html": "<p>原片的平均成績從最後一列取值。若共 \\(T\\) 個任務，每個任務等權重：</p><p>\\[\\mathrm{ACC}=\\frac1T\\sum_{j=1}^{T}R_{T,j}.\\]</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001680.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001680.webp\" width=\"960\" height=\"720\" alt=\"矩陣最後一列以紅色圈出，旁邊是對所有任務取平均的公式。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>每個任務放一個分數，再取等權平均。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=1680\">英文原片 28:00</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=1710\">中文原片 28:30</a>。</figcaption></figure><p>在先 A 後 B 的實驗，最後 A 是 0、B 是 1，所以平均為 \\((0+1)/2=0.5\\)，也就是 50%。交錯組則是 \\((1+1)/2=100\\%\\)。我們兩個測試集都各有 60 題，因此把 120 題合起來計分也會得到同樣數字。</p><p>如果各任務題數不同，按題型等權平均，與把所有題目合起來計算，權重就不同。下一節先看遺忘，再回來算使用情境的加權總分。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "backward-transfer",
+      "title": "BWT：舊任務與剛學會時相比",
+      "html": "<p><strong>Backward transfer（BWT）</strong> 追蹤後來的學習，怎麼改變先前任務。原片把最後的舊任務分數，減去該任務剛學完時的分數，再平均：</p><p>\\[\\mathrm{BWT}=\\frac1{T-1}\\sum_{j=1}^{T-1}(R_{T,j}-R_{j,j}).\\]</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001755.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001755.webp\" width=\"960\" height=\"720\" alt=\"投影片用藍色標出各任務剛學完的對角線與最後一列的舊任務讀數，箭頭顯示兩者相減。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>比較起點是該任務剛學完的檢查點。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=1755\">英文原片 29:15</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=1770\">中文原片 29:30</a>。</figcaption></figure><p>只有兩個依序任務時，式子只剩一個差。A→B 的 A 從 100% 到 0%，BWT 是 <strong>−100 個百分點</strong>。B→A 要先把任務順序排成 B、A，再比 B：也是 100% 到 0%，同樣是 −100 個百分點。</p><p>若舊任務剛學完是 80%，最後變成 85%，這一項就是 +5 個百分點。第 10 題型中途從接近零恢復到約 40%，也值得留下來；讀 BWT 時，仍以它剛學會時的成績作起點，便能同時說清「最近有回升」與「累計還差多少」。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "forward-transfer",
+      "title": "FWT：還沒學新任務，就先考一次",
+      "html": "<p><strong>Forward transfer（FWT）</strong> 看前面的學習，如何影響後面的任務。對第 \\(j\\) 個任務，在正式訓練它之前測一次，再減去初始化模型在同一任務上的成績：</p><p>\\[\\mathrm{FWT}=\\frac1{T-1}\\sum_{j=2}^{T}(R_{j-1,j}-R_{0,j}).\\]</p><figure><a href=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001860.webp\"><img src=\"assets/frames/lifelong-english-2021/yAX8Ydfek_I/frame-001860.webp\" width=\"960\" height=\"720\" alt=\"投影片以綠色標出尚未學到下一任務時的分數，並與初始化那列比較，旁邊列 FWT 公式。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>兩個分數都來自訓練該任務之前，差在模型已學過哪些其他任務。 <a href=\"https://youtu.be/yAX8Ydfek_I?t=1860\">英文原片 31:00</a> · <a href=\"https://youtu.be/rWF9sg5w6Zk?t=1890\">中文原片 31:30</a>。</figcaption></figure><p>A→B 中，初始化的 B 是 \\(5/60=8.333\\%\\)，學完 A 後、尚未訓練 B 時為 0%。因此 FWT 是 <strong>−8.333 個百分點</strong>。B→A 的未來任務改成 A，初始化為 \\(8/60=13.333\\%\\)，所以 FWT 為 <strong>−13.333 個百分點</strong>。</p><p>六個答案的均勻猜測期望是 \\(1/6\\)，這裡則使用實際初始化模型的讀數。固定權重在有限測試集上，會有自己的答案偏好。A/B 交錯組從一開始就接觸兩種題型，結果報表直接列各階段分項與最後平均。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "weighted-score",
+      "title": "同一個模型，50% 與 95% 都怎麼算出來",
+      "html": "<p>假設服務的問題裡，5% 問送者 A，95% 問收者 B。先 A 後 B 的最後成績是 A=0%、B=100%，按這個使用比例加權：</p><p>\\[0.05\\times0+0.95\\times1=0.95.\\]</p><p>所以它在這份報表上得到 <strong>95%</strong>。若兩題型各占一半，則是 50%。模型權重沒有改動，改的是評分時各題型的重要程度。</p><figure><a href=\"assets/experiments/ml2023-hw14-prereq/07-report-weights.png\"><img src=\"assets/experiments/ml2023-hw14-prereq/07-report-weights.png\" width=\"1300\" height=\"715\" alt=\"橫軸是送者題 A 的權重；先 A 後 B 的總分隨 A 權重增加而下降，反向訓練則上升，交錯組維持百分之百。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>預設標記落在 A 占 5%：A→B 是 95%，B→A 是 5%，交錯組是 100%。</figcaption></figure><p>報告裡保留兩層就很好用：先列 A/B 各自的分數，再列實際使用比例的加權分數。這樣既能反映流量，也能看到哪種舊能力已經失去。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "public-variant",
+      "title": "把網路縮小、更新減少，再跑一遍",
+      "html": "<p>公開的<a href=\"experiments/output/ml2023-hw14-prereq/variant/follow_along.ipynb\">第二本 Notebook</a>換成 seed 2027、隱藏層 24、每題型 300 次更新、learning rate 0.07。資料生成與切分保持原規則，模型變成 <strong>606 個參數</strong>；三個完整訓練組各做 600 次更新、19,200 次樣本出現。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"兩組實驗設定的最後成績\" tabindex=\"0\"><table><caption>兩組實驗設定的最後成績</caption><thead><tr><th scope=\"col\">設定與排程</th><th scope=\"col\">A</th><th scope=\"col\">B</th><th scope=\"col\">等權平均</th></tr></thead><tbody><tr><th scope=\"row\">預設：A→B</th><td>0%</td><td>100%</td><td>50%</td></tr><tr><th scope=\"row\">變體：A→B</th><td>0%</td><td>100%</td><td>50%</td></tr><tr><th scope=\"row\">預設：B→A</th><td>100%</td><td>0%</td><td>50%</td></tr><tr><th scope=\"row\">變體：B→A</th><td>100%</td><td>5%</td><td>52.5%</td></tr><tr><th scope=\"row\">預設：交錯</th><td>100%</td><td>100%</td><td>100%</td></tr><tr><th scope=\"row\">變體：交錯</th><td>91.667%</td><td>93.333%</td><td>92.5%</td></tr></tbody></table></div><figure><a href=\"experiments/output/ml2023-hw14-prereq/variant/figures/03-checkpoint-matrices.png\"><img src=\"experiments/output/ml2023-hw14-prereq/variant/figures/03-checkpoint-matrices.png\" width=\"1315\" height=\"990\" alt=\"變體的交錯組最後答對 A 五十五題、B 五十六題；先 B 後 A 的 B 留下三題正確，也就是百分之五。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>變體 A/B 各 60 題：交錯最後為 55/60 與 56/60，平均 92.5%。</figcaption></figure><p>在這組較小、較短且換了初始化的設定下，交錯仍保留較多兩邊能力，但到了停止點，還有 9/120 題答錯。反向訓練留下的 B 是 3/60，也和預設不同。</p><p>這兩列同時改了 seed、隱藏層、更新數與 learning rate。若要追出哪個變數造成差異，下一輪就只改其中一項，其餘維持同一設定；每輪仍保存完整分項與更新預算。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "variant-path",
+      "title": "第二組曲線，也保留過程",
+      "html": "<p>變體的交錯組到中途時，A 是 38/60、B 是 47/60；繼續更新到最後，分別增加到 55/60、56/60。它在指定停止點的分數，和沿路改善的速度，都能從這張圖讀出來。</p><figure><a href=\"experiments/output/ml2023-hw14-prereq/variant/figures/02-training-history.png\"><img src=\"experiments/output/ml2023-hw14-prereq/variant/figures/02-training-history.png\" width=\"1575\" height=\"972\" alt=\"變體四種排程的完整曲線，先 B 後 A 最後仍有少量 B 正確，交錯組則逐步接近但尚未到滿分。\" loading=\"lazy\" decoding=\"async\"></a><figcaption>各組重新共用 seed 2027 的初始化與題型 batch 清單。虛線換到第 300 次更新。</figcaption></figure><p>現在可以帶著具體問題改參數：只增加更新次數，交錯組的哪些錯題先變對？只換初始化，順序組是否仍偏向最後題型？把相同題目的答案前後並排，會比只抄一個平均分數更快找到下一個實驗方向。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "run-notebook",
+      "title": "打開 Notebook，從資料一路跑到模型檔",
+      "html": "<p>在這份專案的 <code>experiments</code> 資料夾內打開<a href=\"experiments/ml2023_hw14_prereq_follow_along.ipynb\">預設 Notebook</a>。它有 28 格，其中 14 段程式；順著執行會真的訓練四種排程、產生八張圖，再從保存的模型換一個事件來問。</p><p>這次預設與公開變體都完成 14 段程式、八張新產生的圖。Notebook 的訓練數字與命令列版本逐項相同，執行時間另存。<a href=\"experiments/output/ml2023-hw14-prereq/notebook-default/notebook-results.json\">預設完整輸出</a>與<a href=\"experiments/output/ml2023-hw14-prereq/notebook-variant/notebook-results.json\">變體完整輸出</a>可直接閱讀。</p><p>想從命令列跑自己的設定，在專案根目錄、已有 PyTorch、NumPy、Matplotlib、IPython 的 Python 環境依序執行：</p><pre tabindex=\"0\" role=\"region\" aria-label=\"重跑角色問答訓練、單步機制與繪圖的三條命令\"><code>python experiments/ml2023_hw14_prereq_train.py --output experiments/output/ml2023-hw14-prereq/my-run\npython experiments/ml2023_hw14_prereq_mechanics.py experiments/output/ml2023-hw14-prereq/my-run/results.json\npython experiments/ml2023_hw14_prereq_plots.py experiments/output/ml2023-hw14-prereq/my-run/results.json --output experiments/output/ml2023-hw14-prereq/my-run/figures</code></pre><p>Notebook 的 <code>CFG</code> 控制訓練；<code>COST</code> 控制另一組成本與報表權重算例。要保留這輪輸出，先換 <code>OUT</code> 資料夾，再從上往下執行。改程式後重跑 setup，它會重新載入三個模組。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "ask-saved-model",
+      "title": "換個人名問，答案也能追到模型裡",
+      "html": "<p>Notebook 最後從 <code>checkpoints.pt</code> 載入模型，改問「Mary 把 key 給 Daniel」。在預設結果中，A→B 模型問送者時選 Daniel，機率約 <strong>83.29%</strong>；問收者也選 Daniel，約 <strong>95.88%</strong>。</p><p>同一事件交給交錯組，問送者會選 Mary，約 <strong>89.48%</strong>；問收者會選 Daniel，約 <strong>98.14%</strong>。這次重新呼叫模型得到的答案，和前面逐題結果有相同的角色差異。</p><p>可直接改模型重載那一格的 <code>a</code>、<code>b</code> 與 <code>obj</code>：它們分別是送者、收者、物品索引。<code>q=0</code> 問送者，<code>q=1</code> 問收者。真正餵進模型的是這些欄位；英文顯示句可跟著欄位改寫。</p><p>預設名單長度為六，索引是 0–5；物品依序為 cake、book、milk、key。選不同的送者與收者，就能用同一段程式比較兩個檢查點。</p>",
+      "kicker": ""
+    },
+    {
+      "id": "next-method",
+      "title": "接著要改善遺忘，先選要動哪一部分",
+      "html": "<p>這個小實驗已經把現象固定下來：相同網路與資料，在不同更新順序下留下不同能力。接著可以從訓練訊號、更新方向與容量三個位置動手。</p><div class=\"table-scroll\" role=\"region\" aria-label=\"從眼前的結果接到方法\" tabindex=\"0\"><table><caption>從眼前的結果接到方法</caption><thead><tr><th scope=\"col\">想改的地方</th><th scope=\"col\">具體做法</th><th scope=\"col\">接續閱讀</th></tr></thead><tbody><tr><th scope=\"row\">B 階段也提供 A 的訓練訊號</th><td>保留部分 A 題，在 B 階段混入舊題更新</td><td><a href=\"#/lesson/continual-learning-mechanisms?section=replay-buffer\">Replay 的資料與次數</a></td></tr><tr><th scope=\"row\">舊題依賴的參數少移動</th><td>估計參數重要性，對離開舊解的移動加代價</td><td><a href=\"#/lesson/continual-learning-mechanisms?section=parameter-importance\">重要性與正則化</a></td></tr><tr><th scope=\"row\">新梯度先檢查舊損失方向</th><td>用舊題梯度調整這一步的方向</td><td><a href=\"#/lesson/continual-learning-mechanisms?section=gem\">GEM 的投影算例</a></td></tr><tr><th scope=\"row\">替新能力分配參數</th><td>增加、分配或遮罩部分參數，記下容量成長</td><td><a href=\"#/lesson/continual-learning-mechanisms?section=allocate-parameters\">模型容量與參數分配</a></td></tr></tbody></table></div><p>2023 HW14 的官方 Notebook 把 2019 這支影片放在定義先備，課表則連到 2021 的兩部講解。本篇走完第一部的現象、資料成本與評估；<a href=\"#/lesson/continual-learning-mechanisms\">機制篇</a>接上參數重要性、梯度、重播與容量的計算。帶著這次保存的 A/B 測試題與檢查點，就可以清楚比較下一種方法改善了哪個部分。</p><p>要接著做 2023 作業，就讀<a href=\"#/lesson/rotated-mnist-mas-workshop-2023\">五個角度的 Rotated MNIST 與 MAS 實作</a>：把這裡的成績矩陣接到真正的影像分類，再追重要性如何累積。</p>",
+      "kicker": ""
+    }
+  ],
+  "exercises": [
+    {
+      "question": "本篇把終身學習的對象固定成什麼？",
+      "options": [
+        "同一個模型持續接收新資料，並追蹤累積能力",
+        "把所有獨立模型的正確率直接相加",
+        "每次有新任務就重新命名一份測試集"
+      ],
+      "answer": 0,
+      "explanation": "同一組模型在不同階段的能力變化，才形成可追蹤的學習歷程；各階段都要回到固定任務測試。"
+    },
+    {
+      "question": "原片的帶雜訊與乾淨數字實驗，哪些項目保持一致？",
+      "options": [
+        "都回答數字 0–9，並使用同樣大小的網路",
+        "兩種資料的測試正確率始終相同",
+        "每張輸入圖的像素值完全一致"
+      ],
+      "answer": 0,
+      "explanation": "改變的是輸入分布；標籤仍是數字，同一個三層、每層 50 神經元的網路被拿來比較訓練方式。"
+    },
+    {
+      "question": "模型先只學帶雜訊資料後，在乾淨測試集上的成績是？",
+      "options": [
+        "96%",
+        "89%",
+        "80%"
+      ],
+      "answer": 0,
+      "explanation": "原片先學帶雜訊後得到舊資料 90%、乾淨資料 96%；這個乾淨資料讀數發生在用乾淨資料繼續更新之前。"
+    },
+    {
+      "question": "舊測試成績從 90% 降到 80%，下降多少個百分點？",
+      "options": [
+        "10 個百分點",
+        "20 個百分點",
+        "約 11.11 個百分點"
+      ],
+      "answer": 0,
+      "explanation": "百分點直接相減：80−90=−10。以原正確率為分母計相對降幅才是 10/90≈11.11%。"
+    },
+    {
+      "question": "每次都考 100 題，正確率由 90% 降到 80%，答錯題數怎麼變？",
+      "options": [
+        "從 90 題到 80 題，少了 10 題",
+        "從 10 題到 20 題，變成兩倍",
+        "從 10 題到 80 題，變成八倍"
+      ],
+      "answer": 1,
+      "explanation": "錯題數是總題數減掉答對數：100−90=10，100−80=20。"
+    },
+    {
+      "question": "原片把新舊數字一起訓練，得到 89%／98%，最直接提供什麼線索？",
+      "options": [
+        "第二個資料集的標籤已經變成第一個資料集的兩倍",
+        "同樣大小的網路能找到兩種資料都表現良好的參數",
+        "先前的 90% 舊成績必定是記錄錯誤"
+      ],
+      "answer": 1,
+      "explanation": "架構容量相同，資料存取方式改為共同訓練；這個對照支持進一步檢查更新路徑與舊資料訓練訊號。"
+    },
+    {
+      "question": "Mary 把蛋糕給 Fred，Fred 再給 Bill。問誰把蛋糕給 Fred，答案是？",
+      "options": [
+        "Mary",
+        "Fred",
+        "Bill"
+      ],
+      "answer": 0,
+      "explanation": "問題鎖定收到蛋糕的 Fred，追溯交給他的那個事件，送者是 Mary。"
+    },
+    {
+      "question": "同一段故事，問 Fred 把蛋糕給誰，答案是？",
+      "options": [
+        "Mary",
+        "Fred",
+        "Bill"
+      ],
+      "answer": 2,
+      "explanation": "這次 Fred 是送者，問題要求收者，所以跟前一題查的是相反方向的角色。"
+    },
+    {
+      "question": "羊怕狼，Gertrude 是羊。問 Gertrude 怕什麼，使用了哪個推理步驟？",
+      "options": [
+        "把兩個句子的字數相加",
+        "選故事中最後出現的人名",
+        "把類別的性質套到該類別的一個成員"
+      ],
+      "answer": 2,
+      "explanation": "基本演繹把 Gertrude 屬於羊，與羊怕狼結合，得到 Gertrude 怕狼。"
+    },
+    {
+      "question": "第 5 題型的時間曲線，橫軸往右表示什麼？",
+      "options": [
+        "每個點都換一個獨立模型架構",
+        "同一模型依序學完更多題型",
+        "問題句子越來越長"
+      ],
+      "answer": 1,
+      "explanation": "左圖固定測第 5 題型，模型則經過第 1 到第 20 個訓練階段。"
+    },
+    {
+      "question": "第 5 題型曾接近滿分，學第 6 題型後又接近零，這組資料抓到了什麼？",
+      "options": [
+        "模型從未接觸第 5 題型",
+        "曾經學會的能力在後續更新後大幅退步",
+        "第 5 題型的測試答案每輪隨機重排"
+      ],
+      "answer": 1,
+      "explanation": "先保存剛學會時的檢查點，再用同一份測試題觀察後續退步，形成遺忘證據。"
+    },
+    {
+      "question": "John 可能在教室或操場。問他在教室嗎，為何回答 maybe？",
+      "options": [
+        "故事沒有出現教室這個詞",
+        "凡是含有或的句子都回答 yes",
+        "兩個可能世界中，一個為真、一個為假"
+      ],
+      "answer": 2,
+      "explanation": "枚舉可能世界：John 在教室時答案為真，在操場時為假，資訊留下了兩種可能。"
+    },
+    {
+      "question": "相同地點資訊下，問 John 在辦公室嗎，答案是？",
+      "options": [
+        "maybe",
+        "yes",
+        "no"
+      ],
+      "answer": 2,
+      "explanation": "兩個容許的世界都把 John 放在其他位置，因此兩次判斷皆為假。"
+    },
+    {
+      "question": "2019 第 10 題型在學第 17、18 題型後恢復到約 40%，適合怎麼追查？",
+      "options": [
+        "保存中途檢查點，對照同一份舊題的答案變化",
+        "把整條曲線改寫成永遠單調下降",
+        "只保留學完第 10 題型的最高分"
+      ],
+      "answer": 0,
+      "explanation": "後來的學習可能把參數推回有利於舊題的方向；中途結果能保留這項資訊。"
+    },
+    {
+      "question": "原片共同訓練的右圖，橫軸第 19 個點指什麼？",
+      "options": [
+        "只學完第 19 次梯度更新的成績",
+        "共同訓練後模型在第 19 題型上的成績",
+        "第 19 個隨機 seed 的平均"
+      ],
+      "answer": 1,
+      "explanation": "右圖是在同一個共同訓練模型上逐題型評估；橫軸是被測題型的編號。"
+    },
+    {
+      "question": "學完 A 就停止更新，A 留在 100%、B 留在 0%，這個參照把哪些讀數分開？",
+      "options": [
+        "舊能力的保留與新題型的學習成績",
+        "CPU 與 GPU 各自的浮點精度",
+        "訓練資料與測試資料的檔案大小"
+      ],
+      "answer": 0,
+      "explanation": "保留舊權重可以讓 A 維持原成績，B 則顯示尚未學習該題型時的實際結果。"
+    },
+    {
+      "question": "每輪新增 N 筆，共 T 輪；每輪只讀新資料一次，累計讀取量是多少？",
+      "options": [
+        "N+T",
+        "NT",
+        "N T(T+1)/2"
+      ],
+      "answer": 1,
+      "explanation": "每輪固定 N 次樣本出現，做 T 輪，得到 NT。"
+    },
+    {
+      "question": "每輪把至今全部資料各讀一次，累計讀取量是多少？",
+      "options": [
+        "NT",
+        "N T(T+1)/2",
+        "N T²(T+1)"
+      ],
+      "answer": 1,
+      "explanation": "各輪分別讀 N、2N、…、TN；把等差數列加總。"
+    },
+    {
+      "question": "每輪新增 1,000 筆、共 1,000 輪，全部重讀的累計量是？",
+      "options": [
+        "1,001,000 次",
+        "1,000,000 次",
+        "500,500,000 次"
+      ],
+      "answer": 2,
+      "explanation": "1,000×1,000×1,001/2=500,500,000，是只讀新資料的 500.5 倍。"
+    },
+    {
+      "question": "固定 200 筆舊資料容量，第一輪 1,000 筆，此後每輪 1,200 筆，共 1,000 輪累計多少？",
+      "options": [
+        "1,199,800 次",
+        "200,000 次",
+        "1,200,000 次"
+      ],
+      "answer": 0,
+      "explanation": "第一輪還沒有舊資料：1,000+999×1,200=1,199,800。"
+    },
+    {
+      "question": "100 萬筆資料，每筆 1,024 bytes，換算成 MiB 是？",
+      "options": [
+        "1,000,000 MiB",
+        "976.5625 MiB",
+        "1,024 MiB"
+      ],
+      "answer": 1,
+      "explanation": "先得 1,024,000,000 bytes，再除以 2^20=1,048,576，得到 976.5625。"
+    },
+    {
+      "question": "806 個 float32 參數的一份權重，占多少 bytes？",
+      "options": [
+        "806 bytes",
+        "3,224 bytes",
+        "25,792 bytes"
+      ],
+      "answer": 1,
+      "explanation": "float32 每個參數四個 bytes，所以 806×4=3,224；這裡只計參數數值。"
+    },
+    {
+      "question": "報告共同訓練參照時，最有用的設定描述是哪個？",
+      "options": [
+        "它能使用哪些資料、採什麼架構、做多少更新",
+        "只寫它被叫作 upper bound",
+        "只寫訓練程式檔名"
+      ],
+      "answer": 0,
+      "explanation": "資料存取、容量與更新預算決定這個對照模型的實際含義，便於和順序訓練公平比較。"
+    },
+    {
+      "question": "Permuted MNIST 在同一個任務內如何排列像素？",
+      "options": [
+        "每張影像共用該任務固定的一套像素排列",
+        "每次讀同一張圖都重新隨機排列",
+        "只打亂標籤，像素維持原樣"
+      ],
+      "answer": 0,
+      "explanation": "每個任務有自己的固定排列；因此模型面對的是一致但不同於其他任務的輸入結構。"
+    },
+    {
+      "question": "原片 Split MNIST 配對設定中，數字 2 屬於哪一類？",
+      "options": [
+        "0/1 任務中的第二類",
+        "固定的全域第 2 個輸出類別",
+        "2/3 任務中的第一類"
+      ],
+      "answer": 2,
+      "explanation": "投影片各配對使用第一類／第二類二分類：0、2、4、6、8 是各自配對的第一類。"
+    },
+    {
+      "question": "R₂,₁ 這個格子怎麼讀？",
+      "options": [
+        "第 2 個模型的第 1 個參數",
+        "學完第 1 任務的模型，在第 2 任務上的成績",
+        "學完第 2 任務的模型，在第 1 任務上的成績"
+      ],
+      "answer": 2,
+      "explanation": "第一個索引對應訓練階段，第二個索引對應測試任務。"
+    },
+    {
+      "question": "R₀,ⱼ 為什麼要保存？",
+      "options": [
+        "提供還沒開始訓練時，在第 j 任務上的實際起點",
+        "把每個任務的最高分都放成零",
+        "當作所有模型都相同的均勻猜測常數"
+      ],
+      "answer": 0,
+      "explanation": "FWT 需要同一初始化模型的測試讀數；有限資料上的實際成績可能和理論均勻猜測期望不同。"
+    },
+    {
+      "question": "六人中選不同送者、收者，有多少個帶方向配對？",
+      "options": [
+        "36",
+        "15",
+        "30"
+      ],
+      "answer": 2,
+      "explanation": "送者有六種選擇，收者剩五種；Mary→Fred 與 Fred→Mary 是不同配對。"
+    },
+    {
+      "question": "30 個配對、四種物品、兩種問法，共有幾題？",
+      "options": [
+        "120",
+        "240",
+        "60"
+      ],
+      "answer": 1,
+      "explanation": "30×4×2=240，包含訓練與測試的兩種問法。"
+    },
+    {
+      "question": "本篇每個題型的訓練與測試題數是多少？",
+      "options": [
+        "訓練 240、測試 30 題",
+        "各 120 題",
+        "各 60 題"
+      ],
+      "answer": 2,
+      "explanation": "每個切分有 30 配對×2 物品=60 題；加上 A、B 兩題型後，每個切分合計 120。"
+    },
+    {
+      "question": "目前資料切分主要保留與改變什麼？",
+      "options": [
+        "人物配對跨兩組保留，訓練與測試使用不同物品",
+        "測試全部換成從未出現過的人名",
+        "每輪重新隨機抽一組測試標籤"
+      ],
+      "answer": 0,
+      "explanation": "訓練用 cake/book，測試用 milk/key；相同三十個人物配對都在兩個切分裡。"
+    },
+    {
+      "question": "18 維輸入包含哪些欄位？",
+      "options": [
+        "18 個英文單字的嵌入向量",
+        "6 送者＋6 收者＋4 物品＋2 題型",
+        "6 人物＋6 標籤＋6 隨機數"
+      ],
+      "answer": 1,
+      "explanation": "欄位由資料產生器直接提供，模型學的是在已知角色與題型下選擇答案。"
+    },
+    {
+      "question": "把 Mary→Fred 與 Fred→Mary 的角色 one-hot 相加後，會發生什麼？",
+      "options": [
+        "向量長度自動變成兩倍",
+        "答案標籤也自動被加在輸入裡",
+        "兩個人物欄位向量相同，角色方向消失"
+      ],
+      "answer": 2,
+      "explanation": "相加保留出現哪些人，卻把送者和收者放到相同位置；物品與題型相同時，完整壓縮輸入也相同。"
+    },
+    {
+      "question": "壓縮角色後，240 題形成 120 組輸入、每組兩個不同答案，固定輸入選單一答案最多對幾題？",
+      "options": [
+        "60 題，即 25%",
+        "120 題，即 50%",
+        "240 題，即 100%"
+      ],
+      "answer": 1,
+      "explanation": "每組最多選中其中一個答案；120 組各答對一題，共 120/240。"
+    },
+    {
+      "question": "18→32→6，兩個 Linear 層都含 bias，共多少參數？",
+      "options": [
+        "608",
+        "806",
+        "768"
+      ],
+      "answer": 1,
+      "explanation": "第一層 (18+1)×32=608，第二層 (32+1)×6=198，合計 806。"
+    },
+    {
+      "question": "每題型 500 次更新、batch size 32，每題型有多少次樣本出現？",
+      "options": [
+        "16,000 次",
+        "500 次",
+        "60 次"
+      ],
+      "answer": 0,
+      "explanation": "以每次被讀到計數，500×32=16,000；同一道題可以重複抽到。"
+    },
+    {
+      "question": "前三種訓練排程在比較時，共用了哪些東西？",
+      "options": [
+        "每一步更新後的所有權重",
+        "不同題型的正確標籤索引",
+        "初始權重與每個題型的完整 mini-batch 索引清單"
+      ],
+      "answer": 2,
+      "explanation": "初始狀態與各題型樣本順序相同，整體排程把這些批次放在不同時間，於是權重路徑會分開。"
+    },
+    {
+      "question": "為何停止更新組實際只有 500 次，而不是 1,000 次更新？",
+      "options": [
+        "它完成 A 後保留該模型，沒有再做 B 更新",
+        "它把每個 batch size 改成兩倍",
+        "它把 1,000 次更新壓縮成一個梯度"
+      ],
+      "answer": 0,
+      "explanation": "這個參照直接呈現不再更新的舊／新題型結果，預算按實際執行量記錄。"
+    },
+    {
+      "question": "預設 A→B 的最後 A/B 成績是？",
+      "options": [
+        "60/60 與 0/60",
+        "0/60 與 60/60",
+        "60/60 與 60/60"
+      ],
+      "answer": 1,
+      "explanation": "最後訓練的是收者題 B，這組設定中舊的送者題 A 全錯，B 全對。"
+    },
+    {
+      "question": "預設 B→A 和只學 A 的最後平均都是多少？",
+      "options": [
+        "100%",
+        "0%",
+        "50%"
+      ],
+      "answer": 2,
+      "explanation": "兩組最後都是 A=100%、B=0%，所以等權平均都是 50%；訓練過程與實際更新量不同。"
+    },
+    {
+      "question": "A→B 學完 B 後，60 道舊 A 題全部選了誰？",
+      "options": [
+        "固定永遠選 Mary",
+        "每個事件中的送者",
+        "每個事件中的收者"
+      ],
+      "answer": 2,
+      "explanation": "逐題預測與事件欄位比對後，所有 A 題都選了收者，錯誤呈現一致角色方向。"
+    },
+    {
+      "question": "Mary 把 milk 給 Fred。A→B 最後問送者時，哪個人名機率最高？",
+      "options": [
+        "Daniel，約 50%",
+        "Fred，約 88.24%",
+        "Mary，約 98.26%"
+      ],
+      "answer": 1,
+      "explanation": "98.26% 的 Mary 是剛學完 A 時的讀數；接著學 B 後，Fred 變成約 88.24%，Mary 剩約 8.53%。"
+    },
+    {
+      "question": "A 測試正確率仍是 60/60，交叉熵卻從 .02761 升到 .44393，最合理的讀法是？",
+      "options": [
+        "正確答案仍排名第一，但它的負對數機率平均正在變差",
+        "交叉熵只計算錯題，所以讀數應為零",
+        "程式把 60 題重複算成一題"
+      ],
+      "answer": 0,
+      "explanation": "交叉熵讀取正確答案的負對數機率，argmax 正確率只看最高分是哪個答案；機率可先變動，名次稍後才交換。"
+    },
+    {
+      "question": "單題交叉熵 −log p(y|x)，當正確答案機率下降時怎麼變？",
+      "options": [
+        "上升",
+        "下降",
+        "固定不變"
+      ],
+      "answer": 0,
+      "explanation": "負對數隨 p 減少而增加，因此在答案尚未換名次前就能反映信心變化。"
+    },
+    {
+      "question": "單步梯度探針使用哪一份資料更新？",
+      "options": [
+        "從學完 A 的模型複製一份，用全部 60 道 B 訓練題更新一次",
+        "把整段 500 次 B 訓練一次算完",
+        "用 A/B 測試題直接反向傳播"
+      ],
+      "answer": 0,
+      "explanation": "探針為了明確比較梯度與損失，用完整 B 訓練集合做一步；原主訓練仍用 32 題 batch。"
+    },
+    {
+      "question": "若按 θ′=θ−ηgB 更新，A 損失的一階變化是哪個？",
+      "options": [
+        "−η‖gA‖²",
+        "−η〈gA,gB〉",
+        "＋η〈gA,gB〉"
+      ],
+      "answer": 1,
+      "explanation": "把參數變化 −ηgB 與 A 的梯度 gA 內積，得到 −η〈gA,gB〉。"
+    },
+    {
+      "question": "η=.1、梯度內積 −.03164957，A 損失的一階預測是？",
+      "options": [
+        "下降約 .00316496",
+        "上升約 .3164957",
+        "上升約 .00316496"
+      ],
+      "answer": 2,
+      "explanation": "−.1×(−.03164957)=+.003164957，正號表示舊損失上升。"
+    },
+    {
+      "question": "單步探針實際讓 A 損失從 .01628777 到 .02014350，變化約多少？",
+      "options": [
+        "+.00385573",
+        "−.00385573",
+        "+.03643127"
+      ],
+      "answer": 0,
+      "explanation": "用更新後減更新前：.02014350−.01628777≈.00385573；與一階預測方向一致，數值略有差異。"
+    },
+    {
+      "question": "為什麼一階近似與真正更新的損失差會有差距？",
+      "options": [
+        "因為兩者一定用了不同的模型初始化",
+        "因為第一個數字使用百分比、第二個使用 bytes",
+        "更新走出一步後，損失曲面的梯度與曲率會影響實際變化"
+      ],
+      "answer": 2,
+      "explanation": "一階展開使用起點梯度估計局部變化；有限步長的實際損失包含更高階變化。"
+    },
+    {
+      "question": "最後 A=0%、B=100%，兩任務等權的 ACC 是？",
+      "options": [
+        "100%",
+        "95%",
+        "50%"
+      ],
+      "answer": 2,
+      "explanation": "ACC 對兩個任務各給一半權重，所以 (0+100)/2=50%。"
+    },
+    {
+      "question": "兩個測試集題數不同時，按任務等權平均與把所有題合起來算有何差異？",
+      "options": [
+        "合併題目會自動消除所有錯題",
+        "兩種寫法一定得到相同數字",
+        "前者每任務權重相同，後者每題權重相同"
+      ],
+      "answer": 2,
+      "explanation": "合併題目會按各任務題數加權；本篇各 60 題，所以兩種算法剛好相同。"
+    },
+    {
+      "question": "A→B 中，A 剛學完 100%、最後 0%，BWT 是？",
+      "options": [
+        "0 個百分點",
+        "＋100 個百分點",
+        "−100 個百分點"
+      ],
+      "answer": 2,
+      "explanation": "對舊任務取最後減剛學完：0−100=−100。"
+    },
+    {
+      "question": "B→A 算 BWT 時，應比較哪兩個格子？",
+      "options": [
+        "A 最後的成績，減去初始化 B 的成績",
+        "B 最後的成績，減去剛學完 B 的成績",
+        "初始化 A，減去初始化 B"
+      ],
+      "answer": 1,
+      "explanation": "這組順序中的舊任務是 B；程式先把矩陣欄位重排成 B、A，再套相同定義。"
+    },
+    {
+      "question": "一個舊任務剛學完 80%，最後 85%，最後減剛學完的差值是？",
+      "options": [
+        "−5 個百分點",
+        "＋85 個百分點",
+        "＋5 個百分點"
+      ],
+      "answer": 2,
+      "explanation": "85−80=+5 個百分點，是取平均以前的單任務差值；正號表示後續學習對這個舊任務有益。"
+    },
+    {
+      "question": "A→B 的初始化 B 是 5/60，學完 A 後尚未學 B 時是 0，FWT 是？",
+      "options": [
+        "約 ＋91.667 個百分點",
+        "約 −8.333 個百分點",
+        "約 −16.667 個百分點"
+      ],
+      "answer": 1,
+      "explanation": "FWT 比的是正式學 B 之前與初始化的讀數：0−5/60=−.083333。"
+    },
+    {
+      "question": "B→A 的 FWT 為什麼使用初始化 A 的 8/60？",
+      "options": [
+        "A 是這組順序的未來任務，需用同一任務的實際初始成績",
+        "所有六分類模型初始化都固定答對八題",
+        "A 的測試題剛好有八個物品"
+      ],
+      "answer": 0,
+      "explanation": "FWT 必須在同一個被測任務上相減。這組先學 B，再比較 A 尚未訓練時的變化。"
+    },
+    {
+      "question": "A→B 最後 A=0、B=1；若 A 題占 5%、B 占 95%，加權成績是？",
+      "options": [
+        "95%",
+        "50%",
+        "5%"
+      ],
+      "answer": 0,
+      "explanation": "0.05×0+0.95×1=.95；模型沒變，這份報表使用了不同題型權重。"
+    },
+    {
+      "question": "變體交錯組 A 對 55/60、B 對 56/60，等權平均是多少？",
+      "options": [
+        "92.5%",
+        "93.333%",
+        "91.667%"
+      ],
+      "answer": 0,
+      "explanation": "等題數時可直接合併：(55+56)/120=111/120=.925。"
+    },
+    {
+      "question": "變體 B→A 的舊 B 題留下 3/60，等於多少？",
+      "options": [
+        "20%",
+        "3%",
+        "5%"
+      ],
+      "answer": 2,
+      "explanation": "3÷60=.05；這是和預設 B 最後 0/60 不同的實際結果。"
+    },
+    {
+      "question": "預設與公開變體同時改了 seed、hidden、steps、learning rate，下一輪若要研究更新次數，怎麼設計？",
+      "options": [
+        "刪掉所有中途檢查點",
+        "只改 steps，其餘維持同一組設定",
+        "把四個值都換一遍，再把差異全歸給 steps"
+      ],
+      "answer": 1,
+      "explanation": "一次只動目標變數，保留原控制條件與完整結果，較容易把差異對回更新預算。"
+    },
+    {
+      "question": "Notebook 中 CFG 與 COST 分別控制什麼？",
+      "options": [
+        "CFG 控制模型訓練；COST 控制資料成本與報表權重算例",
+        "CFG 控制圖片顏色；COST 控制問答標籤",
+        "兩者都是模型權重檔的名稱"
+      ],
+      "answer": 0,
+      "explanation": "改題型更新數使用 CFG；改累積任務數、舊資料容量或 A 題權重使用 COST。"
+    },
+    {
+      "question": "換故事顯示句之外，要讓模型真的從問送者改問收者，改哪個輸入？",
+      "options": [
+        "把圖片檔名改成 receiver",
+        "把題型欄位 q 從 0 改成 1",
+        "只把輸出表格的欄位標題改字"
+      ],
+      "answer": 1,
+      "explanation": "模型吃的是結構欄位，q 決定最後兩個 one-hot 欄位之一；英文句子提供人閱讀題意。"
+    },
+    {
+      "question": "預設重新載入模型後，Mary 把 key 給 Daniel，交錯組問送者會選誰？",
+      "options": [
+        "Daniel，約 95.88%",
+        "Fred，約 88.24%",
+        "Mary，約 89.48%"
+      ],
+      "answer": 2,
+      "explanation": "最後的模型重載探針實際得到 Mary 約 .8948466。Daniel 的 .958833 是 A→B 問收者時的另一個讀數。"
+    },
+    {
+      "question": "若希望 B 階段繼續收到 A 的訓練訊號，最直接的下一個實驗是？",
+      "options": [
+        "只把 A 測試正確率的顯示小數位改多",
+        "保留部分 A 題，混入 B 階段一起更新並記錄額外樣本次數",
+        "把兩個任務的名稱都改成 B"
+      ],
+      "answer": 1,
+      "explanation": "Replay 會重新提供舊資料梯度。比較時一併記錄混入多少舊題、總更新數與舊新任務結果。"
+    },
+    {
+      "question": "投影片的Split MNIST把0/1、2/3、4/5依次分組，各組第一類編成0、第二類編成1。數字5的正確輸出是什麼？",
+      "options": [
+        "5，保留原數字身分",
+        "1，因為它在4/5這組是第二類",
+        "3，因為它來自第三個任務"
+      ],
+      "answer": 1,
+      "explanation": "這張投影片共用兩個輸出位置。數字4映射到第一類0，數字5映射到第二類1；任務編號與輸出標籤各有自己的用途。"
+    },
+    {
+      "question": "依序學三個任務，想量Task 2開始前的前向遷移。應該比較哪兩格？",
+      "options": [
+        "R₃,₂−R₂,₂",
+        "R₂,₁−R₀,₁",
+        "R₁,₂−R₀,₂"
+      ],
+      "answer": 2,
+      "explanation": "Task 2開始前的模型剛學完Task 1，所以使用R₁,₂；比較起點是初始化模型對同一Task 2的R₀,₂。第二個索引一直固定在2。"
+    },
+    {
+      "question": "Task 2的初始化成績20%，正式訓練前35%，剛學完80%，全部任務結束時75%。它對FWT與BWT的貢獻依序是多少？",
+      "options": [
+        "+15與−5個百分點",
+        "+55與+40個百分點",
+        "−15與+5個百分點"
+      ],
+      "answer": 0,
+      "explanation": "FWT用正式學它之前減初始化：35−20=+15；BWT用最後減剛學完：75−80=−5。先前學習改善起點，後來的學習又造成5個百分點的退步。"
+    }
+  ],
+  "sources": [
+    {
+      "id": "ll2021-introduction-video",
+      "title": "【機器學習 2021】機器終身學習（一）：災難性遺忘",
+      "url": "https://www.youtube.com/watch?v=rWF9sg5w6Zk",
+      "year": 2021,
+      "kind": "video",
+      "pdf": "sources/pdf/ml2021-life-v2.pdf",
+      "read": "影片說明全文；完整課程影片；影片，創作者繁體中文課程字幕；採用部署回饋、90/96→80/97 與共同訓練 89/98、bAbI、累積資料成本、任務定義、ACC/BWT/FWT。"
+    },
+    {
+      "id": "yAX8Ydfek_I",
+      "title": "Machine Learning 2021 Lecture 33: Life-long Learning (1/2), English",
+      "url": "https://www.youtube.com/watch?v=yAX8Ydfek_I",
+      "year": 2021,
+      "kind": "video",
+      "pdf": "sources/pdf/ml2021-life-v2.pdf",
+      "read": "00:00–31:47.357完整原音以OpenAI Audio API gpt-transcribe轉錄，6段response.text全文讀完；20張採用原幀逐張以960×720檢視，對照官方PDF第1–16頁。R索引、BWT及FWT沿正式投影片公式；完整閱讀及修訂紀錄見sources/notes/20261120-lifelong-english-reading.json。"
+    },
+    {
+      "id": "ll2019-definition-video",
+      "title": "Life Long Learning (1/7), 2019",
+      "url": "https://www.youtube.com/watch?v=7qT5P9KJnWo",
+      "year": 2019,
+      "kind": "video",
+      "read": "已完整閱讀 30 段 medium 本機轉錄，涵蓋全片 0–830.066939 秒；術語與原幀對照，保留 retention、intransigence、transfer、parameter efficiency、QRN、Task 10 約 40% 的回升及 Task 15。"
+    },
+    {
+      "id": "ll2021-life-v2-slides",
+      "title": "2021 Life-long Learning 官方投影片",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2021-course-data/life_v2.pdf",
+      "year": 2021,
+      "kind": "slides",
+      "pdf": "sources/pdf/ml2021-life-v2.pdf",
+      "read": "全 34 頁文字閱讀；本篇採第 1–16 頁，與原片逐項對照；第 17–34 頁的正則化、梯度、模型分配與重播方法接至既有機制篇。"
+    },
+    {
+      "id": "ml2021-life-v2-pptx",
+      "title": "2021 Life-long Learning官方PowerPoint與講者備註",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/ml2021-course-data/life_v2.pptx",
+      "year": 2021,
+      "kind": "slides",
+      "pptx": "sources/pptx/ml2021-life-v2.pptx",
+      "read": "34張投影片文字與14份notes全文；本篇採第1–16張的任務定義、矩陣與評測公式。"
+    },
+    {
+      "id": "babi-prerequisite-paper",
+      "title": "Towards AI-Complete Question Answering: A Set of Prerequisite Toy Tasks",
+      "url": "https://arxiv.org/abs/1502.05698v10",
+      "year": 2015,
+      "kind": "paper",
+      "pdf": "sources/pdf/ml2023-hw14-prereq-babi-1502.05698v10.pdf",
+      "read": "v10 全 14 頁（含附錄）；採 §3 第 3–5 頁的 task5/10/15 與 §4 第 6 頁的可控制故事生成；原片 QRN 的依序／共同訓練曲線採課堂實驗來源。"
+    },
+    {
+      "id": "babi-official-generator",
+      "title": "bAbI tasks 官方故事與題目產生器",
+      "url": "https://github.com/facebookarchive/bAbI-tasks",
+      "year": 2015,
+      "kind": "code",
+      "read": "README.rst 全文：模擬世界、實體、動作、知識與語句模板；Tasks 的角色關係、演繹與不確定資訊；保存於 sources/code/ml2023-hw14-prereq-babi-README.rst。"
+    },
+    {
+      "id": "ml2023-hw14-prerequisite-course",
+      "title": "2023 春機器學習官方課表：HW14 Life-long Learning",
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/ml/2023-spring.php",
+      "year": 2023,
+      "kind": "course",
+      "read": "官方 HW14 列的影片、投影片與 Notebook 連結；rWF9sg5w6Zk 為第一部，Y9Jay_vxOsM 為已完成機制篇對應的第二部。"
+    },
+    {
+      "id": "ml2023-hw14-prerequisite-notebook",
+      "title": "2023 HW14 官方 Notebook 的先備定義",
+      "url": "https://colab.research.google.com/drive/1O1pAeKmSMwrNXWxeE9SApgdxK8CKC5dk",
+      "year": 2023,
+      "kind": "code",
+      "read": "本篇採官方 Notebook 第 0 格全文中的 Definition 連結，確認 7qT5P9KJnWo 的先備來源。作業訓練流程由年度實作篇接續。"
+    },
+    {
+      "id": "role-qa-executed-lab",
+      "title": "本篇角色問答、單步梯度與資料成本實驗",
+      "url": "experiments/ml2023_hw14_prereq_follow_along.ipynb",
+      "year": 2026,
+      "kind": "code",
+      "read": "自製 240 題結構化角色資料，18→32→6 網路；train/mechanics/plots 三支程式全文及兩本 28 個程式單元 全讀；預設與公開變體各 14 段程式執行、8 張新圖；與對應 CLI 除時間外的全部結果相同；採 8 張預設圖與 2 張變體圖；完整數值與資料保存在 experiments/output/ml2023-hw14-prereq/。"
+    }
+  ],
+  "related": [
+    "rotated-mnist-mas-workshop-2023",
+    "continual-learning-mechanisms",
+    "continual-learning-workshop",
+    "finetuning-forgetting",
+    "continual-learning-regularization-2019",
+    "continual-learning-evaluation-2019",
+    "continual-learning-expansion-2019"
+  ],
+  "updated": "2026-11-20",
+  "subtitle": ""
+}

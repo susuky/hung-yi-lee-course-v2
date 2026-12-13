@@ -1,0 +1,817 @@
+{
+  "id": "asr-ctc-transducers-2020",
+  "title": "CTC 到 RNN-T、MoChA：聲音還在進來，文字怎麼接著長？",
+  "topic": "語音與語言",
+  "summary": "用36張原片關鍵幀走過CTC、RNA、RNN-T與分段attention。從81條路徑算到梯度，再訓練615參數模型，攤開AABB的對齊與MoChA的一次更新。",
+  "level": "進階",
+  "minutes": 125,
+  "prerequisites": [
+    "asr-overview-2020",
+    "asr-listen-attend-spell-2020"
+  ],
+  "routes": [
+    "speech",
+    "train-small-model"
+  ],
+  "status": "ready",
+  "updated": "2026-11-14",
+  "keywords": [
+    "CTC",
+    "RNA",
+    "RNN-T",
+    "Neural Transducer",
+    "MoChA",
+    "MAtChA",
+    "blank",
+    "prefix beam search",
+    "語音辨識",
+    "串流"
+  ],
+  "related": [
+    "asr-overview-2020",
+    "asr-listen-attend-spell-2020",
+    "end-to-end-asr-workshop-2020",
+    "asr-language-modeling-2020"
+  ],
+  "sources": [
+    {
+      "id": "CGuLuBaLIeI",
+      "title": "[DLHLP 2020] Speech Recognition (3/7) - CTC, RNN-T and more",
+      "kind": "video",
+      "year": 2020,
+      "url": "https://www.youtube.com/watch?v=CGuLuBaLIeI",
+      "read": "完整閱讀全片87段medium ASR；66張候選幀，採用36張，採用幀均以960×720原尺寸核讀。"
+    },
+    {
+      "id": "dlhlp2020-asr-v12",
+      "title": "DLHLP 2020 Speech Recognition 官方投影片 v12",
+      "kind": "slides",
+      "year": 2020,
+      "url": "https://speech.ee.ntu.edu.tw/~tlkagk/courses/DLHLP20/ASR%20(v12).pdf",
+      "pdf": "sources/pdf/dlhlp2020-asr-v12.pdf",
+      "pptx": "sources/pptx/dlhlp2020-asr-v12.pptx",
+      "read": "讀完79頁文字與27頁非空speaker notes；本篇主要對應第51–75頁，並讀第76–79頁參考資料。"
+    },
+    {
+      "id": "dlhlp2020-official-course",
+      "title": "DLHLP 2020 官方課程、作業與助教目錄",
+      "kind": "course",
+      "year": 2020,
+      "url": "https://speech.ee.ntu.edu.tw/~hylee/dlhlp/2020-spring.php",
+      "read": "核對3/11 Speech Recognition課程列與HW1；影片標題依實際YouTube metadata。"
+    },
+    {
+      "id": "asr3-ctc-graves2006",
+      "title": "Connectionist Temporal Classification",
+      "kind": "paper",
+      "year": 2006,
+      "url": "https://www.cs.toronto.edu/~graves/icml_2006.pdf",
+      "pdf": "sources/papers/asr3-ctc-graves2006.pdf",
+      "read": "全文閱讀 8 頁，包含方法、實驗與附錄。"
+    },
+    {
+      "id": "asr3-rnnt-graves2012",
+      "title": "Sequence Transduction with Recurrent Neural Networks",
+      "kind": "paper",
+      "year": 2012,
+      "url": "https://www.cs.toronto.edu/~graves/icml_2012.pdf",
+      "pdf": "sources/papers/asr3-rnnt-graves2012.pdf",
+      "read": "全文閱讀 8 頁，包含方法、實驗與附錄。"
+    },
+    {
+      "id": "asr3-rna-sak2017",
+      "title": "Recurrent Neural Aligner",
+      "kind": "paper",
+      "year": 2017,
+      "url": "https://www.isca-archive.org/interspeech_2017/sak17_interspeech.pdf",
+      "pdf": "sources/papers/asr3-rna-sak2017.pdf",
+      "read": "全文閱讀 5 頁，包含方法、實驗與附錄。"
+    },
+    {
+      "id": "asr3-neural-transducer-jaitly2016",
+      "title": "An Online Sequence-to-Sequence Model Using Partial Conditioning",
+      "kind": "paper",
+      "year": 2016,
+      "url": "https://proceedings.neurips.cc/paper_files/paper/2016/file/312351bff07989769097660a56395065-Paper.pdf",
+      "pdf": "sources/papers/asr3-neural-transducer-jaitly2016.pdf",
+      "read": "全文閱讀 9 頁，包含方法、實驗與附錄。"
+    },
+    {
+      "id": "asr3-mocha-chiu2018",
+      "title": "Monotonic Chunkwise Attention",
+      "kind": "paper",
+      "year": 2018,
+      "url": "https://colinraffel.com/publications/iclr2018monotonic.pdf",
+      "pdf": "sources/papers/asr3-mocha-chiu2018.pdf",
+      "read": "全文閱讀 16 頁，包含方法、實驗與附錄。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "one-sound-many-lengths",
+      "title": "一段聲音進來，文字長度由誰決定？",
+      "html": "<p>上一講的 LAS 每次查詢整列聲音表示，再拼出下一個字。這一講換個問題：如果聲音還在進來，模型能怎麼邊聽邊出字？有時聽了幾幀才出一個字，有時一幀裡就能接著拼出 t、h。</p><figure><a href=\"assets/frames/CGuLuBaLIeI/frame-000012.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-000012.webp\" width=\"960\" height=\"720\" loading=\"eager\" fetchpriority=\"high\" decoding=\"async\" alt=\"模型列表以紅框標出 CTC，後面依序列出 RNN-T、Neural Transducer 與 MoChA\"></a><figcaption>先抓住共同任務：把較長的聲音時間軸，轉成長度可變的文字。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=12s\" target=\"_blank\" rel=\"noopener\">原片 0:12</a></figcaption></figure><p>接下來從 CTC 的 blank 開始，親手算一個四幀例子，再看 RNA 怎麼記住輸出、RNN-T 怎麼重用同一幀，以及兩種分段 attention。每個轉折都保留原片畫面；需要跟著動畫看時，圖下方可直接跳到那一秒。</p>"
+    },
+    {
+      "id": "encoder-and-classifier",
+      "title": "每一幀先算出一份字表機率",
+      "html": "<p>把 encoder 輸出記作 \\(h_1,\\ldots,h_T\\)。若前面做過 downsampling，這裡的 \\(T\\) 就是縮短後的長度。每個 \\(h_t\\) 通過同一個分類器，得到當下對各 token 的機率。</p><figure><a href=\"assets/frames/CGuLuBaLIeI/frame-000060.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-000060.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"四個聲學特徵進入 encoder，輸出四個綠色向量，圖旁註明串流使用單向 RNN\"></a><figcaption>串流時，這一幀的表示由目前已收到的聲音算出。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=60s\" target=\"_blank\" rel=\"noopener\">原片 1:00</a></figcaption></figure><div class=\"math\">\\[\\begin{aligned}h_t&=\\operatorname{Encoder}(x_{\\le t}),\\\\p_t&=\\operatorname{softmax}(Wh_t+b).\\end{aligned}\\]</div><figure><a href=\"assets/frames/CGuLuBaLIeI/frame-000120.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-000120.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"第一個 encoder 向量經線性矩陣 W 與 softmax 變成 token distribution\"></a><figcaption>分類器在各時間點共用權重；encoder 負責把聲音上下文整理進向量。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=120s\" target=\"_blank\" rel=\"noopener\">原片 2:00</a></figcaption></figure><p>若選雙向 encoder，表示會使用後面的聲音。需要即時轉寫時，改用單向或有明確右側等待範圍的 encoder，延遲也跟著那個範圍計算。</p>"
+    },
+    {
+      "id": "blank-is-an-output",
+      "title": "字表多一格 blank，這一幀可以先不出字",
+      "html": "<p>CTC 在字表裡加一個 blank，影片寫成 \\(\\phi\\)。假設原來有 \\(V\\) 個 token，分類器就輸出 \\(V+1\\) 個機率；blank 也參與 softmax，和其他 token 加起來等於 1。</p><figure><a href=\"assets/frames/CGuLuBaLIeI/frame-000205.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-000205.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"分類器輸出長度從 V 擴成 V加1，最下面多出 phi 一格\"></a><figcaption>每一個時間點都有分類結果；blank 讓這個結果在整理成文字時消失。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=205s\" target=\"_blank\" rel=\"noopener\">原片 3:25</a></figcaption></figure><p>blank 的意思是「這一格不留下文字」。聲音持續發出時，模型也可能選 blank；它的工作是安排對齊與輸出時機。句子裡真正要留下的空白字元，則是字表中的另一個 token。</p><div class=\"math\">\\[\\sum_{k\\in\\mathcal V\\cup\\{\\phi\\}}p_t(k)=1.\\]</div>"
+    },
+    {
+      "id": "deep-collapse",
+      "title": "deep 的兩個 e，靠中間那個 blank 留下來",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-000315.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-000315.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"尚未整理的路徑為 phi phi d d phi e phi e phi p p\"></a><figcaption>先看逐幀路徑，現在還有重複 token 與 blank。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=315s\" target=\"_blank\" rel=\"noopener\">原片 5:15</a></figcaption></figure><p>CTC 的整理順序固定：先合併連續相同的 token，再刪掉 blank。下面同一條路徑分兩步做，就能看出兩個 e 為什麼會保留。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-1\"><table><caption id=\"asr3-table-1\">同一條路徑的兩次整理</caption><thead><tr><th scope=\"col\">步驟</th><th scope=\"col\">結果</th></tr></thead><tbody><tr><th scope=\"row\">逐幀路徑</th><td>φ φ d d φ e φ e φ p p</td></tr><tr><th scope=\"row\">合併相鄰重複</th><td>φ d φ e φ e φ p</td></tr><tr><th scope=\"row\">移除 blank</th><td>d e e p</td></tr></tbody></table></div><figure><a href=\"assets/frames/CGuLuBaLIeI/frame-000345.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-000345.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"第一條含 e blank e 的路徑整理成 deep，第二條把 e 連成一段\"></a><figcaption>把兩個 e 中間的 blank 拿掉，兩個 e 就會連成同一段。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=345s\" target=\"_blank\" rel=\"noopener\">原片 5:45</a></figcaption></figure><p>因此「先刪 blank」會改變答案：原本被隔開的兩個 e 會靠在一起，再被合併成一個 e。這個順序會一路影響訓練路徑和解碼。</p>"
+    },
+    {
+      "id": "repeated-chinese",
+      "title": "「好棒棒」與「好棒」差在路徑中的分隔",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-000375.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-000375.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"課堂並列 deep與dep，下面用好好棒棒棒棒棒及好blank棒blank棒blankblank示範\"></a><figcaption>重複字要分成兩次輸出時，可以用 blank 把相同 token 隔開。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=375s\" target=\"_blank\" rel=\"noopener\">原片 6:15</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-2\"><table><caption id=\"asr3-table-2\">逐幀路徑如何變成文字</caption><thead><tr><th scope=\"col\">路徑</th><th scope=\"col\">合併相鄰重複後</th><th scope=\"col\">最後文字</th></tr></thead><tbody><tr><th scope=\"row\">好 好 棒 棒 棒</th><td>好 棒</td><td>好棒</td></tr><tr><th scope=\"row\">好 φ 棒 φ 棒 φ φ</th><td>好 φ 棒 φ 棒 φ</td><td>好棒棒</td></tr><tr><th scope=\"row\">好 棒 棒 φ</th><td>好 棒 φ</td><td>好棒</td></tr></tbody></table></div><p>用十行程式就能固定這個規則。下面先把相鄰重複壓成一個，再過濾編號 0 的 blank。</p><pre tabindex=\"0\"><code>def collapse(path):\n    merged = [v for i, v in enumerate(path)\n              if i == 0 or v != path[i - 1]]\n    return [v for v in merged if v != 0]</code></pre>"
+    },
+    {
+      "id": "unknown-frame-labels",
+      "title": "訓練資料只有「好棒」，逐幀答案從哪裡來？",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-000480.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-000480.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"輸入有四個聲學框，答案只有好棒兩字，圖上逐幀 cross-entropy 目標被紅框標出\"></a><figcaption>一般逐幀分類需要四個目標；這份資料只告訴我們整段唸了什麼。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=480s\" target=\"_blank\" rel=\"noopener\">原片 8:00</a></figcaption></figure><p>資料集通常給「音訊、整句逐字稿」，像四幀聲音配上「好棒」。我們知道字的順序，卻不知道好出現在哪一幀、棒持續幾幀。CTC 把這個未知安排保留在訓練目標裡。</p><figure><a href=\"assets/frames/CGuLuBaLIeI/frame-000565.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-000565.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"同一段四幀聲音可對齊為好blankblank棒\"></a><figcaption>其中一種安排是好、blank、blank、棒。還有其他安排也會得到同一句話。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=565s\" target=\"_blank\" rel=\"noopener\">原片 9:25</a></figcaption></figure><p>用 \\(\\pi=(\\pi_1,\\ldots,\\pi_T)\\) 表示逐幀路徑，用 \\(B(\\pi)\\) 表示依前面規則整理出的文字。訓練時要提高所有滿足 \\(B(\\pi)=y\\) 的路徑總機率。</p>"
+    },
+    {
+      "id": "sum-valid-alignments",
+      "title": "把所有會拼出正確文字的路徑加起來",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-000625.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-000625.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"課堂列出同一四幀聲音對齊好棒的多種路徑；右下角寫好棒blank棒\"></a><figcaption>原圖右下角「好棒φ棒」整理後是「好棒棒」。計算「好棒」時，改用「好棒棒φ」等有效路徑。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=625s\" target=\"_blank\" rel=\"noopener\">原片 10:25</a></figcaption></figure><div class=\"math\">\\[\\begin{aligned}P(\\pi\\mid x)&=\\prod_{t=1}^{T}p_t(\\pi_t),\\\\P(y\\mid x)&=\\sum_{\\pi:B(\\pi)=y}P(\\pi\\mid x),\\\\L&=-\\log P(y\\mid x).\\end{aligned}\\]</div><p>每條路徑先乘出機率，正確路徑再相加，最後對總和取負對數。這樣模型可以把較多機率放到聲音支持的對齊，不用先替每一幀硬指定答案。</p><p>也要留意運算順序：把各路徑的負對數先相加，得到的是另一個目標。這裡加總的是路徑機率。</p><p><a href=\"sources/papers/asr3-ctc-graves2006.pdf#page=3\" target=\"_blank\" rel=\"noopener\">CTC 原論文：路徑機率與輸出文字的機率</a></p>"
+    },
+    {
+      "id": "four-frame-paths",
+      "title": "四幀、三種輸出，81 條路徑可以全部列完",
+      "html": "<p>先用能手算的大小：字表只有 A、B，再加 blank。四幀共有 3⁴＝81 條路徑。把以下每一列當作一幀的機率分布，目標文字是 AB。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-3\"><table><caption id=\"asr3-table-3\">四幀的固定機率</caption><thead><tr><th scope=\"col\">時間</th><th scope=\"col\">blank</th><th scope=\"col\">A</th><th scope=\"col\">B</th></tr></thead><tbody><tr><th scope=\"row\">t1</th><td>.10</td><td>.60</td><td>.30</td></tr><tr><th scope=\"row\">t2</th><td>.50</td><td>.20</td><td>.30</td></tr><tr><th scope=\"row\">t3</th><td>.20</td><td>.30</td><td>.50</td></tr><tr><th scope=\"row\">t4</th><td>.40</td><td>.10</td><td>.50</td></tr></tbody></table></div><div class=\"math\">\\[\\begin{aligned}P(A\\phi B\\phi)&=.6\\times.5\\times.5\\times.4\\\\&=.06.\\end{aligned}\\]</div><figure><a href=\"assets/diagrams/asr-ctc-transducers-2020/01-ctc-path-sum.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/asr-ctc-transducers-2020/01-ctc-path-sum.png\" width=\"1611\" height=\"1002\" loading=\"lazy\" decoding=\"async\" alt=\"左圖列出15條會整理成AB的四幀路徑，右圖畫每條的機率，總和為0.3659\"></a><figcaption>程式枚舉全部 81 條路徑，留下 15 條有效路徑，得到 P(AB)＝0.3659。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-4\"><table><caption id=\"asr3-table-4\">相同四幀長度，可容納多少種對齊</caption><thead><tr><th scope=\"col\">目標</th><th scope=\"col\">有效路徑數</th></tr></thead><tbody><tr><th scope=\"row\">AB</th><td>15</td></tr><tr><th scope=\"row\">AA</th><td>5</td></tr><tr><th scope=\"row\">ABA</th><td>7</td></tr><tr><th scope=\"row\">ABBA</th><td>0</td></tr></tbody></table></div><p>若目標長度是 \\(U\\)，相鄰重複字的對數是 \\(r\\)，至少需要 \\(T\\ge U+r\\) 幀。ABBA 有四個字和一對相鄰的 BB，至少要五幀，才放得下隔開 B 的 blank。</p>"
+    },
+    {
+      "id": "ctc-forward-five-states",
+      "title": "把 15 條路徑濃縮成 5 個狀態",
+      "html": "<p>長音訊列不完所有路徑。先在 AB 前後與中間插入 blank，得到「φ、A、φ、B、φ」五個狀態。每個狀態只記：走到這裡、而且仍符合 AB 順序的總機率。</p><div class=\"math\">\\[\\begin{aligned}\\alpha_t(s)&=p_t(\\ell_s)\\bigl[\\alpha_{t-1}(s)\\\\&\\quad+\\alpha_{t-1}(s-1)\\\\&\\quad+I_s\\alpha_{t-1}(s-2)\\bigr].\\end{aligned}\\]</div><p>第一項留在同一狀態，第二項前進一格。第三項可跨過中間 blank；條件 \\(I_s=1\\) 是目前 token 非 blank，而且和兩格前的 token 不同。遇到 AA，就保留兩個 A 中間的 blank 狀態。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-5\"><table><caption id=\"asr3-table-5\">AB 的 forward 累計機率</caption><thead><tr><th scope=\"col\">時間</th><th scope=\"col\">φ₀</th><th scope=\"col\">A</th><th scope=\"col\">φ₁</th><th scope=\"col\">B</th><th scope=\"col\">φ₂</th></tr></thead><tbody><tr><th scope=\"row\">t1</th><td>.1000</td><td>.6000</td><td>0</td><td>0</td><td>0</td></tr><tr><th scope=\"row\">t2</th><td>.0500</td><td>.1400</td><td>.3000</td><td>.1800</td><td>0</td></tr><tr><th scope=\"row\">t3</th><td>.0100</td><td>.0570</td><td>.0880</td><td>.3100</td><td>.0360</td></tr><tr><th scope=\"row\">t4</th><td>.0040</td><td>.0067</td><td>.0580</td><td>.2275</td><td>.1384</td></tr></tbody></table></div><div class=\"math\">\\[P(AB)=.2275+.1384=.3659.\\]</div><p>最後可停在 B，也可停在尾端 blank，所以加最後兩格。影片這裡先講對齊概念；這個五狀態算例補上原論文的計算方式，後續訓練課會再深入。</p><p><a href=\"sources/papers/asr3-ctc-graves2006.pdf#page=4\" target=\"_blank\" rel=\"noopener\">原論文第 4 頁</a></p>"
+    },
+    {
+      "id": "ctc-posterior-gradient",
+      "title": "第 1 幀為什麼會被往 A 推？",
+      "html": "<p>在「答案確定是 AB」的條件下，把 15 條有效路徑按機率重新分配權重，就能計算每一幀有多大比例應由各 token 負責。這個比例記成 γ。</p><div class=\"math\">\\[\\begin{aligned}\\gamma_t(k)&=P(\\pi_t=k\\mid x,y),\\\\\\frac{\\partial L}{\\partial a_t(k)}&=p_t(k)-\\gamma_t(k).\\end{aligned}\\]</div><p>\\(a_t(k)\\) 是 softmax 前的 logit。第 1 幀若先輸出 B，後面就排不回 AB，因此條件下的 B 責任是 0。有效路徑把 94.1241% 的第 1 幀責任分給 A。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-6\"><table><caption id=\"asr3-table-6\">第 1 幀的機率、責任與梯度</caption><thead><tr><th scope=\"col\">token</th><th scope=\"col\">原機率 p</th><th scope=\"col\">條件責任 γ</th><th scope=\"col\">p−γ</th></tr></thead><tbody><tr><th scope=\"row\">blank</th><td>.100000</td><td>.058759</td><td>.041241</td></tr><tr><th scope=\"row\">A</th><td>.600000</td><td>.941241</td><td>−.341241</td></tr><tr><th scope=\"row\">B</th><td>.300000</td><td>0</td><td>.300000</td></tr></tbody></table></div><p>在這個直接更新 logits 的算例中，梯度下降會減去梯度，所以 A 的 logit 往上、B 的 logit 往下。整個過程只用了整句答案 AB，逐幀責任由所有有效路徑共同算出。</p><p><a href=\"sources/papers/asr3-ctc-graves2006.pdf#page=5\" target=\"_blank\" rel=\"noopener\">原論文第 5 頁</a></p>"
+    },
+    {
+      "id": "ctc-one-update",
+      "title": "真的更新一次，AB 的機率從 .3659 變成 .3991",
+      "html": "<p>對剛才 12 個 logits 做一次學習率 .25 的梯度下降。這一步更新的是四幀固定機率例子；下面的小模型則會更新共用的 encoder 與分類器。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-7\"><table><caption id=\"asr3-table-7\">同一個目標，更新前後</caption><thead><tr><th scope=\"col\">觀察量</th><th scope=\"col\">更新前</th><th scope=\"col\">更新後</th></tr></thead><tbody><tr><th scope=\"row\">P(AB)</th><td>.365900</td><td>.399110</td></tr><tr><th scope=\"row\">−log P(AB)</th><td>1.005395</td><td>.918519</td></tr><tr><th scope=\"row\">第 1 幀 P(A)</th><td>.600000</td><td>.633951</td></tr><tr><th scope=\"row\">第 3 幀 P(B)</th><td>.500000</td><td>.525661</td></tr></tbody></table></div><pre tabindex=\"0\"><code>logits = torch.tensor(np.log(prob), dtype=torch.float64,\n                      requires_grad=True)\nloss = torch.nn.CTCLoss(blank=0, reduction=&quot;sum&quot;)(\n    logits.log_softmax(-1).unsqueeze(1),\n    torch.tensor([1, 2]), torch.tensor([4]), torch.tensor([2]))\nloss.backward()\nupdated_prob = (logits.detach() - .25 * logits.grad).softmax(-1)</code></pre><p>手算的 p−γ 與 PyTorch 的 12 個梯度相符，最大差約 1.1×10⁻¹⁶。到這裡，從整句答案、路徑機率，到一次參數更新已接起來了。</p>"
+    },
+    {
+      "id": "greedy-is-one-path",
+      "title": "每幀都選最大值，最後文字可能選錯",
+      "html": "<p>換成兩幀，每一幀都是 blank .40、A .35、B .25。逐幀 greedy 會選 blank、blank，整理後得到空字串，這條路徑的機率是 .16。</p><div class=\"math\">\\[\\begin{aligned}P(A)&=P(A\\phi)+P(\\phi A)+P(AA)\\\\&=.35(.4)+.4(.35)+.35^2\\\\&=.4025.\\end{aligned}\\]</div><figure><a href=\"assets/diagrams/asr-ctc-transducers-2020/02-greedy-versus-text.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/asr-ctc-transducers-2020/02-greedy-versus-text.png\" width=\"1227\" height=\"618\" loading=\"lazy\" decoding=\"async\" alt=\"加總路徑後A的機率為0.4025，高於B的0.2625和空字串的0.16\"></a><figcaption>A 有三條路徑一起支持；比較文字時，要把它們的機率合在一起。</figcaption></figure><p>這個例子裡，機率最高的逐幀路徑是空白路徑，機率最高的文字是 A。搜尋時要追蹤的是哪一種分數，會直接改變答案。</p>"
+    },
+    {
+      "id": "prefix-beam",
+      "title": "Prefix beam：同一段文字，分別記住 blank 與非 blank 結尾",
+      "html": "<p>同樣已經拼出 A，最後一幀是 A 或 blank，下一步再看到 A 的意義不同。前者會把連續 A 合併，後者會留下第二個 A。Prefix beam 因此替每個文字前綴保存兩個機率。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-8\"><table><caption id=\"asr3-table-8\">已拼出 A，下一幀又是 A</caption><thead><tr><th scope=\"col\">目前逐幀結尾</th><th scope=\"col\">整理前綴</th><th scope=\"col\">下一個 A 的去處</th></tr></thead><tbody><tr><th scope=\"row\">… A</th><td>A</td><td>留在前綴 A，連續重複被合併</td></tr><tr><th scope=\"row\">… A φ</th><td>A</td><td>前綴變 AA，blank 已隔開兩個 A</td></tr></tbody></table></div><p>令 \\(p_b(\\ell)\\) 記前綴 \\(\\ell\\) 以 blank 結尾的機率，\\(p_{nb}(\\ell)\\) 記以非 blank 結尾的機率。每一幀先把通向同一前綴的機率合併，再按 \\(p_b+p_{nb}\\) 排序。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-9\"><table><caption id=\"asr3-table-9\">前一節兩幀例子實際跑出的 beam</caption><thead><tr><th scope=\"col\">寬度</th><th scope=\"col\">第一幀保留</th><th scope=\"col\">第二幀答案</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>空字串 .40</td><td>空字串 .16</td></tr><tr><th scope=\"row\">2</th><td>空字串 .40、A .35</td><td>A .4025</td></tr></tbody></table></div><p>寬度 2 的第二幀，A 的 blank 結尾質量是 .14，非 blank 結尾質量是 .2625，合起來 .4025。寬度 1 在第一幀已刪掉 A，後面少了那部分路徑。</p>"
+    },
+    {
+      "id": "spikes-and-token-units",
+      "title": "影片裡的尖峰：模型把出字時間集中起來",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-000680.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-000680.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"CTC輸出圖在少數時間點出現H、I、S及後續字母的高機率尖峰\"></a><figcaption>輸出字母的高機率常集中在短區間，中間留下大量 blank。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=680s\" target=\"_blank\" rel=\"noopener\">原片 11:20</a></figcaption></figure><p>把時間軸攤開來看，模型會選一些位置出字。它只要讓整條路徑整理後正確，許多相鄰幀就能交給 blank。發音持續時間與出字尖峰寬度因此可以很不一樣。</p><figure><a href=\"assets/frames/CGuLuBaLIeI/frame-000775.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-000775.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"上方是字母尖峰，下方字表V等於7K的模型以單字為token畫出輸出機率\"></a><figcaption>CTC 的 token 可以是字母，也可以直接是一個單字。圖中第二個例子使用約 7,000 個單字的字表。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=775s\" target=\"_blank\" rel=\"noopener\">原片 12:55</a></figcaption></figure><p>換成單字 token，分類器的每個類別就對應一整個詞；同一套路徑整理規則繼續使用。換字表時，也要一起想訓練資料是否覆蓋那些詞，以及沒收進字表的詞要怎麼表達。</p>"
+    },
+    {
+      "id": "read-the-wer-table",
+      "title": "讀這張歷史表格：先追語言模型帶來的變化",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-000885.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-000885.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"80小時語料的歷史比較表，同列CER與WER並列不同encoder-decoder與CTC語言模型組合\"></a><figcaption>課堂引用 Bahdanau 等人的比較表，觀察外部語言模型加入前後的變化。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=885s\" target=\"_blank\" rel=\"noopener\">原片 14:45</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-10\"><table><caption id=\"asr3-table-10\">表中可直接追蹤的兩組變化</caption><thead><tr><th scope=\"col\">系統</th><th scope=\"col\">未加 LM 的 WER</th><th scope=\"col\">表列加入 LM 後的 WER</th></tr></thead><tbody><tr><th scope=\"row\">Encoder–Decoder</th><td>18.6%</td><td>bigram：11.7%；extended trigram：9.3%</td></tr><tr><th scope=\"row\">Hannun 等人的 CTC</th><td>35.8%</td><td>bigram：14.1%</td></tr></tbody></table></div><p>聲音分類器給出候選，語言模型幫候選文字加上序列偏好。表格也列了不同來源、不同單位與不同訓練方式；閱讀時先沿著同一個系統的變化走，再查它用的資料與解碼設定。這裡的數字保留為課堂引用的歷史結果。</p><p>語言模型的逐字機率、shallow fusion 與 beam search，可接著讀 <a href=\"#/lesson/asr-language-modeling-2020\">語言模型講義</a>。</p>"
+    },
+    {
+      "id": "tiny-ctc-setup",
+      "title": "真的訓練：615 個參數，只看整串 A／B 標籤",
+      "html": "<p>我們造兩種帶雜訊的脈衝：A 的第一個特徵向上，B 向下；第二個特徵記脈衝的絕對大小。每個 token 持續 3–6 幀，中間間隔 1–2 幀，整句振幅也會變。模型收到兩維序列與整串文字。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-11\"><table><caption id=\"asr3-table-11\">固定好的資料安排</caption><thead><tr><th scope=\"col\">資料</th><th scope=\"col\">字串長度</th><th scope=\"col\">句數</th><th scope=\"col\">用途</th></tr></thead><tbody><tr><th scope=\"row\">訓練</th><td>1–3 個 token，14 種字串各 12 句</td><td>168</td><td>更新模型</td></tr><tr><th scope=\"row\">驗證</th><td>同 14 種字串，新產生的脈衝</td><td>56</td><td>追蹤相同長度的新輸入</td></tr><tr><th scope=\"row\">較長測試</th><td>4–5 個 token，48 種新字串各 2 句</td><td>96</td><td>檢查較長的新組合</td></tr></tbody></table></div><p>只用訓練序列計算特徵平均與標準差。資料、minibatch 與權重初始化的種子均固定，依預定的 700 次更新跑完。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-12\"><table><caption id=\"asr3-table-12\">模型有多少參數</caption><thead><tr><th scope=\"col\">部分</th><th scope=\"col\">設定</th><th scope=\"col\">參數量</th></tr></thead><tbody><tr><th scope=\"row\">單向 GRU</th><td>輸入 2，hidden 12</td><td>576</td></tr><tr><th scope=\"row\">線性分類器</th><td>12 → blank／A／B</td><td>39</td></tr><tr><th scope=\"row\">總計</th><td>每個時間點共用同一組權重</td><td>615</td></tr></tbody></table></div><p>Adam 學習率 .01、batch 32。使用 CTCLoss 的 mean reduction：每句負對數機率先除以目標 token 數，再取 batch 平均。圖上的 loss 因此是「每個目標 token 的平均 CTC NLL」。</p>"
+    },
+    {
+      "id": "tiny-ctc-learning",
+      "title": "訓練曲線：100 次更新時，已學會把字對上去",
+      "html": "<figure><a href=\"assets/diagrams/asr-ctc-transducers-2020/03-tiny-ctc-training.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/asr-ctc-transducers-2020/03-tiny-ctc-training.png\" width=\"1579\" height=\"618\" loading=\"lazy\" decoding=\"async\" alt=\"左圖訓練與驗證CTC loss從約3.67快速下降，右圖兩組完整辨識率在100次更新時達到1\"></a><figcaption>每 100 次更新記錄一次；曲線後半段繼續把正確文字的機率往上推。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-13\"><table><caption id=\"asr3-table-13\">700 次更新後，固定資料的結果</caption><thead><tr><th scope=\"col\">資料</th><th scope=\"col\">整句正確</th><th scope=\"col\">token 錯誤數</th></tr></thead><tbody><tr><th scope=\"row\">訓練</th><td>168／168</td><td>0</td></tr><tr><th scope=\"row\">驗證</th><td>56／56</td><td>0</td></tr><tr><th scope=\"row\">較長測試</th><td>96／96</td><td>0／448</td></tr></tbody></table></div><p>訓練 loss 從 3.674837 降到 .000966，驗證從 3.642713 降到 .000955。較長測試的每個字串都超過訓練長度；greedy 和寬度 5 的 prefix beam 在這組合成脈衝上都給出正確文字。</p><p>這組資料讓我們直接觀察「整句標籤如何教出對齊」與字串長度延伸。真實錄音的特徵、說話者差異和作業模型，接在 <a href=\"#/lesson/asr-overview-2020\">ASR Overview</a> 與 <a href=\"#/lesson/end-to-end-asr-workshop-2020\">HW1 跟做</a>。</p>"
+    },
+    {
+      "id": "aabb-alignment",
+      "title": "看 AABB：兩個 A 中間，模型自己放了 blank",
+      "html": "<figure><a href=\"assets/diagrams/asr-ctc-transducers-2020/04-ctc-learned-alignment.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/asr-ctc-transducers-2020/04-ctc-learned-alignment.png\" width=\"1746\" height=\"850\" loading=\"lazy\" decoding=\"async\" alt=\"上方AABB合成輸入與下方三列CTC機率使用相同水平時間軸，A和B各有兩段高機率區，中間由blank分開\"></a><figcaption>這是預先指定的測試索引 6（從 0 起算），共有 26 幀。模型整理後輸出 AABB。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-14\"><table><caption id=\"asr3-table-14\">這筆 greedy 路徑的連續區段</caption><thead><tr><th scope=\"col\">幀編號（從 0 起）</th><th scope=\"col\">選到的 token</th></tr></thead><tbody><tr><th scope=\"row\">0–1</th><td>blank</td></tr><tr><th scope=\"row\">2–6</th><td>A</td></tr><tr><th scope=\"row\">7–8</th><td>blank</td></tr><tr><th scope=\"row\">9–13</th><td>A</td></tr><tr><th scope=\"row\">14–16</th><td>blank</td></tr><tr><th scope=\"row\">17–18</th><td>B</td></tr><tr><th scope=\"row\">19–21</th><td>blank</td></tr><tr><th scope=\"row\">22–23</th><td>B</td></tr><tr><th scope=\"row\">24–25</th><td>blank</td></tr></tbody></table></div><p>先把各連續區段壓成一格，再移除 blank，結果就是 AABB。訓練資料裡沒有「第 2 幀開始是 A」這種標註；模型是在提高整串答案機率時，找到這個安排。</p>"
+    },
+    {
+      "id": "carry-streaming-state",
+      "title": "每次只送三幀，也能接出同樣的結果",
+      "html": "<p>把剛才 26 幀分成每次三幀，依序送進同一個 GRU，並把 hidden state 交給下一段。完整輸入與分段輸入的 logits 最大差約 9.54×10⁻⁷，整理出的文字相同。</p><pre tabindex=\"0\"><code>state = None\noutputs = []\nfor start in range(0, x.shape[1], 3):\n    logits, state = model(x[:, start:start + 3], state)\n    outputs.append(logits)\nstream_logits = torch.cat(outputs, dim=1)</code></pre><p>接收新聲音時，encoder 的記憶與解碼器的前綴狀態一起延續。若每段都把 hidden state 清空，模型就會重新開始讀一句話。CTC 的輸出規則搭配這種因果 encoder，便能依收到的幀數往前處理。</p>"
+    },
+    {
+      "id": "conditional-independence",
+      "title": "CTC 的「獨立」，寫在輸出的機率分解裡",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-000980.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-000980.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"CTC分類器區被紅框圈住，旁邊列出每步只讀一個向量、每個輸出各自決定\"></a><figcaption>先固定整段輸入，再看每個時間點的分類器依據什麼出結果。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=980s\" target=\"_blank\" rel=\"noopener\">原片 16:20</a></figcaption></figure><div class=\"math\">\\[P(\\pi\\mid x)=\\prod_t p_t(\\pi_t\\mid x).\\]</div><p>右邊沒有把已經選到的 \\(\\pi_{\\lt t}\\) 餵回分類器。每個 \\(h_t\\) 裡則可以包含 encoder 整理的聲音上下文，所以相鄰的 \\(h_t\\) 會共享許多輸入資訊。</p><figure><a href=\"assets/frames/CGuLuBaLIeI/frame-001060.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-001060.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"假設三幀同屬c，路徑卻選成c blank c，最後一格的對話框說不知道前面發生什麼事\"></a><figcaption>如果同一個 c 被切成 c、blank、c，整理後會留下兩個 c。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=1060s\" target=\"_blank\" rel=\"noopener\">原片 17:40</a></figcaption></figure><p>課堂用這個例子引出下一步：讓模型知道前面已經輸出了什麼。這份文字歷史，和聲音上下文是兩個不同的輸入來源。</p>"
+    },
+    {
+      "id": "rna-feedback",
+      "title": "RNA 把上一個輸出接回去",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-001245.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-001245.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"RNA每一格讀入聲學向量與前一個輸出，箭頭也把blank接到下一格\"></a><figcaption>RNA 每消耗一個聲學向量，就產生一個 token 或 blank，並把這個結果帶進下一步。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=1245s\" target=\"_blank\" rel=\"noopener\">原片 20:45</a></figcaption></figure><div class=\"math\">\\[\\begin{aligned}s_t&=\\operatorname{RNN}(s_{t-1},h_t,z_{t-1}),\\\\P(z\\mid x)&=\\prod_t P(z_t\\mid z_{\\lt t},x).\\end{aligned}\\]</div><p>圖上彎回來的黑箭頭表示前一個預測。前一個輸出若是 blank，也會進入 RNA 的 decoder 狀態。模型因此有機會學到「剛才已經出了這個字，現在該等一下」。</p><p>這裡的 z 是包含 blank 的對齊序列；每一步都前進到下一個聲學位置。原論文把這個模型稱為 Recurrent Neural Aligner。</p><p><a href=\"sources/papers/asr3-rna-sak2017.pdf#page=2\" target=\"_blank\" rel=\"noopener\">原論文第 2 頁</a></p>"
+    },
+    {
+      "id": "rna-repeats",
+      "title": "RNA 整理文字時，直接刪掉 blank",
+      "html": "<p>讀 RNA 原論文時，要跟著它自己的路徑定義走：把 blank 移除，就得到文字。連續兩個 A 是兩次文字輸出，會保留成 AA。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-15\"><table><caption id=\"asr3-table-15\">相同符號序列，兩種整理規則</caption><thead><tr><th scope=\"col\">路徑</th><th scope=\"col\">CTC</th><th scope=\"col\">RNA</th></tr></thead><tbody><tr><th scope=\"row\">A A</th><td>A</td><td>AA</td></tr><tr><th scope=\"row\">A φ A</th><td>AA</td><td>AA</td></tr><tr><th scope=\"row\">A φ φ B</th><td>AB</td><td>AB</td></tr></tbody></table></div><p>RNA 用輸出歷史與 decoder 狀態決定什麼時候重複出字。CTC 則在定義文字機率時，把連續重複合併。實作資料標籤或解碼器時，這一行規則要跟模型一起選。</p><p><a href=\"sources/papers/asr3-rna-sak2017.pdf#page=2\" target=\"_blank\" rel=\"noopener\">RNA 原論文：路徑移除 blank 後得到目標序列</a></p>"
+    },
+    {
+      "id": "rna-state-merging",
+      "title": "走到同一格，記憶可能不一樣",
+      "html": "<p>考慮 A、blank、blank 與 blank、A、blank：兩條路徑都消耗三幀，都留下文字 A。RNA 每一步都讀進對齊符號，所以中間經過的 blank 位置會改變記憶。</p><p>用一個固定權重的純量記憶，算給自己看。發出每個符號後，把它寫入狀態；聲學輸入依序取 .1、.2、.3，符號值取 e(A)＝.7、e(blank)＝−.2。</p><div class=\"math\">\\[s_t=\\tanh(.6s_{t-1}+x_t+e(z_t)).\\]</div><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-16\"><table><caption id=\"asr3-table-16\">兩條同樣留下 A 的路徑</caption><thead><tr><th scope=\"col\">路徑</th><th scope=\"col\">第 1 步狀態</th><th scope=\"col\">第 2 步狀態</th><th scope=\"col\">第 3 步狀態</th></tr></thead><tbody><tr><th scope=\"row\">A φ φ</th><td>.664037</td><td>.378598</td><td>.315966</td></tr><tr><th scope=\"row\">φ A φ</th><td>−.099668</td><td>.685915</td><td>.471151</td></tr></tbody></table></div><p>最後狀態不同，接下來的預測也可能不同。RNA 原論文的訓練把匯入同一格的狀態選留其中一路，再做近似 forward–backward。接著的 RNN-T 會調整記憶讀取的內容，讓同一個聲音位置與文字前綴能共用狀態。</p><p><a href=\"sources/papers/asr3-rna-sak2017.pdf#page=2\" target=\"_blank\" rel=\"noopener\">RNA §2.1：匯合路徑時如何近似保留 decoder state</a></p>"
+    },
+    {
+      "id": "one-frame-many-tokens",
+      "title": "一個聲音片段，能接著拼出 t、h 嗎？",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-001335.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-001335.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"RNA每個聲學向量只接一個輸出，課堂以th提出一對多需求\"></a><figcaption>拼字 token 的數量，可以和聲學片段數不同。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=1335s\" target=\"_blank\" rel=\"noopener\">原片 22:15</a></figcaption></figure><p>RNA 每走一個聲學位置，就出一個 token 或 blank。若同一個表示已足以支持 t、h，另一種做法是先留在這個聲學位置，連續做兩次文字預測。</p><figure><a href=\"assets/frames/CGuLuBaLIeI/frame-001365.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-001365.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"左圖每個聲學向量各出t與h，右圖重用同一向量依序出t、h、blank，blank上方寫取下一幀\"></a><figcaption>RNN-T 用 blank 告訴系統：這個位置處理完了，往下一個聲學位置走。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=1365s\" target=\"_blank\" rel=\"noopener\">原片 22:45</a></figcaption></figure><p>每出一個一般 token，文字前綴就增加一個；出 blank 時，聲音時間前進一格。於是一個聲學位置可以出零個、一個或多個字。</p>"
+    },
+    {
+      "id": "rnnt-two-directions",
+      "title": "把動作分成兩種：出字，或往下一幀",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-001440.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-001440.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"同一個h位置支援t、h、blank，下一個位置支援e、blank，再下一個位置只出blank\"></a><figcaption>注意底下的連線：同一個綠色向量可以重複供應多次預測。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=1440s\" target=\"_blank\" rel=\"noopener\">原片 24:00</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-17\"><table><caption id=\"asr3-table-17\">RNN-T 的一步</caption><thead><tr><th scope=\"col\">選到的輸出</th><th scope=\"col\">聲音位置 t</th><th scope=\"col\">已輸出字數 u</th></tr></thead><tbody><tr><th scope=\"row\">一般 token</th><td>保持原位</td><td>加 1</td></tr><tr><th scope=\"row\">blank</th><td>加 1</td><td>保持原值</td></tr></tbody></table></div><figure><a href=\"assets/frames/CGuLuBaLIeI/frame-001510.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-001510.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"四個聲學位置的完整例子中有四個紅框blank，文字與空格token以藍框標示\"></a><figcaption>沿著完整路徑走過 T 個聲學位置，就會有 T 次 blank 轉移。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=1510s\" target=\"_blank\" rel=\"noopener\">原片 25:10</a></figcaption></figure><p>圖中的底線表示要留下的空白字元，φ 才是 blank。最後一個 blank 讓路徑離開最後的聲學位置，完成這段輸入。</p>"
+    },
+    {
+      "id": "rnnt-alignment-timing",
+      "title": "同一句話，可以早一點出字，也可以多聽幾幀",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-001595.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-001595.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"四個輸入框對應好棒，第一條路徑為blank1、好、blank2、blank3、棒、blank4\"></a><figcaption>這條路徑先往前一幀，再出「好」，接著等待更多聲音才出「棒」。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=1595s\" target=\"_blank\" rel=\"noopener\">原片 26:35</a></figcaption></figure><figure><a href=\"assets/frames/CGuLuBaLIeI/frame-001620.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-001620.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"第二條路徑先走blank1、blank2、blank3，再在同一聲學位置連續出好、棒，最後blank4\"></a><figcaption>兩個字也可以集中在最後一個可用的聲學位置輸出。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=1620s\" target=\"_blank\" rel=\"noopener\">原片 27:00</a></figcaption></figure><p>兩條路徑都留下「好棒」，也都走了四次 blank。計算這句話的機率時，要把所有合法安排的機率合起來。</p><p>這裡採用影片畫面中的四個 φ。官方 PDF 第 63 頁的同類示意保留了六個 φ 的另一版文字；追這個四幀例子時，依序數圖中的四次「next frame」即可。</p>"
+    },
+    {
+      "id": "rnnt-predictor",
+      "title": "把文字記憶單獨拉出來",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-001650.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-001650.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"RNN-T示意先留下各聲學位置與輸出分類器，尚未畫出上方文字記憶\"></a><figcaption>先看聲音這一側：encoder 向量由聲學輸入決定。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=1650s\" target=\"_blank\" rel=\"noopener\">原片 27:30</a></figcaption></figure><figure><a href=\"assets/frames/CGuLuBaLIeI/frame-001740.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-001740.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"上方加入讀t與h的recurrent狀態，紅線把文字記憶送到下一次分類\"></a><figcaption>再加上 predictor，記住目前已經拼出的文字。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=1740s\" target=\"_blank\" rel=\"noopener\">原片 29:00</a></figcaption></figure><div class=\"math\">\\[\\begin{aligned}f_t&=\\operatorname{Encoder}(x)_t,\\\\g_u&=\\operatorname{Predictor}(y_{1:u}),\\\\p(k\\mid t,u)&=\\operatorname{softmax}\\\\&\\quad\\bigl(\\operatorname{Joint}(f_t,g_u)\\bigr)_k.\\end{aligned}\\]</div><p>Joint 把「現在聽到什麼」與「前面已經寫了什麼」合在一起，選下一個 token 或 blank。原始論文的 joint 用兩組分數相加後做 softmax；實作也常用額外的神經網路做這一步。</p><p><a href=\"sources/papers/asr3-rnnt-graves2012.pdf#page=3\" target=\"_blank\" rel=\"noopener\">RNN-T §2.3：聲音與文字兩側如何組成輸出分布</a></p>"
+    },
+    {
+      "id": "rnnt-ignore-blank",
+      "title": "blank 出現時，文字記憶保持原位",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-001770.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-001770.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"圖中blank上方標示ignore，文字記憶的紅線跨過blank直接繼續使用\"></a><figcaption>blank 推進聲音位置，predictor 繼續使用同一份文字前綴。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=1770s\" target=\"_blank\" rel=\"noopener\">原片 29:30</a></figcaption></figure><figure><a href=\"assets/frames/CGuLuBaLIeI/frame-001840.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-001840.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"上方記憶依序接t、h、e與空格，三個blank都標示ignore\"></a><figcaption>t、h、e、空格會更新文字記憶；blank 只改變正在看的聲音位置。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=1840s\" target=\"_blank\" rel=\"noopener\">原片 30:40</a></figcaption></figure><p>這個安排的好處很具體：剛才如果已經拼出 th，先前是在第幾幀出 t、在第幾幀出 h，都會得到同一份 predictor 狀態 g₂。之後只需搭配當前聲學位置的 fₜ。</p><p>對照前面的純量例子，predictor 只在讀到 A 時做一次 tanh(.7)，兩條包含不同 blank 位置的路徑都得到 .604368。</p>"
+    },
+    {
+      "id": "rnnt-share-prefix",
+      "title": "同一個位置與前綴，可以把路徑機率合起來",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-001935.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-001935.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"上方文字網路以藍框標成Language Model，只考慮token，註記可用文字資料且與訓練演算法有關\"></a><figcaption>predictor 只讀非 blank 文字，讓文字前綴成為可共用的狀態。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=1935s\" target=\"_blank\" rel=\"noopener\">原片 32:15</a></figcaption></figure><p>固定目標句子時，走到同一格 \\((t,u)\\) 的路徑都有相同聲音表示 \\(f_t\\)，也有相同前綴 \\(y_{1:u}\\) 和 \\(g_u\\)。接下來的轉移分布相同，因此可以把匯入的機率直接相加。</p><p>文字資料也能拿來預訓練 predictor 的序列表示。真正辨識時，下一個輸出的機率仍由 joint 同時看聲音與文字狀態決定。</p><p>原始 RNN-T 實驗使用雙向 transcription network；本篇的即時處理例子選用單向 encoder，並延續前面的 hidden state。</p><p><a href=\"sources/papers/asr3-rnnt-graves2012.pdf#page=4\" target=\"_blank\" rel=\"noopener\">RNN-T §2.4：forward–backward 的狀態與遞推</a></p>"
+    },
+    {
+      "id": "rnnt-two-frame-example",
+      "title": "兩幀辨識 AB，把每一格的分布攤開",
+      "html": "<p>用兩個聲學位置、目標 AB 來算一次 RNN-T。t 從 0 起算，u 是已經輸出的字數。下表每一列都是 joint 在該格給出的完整三類機率。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-18\"><table><caption id=\"asr3-table-18\">固定的 joint 分布</caption><thead><tr><th scope=\"col\">(t,u)</th><th scope=\"col\">blank</th><th scope=\"col\">A</th><th scope=\"col\">B</th></tr></thead><tbody><tr><th scope=\"row\">(0,0)</th><td>.20</td><td>.60</td><td>.20</td></tr><tr><th scope=\"row\">(0,1)</th><td>.30</td><td>.10</td><td>.60</td></tr><tr><th scope=\"row\">(0,2)</th><td>.80</td><td>.10</td><td>.10</td></tr><tr><th scope=\"row\">(1,0)</th><td>.10</td><td>.70</td><td>.20</td></tr><tr><th scope=\"row\">(1,1)</th><td>.20</td><td>.10</td><td>.70</td></tr><tr><th scope=\"row\">(1,2)</th><td>.90</td><td>.05</td><td>.05</td></tr></tbody></table></div><figure><a href=\"assets/diagrams/asr-ctc-transducers-2020/05-rnnt-lattice.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/asr-ctc-transducers-2020/05-rnnt-lattice.png\" width=\"1342\" height=\"842\" loading=\"lazy\" decoding=\"async\" alt=\"三欄代表AB前綴長度，往右輸出下一字、往下輸出blank；節點累計機率在終點為0.4608\"></a><figcaption>到最下面表示已消耗兩個聲學位置；右下角同時完成 AB。</figcaption></figure><p>圖上只畫符合目標 AB 的出字邊，以及 blank 邊。到最下面卻尚未拼完 AB 的分支，會停在其他欄，不計入右下角的目標機率。</p>"
+    },
+    {
+      "id": "rnnt-three-paths",
+      "title": "三條完整路徑，加起來是 .4608",
+      "html": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-19\"><table><caption id=\"asr3-table-19\">兩幀、目標 AB 的完整路徑</caption><thead><tr><th scope=\"col\">路徑</th><th scope=\"col\">沿途機率相乘</th><th scope=\"col\">結果</th></tr></thead><tbody><tr><th scope=\"row\">A B φ φ</th><td>.6 × .6 × .8 × .9</td><td>.2592</td></tr><tr><th scope=\"row\">A φ B φ</th><td>.6 × .3 × .7 × .9</td><td>.1134</td></tr><tr><th scope=\"row\">φ A B φ</th><td>.2 × .7 × .7 × .9</td><td>.0882</td></tr></tbody></table></div><div class=\"math\">\\[\\begin{aligned}P(AB)&=.2592+.1134+.0882\\\\&=.4608.\\end{aligned}\\]</div><p>第一條在第一個聲學位置就拼完 AB；第三條等到第二個位置才連續出兩個字。這三種安排的最後一步都用 blank 結束輸入。</p><div class=\"math\">\\[\\begin{aligned}\\alpha(1,1)&=.6(.3)+.2(.7)=.32,\\\\\\alpha(1,2)&=.36(.8)+.32(.7)=.512,\\\\P(AB)&=.512(.9)=.4608.\\end{aligned}\\]</div><p>這三行正是把路徑枚舉壓成動態規劃：每個格子只算一次匯入總和，就可以讓後面的路徑共用。</p>"
+    },
+    {
+      "id": "neural-transducer-block",
+      "title": "Neural Transducer：一次看一小段聲音",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-002025.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-002025.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"左側把單一h複製給多次輸出，右側Neural Transducer透過attention讀取一段h的視窗\"></a><figcaption>把單一聲學向量換成一段可供 attention 查詢的表示。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=2025s\" target=\"_blank\" rel=\"noopener\">原片 33:45</a></figcaption></figure><p>Neural Transducer 先把聲音分成固定大小的區塊。每個區塊裡，decoder 可以反覆做 attention、輸出數個字，再用 end-of-block 符號通知系統換下一塊。</p><div class=\"math\">\\[c_m=\\sum_{j\\in\\text{目前區塊}}a_{m,j}h_j.\\]</div><p>原論文用 &lt;e&gt; 表示區塊結束。課堂為了串起前面的概念，沿用 φ 畫這個「換下一塊」動作。這次時間前進的單位是整個區塊。</p><p><a href=\"sources/papers/asr3-neural-transducer-jaitly2016.pdf#page=3\" target=\"_blank\" rel=\"noopener\">原論文第 3 頁</a></p>"
+    },
+    {
+      "id": "carry-between-blocks",
+      "title": "換區塊時，已經寫出的字與記憶一起帶過去",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-002115.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-002115.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"第一個視窗含h1到h4，attention讓decoder依序輸出c、a、phi\"></a><figcaption>第一個區塊先拼出 ca，接著選到區塊結束。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=2115s\" target=\"_blank\" rel=\"noopener\">原片 35:15</a></figcaption></figure><figure><a href=\"assets/frames/CGuLuBaLIeI/frame-002135.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-002135.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"第一視窗輸出ca和phi後，decoder狀態跨到第二視窗h5到h8並繼續輸出t\"></a><figcaption>第二個區塊接著拼 t，跨區塊的黑箭頭把前面的記憶延續下去。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=2135s\" target=\"_blank\" rel=\"noopener\">原片 35:35</a></figcaption></figure><p>一次區塊可以出零個字，也可以出好幾個字。decoder 的 recurrent state 跨區塊傳遞，因此讀到第二塊時，還記得前面已經拼了 ca。</p><p>原論文用 W＝15 做過對照：保留跨區塊記憶時，音素錯誤率的三次實驗中位數為 20.6%；每塊獨立處理時為 34.3%。這個對照直接測到「前一塊留下什麼」的作用。</p><p><a href=\"sources/papers/asr3-neural-transducer-jaitly2016.pdf#page=7\" target=\"_blank\" rel=\"noopener\">Neural Transducer Table 1：跨區塊狀態的對照</a></p>"
+    },
+    {
+      "id": "block-attention-and-training",
+      "title": "視窗大一點，要有人幫忙挑重點",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-002180.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-002180.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"視窗大小W從5到30，無attention的音素錯誤率在大視窗明顯升高，三種attention曲線較平坦\"></a><figcaption>橫軸是每個區塊的幀數，縱軸是音素錯誤率 PER。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=2180s\" target=\"_blank\" rel=\"noopener\">原片 36:20</a></figcaption></figure><p>視窗變大時，decoder 每次能看的內容增加；attention 可以依當前要拼的字挑出重點。圖中無 attention 的藍線在大視窗上升，而其他曲線較能維持表現。</p><p>論文的 LSTM-attention 先算整個區塊的未正規化 energies，把這一列送進有一層 hidden 的 recurrent network，再輸出 softmax 權重。這讓視窗內的位置與前一次 attention 狀態能一起影響下一次選擇。</p><p>訓練還要決定哪些字屬於哪個區塊。由於區塊結束位置會改變 decoder 記憶，原論文用動態規劃式搜尋保留近似最佳 alignment，再用它訓練。視窗大小 W 也決定一批新輸入要累積多久；設計延遲時，連同 encoder 的右側等待範圍一起計算。</p><p><a href=\"sources/papers/asr3-neural-transducer-jaitly2016.pdf#page=5\" target=\"_blank\" rel=\"noopener\">Neural Transducer §3.3–3.5：attention 與 alignment 訓練</a></p>"
+    },
+    {
+      "id": "mocha-where-to-stop",
+      "title": "MoChA 先問：這裡可以出下一個字了嗎？",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-002300.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-002300.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"一列h1到h7下方寫動態移動視窗\"></a><figcaption>這次讓模型自己決定 attention 要停在哪個位置。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=2300s\" target=\"_blank\" rel=\"noopener\">原片 38:20</a></figcaption></figure><figure><a href=\"assets/frames/CGuLuBaLIeI/frame-002345.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-002345.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"目前decoder狀態z0與h1進入here分類器，輸出no\"></a><figcaption>從目前已走到的位置開始，逐個檢查聲音表示。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=2345s\" target=\"_blank\" rel=\"noopener\">原片 39:05</a></figcaption></figure><p>把 decoder 狀態與候選 \\(h_j\\) 送進一個能量函數，再經 sigmoid 得到停下來的機率 \\(p_{i,j}\\)。這裡的 \\(i\\) 數文字輸出步，\\(j\\) 數聲音位置。</p><div class=\"math\">\\[\\begin{aligned}e_{i,j}&=\\operatorname{Energy}(s_{i-1},h_j),\\\\p_{i,j}&=\\sigma(e_{i,j}).\\end{aligned}\\]</div><p>實際解碼時，沿時間軸向前找第一個達到門檻的位置。選好位置後，才計算這一步要用的局部 attention。</p>"
+    },
+    {
+      "id": "mocha-one-output",
+      "title": "選好一段內容，就出一個 token",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-002375.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-002375.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"掃描停在h4後，對藍色視窗做attention，decoder更新成z1並輸出c\"></a><figcaption>先決定這一步取用的位置，再用 attention 組成 context。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=2375s\" target=\"_blank\" rel=\"noopener\">原片 39:35</a></figcaption></figure><figure><a href=\"assets/frames/CGuLuBaLIeI/frame-002410.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-002410.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"輸出c後用新狀態z1繼續詢問下一個位置，圖上註記每個視窗出一token且不出phi\"></a><figcaption>下一次尋找位置時，帶著已更新的文字狀態。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=2410s\" target=\"_blank\" rel=\"noopener\">原片 40:10</a></figcaption></figure><p>這個 attention decoder 每做一次 context 查詢，就生成一個 token；句子結束時選 EOS。它以停點搜尋控制讀取聲音的進度，不用讓文字分類器另外輸出 CTC 或 RNN-T 的 blank。</p><p>課堂用逐步擴展的畫面把概念連起來。要照原論文寫程式，下一節把「視窗位置」與「視窗寬度」分別定義。</p>"
+    },
+    {
+      "id": "mocha-fixed-window",
+      "title": "原論文的 MoChA：右端會移動，寬度 w 固定",
+      "html": "<p>主文先找本次停點 \\(t_i\\)，再對它左邊含自己、最多 \\(w\\) 個位置做 soft attention。開頭不足 \\(w\\) 格時，就用目前已有的位置。</p><div class=\"math\">\\[\\begin{aligned}v_i&=\\max(1,t_i-w+1),\\\\c_i&=\\sum_{j=v_i}^{t_i}a_{i,j}h_j.\\end{aligned}\\]</div><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-20\"><table><caption id=\"asr3-table-20\">三種區塊規則</caption><thead><tr><th scope=\"col\">方法</th><th scope=\"col\">區塊從哪裡開始</th><th scope=\"col\">區塊在哪裡結束</th></tr></thead><tbody><tr><th scope=\"row\">Neural Transducer</th><td>預先固定的下一塊起點</td><td>固定區塊大小決定</td></tr><tr><th scope=\"row\">MoChA 主文</th><td>目前停點往左數 w 格</td><td>本次學到的停點</td></tr><tr><th scope=\"row\">MAtChA 附錄 C</th><td>上一次停點</td><td>本次停點</td></tr></tbody></table></div><p>MoChA 下一個輸出步從上次停點開始檢查，所以也可以再次停在同一個位置；不同步的 attention 視窗可以重疊。附錄 C 的 MAtChA 則讓視窗寬度隨兩次停點的距離改變。</p><p><a href=\"sources/papers/asr3-mocha-chiu2018.pdf#page=5\" target=\"_blank\" rel=\"noopener\">MoChA 主文 Algorithm 1 與固定寬度定義</a></p><p><a href=\"sources/papers/asr3-mocha-chiu2018.pdf#page=14\" target=\"_blank\" rel=\"noopener\">附錄 C：MAtChA 的可變寬度定義</a></p>"
+    },
+    {
+      "id": "mocha-hard-two-steps",
+      "title": "用四個數字，走兩次停點搜尋",
+      "html": "<p>把 memory 暫時簡化成四個純量 [1, 2, 4, 8]，視窗寬 w＝2，停點門檻設 .5。先指定兩步的 selection probabilities 與 chunk energies，逐格看解碼會怎麼走。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-21\"><table><caption id=\"asr3-table-21\">兩步的停點機率</caption><thead><tr><th scope=\"col\">輸出步</th><th scope=\"col\">h1</th><th scope=\"col\">h2</th><th scope=\"col\">h3</th><th scope=\"col\">h4</th></tr></thead><tbody><tr><th scope=\"row\">第 1 步</th><td>.20</td><td>.60</td><td>.25</td><td>1.00</td></tr><tr><th scope=\"row\">第 2 步</th><td>.10</td><td>.20</td><td>.60</td><td>1.00</td></tr></tbody></table></div><p>下面列的是正權重 \\(\\exp(u_{i,j})\\)，也就是 chunk energy 取指數後的數字。選定視窗後，直接除以該窗的權重總和。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-22\"><table><caption id=\"asr3-table-22\">四個位置完整的 chunk 正權重 exp(u)</caption><thead><tr><th scope=\"col\">輸出步</th><th scope=\"col\">h1</th><th scope=\"col\">h2</th><th scope=\"col\">h3</th><th scope=\"col\">h4</th></tr></thead><tbody><tr><th scope=\"row\">第 1 步</th><td>1</td><td>2</td><td>4</td><td>1</td></tr><tr><th scope=\"row\">第 2 步</th><td>2</td><td>1</td><td>3</td><td>2</td></tr></tbody></table></div><p>第一步從 h1 開始，.20 不停，走到 h2 的 .60 停下。第二步從 h2 重新檢查，.20 不停，走到 h3 的 .60 停下。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-23\"><table><caption id=\"asr3-table-23\">選定視窗後，再做局部 softmax</caption><thead><tr><th scope=\"col\">步驟</th><th scope=\"col\">視窗</th><th scope=\"col\">未正規化權重</th><th scope=\"col\">context</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>[h1,h2]＝[1,2]</td><td>[1,2] → [1/3,2/3]</td><td>1×1/3＋2×2/3＝1.666667</td></tr><tr><th scope=\"row\">2</th><td>[h2,h3]＝[2,4]</td><td>[1,3] → [1/4,3/4]</td><td>2×1/4＋4×3/4＝3.5</td></tr></tbody></table></div><p>停點機率控制「在哪裡停」，chunk softmax 控制「停下後，視窗裡各位置占多少」。這兩組分數有各自的能量函數。</p>"
+    },
+    {
+      "id": "mocha-expected-boundaries",
+      "title": "訓練時，把各個可能停點的機率都留下來",
+      "html": "<p>硬門檻會一下選 h2、一下選 h3。訓練改用每個位置被選為停點的機率 α，讓 loss 可以沿這份連續機率分布傳回去。</p><div class=\"math\">\\[\\begin{aligned}q_{i,j}&=(1-p_{i,j-1})q_{i,j-1}\\\\&\\quad+\\alpha_{i-1,j},\\\\\\alpha_{i,j}&=p_{i,j}q_{i,j}.\\end{aligned}\\]</div><p>q 收集兩種到達方式：這一步從前一格沒停、繼續走來；或上一步已停在這一格，這一步從這裡開始。再乘上本格的停下機率 p，就得到 α。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-24\"><table><caption id=\"asr3-table-24\">從前一節 p 算出的停點分布</caption><thead><tr><th scope=\"col\">輸出步</th><th scope=\"col\">h1</th><th scope=\"col\">h2</th><th scope=\"col\">h3</th><th scope=\"col\">h4</th></tr></thead><tbody><tr><th scope=\"row\">α 第 1 步</th><td>.2000</td><td>.4800</td><td>.0800</td><td>.2400</td></tr><tr><th scope=\"row\">α 第 2 步</th><td>.0200</td><td>.1320</td><td>.3648</td><td>.4832</td></tr></tbody></table></div><div class=\"math\">\\[\\alpha_{1,2}=(1-.2)(.6)=.48.\\]</div><p>初始位置在 h1。這個四格算例把最後一格設成必停，所以每列的停點機率加起來等於 1；其餘六個 selection logits 留給下一節做梯度更新。</p><p><a href=\"sources/papers/asr3-mocha-chiu2018.pdf#page=4\" target=\"_blank\" rel=\"noopener\">MoChA §2.3：以停點期望值訓練</a></p>"
+    },
+    {
+      "id": "mocha-expected-chunks",
+      "title": "把停點機率分給各個小視窗，得到 β",
+      "html": "<p>如果停在 h2，就把這次的停點機率按 [h1,h2] 的局部 softmax 分出去；如果停在 h3，就按 [h2,h3] 分。把所有可能停點的貢獻相加，就是訓練時實際拿來加權 memory 的 β。</p><figure><a href=\"assets/diagrams/asr-ctc-transducers-2020/06-mocha-expected-attention.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/asr-ctc-transducers-2020/06-mocha-expected-attention.png\" width=\"1500\" height=\"602\" loading=\"lazy\" decoding=\"async\" alt=\"左圖是兩步停點分布alpha，右圖把每個停點的機率分配到寬度2視窗後得到beta\"></a><figcaption>α 回答停在哪一格；β 回答每格 memory 最後占多少 context 權重。</figcaption></figure><div class=\"math\">\\[\\begin{aligned}\\beta_{1,1}&=.2+\\frac{1}{1+2}(.48)\\\\&=.36,\\\\c_i&=\\sum_j\\beta_{i,j}h_j.\\end{aligned}\\]</div><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-25\"><table><caption id=\"asr3-table-25\">兩步的期待 context</caption><thead><tr><th scope=\"col\">步驟</th><th scope=\"col\">β 四個位置</th><th scope=\"col\">β 與 [1,2,4,8] 的內積</th></tr></thead><tbody><tr><th scope=\"row\">1</th><td>[.3600, .346667, .245333, .0480]</td><td>2.418667</td></tr><tr><th scope=\"row\">2</th><td>[.1080, .1352, .56352, .19328]</td><td>4.178720</td></tr></tbody></table></div><p>期待 context 同時保留各種可能停點。前面硬解碼選出的 context 是 1.666667、3.5；這裡則依全部停點的機率取加權平均。</p><p><a href=\"sources/papers/asr3-mocha-chiu2018.pdf#page=6\" target=\"_blank\" rel=\"noopener\">MoChA Eq.17–26：把停點分布轉成 chunk 權重</a></p>"
+    },
+    {
+      "id": "mocha-one-gradient-step",
+      "title": "門檻前的六個 logit，也能真的收到梯度",
+      "html": "<p>把兩步的目標 context 設成 3.5、5，固定 memory 和 chunk energies，只更新六個 selection logits。最後一格必停的設定保持固定。</p><div class=\"math\">\\[L=\\tfrac12\\bigl[(c_1-3.5)^2+(c_2-5)^2\\bigr].\\]</div><figure><a href=\"assets/diagrams/asr-ctc-transducers-2020/07-mocha-gradient-step.png\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/diagrams/asr-ctc-transducers-2020/07-mocha-gradient-step.png\" width=\"1259\" height=\"586\" loading=\"lazy\" decoding=\"async\" alt=\"六個selection logit的梯度皆可計算，一步SGD後context loss從0.921891降至0.823304\"></a><figcaption>loss 經過 β、α、sigmoid 傳回停點分數，再用學習率 .1 更新。</figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-26\"><table><caption id=\"asr3-table-26\">一次 SGD 的結果</caption><thead><tr><th scope=\"col\">觀察量</th><th scope=\"col\">更新前</th><th scope=\"col\">更新後</th></tr></thead><tbody><tr><th scope=\"row\">c1</th><td>2.418667</td><td>2.476170</td></tr><tr><th scope=\"row\">c2</th><td>4.178720</td><td>4.226450</td></tr><tr><th scope=\"row\">context loss</th><td>.921891</td><td>.823304</td></tr></tbody></table></div><p>這六個梯度都是正值，所以梯度下降會稍微降低前面位置的停點 logit，讓機率往後面較大的 memory 值移動。context 因而更接近目標。這一步微分的是期待權重的計算。</p><p>完整論文的訓練另在 selection logits 加入高斯噪聲，鼓勵停點機率接近 0 或 1，讓訓練後切到硬選擇時較一致。這個固定數字例子把期待值與一次更新攤開來看。</p>"
+    },
+    {
+      "id": "mocha-results-and-cost",
+      "title": "看 MoChA 的結果，也看它什麼時候付計算成本",
+      "html": "<p>原論文在 WSJ 語音辨識上各跑八次，兩組都未外加語言模型；表中列出 soft attention 與 w＝2 MoChA 的最佳值、平均值及標準差。</p><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-27\"><table><caption id=\"asr3-table-27\">同一篇論文的八次實驗</caption><thead><tr><th scope=\"col\">attention</th><th scope=\"col\">最佳 WER</th><th scope=\"col\">平均 WER ± 標準差</th></tr></thead><tbody><tr><th scope=\"row\">Soft attention</th><td>14.2%</td><td>14.6% ± .3%</td></tr><tr><th scope=\"row\">MoChA，w＝2</th><td>13.9%</td><td>15.0% ± .6%</td></tr></tbody></table></div><p>取最好一次，MoChA 的數字較低；看八次平均，soft attention 較低。原文的主要觀察是：MoChA 在依序處理輸入的設定下，已能接近完整 soft attention 的辨識表現。</p><p>解碼時，停點指針沿時間軸往前，每個輸出只對寬 \\(w\\) 的局部範圍做 attention，這部分的工作量約為 \\(O(T+Uw)\\)。固定 \\(w\\) 時隨輸入與輸出長度線性成長。訓練的期待值版本則計算整個 \\(U\\times T\\) 權重表。</p><p>要邊收聲音邊輸出，encoder 也要使用已收到的輸入；局部視窗的右端，決定這一步必須等到哪個聲學位置。</p><p><a href=\"sources/papers/asr3-mocha-chiu2018.pdf#page=8\" target=\"_blank\" rel=\"noopener\">MoChA Table 1：八次實驗的最佳值與平均值</a></p>"
+    },
+    {
+      "id": "model-operation-map",
+      "title": "六種模型，放在同一張操作表看",
+      "html": "<figure><a href=\"assets/frames/CGuLuBaLIeI/frame-002470.webp\" target=\"_blank\" rel=\"noopener\"><img src=\"assets/frames/CGuLuBaLIeI/frame-002470.webp\" width=\"960\" height=\"720\" loading=\"lazy\" decoding=\"async\" alt=\"課堂用一張總覽並列LAS、CTC、RNA、RNN-T及Neural Transducer的架構\"></a><figcaption>讀架構圖時，沿著「文字歷史從哪裡來」與「聲音何時前進」兩條線走。 <a href=\"https://www.youtube.com/watch?v=CGuLuBaLIeI&amp;t=2470s\" target=\"_blank\" rel=\"noopener\">原片 41:10</a></figcaption></figure><div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"asr3-table-28\"><table><caption id=\"asr3-table-28\">每一步實際做什麼</caption><thead><tr><th scope=\"col\">模型</th><th scope=\"col\">這一步讀什麼</th><th scope=\"col\">何時前進聲音</th><th scope=\"col\">文字整理</th></tr></thead><tbody><tr><th scope=\"row\">LAS</th><td>整列 memory 的 attention＋文字歷史</td><td>每字重新查詢整列</td><td>生成到 EOS</td></tr><tr><th scope=\"row\">CTC</th><td>當前 encoder 向量</td><td>每格分類後前進一幀</td><td>合併連續重複，再刪 blank</td></tr><tr><th scope=\"row\">RNA</th><td>當前向量＋含 blank 的歷史</td><td>每格輸出後前進一幀</td><td>刪 blank</td></tr><tr><th scope=\"row\">RNN-T</th><td>當前向量＋非 blank 文字前綴</td><td>選 blank 才前進</td><td>刪 blank</td></tr><tr><th scope=\"row\">Neural Transducer</th><td>固定區塊內 attention＋歷史</td><td>選區塊結束符號</td><td>刪區塊結束符號</td></tr><tr><th scope=\"row\">MoChA</th><td>學到的停點附近局部 attention＋歷史</td><td>搜尋本次停點</td><td>每查詢一次出一 token，到 EOS</td></tr></tbody></table></div><p>遇到新架構，先畫一個聲學位置與兩個文字 token，問它能怎麼走；再問同一個位置與文字前綴是否足以決定下一步分布。前者幫你讀懂推論，後者幫你理解訓練為什麼能做動態規劃。</p>"
+    },
+    {
+      "id": "run-the-notebook",
+      "title": "把手算、圖和程式對起來",
+      "html": "<p>Notebook 依照本篇順序放好：CTC collapse、81 條路徑、forward 表與梯度、兩幀 greedy 反例、615 參數模型、三幀串流、RNN-T 三條路徑，以及 MoChA 期待值和一次更新。</p><p><a href=\"notebooks/20261114-asr-ctc-transducers2020.ipynb\" target=\"_blank\" rel=\"noopener\">開啟 Notebook</a> · <a href=\"experiments/asr_ctc_transducers2020.py\" target=\"_blank\" rel=\"noopener\">完整實驗程式</a> · <a href=\"experiments/output/asr-ctc-transducers-2020/mechanism-results.json\" target=\"_blank\" rel=\"noopener\">手算例子的完整數值</a> · <a href=\"experiments/output/asr-ctc-transducers-2020/training-results.json\" target=\"_blank\" rel=\"noopener\">模型訓練與逐句結果</a></p><pre tabindex=\"0\"><code>.qa/torch-env/Scripts/python.exe experiments/asr_ctc_transducers2020.py</code></pre><p>跟做時，先把目標 AB 改成 AA，預測有效路徑會怎麼變，再執行枚舉。接著把 MoChA 的窗寬從 2 改成 1，觀察局部 softmax 變成只取一個位置。最後對照下方練習，確認自己能分清「消耗一幀」與「輸出一字」。</p><p>想接真實注音語料與原作業模型，可讀 <a href=\"#/lesson/end-to-end-asr-workshop-2020\">端到端 ASR 作業講義</a>；想把文字序列機率加進搜尋，可接 <a href=\"#/lesson/asr-language-modeling-2020\">語言模型講義</a>。</p>"
+    }
+  ],
+  "exercises": [
+    {
+      "question": "這一講比較 CTC 與各種 transducer，最核心的操作問題是什麼？",
+      "options": [
+        "如何把所有輸入與輸出強制補成等長",
+        "所有模型都固定每十毫秒輸出一個中文字",
+        "如何把文字全部改成聲學特徵",
+        "何時消耗下一幀聲音、何時輸出下一個 token"
+      ],
+      "answer": 3,
+      "explanation": "各架構安排聲音進度與文字進度的方式不同；blank、區塊結束與停點搜尋正是控制這兩種進度的工具。"
+    },
+    {
+      "question": "要用 CTC 邊接收聲音邊辨識，encoder 的這一幀表示要依賴哪些資料？",
+      "options": [
+        "只讀上一個輸出文字，完全不讀聲音",
+        "目前已收到的聲音，或有明確等待範圍的右側上下文",
+        "每個位置用不同且互不共用的分類器",
+        "整段錄音最後一秒一定要先收到"
+      ],
+      "answer": 1,
+      "explanation": "串流時要能在收到所需輸入後計算當前表示；單向 encoder 可直接延續 hidden state。"
+    },
+    {
+      "question": "原字表有 V 個 token，CTC 加入 blank 後的輸出分布有幾格？",
+      "options": [
+        "固定 T 格",
+        "V−1",
+        "V＋1",
+        "V×T 格"
+      ],
+      "answer": 2,
+      "explanation": "blank 是額外的一個分類結果；每一幀都對 V＋1 個類別做正規化。"
+    },
+    {
+      "question": "路徑 φ φ d d φ e φ e φ p p，依 CTC 規則得到什麼？",
+      "options": [
+        "ddepp",
+        "空字串",
+        "deep",
+        "dep"
+      ],
+      "answer": 2,
+      "explanation": "先合併連續重複，再刪 blank。兩個 e 被 blank 隔開，因此都留下。"
+    },
+    {
+      "question": "CTC 路徑「好 φ 棒 φ 棒 φ φ」最後是什麼？",
+      "options": [
+        "好棒棒",
+        "棒棒",
+        "好棒",
+        "好好棒"
+      ],
+      "answer": 0,
+      "explanation": "兩個棒之間有 blank，合併相鄰重複時不會合在一起。"
+    },
+    {
+      "question": "音訊有四幀、逐字稿只有「好棒」，CTC 如何處理未知的逐幀標籤？",
+      "options": [
+        "只挑一條隨機路徑並永久固定",
+        "把答案補成好棒好棒當作標註",
+        "把所有整理後等於好棒的路徑機率加起來",
+        "把四幀的標籤都設為好"
+      ],
+      "answer": 2,
+      "explanation": "整句標註指定文字與順序，CTC 對所有有效的時間安排做機率加總。"
+    },
+    {
+      "question": "CTC 對目標 y 的負對數損失，運算順序是哪一個？",
+      "options": [
+        "先把每個 token 機率排序，再乘最大兩個",
+        "每條路徑乘幀機率，對有效路徑加總，最後取負 log",
+        "只取 blank 機率的平均",
+        "先對每條路徑取負 log，再全部相加"
+      ],
+      "answer": 1,
+      "explanation": "目標是 −log Σπ P(π|x)，求和的位置決定它在訓練哪一個分布。"
+    },
+    {
+      "question": "本篇四幀、字表 blank/A/B 的例子裡，AB 有幾條有效路徑？",
+      "options": [
+        "0 條，四幀太短",
+        "81 條，總機率 1",
+        "15 條，總機率 .3659",
+        "5 條，總機率 .0600"
+      ],
+      "answer": 2,
+      "explanation": "81 是全部路徑數；其中15條整理後為AB，逐條機率相加得到.3659。"
+    },
+    {
+      "question": "AB 的五狀態 forward 表最後一列是 .0040、.0067、.0580、.2275、.1384，目標機率為何？",
+      "options": [
+        "五格全部相加",
+        ".2275＋.1384＝.3659",
+        ".0040＋.0067＝.0107",
+        ".1384，因為一定只能停在blank"
+      ],
+      "answer": 1,
+      "explanation": "可以在最後一個B結束，也可以在B後面的尾端blank結束，因此加最後兩格。"
+    },
+    {
+      "question": "將 logits 視為直接更新變數，第1幀 A 的 p＝.6、γ＝.941241，對 A logit 的梯度約為何？",
+      "options": [
+        "−.341241，所以梯度下降把 A logit 往上推",
+        "−.941241，完全忽略原機率",
+        "0，因為未提供逐幀標註",
+        "＋.341241，所以梯度下降把 A logit 往上推"
+      ],
+      "answer": 0,
+      "explanation": "logit梯度為p−γ；更新是減去梯度，負梯度會讓logit增加。"
+    },
+    {
+      "question": "固定四幀 logits 更新一次後，哪組數字符合本篇實算？",
+      "options": [
+        "P(AB) .3659→.399110，NLL 1.005395→.918519",
+        "所有幀的A機率都強制變成1",
+        "只有blank logit會被更新",
+        "P(AB) .3659→.16，NLL同時下降"
+      ],
+      "answer": 0,
+      "explanation": "12個logits都依自己的p−γ更新，這一步提高目標AB的總機率。"
+    },
+    {
+      "question": "兩幀各為 blank .4、A .35、B .25，文字 A 的總機率是多少？",
+      "options": [
+        ".70",
+        ".4025",
+        ".16",
+        ".35"
+      ],
+      "answer": 1,
+      "explanation": "A可來自Aφ、φA、AA，三項為.14、.14、.1225，合計.4025。"
+    },
+    {
+      "question": "為何 prefix beam 要分別保存 blank 與非 blank 結尾的機率？",
+      "options": [
+        "因為非blank機率一定比較高",
+        "因為blank結尾的路徑永遠不可能成為答案",
+        "因為再接同一個字時，是否被blank隔開會決定要不要增加一個字",
+        "因為兩種機率使用不同的字表大小"
+      ],
+      "answer": 2,
+      "explanation": "前綴A若以A結尾，再接A會合併；若以blank結尾，再接A會形成AA。"
+    },
+    {
+      "question": "影片 CTC 尖峰圖中，blank 最適合怎麼解讀？",
+      "options": [
+        "聲音必然完全靜音",
+        "這一格在整理成文字時不留下token",
+        "模型一定判錯了",
+        "句子中的一般空格字元"
+      ],
+      "answer": 1,
+      "explanation": "blank是對齊機制的一部分；模型在持續發音區間也可以把部分位置交給blank。"
+    },
+    {
+      "question": "讀歷史 WER 比較表，要追外部語言模型的作用，先看哪一種對照？",
+      "options": [
+        "把不同論文的最低數字直接當成架構排名",
+        "同一系統加入 LM 前後，並核對它的資料與解碼設定",
+        "只看CER，忽略表中的WER",
+        "只看系統名稱最長的一列"
+      ],
+      "answer": 1,
+      "explanation": "沿同一系統追設定變化，才容易知道哪個變動和結果一起出現。"
+    },
+    {
+      "question": "本篇 TinyCTC 的 615 個參數如何組成？",
+      "options": [
+        "三個完全獨立的205參數encoder",
+        "輸入2、hidden12的GRU共576，加12→3線性層39",
+        "615個逐幀人工標籤",
+        "每句固定615個輸入特徵"
+      ],
+      "answer": 1,
+      "explanation": "GRU的重設門、更新門與候選狀態三組參數，含recurrent權重與兩組bias，合計576，線性層12×3＋3＝39。"
+    },
+    {
+      "question": "較長測試有96句、448個目標token，這次實跑結果為何？",
+      "options": [
+        "96句全對，token錯誤為0",
+        "96句裡44句正確",
+        "只有beam50正確，greedy全錯",
+        "只訓練過的168句全對，測試沒有執行"
+      ],
+      "answer": 0,
+      "explanation": "固定700次更新後，greedy與beam5在這組新長度的合成脈衝上都得到0錯誤。"
+    },
+    {
+      "question": "AABB 的實際輸出在兩段 A 中間選 blank，對最終文字有什麼作用？",
+      "options": [
+        "強迫每個A只占一幀",
+        "把後面所有B都刪掉",
+        "把兩次A輸出隔開，整理後留下AA",
+        "把A改成B"
+      ],
+      "answer": 2,
+      "explanation": "CTC只合併相鄰重複；blank讓兩段A在合併步驟中保持分開。"
+    },
+    {
+      "question": "把單向 GRU 的26幀輸入分成三幀一段，如何延續處理？",
+      "options": [
+        "每段都把hidden state清零才會等價",
+        "每段都重新初始化全部權重",
+        "每次只留下該段最後一個輸出字",
+        "把前一段hidden state交給下一段，並保留解碼前綴"
+      ],
+      "answer": 3,
+      "explanation": "相同因果計算沿時間接起來，才能重現完整輸入的狀態與輸出。"
+    },
+    {
+      "question": "CTC 的條件獨立假設主要出現在哪裡？",
+      "options": [
+        "固定輸入後，路徑機率分解成各時間點輸出機率的乘積",
+        "原始聲音各幀必須完全獨立",
+        "encoder向量不能含前文",
+        "不同時間點必須用不同模型"
+      ],
+      "answer": 0,
+      "explanation": "h_t可以含聲音上下文；CTC分類器沒有把已選中的對齊輸出序列再當成條件。"
+    },
+    {
+      "question": "RNA 的前一個輸出是 blank 時，decoder 下一步怎麼處理？",
+      "options": [
+        "把blank換成目標答案中的下一個字",
+        "把它作為歷史的一部分更新狀態",
+        "完全跳過聲音與狀態更新",
+        "立刻結束整句"
+      ],
+      "answer": 1,
+      "explanation": "RNA每一幀都進一步，對齊序列包含blank，前一步輸出會影響後續decoder狀態。"
+    },
+    {
+      "question": "相同路徑 A A，在原始 RNA 定義下會得到什麼文字？",
+      "options": [
+        "AA",
+        "A",
+        "B",
+        "空字串"
+      ],
+      "answer": 0,
+      "explanation": "RNA移除blank後得到文字，連續A會保留；CTC則會先合併相鄰重複。"
+    },
+    {
+      "question": "RNA 的兩條路徑到了同一(t,u)，為什麼原論文還需要近似處理狀態合流？",
+      "options": [
+        "同一(t,u)一定有不同的字表",
+        "不同blank位置可能造成不同decoder狀態",
+        "因為softmax無法正規化",
+        "因為音訊沒有任何文字標籤"
+      ],
+      "answer": 1,
+      "explanation": "RNA把對齊符號都送進recurrent記憶，狀態依賴走過的路徑；原文選留一路狀態做近似。"
+    },
+    {
+      "question": "RNN-T 如何讓同一個聲學位置連續產生 t、h？",
+      "options": [
+        "把t和h永遠合成單一token",
+        "每次出一般token都留在原聲學位置，選blank才前進",
+        "先複製音訊檔成兩倍長度",
+        "每出一字都跳過兩個聲學位置"
+      ],
+      "answer": 1,
+      "explanation": "文字進度u和聲學進度t分開控制，就能有一個位置對應多個文字輸出。"
+    },
+    {
+      "question": "標準 RNN-T 完整走過 T 個聲學位置，含最後離開輸入的轉移，共有幾次 blank？",
+      "options": [
+        "T−U次",
+        "T次",
+        "固定1次",
+        "與字數完全相同的U次"
+      ],
+      "answer": 1,
+      "explanation": "每個blank把聲學位置前進一次；一般token只增加文字長度。"
+    },
+    {
+      "question": "四幀的 RNN-T 對齊，把「好棒」都放在最後一個可用聲學位置輸出，是否合法？",
+      "options": [
+        "不合法，文字必須在第一幀開始",
+        "不合法，每幀只能輸出一字",
+        "合法，只要按規則前進並在最後以blank結束",
+        "只有先把兩字合併成一類才合法"
+      ],
+      "answer": 2,
+      "explanation": "同一聲學位置可輸出多個非blank token，因此字可以集中在一個位置生成。"
+    },
+    {
+      "question": "RNN-T 的 joint 在一個(t,u)格子裡，主要結合哪兩份資訊？",
+      "options": [
+        "只讀blank數量，忽略聲音與文字",
+        "聲學表示f_t與非blank文字前綴的predictor表示g_u",
+        "兩份互不相干的隨機標籤",
+        "原音訊檔名和句子長度"
+      ],
+      "answer": 1,
+      "explanation": "encoder沿聲音時間走，predictor沿文字輸出走，joint把兩者合成下一步分布。"
+    },
+    {
+      "question": "RNN-T 選到 blank 時，predictor 的文字狀態怎麼變？",
+      "options": [
+        "刪除上一個已輸出的字",
+        "維持相同文字前綴狀態，聲學位置前進",
+        "把blank當新文字送進predictor再更新",
+        "把整句狀態全部歸零"
+      ],
+      "answer": 1,
+      "explanation": "predictor只依非blank文字前綴更新，這讓不同blank安排能共用相同g_u。"
+    },
+    {
+      "question": "固定目標時，RNN-T 能精確把匯入同一(t,u)的路徑機率加起來，關鍵是什麼？",
+      "options": [
+        "每個字只能有一種對齊",
+        "每條路徑的機率都必定相等",
+        "所有encoder都必須是線性模型",
+        "該格的f_t與g_u相同，後續轉移分布相同"
+      ],
+      "answer": 3,
+      "explanation": "狀態足以決定後續分布，就可以用動態規劃共用後續計算。"
+    },
+    {
+      "question": "兩幀 AB 的 RNN-T 網格裡，從(0,1)往右走代表什麼？",
+      "options": [
+        "結束輸入且不再出字",
+        "輸出blank並前進聲音",
+        "在同一聲學位置輸出B，文字進度從1變2",
+        "刪掉已輸出的A"
+      ],
+      "answer": 2,
+      "explanation": "往右增加目標前綴長度u；目標AB在u=1時下一字為B。"
+    },
+    {
+      "question": "本篇 RNN-T 三條完整路徑的機率 .2592、.1134、.0882，總機率為何？",
+      "options": [
+        ".02939328",
+        ".2592",
+        ".4608",
+        ".9216"
+      ],
+      "answer": 2,
+      "explanation": "三條互斥對齊路徑都會留下AB，因此把機率相加。"
+    },
+    {
+      "question": "Neural Transducer 的區塊結束符號，讓輸入進度前進多少？",
+      "options": [
+        "跳過所有剩餘聲音",
+        "前進到下一個預先劃分的區塊",
+        "固定只前進一個文字位置",
+        "永遠退回整句開頭"
+      ],
+      "answer": 1,
+      "explanation": "它在一塊聲音內可產生數個字，再用end-of-block切換下一塊。"
+    },
+    {
+      "question": "Neural Transducer 從第一塊的 ca 接到第二塊的 t，什麼資訊跨塊保留？",
+      "options": [
+        "固定的全零向量",
+        "只有第二塊音訊的檔名",
+        "上一塊的字表會被永久刪除",
+        "decoder recurrent state與已生成的文字歷史"
+      ],
+      "answer": 3,
+      "explanation": "跨塊記憶讓第二塊知道先前已經拼出ca，圖中的跨塊箭頭正是這份狀態。"
+    },
+    {
+      "question": "Neural Transducer 原論文的 LSTM-attention，送進 recurrent network 的是什麼？",
+      "options": [
+        "整列未正規化attention energies，再輸出softmax權重",
+        "各區塊的檔案大小",
+        "只有當前聲學位置的索引",
+        "已經轉完的最終文字字串"
+      ],
+      "answer": 0,
+      "explanation": "原文§3.3先計算各位置energy，再由一層hidden的RNN處理整列energy。"
+    },
+    {
+      "question": "MoChA 裡的 selection probability p_i,j，決定的是哪件事？",
+      "options": [
+        "最終一定輸出哪一個字",
+        "字表總共有幾個token",
+        "是否在候選聲學位置j停下來",
+        "音訊檔案的取樣率"
+      ],
+      "answer": 2,
+      "explanation": "停點決策先選局部attention的範圍，文字輸出再由context與decoder決定。"
+    },
+    {
+      "question": "MoChA 的 attention decoder 每次找到一個停點、算出context後，接著做什麼？",
+      "options": [
+        "必定輸出CTC blank",
+        "產生一個token並更新decoder狀態",
+        "把前面的文字全部重算為空字串",
+        "固定產生與視窗幀數一樣多的字"
+      ],
+      "answer": 1,
+      "explanation": "每一個輸出步有一次context查詢；下一步帶著新decoder狀態繼續找位置。"
+    },
+    {
+      "question": "原論文主文 MoChA 與附錄 MAtChA，視窗的差別為何？",
+      "options": [
+        "MAtChA永遠只有一格",
+        "MoChA固定寬w；MAtChA用上次停點到本次停點的區間",
+        "MoChA的寬度必定等於本句字數",
+        "兩者都只能使用整句聲音"
+      ],
+      "answer": 1,
+      "explanation": "兩者都學停點位置；主文MoChA往左取固定寬度，附錄則讓起點跟隨上次停點。"
+    },
+    {
+      "question": "第一步p=[.2,.6,.25,1]、門檻.5、w=2，h=[1,2,4,8]，局部正權重exp(u)=[1,2]，context為何？",
+      "options": [
+        "停h2，context＝5/3",
+        "停h1，context＝1",
+        "不停，context永遠為0",
+        "停h4，context＝8"
+      ],
+      "answer": 0,
+      "explanation": "先在h2達門檻，再對[h1,h2]以[1/3,2/3]加權。"
+    },
+    {
+      "question": "第一步在h2的停點機率α，如何由p1=.2與p2=.6得到？",
+      "options": [
+        ".2×.6＝.12",
+        ".2＋.6＝.8",
+        "(1−.2)×.6＝.48",
+        ".6−.2＝.4"
+      ],
+      "answer": 2,
+      "explanation": "要先在h1沒有停下，再在h2停下，這兩件事的機率相乘。"
+    },
+    {
+      "question": "MoChA 的 α 與 β 各表示什麼？",
+      "options": [
+        "α是loss；β是learning rate",
+        "兩者都是同一個硬0/1向量",
+        "α是字表機率；β是音訊取樣率",
+        "α是停點分布；β是混合各停點小視窗後的memory權重"
+      ],
+      "answer": 3,
+      "explanation": "β把每個可能停點的機率，再按該視窗的局部softmax分配到memory位置。"
+    },
+    {
+      "question": "本篇 MoChA 六個selection logits更新一次，loss怎麼變化？",
+      "options": [
+        "只更新memory，selection logits完全沒參與",
+        "所有梯度都是0所以不變",
+        ".921891增加成3.5",
+        ".921891降到.823304"
+      ],
+      "answer": 3,
+      "explanation": "期待attention是可微分的；六個logit梯度皆算得出，這一步把context往目標推近。"
+    },
+    {
+      "question": "MoChA原論文的八次WSJ實驗，哪種讀法正確？",
+      "options": [
+        "兩者的最佳WER與平均WER完全相同",
+        "表格只有單次結果，沒有平均",
+        "MoChA最佳WER較低，soft attention的平均WER較低",
+        "MoChA的每一次WER都必定低於soft attention"
+      ],
+      "answer": 2,
+      "explanation": "表中MoChA最佳13.9%、平均15.0%；soft最佳14.2%、平均14.6%，兩欄傳達不同資訊。"
+    },
+    {
+      "question": "要快速讀懂這六種架構，先追哪兩條操作線？",
+      "options": [
+        "所有投影片的字型與顏色",
+        "模型名稱中是否有RNN三個字母",
+        "文字歷史如何進入模型，以及聲音位置何時前進",
+        "論文標題的字數與年份"
+      ],
+      "answer": 2,
+      "explanation": "這兩條線直接決定推論走法，再配合狀態是否能合流，就能理解訓練計算。"
+    },
+    {
+      "question": "把四幀CTC目標由AB改成AA，最先應檢查哪個條件？",
+      "options": [
+        "兩個A中間需要blank分隔，skip轉移條件與有效路徑數跟著變",
+        "把CTC規則改成先刪blank再合併",
+        "把所有blank從字表移除",
+        "讓分類器只保留一個輸出類別"
+      ],
+      "answer": 0,
+      "explanation": "AA的相鄰重複需要隔開；本篇四幀枚舉會留下5條有效路徑。"
+    }
+  ]
+}
