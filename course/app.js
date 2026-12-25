@@ -1644,6 +1644,72 @@ function listLessons(items, routeId = '') {
     }
     return result.slice(0, 4).map(link => external(link.url, link.label)).join('');
   }
+// === RELEASE_ZIP_REWRITER_START ===
+  const RELEASE_ZIP_BASE = "https://github.com/susuky/hung-yi-lee-course-v2/releases/download/labs-zip-v1/";
+  const REWRITE_ON_FILE_PROTOCOL = true;
+  const RELEASE_ZIP_PATHS = new Set([
+    "assets/downloads/mlds2017-fall-a2-caption.zip",
+    "assets/labs/attention_fall_2015/attention-fall-2015-full-lab.zip",
+    "assets/labs/audio_bert_models_2020/audio-bert-models-complete.zip",
+    "assets/labs/caffe_fall_2015/caffe-fall-2015-full-lab.zip",
+    "assets/labs/circuit_variables_2014/circuit-first-lesson.zip",
+    "assets/labs/conference_asr_separation_2020/conference-four-complete.zip",
+    "assets/labs/dcnn2015/dcnn2015-full-lab.zip",
+    "assets/labs/deepmore2015-full.zip",
+    "assets/labs/deeprl_fall_2015/deeprl-fall-2015-full-lab.zip",
+    "assets/labs/dnn_basic_fall_2015/dnn-basic-fall-2015-full-lab.zip",
+    "assets/labs/dnn_tips_fall_2015/dnn-tips-fall-2015-full-lab.zip",
+    "assets/labs/gan_2017_versions/gan-2017-recordings-full-lab.zip",
+    "assets/labs/graphical_fall_2015/graphical-fall-2015-full-lab.zip",
+    "assets/labs/hidden_fall_2015/hidden-information-fall-2015-full-lab.zip",
+    "assets/labs/hidden_more_2015/hidden-more-2015-full-lab.zip",
+    "assets/labs/hw1_presentations_2018/homework1-presentations-2018-full-lab.zip",
+    "assets/labs/hw3-2017fall-full.zip",
+    "assets/labs/hw3_presentations_2018/hw3-presentations-2018-complete.zip",
+    "assets/labs/hw4-2017fall-full.zip",
+    "assets/labs/hw4_presentations_2018/hw4-presentations-2018-complete.zip",
+    "assets/labs/hw6-2017fall.zip",
+    "assets/labs/ml2016-fall-hw4-document-clustering.zip",
+    "assets/labs/ml2017-fall-hw5-recommendation.zip",
+    "assets/labs/ml2019_hw5/hw5-complete.zip",
+    "assets/labs/mlds2015_fall_hw2/hw2-fall-2015-full-lab.zip",
+    "assets/labs/mlds2015_spring_homework/mlds2015-spring-homework-full-lab.zip",
+    "assets/labs/mlintro_fall_2015/mlintro-fall-2015-full-lab.zip",
+    "assets/labs/mlintro_spring_2015/mlintro-spring-2015-full-lab.zip",
+    "assets/labs/mln_spring_2015/mln-spring-2015-full-lab.zip",
+    "assets/labs/mrf_gibbs_2015/mrf-gibbs-2015-full-lab.zip",
+    "assets/labs/nlp2015/nlp2015-full-lab.zip",
+    "assets/labs/nlp_continuation_2022/nlp-continuation-2022-complete.zip",
+    "assets/labs/rbm2015/rbm-fall-2015-full-lab.zip",
+    "assets/labs/rbm2015/rbm2015-full-lab.zip",
+    "assets/labs/rnn_fall_2015/rnn-fall-2015-full-lab.zip",
+    "assets/labs/rnnmemory2015/rnnmemory2015-full-lab.zip",
+    "assets/labs/sequence1_2015/sequence1-2015-full-lab.zip",
+    "assets/labs/sequence_labeling_fall_2015/sequence-labeling-fall-2015-full-lab.zip",
+    "assets/labs/speech2015/speech2015-full-lab.zip",
+    "assets/labs/speech_codecs_dialogue_2024/moshi-complete.zip",
+    "assets/labs/speech_codecs_dialogue_2024/speech-codecs-three-complete.zip",
+    "assets/labs/speech_editing_superb/speech-editing-superb-complete.zip",
+    "assets/labs/speech_foundation_2023/speech-foundation-2023-complete.zip",
+    "assets/labs/structured_fall_2015/structured-fall-2015-full-lab.zip",
+    "assets/labs/structured_hidden_2015/structured-hidden-2015-full-lab.zip",
+    "assets/labs/structuredintro2015-full.zip",
+    "assets/labs/summarization_hidden_2015/summarization-hidden-2015-full-lab.zip",
+    "assets/labs/voice_conversion_vocoder/voice-conversion-vocoder-complete.zip"
+  ]);
+  function rewriteReleaseZipLinks(root) {
+    if (!REWRITE_ON_FILE_PROTOCOL && location.protocol === 'file:') return;
+    root.querySelectorAll('a[href$=".zip"]').forEach(a => {
+      const raw = (a.getAttribute('href') || '').replace(/^\.\//, '');
+      if (!RELEASE_ZIP_PATHS.has(raw)) return;
+      const filename = raw.slice(raw.lastIndexOf('/') + 1);
+      a.href = RELEASE_ZIP_BASE + encodeURIComponent(filename);
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+    });
+  }
+// === RELEASE_ZIP_REWRITER_END ===
+
   function renderLesson(id, sectionId = '', routeId = '', unitId = '') {
     const lesson = byId.get(id);
     if (!lesson) {
@@ -1682,6 +1748,7 @@ function listLessons(items, routeId = '') {
     const completeButton = () => activeUnit ? completeUnitButton() : `<button data-complete="${esc(id)}" aria-pressed="${Boolean(state.completed[id])}" class="${state.completed[id] ? '' : 'button-primary'}">${state.completed[id] ? '已讀完' : '標記讀完'}</button>`;
     main.innerHTML = `<div class="reader-layout"><article class="reader"><header class="reader-header"><h1>${esc(lesson.title)}</h1><div class="reading-meta">${lesson.origin === 'original-extension' ? '<span>原創延伸講義</span> ' : ''}${lesson.minutes ? `約 ${esc(lesson.minutes)} 分鐘` : ''}${lesson.status === 'draft' ? '<span class="status-draft">待補</span>' : ''}</div></header>${prerequisites.length ? `<div class="lesson-prereqs"><span>先備知識</span>${prerequisites.map(item => `<a href="${lessonHref(item.id, currentRouteId)}">${esc(item.title)}</a>`).join('')}</div>` : ''}${sections.map(section => `<section id="section-${esc(section.id)}" data-section="${esc(section.id)}"><h2>${esc(section.title)}</h2>${sectionHtml(section,activeUnit)}</section>`).join('')}${exerciseIndices.length ? `<section id="section-exercises" data-section="exercises"><h2>練習 <small data-mastery-stat>${masteryText(lesson)}</small></h2>${exerciseIndices.map((index,position) => quizMarkup(lesson,index,false,false,position+1)).join('')}</section>` : ''}${related.length ? `<section id="section-related"><h2>接著讀</h2>${window.LectureGallery.list(related.map(item=>lessonCard(item,currentRouteId,{heading:3})),{label:'接著讀',className:'reader-gallery'})}</section>` : ''}<details class="source-notes" id="lesson-sources"><summary>來源與閱讀範圍</summary><ol>${(lesson.sources || []).map(source => `<li>${external(source.retrieved_url || source.resolved_url || source.url || source.pdf || '#', source.title || source.url)}${source.year ? `（${esc(source.year)}）` : ''}${source.read ? `<span class="source-read">${esc(source.read)}</span>` : ''}${source.pdf ? `<div><a href="${esc(source.pdf)}" target="_blank" rel="noopener">${source.kind === 'paper' ? '論文 PDF' : source.kind === 'assignment' ? '作業 PDF' : '投影片'}</a></div>` : ''}</li>`).join('')}</ol></details><div class="lesson-notes"><label for="lesson-note">我的筆記</label><textarea id="lesson-note" placeholder="寫下自己的理解、問題或實驗結果…" aria-describedby="note-status">${esc(state.notes[id] || '')}</textarea><span class="note-status" id="note-status" role="status"></span></div><div class="reader-end">${completeButton()}<a href="${href(readingRoute ? 'route' : 'topic', readingRoute?.id || subjectOf(lesson))}">${readingRoute ? '回到路線' : '回到主題'}</a></div><nav class="lesson-pagination" aria-label="上一篇與下一篇">${window.LectureGallery.list([previous?lessonCard(previous,currentRouteId,{heading:3,badge:'上一篇'}):'',next?lessonCard(next,currentRouteId,{heading:3,badge:'下一篇'}):''].filter(Boolean),{label:'上一篇與下一篇',className:'reader-gallery'})}</nav></article><aside class="toc" aria-label="本文內容"><p>本文內容</p><ol>${sections.map(section => `<li><a href="${lessonHref(id, currentRouteId, section.id)}" data-scroll="${esc(section.id)}">${esc(section.title)}</a></li>`).join('')}${exerciseIndices.length ? `<li><a href="${lessonHref(id, currentRouteId, 'exercises')}" data-scroll="exercises">練習</a></li>` : ''}</ol><div class="toc-progress"><span id="reading-bar"></span></div><small id="reading-progress"></small><div class="toc-actions">${completeButton()}<button data-scroll-notes>寫筆記</button></div></aside></div>`;
     installReaderTools(lesson, units, activeUnit);
+    rewriteReleaseZipLinks(main);
     const reasoning=(window.REASONING_CASES||[]).find(item=>item.lessonId===lesson.id||(item.lessonIds||[]).includes(lesson.id));
     if(reasoning)main.querySelector('.unit-toolbar')?.insertAdjacentHTML('beforeend',`<a href="#/reasoning?case=${encodeURIComponent(reasoning.id)}">推理實驗</a>`);
     const tocList = main.querySelector('.toc ol');
