@@ -1645,7 +1645,7 @@ function listLessons(items, routeId = '') {
     return result.slice(0, 4).map(link => external(link.url, link.label)).join('');
   }
 // === RELEASE_ZIP_REWRITER_START ===
-  const RELEASE_ZIP_BASE = "https://github.com/susuky/hung-yi-lee-course-v2/releases/download/labs-zip-v1/";
+  const RELEASE_ZIP_BASE = "https://github.com/susuky/hung-yi-lee-course/releases/download/labs-zip-v1/";
   const REWRITE_ON_FILE_PROTOCOL = true;
   const RELEASE_ZIP_PATHS = new Set([
     "assets/downloads/mlds2017-fall-a2-caption.zip",
